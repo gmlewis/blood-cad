@@ -1,0 +1,243 @@
+namespace cad
+
+/// How a child attachment is displaced in exploded views.
+@derive(Copy)
+pub enum ExplodeSpec {
+    /// Move along the parent mate's axis by `distance_mm`.
+    AlongMate { distance_mm: f64, order: u64 }
+    /// Move by an explicit offset in the parent link frame.
+    OffsetMm { dx: f64, dy: f64, dz: f64, order: u64 }
+}
+
+pub fn ExplodeSpec.along_mate(distance_mm: f64, order: u64) -> ExplodeSpec {
+    ExplodeSpec.AlongMate { distance_mm, order }
+}
+
+pub fn ExplodeSpec.offset_mm(dx: f64, dy: f64, dz: f64, order: u64) -> ExplodeSpec {
+    ExplodeSpec.OffsetMm { dx, dy, dz, order }
+}
+
+/// A child component attached to a parent mate with a joint specification.
+pub struct Attachment {
+    pub joint_name: str
+    pub parent_mate: str
+    pub child_mate: str
+    pub child: Component
+    pub spec: JointSpec
+    pub bom_external: bool
+    pub explode: Option<ExplodeSpec>
+}
+
+/// A parametric component intent tree: bodies, mates, children, metadata.
+pub struct Component {
+    pub name: str
+    pub description: str
+    pub parameters: Map<str, str>
+    pub bodies: Vec<BodyPart>
+    pub mates: Map<str, MateConnector>
+    pub attachments: Vec<Attachment>
+    pub robot_name: Option<str>
+    pub part: Option<PartMeta>
+    pub loops: Vec<urdf.LoopConstraint>
+}
+
+fn origin_mate() -> MateConnector {
+    MateConnector {
+        name: "origin"
+        placement: geom.Transform.identity()
+        axis: geom.Vec3.unit_z()
+        kind: MateKind.Datum
+        gender: MateGender.Neutral
+        diameter_mm: 0.0
+        depth_mm: 0.0
+        fit: sketch.Fit.Nominal
+        description: "component origin"
+        hole_pattern: sketch.HolePattern.None
+    }
+}
+
+pub fn Component.new(move name: str) -> Component {
+    let mates = Map.new<str, MateConnector>()
+    mates.insert("origin", origin_mate())
+    Component {
+        name
+        description: ""
+        parameters: Map.new<str, str>()
+        bodies: []
+        mates
+        attachments: []
+        robot_name: .None
+        part: .None
+        loops: []
+    }
+}
+
+pub fn Component.with_description(move c: Component, move description: str) -> Component {
+    Component { description, ..c }
+}
+
+pub fn Component.with_robot_name(move c: Component, move robot_name: str) -> Component {
+    Component { robot_name: .Some(robot_name), ..c }
+}
+
+pub fn Component.with_param(move c: Component, move key: str, move value: str) -> Component {
+    let parameters = c.parameters
+    parameters.insert(key, value)
+    Component { parameters, ..c }
+}
+
+pub fn Component.with_param_f64(move c: Component, move key: str, value: f64) -> Component {
+    c.with_param(key, geom.fmt_num(value))
+}
+
+pub fn Component.with_part(move c: Component, move part: PartMeta) -> Component {
+    Component { part: .Some(part), ..c }
+}
+
+pub fn Component.add_body(move c: Component, move body: BodyPart) -> Component {
+    let bodies = c.bodies
+    bodies.push(body)
+    Component { bodies, ..c }
+}
+
+pub fn Component.add_bodies(move c: Component, move bodies: Vec<BodyPart>) -> Component {
+    let out = c
+    for b in move bodies {
+        out = out.add_body(b)
+    }
+    out
+}
+
+pub fn Component.add_mate(move c: Component, mate: MateConnector) -> Component {
+    let mates = c.mates
+    mates.insert(mate.name.clone(), mate.clone())
+    Component { mates, ..c }
+}
+
+/// Add a mate frame at `(x, y, z)` mm with Euler rotation `(rx, ry, rz)` degrees and local
+/// mating axis `axis` (e.g. `geom.Vec3.unit_z()`).
+pub fn Component.add_mate_mm_deg(
+    move c: Component, move name: str, x: f64, y: f64, z: f64, rx_deg: f64, ry_deg: f64, rz_deg: f64,
+    axis: geom.Vec3,
+) -> Component {
+    let mate = MateConnector.from_mm_deg(name, x, y, z, rx_deg, ry_deg, rz_deg, axis)
+    c.add_mate(mate)
+}
+
+pub fn Component.get_mate(c: Component, name: str) -> Option<MateConnector> {
+    c.mates.lookup(name)
+}
+
+/// Attach `child` to `parent_mate` (on this component) using `child_mate` (default "origin").
+pub fn Component.attach(
+    move c: Component,
+    move joint_name: str,
+    move parent_mate: str,
+    move child: Component,
+    move child_mate: str,
+    move spec: JointSpec,
+) -> Component {
+    let attachments = c.attachments
+    attachments.push(Attachment {
+        joint_name
+        parent_mate
+        child_mate
+        child
+        spec
+        bom_external: true
+        explode: .None
+    })
+    Component { attachments, ..c }
+}
+
+/// Attach `child` as an internal part (not counted separately in the BOM).
+pub fn Component.attach_internal(
+    move c: Component,
+    move joint_name: str,
+    move parent_mate: str,
+    move child: Component,
+    move child_mate: str,
+    move spec: JointSpec,
+) -> Component {
+    let attachments = c.attachments
+    attachments.push(Attachment {
+        joint_name
+        parent_mate
+        child_mate
+        child
+        spec
+        bom_external: false
+        explode: .None
+    })
+    Component { attachments, ..c }
+}
+
+/// Like `attach`, with an explosion rule for exploded views.
+pub fn Component.attach_exploded(
+    move c: Component,
+    move joint_name: str,
+    move parent_mate: str,
+    move child: Component,
+    move child_mate: str,
+    move spec: JointSpec,
+    move explode: ExplodeSpec,
+) -> Component {
+    let attachments = c.attachments
+    attachments.push(Attachment {
+        joint_name
+        parent_mate
+        child_mate
+        child
+        spec
+        bom_external: true
+        explode: .Some(explode)
+    })
+    Component { attachments, ..c }
+}
+
+pub fn Component.add_loop_constraint(
+    move c: Component,
+    move name: str,
+    move body1: str,
+    anchor1_mm: geom.Vec3,
+    move body2: str,
+    anchor2_mm: geom.Vec3,
+) -> Component {
+    let loops = c.loops
+    loops.push(urdf.LoopConstraint.connect(
+        name, body1,
+        geom.Vec3 { x: anchor1_mm.x / 1000.0, y: anchor1_mm.y / 1000.0, z: anchor1_mm.z / 1000.0 },
+        body2,
+        geom.Vec3 { x: anchor2_mm.x / 1000.0, y: anchor2_mm.y / 1000.0, z: anchor2_mm.z / 1000.0 },
+    ))
+    Component { loops, ..c }
+}
+
+/// Display name: `robot_name` when set, otherwise `name`.
+pub fn Component.display_name(c: Component) -> str {
+    match c.robot_name {
+        .Some(r) => r.clone()
+        .None => c.name.clone()
+    }
+}
+
+/// Total mass in kg over all bodies of this component and all attached children.
+pub fn Component.total_mass_kg(c: Component) -> f64 {
+    let total = 0.0
+    for b in c.bodies {
+        total += b.inertial.mass
+    }
+    for a in c.attachments {
+        total += a.child.total_mass_kg()
+    }
+    total
+}
+
+/// Number of bodies in this component and all attached children.
+pub fn Component.body_count(c: Component) -> u64 {
+    let n = c.bodies.len()
+    for a in c.attachments {
+        n += a.child.body_count()
+    }
+    n
+}

@@ -1,0 +1,7 @@
+/// `geom`: vectors, matrices, rigid transforms, planes, bounding boxes, colors, units, and
+/// deterministic number formatting shared by every blood-cad package. Pure compute, no FFI.
+Package {
+    name: "geom"
+    version: "0.1.0"
+    caps: []
+}

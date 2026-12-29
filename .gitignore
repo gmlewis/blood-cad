@@ -3,3 +3,12 @@ __pycache__
 *.a
 /exports/
 /*.app
+kernel/target/
+pkg/kernel/vendor/
+designs/*
+!designs/.gitkeep
+*.step
+*.stp
+*.stl
+*.3mf
+*.sc

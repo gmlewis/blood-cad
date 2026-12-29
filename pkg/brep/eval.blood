@@ -1,0 +1,446 @@
+namespace brep
+
+
+/// A triangle mesh in millimeters (positions are flattened xyz triples, indices are CCW from
+/// outside).
+pub struct Mesh {
+    pub positions: Vec<f64>
+    pub indices: Vec<u32>
+}
+
+pub fn Mesh.vertex_count(m: Mesh) -> u64 { m.positions.len() / 3 }
+
+pub fn Mesh.triangle_count(m: Mesh) -> u64 { m.indices.len() / 3 }
+
+pub fn Mesh.vertex(m: Mesh, i: u64) -> geom.Vec3 {
+    let b = i * 3
+    geom.Vec3 { x: m.positions[b], y: m.positions[b + 1], z: m.positions[b + 2] }
+}
+
+/// Mass properties of a solid at unit density (mm, mm^2, mm^3, mm^5).
+pub struct MassProperties {
+    pub volume_mm3: f64
+    pub area_mm2: f64
+    pub centroid: geom.Vec3
+    /// Centroidal inertia tensor (row-major), mm^5 at unit density; multiply by density for kg*mm^2.
+    pub inertia: geom.Mat3
+}
+
+pub struct Bounds {
+    pub min: geom.Vec3
+    pub max: geom.Vec3
+}
+
+pub fn Bounds.size(b: Bounds) -> geom.Vec3 { b.max.sub(b.min) }
+
+pub fn Bounds.center(b: Bounds) -> geom.Vec3 { b.min.add(b.max).scale(0.5) }
+
+pub fn Bounds.to_aabb(b: Bounds) -> geom.Aabb { geom.Aabb { min: b.min, max: b.max } }
+
+fn selector_args(sel: EdgeSelector) -> (u32, f64, f64, f64, f64, f64, f64, f64) {
+    match sel {
+        EdgeSelector.All => (0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        EdgeSelector.OnPlane { normal, point, tol } => {
+            (1, normal.x, normal.y, normal.z, point.x, point.y, point.z, tol)
+        }
+        EdgeSelector.ParallelTo { dir } => (2, dir.x, dir.y, dir.z, 0.0, 0.0, 0.0, 1.0e-4)
+        EdgeSelector.NearPoint { point, tol } => {
+            (3, 0.0, 0.0, 0.0, point.x, point.y, point.z, tol)
+        }
+        EdgeSelector.InBox { center, half } => {
+            (4, half.x, half.y, half.z, center.x, center.y, center.z, 0.01)
+        }
+    }
+}
+
+fn face_selector_args(sel: FaceSelector) -> (u32, f64, f64, f64, f64, f64, f64, f64) {
+    match sel {
+        FaceSelector.None => (0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        FaceSelector.OnPlane { normal, point, tol } => {
+            (1, normal.x, normal.y, normal.z, point.x, point.y, point.z, tol)
+        }
+        FaceSelector.NearPoint { point, tol } => {
+            (3, 0.0, 0.0, 0.0, point.x, point.y, point.z, tol)
+        }
+        FaceSelector.InBox { center, half } => {
+            (4, half.x, half.y, half.z, center.x, center.y, center.z, 0.01)
+        }
+    }
+}
+
+fn eval_union(move nodes: Vec<SceneNode>) -> u64 needs { kernel.Solidcore } fails { kernel.Error } {
+    if nodes.is_empty() {
+        fail kernel.Error.new("union has no nodes")
+    }
+    let acc = eval_node(nodes[0].clone())?
+    let n = nodes.len()
+    for i in 1..n {
+        let h = eval_node(nodes[i].clone())?
+        acc = kernel.require_handle(kernel.Solidcore.bc_boolean(acc, h, 0), "union")?
+    }
+    acc
+}
+
+fn eval_node(move node: SceneNode) -> u64 needs { kernel.Solidcore } fails { kernel.Error } {
+    let SceneNode { shape, placement, .. } = node
+    let h = eval_shape(shape)?
+    let r = placement.rot
+    if !placement.is_identity(1.0e-15) {
+        let mat = [r.m00, r.m01, r.m02, r.m10, r.m11, r.m12, r.m20, r.m21, r.m22]
+        let tr = [placement.trans.x, placement.trans.y, placement.trans.z]
+        kernel.require_ok(kernel.Solidcore.bc_transform(h, mat, tr), "transform")?
+    }
+    h
+}
+
+fn eval_shape(move shape: Shape) -> u64 needs { kernel.Solidcore } fails { kernel.Error } {
+    match shape {
+        Shape.Box { size } => {
+            kernel.require_handle(
+                kernel.Solidcore.bc_box(-size.x * 0.5, -size.y * 0.5, -size.z * 0.5, size.x, size.y, size.z),
+                "box",
+            )?
+        }
+        Shape.Cylinder { diameter, height } => {
+            kernel.require_handle(
+                kernel.Solidcore.bc_cylinder(0.0, 0.0, -height * 0.5, diameter * 0.5, height),
+                "cylinder",
+            )?
+        }
+        Shape.Cone { base_diameter, top_diameter, height } => {
+            if std.f64.abs(base_diameter - top_diameter) < 1.0e-9 {
+                kernel.require_handle(
+                    kernel.Solidcore.bc_cylinder(0.0, 0.0, -height * 0.5, base_diameter * 0.5, height),
+                    "cone-as-cylinder",
+                )?
+            } else {
+                kernel.require_handle(
+                    kernel.Solidcore.bc_cone(0.0, 0.0, -height * 0.5, base_diameter * 0.5, top_diameter * 0.5, height),
+                    "cone",
+                )?
+            }
+        }
+        Shape.Sphere { diameter } => {
+            kernel.require_handle(kernel.Solidcore.bc_sphere(0.0, 0.0, 0.0, diameter * 0.5), "sphere")?
+        }
+        Shape.Torus { major_diameter, minor_diameter } => {
+            kernel.require_handle(
+                kernel.Solidcore.bc_torus(0.0, 0.0, 0.0, major_diameter * 0.5, minor_diameter * 0.5),
+                "torus",
+            )?
+        }
+        Shape.Extruded { profile, plane, lo, hi } => {
+            let enc = encode_profile(profile)
+            kernel.require_handle(
+                kernel.Solidcore.bc_extrude(
+                    enc.types, enc.data, enc.roles, enc.starts, enc.counts,
+                    plane_origin(plane), plane_x_axis(plane), plane_y_axis(plane),
+                    lo, hi,
+                ),
+                "extrude",
+            )?
+        }
+        Shape.Revolved { profile, plane, axis_point, axis_dir, angle_deg } => {
+            let enc = encode_profile(profile)
+            kernel.require_handle(
+                kernel.Solidcore.bc_revolve(
+                    enc.types, enc.data, enc.starts, enc.counts,
+                    plane_origin(plane), plane_x_axis(plane), plane_y_axis(plane),
+                    [axis_point.x, axis_point.y, axis_point.z],
+                    [axis_dir.x, axis_dir.y, axis_dir.z],
+                    angle_deg, 1,
+                ),
+                "revolve",
+            )?
+        }
+        Shape.ImportedStep { text } => {
+            let bytes = std.bytes.of_str(text)
+            let imp = kernel.require_handle(kernel.Solidcore.bc_step_import(bytes), "step import")?
+            let count = kernel.Solidcore.bc_import_count(imp)
+            if count == 0 {
+                kernel.Solidcore.bc_import_free(imp)
+                fail kernel.Error.new("step import: no solids found")
+            }
+            let first = kernel.require_handle(kernel.Solidcore.bc_import_take(imp, 0), "step import take")?
+            let acc = first
+            for i in 1..count {
+                let h = kernel.require_handle(kernel.Solidcore.bc_import_take(imp, i), "step import take")?
+                acc = kernel.require_handle(kernel.Solidcore.bc_boolean(acc, h, 0), "step import union")?
+            }
+            kernel.Solidcore.bc_import_free(imp)
+            acc
+        }
+        Shape.Union { nodes } => eval_union(nodes)?
+        Shape.Difference { base, cutters } => {
+            let b = base.take()
+            let acc = eval_node(b)?
+            let n = cutters.len()
+            for i in 0..n {
+                let c = eval_node(cutters[i].clone())?
+                acc = kernel.require_handle(kernel.Solidcore.bc_boolean(acc, c, 1), "subtract")?
+            }
+            acc
+        }
+        Shape.Intersect { a, b } => {
+            let ha = eval_node(a.take())?
+            let hb = eval_node(b.take())?
+            kernel.require_handle(kernel.Solidcore.bc_boolean(ha, hb, 2), "intersect")?
+        }
+        Shape.Fillet { base, radius, selector } => {
+            let h = eval_node(base.take())?
+            let (k, ax, ay, az, px, py, pz, tol) = selector_args(selector)
+            kernel.require_ok(kernel.Solidcore.bc_blend_edges(h, 1, radius, k, ax, ay, az, px, py, pz, tol), "fillet")?
+            h
+        }
+        Shape.Chamfer { base, size, selector } => {
+            let h = eval_node(base.take())?
+            let (k, ax, ay, az, px, py, pz, tol) = selector_args(selector)
+            kernel.require_ok(kernel.Solidcore.bc_blend_edges(h, 0, size, k, ax, ay, az, px, py, pz, tol), "chamfer")?
+            h
+        }
+        Shape.Shell { base, thickness, selector } => {
+            let h = eval_node(base.take())?
+            let (k, ax, ay, az, px, py, pz, tol) = face_selector_args(selector)
+            kernel.require_ok(kernel.Solidcore.bc_shell(h, thickness, k, ax, ay, az, px, py, pz, tol), "shell")?
+            h
+        }
+    }
+}
+
+fn mass_of_handle(h: u64) -> MassProperties needs { kernel.Solidcore } fails { kernel.Error } {
+    let out: Vec<f64> = Vec.filled(14, 0.0)
+    kernel.require_ok(kernel.Solidcore.bc_mass(h, mut out), "mass properties")?
+    MassProperties {
+        volume_mm3: out[0]
+        area_mm2: out[1]
+        centroid: geom.Vec3 { x: out[2], y: out[3], z: out[4] }
+        inertia: geom.Mat3 {
+            m00: out[5], m01: out[6], m02: out[7],
+            m10: out[8], m11: out[9], m12: out[10],
+            m20: out[11], m21: out[12], m22: out[13]
+        }
+    }
+}
+
+fn bounds_of_handle(h: u64) -> Bounds needs { kernel.Solidcore } fails { kernel.Error } {
+    let out: Vec<f64> = Vec.filled(6, 0.0)
+    kernel.require_ok(kernel.Solidcore.bc_bounds(h, mut out), "bounds")?
+    Bounds {
+        min: geom.Vec3 { x: out[0], y: out[1], z: out[2] }
+        max: geom.Vec3 { x: out[3], y: out[4], z: out[5] }
+    }
+}
+
+fn mesh_of_handle(h: u64, chord_mm: f64) -> Mesh needs { kernel.Solidcore } fails { kernel.Error } {
+    let mh = kernel.require_handle(kernel.Solidcore.bc_tessellate(h, chord_mm), "tessellate")?
+    let vc = kernel.Solidcore.bc_mesh_vertex_count(mh).to_u64()
+    let tc = kernel.Solidcore.bc_mesh_triangle_count(mh).to_u64()
+    let positions: Vec<f64> = Vec.filled(vc * 3, 0.0)
+    let indices: Vec<u32> = Vec.filled(tc * 3, 0)
+    let vn = kernel.Solidcore.bc_mesh_copy_positions(mh, mut positions).to_u64()
+    let tn = kernel.Solidcore.bc_mesh_copy_indices(mh, mut indices).to_u64()
+    kernel.Solidcore.bc_mesh_free(mh)
+    Mesh { positions: positions[..vn * 3].to_vec(), indices: indices[..tn * 3].to_vec() }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Public queries on a SceneNode
+
+pub fn SceneNode.mass_properties(node: SceneNode) -> MassProperties needs { kernel.Solidcore } fails { kernel.Error } {
+    let h = eval_node(node.clone())?
+    let mp = mass_of_handle(h)?
+    kernel.Solidcore.bc_body_free(h)
+    mp
+}
+
+pub fn SceneNode.volume_mm3(node: SceneNode) -> f64 needs { kernel.Solidcore } fails { kernel.Error } {
+    let mp = node.mass_properties()?
+    mp.volume_mm3
+}
+
+pub fn SceneNode.bounds(node: SceneNode) -> Bounds needs { kernel.Solidcore } fails { kernel.Error } {
+    let h = eval_node(node.clone())?
+    let b = bounds_of_handle(h)?
+    kernel.Solidcore.bc_body_free(h)
+    b
+}
+
+/// Tessellate the node; `chord_mm <= 0` picks the kernel's default chord for the body size.
+pub fn SceneNode.tessellate(node: SceneNode, chord_mm: f64) -> Mesh needs { kernel.Solidcore } fails { kernel.Error } {
+    let h = eval_node(node.clone())?
+    let m = mesh_of_handle(h, chord_mm)?
+    kernel.Solidcore.bc_body_free(h)
+    m
+}
+
+/// Render the node as an ISO 10303-21 STEP text string.
+pub fn SceneNode.to_step_text(node: SceneNode) -> str needs { kernel.Solidcore } fails { kernel.Error } {
+    let name = if node.name.is_empty() { "part" } else { node.name.clone() }
+    let d = Design.new(name).with_description("").add(node.clone())
+    d.to_step_text()?
+}
+
+pub fn Design.to_step_text(d: Design) -> str needs { kernel.Solidcore } fails { kernel.Error } {
+    let sess = kernel.require_handle(kernel.Solidcore.bc_step_session_new(), "step session")?
+    defer kernel.Solidcore.bc_step_session_free(sess)
+    let n = d.nodes.len()
+    if n == 0 {
+        fail kernel.Error.new("design has no nodes")
+    }
+    for i in 0..n {
+        let node = d.nodes[i].clone()
+        let name = if node.name.is_empty() { "body-${i + 1}" } else { node.name.clone() }
+        let color = node.color
+        let h = eval_node(node.clone())?
+        let _ = kernel.require_ok(
+            kernel.Solidcore.bc_step_add(
+                sess, h, std.bytes.of_str(name),
+                color.r.to_f32(), color.g.to_f32(), color.b.to_f32(), 1.0, 1,
+            ),
+            "step add",
+        )?
+    }
+    let empty: Vec<u8> = []
+    let required = kernel.Solidcore.bc_step_render(sess, mut empty)
+    if required == 0 {
+        fail kernel.Error.new("step render: ${kernel.last_error()}")
+    }
+    let buf: Vec<u8> = Vec.filled(required, 0)
+    let _ = kernel.Solidcore.bc_step_render(sess, mut buf)
+    let text = std.text.from_utf8_slice(buf) ?? ""
+    if text.is_empty() {
+        fail kernel.Error.new("step render produced non-UTF-8 text")
+    }
+    text
+}
+
+pub fn SceneNode.write_step(node: SceneNode, path: str) -> i32 needs { kernel.Solidcore } fails { kernel.Error } {
+    let d = Design.new("part").add(node.clone())
+    d.write_step(path)?
+}
+
+/// Write a top-level design as one STEP file with each node as a named, colored brep.
+pub fn Design.write_step(d: Design, path: str) -> i32 needs { kernel.Solidcore } fails { kernel.Error } {
+    let sess = kernel.require_handle(kernel.Solidcore.bc_step_session_new(), "step session")?
+    defer kernel.Solidcore.bc_step_session_free(sess)
+    let n = d.nodes.len()
+    if n == 0 {
+        fail kernel.Error.new("design has no nodes")
+    }
+    for i in 0..n {
+        let node = d.nodes[i].clone()
+        let name = if node.name.is_empty() { "body-${i + 1}" } else { node.name.clone() }
+        let color = node.color
+        let h = eval_node(node.clone())?
+        let _ = kernel.require_ok(
+            kernel.Solidcore.bc_step_add(
+                sess, h, std.bytes.of_str(name),
+                color.r.to_f32(), color.g.to_f32(), color.b.to_f32(), 1.0, 1,
+            ),
+            "step add",
+        )?
+    }
+    let file_name = "${d.name}.step"
+    let bytes = kernel.Solidcore.bc_step_write(
+        sess,
+        std.bytes.of_str(path),
+        std.bytes.of_str(file_name),
+        std.bytes.of_str(d.name),
+        std.bytes.of_str(d.description),
+    )
+    if bytes < 0 {
+        fail kernel.Error.new("step write: ${kernel.last_error()}")
+    }
+    bytes.to_i32()
+}
+
+pub fn Design.bounds(d: Design) -> Bounds needs { kernel.Solidcore } fails { kernel.Error } {
+    let out = Bounds {
+        min: geom.Vec3 { x: 1.0e300, y: 1.0e300, z: 1.0e300 }
+        max: geom.Vec3 { x: -1.0e300, y: -1.0e300, z: -1.0e300 }
+    }
+    let n = d.nodes.len()
+    for i in 0..n {
+        let node = d.nodes[i].clone()
+        let h = eval_node(node.clone())?
+        let b = bounds_of_handle(h)?
+        kernel.Solidcore.bc_body_free(h)
+        out = Bounds { min: out.min.min_components(b.min), max: out.max.max_components(b.max) }
+    }
+    out
+}
+
+pub fn Design.total_volume_mm3(d: Design) -> f64 needs { kernel.Solidcore } fails { kernel.Error } {
+    let total = 0.0
+    let n = d.nodes.len()
+    for i in 0..n {
+        let node = d.nodes[i].clone()
+        let h = eval_node(node.clone())?
+        let m = mass_of_handle(h)?
+        kernel.Solidcore.bc_body_free(h)
+        total += m.volume_mm3
+    }
+    total
+}
+
+/// Tessellate every node of a design into one combined mesh.
+pub fn Design.tessellate(d: Design, chord_mm: f64) -> Mesh needs { kernel.Solidcore } fails { kernel.Error } {
+    let positions: Vec<f64> = []
+    let indices: Vec<u32> = []
+    let n = d.nodes.len()
+    for i in 0..n {
+        let node = d.nodes[i].clone()
+        let h = eval_node(node.clone())?
+        let m = mesh_of_handle(h, chord_mm)?
+        kernel.Solidcore.bc_body_free(h)
+        let base = (positions.len() / 3).to_u32()
+        for v in m.positions {
+            positions.push(v)
+        }
+        for idx in m.indices {
+            indices.push(idx + base)
+        }
+    }
+    Mesh { positions, indices }
+}
+
+// ---------------------------------------------------------------------------------------------
+// STL and glTF writers
+
+/// ASCII STL text of a mesh.
+pub fn Mesh.to_stl_ascii(m: Mesh, name: str) -> str {
+    let s = "solid $name\n"
+    let t = m.triangle_count()
+    for k in 0..t {
+        let i0 = m.indices[k * 3]
+        let i1 = m.indices[k * 3 + 1]
+        let i2 = m.indices[k * 3 + 2]
+        let a = m.vertex(i0.to_u64())
+        let b = m.vertex(i1.to_u64())
+        let c = m.vertex(i2.to_u64())
+        let nrm = b.sub(a).cross(c.sub(a)).normalize()
+        s.push("  facet normal ${geom.fmt_num(nrm.x)} ${geom.fmt_num(nrm.y)} ${geom.fmt_num(nrm.z)}\n")
+        s.push("    outer loop\n")
+        s.push("      vertex ${geom.fmt_num(a.x)} ${geom.fmt_num(a.y)} ${geom.fmt_num(a.z)}\n")
+        s.push("      vertex ${geom.fmt_num(b.x)} ${geom.fmt_num(b.y)} ${geom.fmt_num(b.z)}\n")
+        s.push("      vertex ${geom.fmt_num(c.x)} ${geom.fmt_num(c.y)} ${geom.fmt_num(c.z)}\n")
+        s.push("    endloop\n")
+        s.push("  endfacet\n")
+    }
+    s.push("endsolid $name\n")
+    s
+}
+
+/// Write an ASCII STL file for the node.
+pub fn SceneNode.write_stl(node: SceneNode, path: str, chord_mm: f64) -> i32 needs { kernel.Solidcore, std.sys.Fs } fails { kernel.Error, std.sys.IoError } {
+    let m = node.tessellate(chord_mm)?
+    let name = if node.name.is_empty() { "part" } else { node.name.clone() }
+    std.sys.Fs.write(path, std.bytes.of_str(m.to_stl_ascii(name)))?
+    0
+}
+
+pub fn Design.write_stl(d: Design, path: str, chord_mm: f64) -> i32 needs { kernel.Solidcore, std.sys.Fs } fails { kernel.Error, std.sys.IoError } {
+    let m = d.tessellate(chord_mm)?
+    std.sys.Fs.write(path, std.bytes.of_str(m.to_stl_ascii(d.name.clone())))?
+    0
+}

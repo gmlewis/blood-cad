@@ -1,0 +1,329 @@
+namespace urdf
+
+fn fmt2(a: f64, b: f64) -> str {
+    let s = geom.fmt_num(a)
+    s.push(" ")
+    s.push(geom.fmt_num(b))
+    s
+}
+
+fn fmt3(a: f64, b: f64, c: f64) -> str {
+    let s = geom.fmt_num(a)
+    s.push(" ")
+    s.push(geom.fmt_num(b))
+    s.push(" ")
+    s.push(geom.fmt_num(c))
+    s
+}
+
+fn fmt6(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) -> str {
+    let s = geom.fmt_num(a)
+    s.push(" ")
+    s.push(geom.fmt_num(b))
+    s.push(" ")
+    s.push(geom.fmt_num(c))
+    s.push(" ")
+    s.push(geom.fmt_num(d))
+    s.push(" ")
+    s.push(geom.fmt_num(e))
+    s.push(" ")
+    s.push(geom.fmt_num(f))
+    s
+}
+
+/// MuJoCo quaternion `(w, x, y, z)` from URDF `rpy` in radians (Rz*Ry*Rx).
+fn quat_str(rpy: geom.Vec3) -> str {
+    let (sr, cr) = std.f64.sin_cos(rpy.x * 0.5)
+    let (sp, cp) = std.f64.sin_cos(rpy.y * 0.5)
+    let (sy, cy) = std.f64.sin_cos(rpy.z * 0.5)
+    let w = cy * cp * cr + sy * sp * sr
+    let x = cy * cp * sr - sy * sp * cr
+    let y = cy * sp * cr + sy * cp * sr
+    let z = sy * cp * cr - cy * sp * sr
+    let s = geom.fmt_num(w)
+    s.push(" ")
+    s.push(geom.fmt_num(x))
+    s.push(" ")
+    s.push(geom.fmt_num(y))
+    s.push(" ")
+    s.push(geom.fmt_num(z))
+    s
+}
+
+/// MuJoCo-safe asset name derived from a mesh filename: base name without directory or
+/// extension, with every non-alphanumeric character replaced by `_`.
+fn mesh_base_name(filename: str) -> str {
+    let seg = ""
+    for c in filename.chars() {
+        if c == '/' || c == '\\' {
+            seg = ""
+        } else {
+            seg.push_scalar(c)
+        }
+    }
+    let stem = ""
+    let candidate = ""
+    for c in seg.chars() {
+        if c == '.' {
+            stem = candidate.clone()
+        } else if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+            c == '_' || c == '-' {
+            candidate.push_scalar(c)
+        } else {
+            candidate.push("_")
+        }
+    }
+    if stem == "" {
+        stem = candidate
+    }
+    if stem == "" {
+        stem = "mesh"
+    }
+    stem
+}
+
+fn collect_meshes(r: Robot) -> (Vec<str>, Map<str, geom.Vec3>) {
+    let files = Vec.new<str>()
+    let scales = Map.new<str, geom.Vec3>()
+    for i in 0..r.links.len() {
+        let l = r.links[i]
+        for k in 0..l.visuals.len() {
+            if l.visuals[k].geometry is Geometry.Mesh { filename, scale } {
+                if !scales.contains(filename.clone()) {
+                    scales.insert(filename.clone(), scale)
+                    files.push(filename.clone())
+                }
+            }
+        }
+        for k in 0..l.collisions.len() {
+            if l.collisions[k].geometry is Geometry.Mesh { filename, scale } {
+                if !scales.contains(filename.clone()) {
+                    scales.insert(filename.clone(), scale)
+                    files.push(filename.clone())
+                }
+            }
+        }
+    }
+    (files, scales)
+}
+
+fn mjcf_assets_xml(r: Robot) -> str {
+    let (files, scales) = collect_meshes(r)
+    if files.is_empty() {
+        return ""
+    }
+    let s = "  <asset>\n"
+    for i in 0..files.len() {
+        let f = files[i].clone()
+        let sc = scales.get_cloned(f.clone()) ?? geom.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+        s.push("    <mesh")
+        s.push(attr("name", mesh_base_name(f)))
+        s.push(attr("file", geom.xml_escape(f)))
+        s.push(attr("scale", fmt_vec3(sc)))
+        s.push("/>\n")
+    }
+    s.push("  </asset>\n")
+    s
+}
+
+fn mjcf_geom_xml(
+    level: u64, geom_name: str, g: Geometry, o: Origin, rgba: Option<geom.Rgba>,
+    collision: bool,
+) -> str {
+    let s = indent(level)
+    s.push("<geom")
+    s.push(attr("name", geom.xml_escape(geom_name)))
+    match g {
+        Geometry.Box { sx, sy, sz } => {
+            s.push(attr("type", "box"))
+            s.push(attr("size", fmt3(sx * 0.5, sy * 0.5, sz * 0.5)))
+        }
+        Geometry.Cylinder { radius, length } => {
+            s.push(attr("type", "cylinder"))
+            s.push(attr("size", fmt2(radius, length * 0.5)))
+        }
+        Geometry.Sphere { radius } => {
+            s.push(attr("type", "sphere"))
+            s.push(attr("size", geom.fmt_num(radius)))
+        }
+        Geometry.Mesh { filename, scale: _ } => {
+            s.push(attr("type", "mesh"))
+            s.push(attr("mesh", geom.xml_escape(mesh_base_name(filename))))
+        }
+    }
+    if !o.is_identity(1.0e-12) {
+        s.push(attr("pos", fmt_vec3(o.xyz)))
+        s.push(attr("quat", quat_str(o.rpy)))
+    }
+    if collision {
+        s.push(attr("contype", "1"))
+        s.push(attr("conaffinity", "1"))
+    } else {
+        s.push(attr("contype", "0"))
+        s.push(attr("conaffinity", "0"))
+        if rgba is Option.Some(c) {
+            s.push(attr("rgba", fmt_rgba(c)))
+        }
+    }
+    s.push("/>\n")
+    s
+}
+
+fn mjcf_joint_xml(level: u64, j: Joint) -> str {
+    let s = ""
+    let jtype = ""
+    match j.joint_type {
+        JointType.Revolute | JointType.Continuous => jtype = "hinge"
+        JointType.Prismatic => jtype = "slide"
+        _ => return s
+    }
+    s.push(indent(level))
+    s.push("<joint")
+    s.push(attr("name", geom.xml_escape(j.name)))
+    s.push(attr("type", jtype))
+    s.push(attr("axis", fmt_vec3(j.axis)))
+    if j.limit is Option.Some(limit) {
+        if limit.lower is Option.Some(lower) && limit.upper is Option.Some(upper) {
+            s.push(attr("range", fmt2(lower, upper)))
+        }
+    }
+    s.push("/>\n")
+    s
+}
+
+fn mjcf_body_xml(r: Robot, link_idx: u64, level: u64, depth: u64) -> str {
+    if depth > r.links.len() {
+        return ""
+    }
+    let link = r.links[link_idx]
+    let link_name = link.name.clone()
+    let s = indent(level)
+    s.push("<body")
+    s.push(attr("name", geom.xml_escape(link_name)))
+    let joint_idx: Option<u64> = Option.None
+    for k in 0..r.joints.len() {
+        if r.joints[k].child == link_name && joint_idx.is_none() {
+            joint_idx = Option.Some(k)
+        }
+    }
+    if joint_idx is Option.Some(ji) {
+        let j = r.joints[ji]
+        if !j.origin.is_identity(1.0e-12) {
+            s.push(attr("pos", fmt_vec3(j.origin.xyz)))
+            s.push(attr("quat", quat_str(j.origin.rpy)))
+        }
+        s.push(">\n")
+        if j.joint_type == JointType.Floating {
+            s.push(indent(level + 1))
+            s.push("<freejoint")
+            s.push(attr("name", geom.xml_escape(j.name)))
+            s.push("/>\n")
+        } else if j.joint_type == JointType.Planar {
+            s.push(indent(level + 1))
+            s.push("<!-- planar joint \"")
+            s.push(sanitize_comment(j.name))
+            s.push("\" has no single MJCF joint primitive -->\n")
+        } else {
+            s.push(mjcf_joint_xml(level + 1, j))
+        }
+    } else {
+        s.push(">\n")
+        s.push(indent(level + 1))
+        s.push("<freejoint/>\n")
+    }
+    if link.inertial is Option.Some(inertial) {
+        s.push(indent(level + 1))
+        s.push("<inertial")
+        s.push(attr("pos", fmt_vec3(inertial.origin.xyz)))
+        if inertial.origin.rpy.length() > 1.0e-12 {
+            s.push(attr("quat", quat_str(inertial.origin.rpy)))
+        }
+        s.push(attr("mass", geom.fmt_num(inertial.mass)))
+        let ten = inertial.inertia
+        let off_zero = std.f64.abs(ten.ixy) < 1.0e-15 && std.f64.abs(ten.ixz) < 1.0e-15 &&
+            std.f64.abs(ten.iyz) < 1.0e-15
+        if off_zero {
+            s.push(attr("diaginertia", fmt3(ten.ixx, ten.iyy, ten.izz)))
+        } else {
+            // fullinertia takes the inertia matrix components; stored products are negated
+            // matrix off-diagonals.
+            s.push(attr("fullinertia", fmt6(ten.ixx, ten.iyy, ten.izz, -ten.ixy, -ten.ixz, -ten.iyz)))
+        }
+        s.push("/>\n")
+    }
+    for k in 0..link.visuals.len() {
+        let v = link.visuals[k]
+        let gname = "${link_name}_visual_${k}"
+        let rgba: Option<geom.Rgba> = if v.material is Option.Some(m) { m.color } else { Option.None }
+        s.push(mjcf_geom_xml(level + 1, gname, v.geometry, v.origin, rgba, false))
+    }
+    for k in 0..link.collisions.len() {
+        let c = link.collisions[k]
+        let gname = "${link_name}_collision_${k}"
+        s.push(mjcf_geom_xml(level + 1, gname, c.geometry, c.origin, Option.None, true))
+    }
+    for k in 0..r.joints.len() {
+        let j = r.joints[k]
+        if j.parent == link_name {
+            for li in 0..r.links.len() {
+                if r.links[li].name == j.child {
+                    s.push(mjcf_body_xml(r, li, level + 1, depth + 1))
+                }
+            }
+        }
+    }
+    s.push(indent(level))
+    s.push("</body>\n")
+    s
+}
+
+fn mjcf_actuators_xml(r: Robot) -> str {
+    if r.transmissions.is_empty() {
+        return ""
+    }
+    let s = "  <actuator>\n"
+    for i in 0..r.transmissions.len() {
+        let t = r.transmissions[i]
+        s.push("    <motor")
+        s.push(attr("name", geom.xml_escape(t.actuator_name)))
+        s.push(attr("joint", geom.xml_escape(t.joint_name)))
+        s.push(attr("gear", geom.fmt_num(t.reduction)))
+        s.push("/>\n")
+    }
+    s.push("  </actuator>\n")
+    s
+}
+
+/// Export the robot as a MuJoCo MJCF document: `angle="radian"` compiler, 2 ms timestep,
+/// gravity -Z, meshes in `<asset>`, root bodies with a `<freejoint/>`, hinge/slide joints with
+/// axis and range, inertial mass properties, box/cylinder/sphere/mesh geoms for visuals
+/// (visual-only) and collisions, and `<motor>` actuators for transmissions. Loop constraints
+/// have no basic MJCF equivalent and are omitted. Set `include_floor` to add a ground plane.
+pub fn Robot.to_mjcf_string(r: Robot, include_floor: bool) -> str {
+    let s = "<mujoco"
+    s.push(attr("model", geom.xml_escape(r.name)))
+    s.push(">\n")
+    s.push("  <compiler angle=\"radian\"/>\n")
+    s.push("  <option timestep=\"0.002\" gravity=\"0 0 -9.81\"/>\n")
+    s.push(mjcf_assets_xml(r))
+    s.push("  <worldbody>\n")
+    if include_floor {
+        s.push("    <geom name=\"floor\" type=\"plane\" size=\"0 0 0.05\" rgba=\"0.9 0.9 0.9 1\"/>\n")
+    }
+    for i in 0..r.links.len() {
+        let name = r.links[i].name.clone()
+        let is_child = false
+        for k in 0..r.joints.len() {
+            if r.joints[k].child == name {
+                is_child = true
+            }
+        }
+        if !is_child {
+            s.push(mjcf_body_xml(r, i, 2, 0))
+        }
+    }
+    s.push("  </worldbody>\n")
+    s.push(mjcf_actuators_xml(r))
+    s.push("</mujoco>\n")
+    s
+}

@@ -1,0 +1,417 @@
+namespace brep
+
+/// Which edges a fillet or chamfer applies to.
+pub enum EdgeSelector {
+    All
+    /// Edges lying on the plane through `point` with normal `normal` (within `tol` mm).
+    OnPlane { normal: geom.Vec3, point: geom.Vec3, tol: f64 }
+    /// Straight edges parallel to `dir`.
+    ParallelTo { dir: geom.Vec3 }
+    /// Edges with an endpoint or midpoint within `tol` mm of `point`.
+    NearPoint { point: geom.Vec3, tol: f64 }
+    /// Edges whose endpoints lie inside the axis-aligned box `center +/- half`.
+    InBox { center: geom.Vec3, half: geom.Vec3 }
+}
+
+/// Which faces a shell leaves open.
+pub enum FaceSelector {
+    /// No opening: closed hollow shell.
+    None
+    /// Planar faces on the plane through `point` with normal `normal` (within `tol` mm).
+    OnPlane { normal: geom.Vec3, point: geom.Vec3, tol: f64 }
+    /// The face nearest `point` within `tol` mm.
+    NearPoint { point: geom.Vec3, tol: f64 }
+    /// Planar faces whose surface origin lies inside `center +/- half`.
+    InBox { center: geom.Vec3, half: geom.Vec3 }
+}
+
+pub fn EdgeSelector.all() -> EdgeSelector { EdgeSelector.All }
+
+pub fn EdgeSelector.on_plane(normal: geom.Vec3, point: geom.Vec3) -> EdgeSelector {
+    EdgeSelector.OnPlane { normal, point, tol: 0.01 }
+}
+
+/// Edges on the horizontal plane `z = z_mm`, e.g. the top or bottom rim of a prism.
+pub fn EdgeSelector.on_horizontal_plane(z_mm: f64) -> EdgeSelector {
+    EdgeSelector.OnPlane { normal: geom.Vec3.unit_z(), point: geom.Vec3 { x: 0.0, y: 0.0, z: z_mm }, tol: 0.01 }
+}
+
+pub fn EdgeSelector.parallel_to(dir: geom.Vec3) -> EdgeSelector {
+    EdgeSelector.ParallelTo { dir }
+}
+
+pub fn EdgeSelector.near_point(point: geom.Vec3, tol: f64) -> EdgeSelector {
+    EdgeSelector.NearPoint { point, tol }
+}
+
+pub fn EdgeSelector.in_box(center: geom.Vec3, half: geom.Vec3) -> EdgeSelector {
+    EdgeSelector.InBox { center, half }
+}
+
+pub fn FaceSelector.none() -> FaceSelector { FaceSelector.None }
+
+pub fn FaceSelector.on_plane(normal: geom.Vec3, point: geom.Vec3) -> FaceSelector {
+    FaceSelector.OnPlane { normal, point, tol: 0.01 }
+}
+
+/// Planar faces on the horizontal plane `z = z_mm`, e.g. the top of a box to open.
+pub fn FaceSelector.on_horizontal_plane(z_mm: f64) -> FaceSelector {
+    FaceSelector.OnPlane { normal: geom.Vec3.unit_z(), point: geom.Vec3 { x: 0.0, y: 0.0, z: z_mm }, tol: 0.01 }
+}
+
+pub fn FaceSelector.near_point(point: geom.Vec3, tol: f64) -> FaceSelector {
+    FaceSelector.NearPoint { point, tol }
+}
+
+pub fn FaceSelector.in_box(center: geom.Vec3, half: geom.Vec3) -> FaceSelector {
+    FaceSelector.InBox { center, half }
+}
+
+/// A solid feature or boolean tree. Primitives are centered on the local origin unless noted.
+pub enum Shape {
+    /// Box of `size` centered on the origin.
+    Box { size: geom.Vec3 }
+    /// Right circular cylinder along Z, centered on the origin (`z` from `-height/2` to `+height/2`).
+    Cylinder { diameter: f64, height: f64 }
+    /// Frustum along Z, centered on the origin (base at `-height/2`, top at `+height/2`).
+    Cone { base_diameter: f64, top_diameter: f64, height: f64 }
+    /// Sphere centered on the origin.
+    Sphere { diameter: f64 }
+    /// Ring torus about Z, centered on the origin.
+    Torus { major_diameter: f64, minor_diameter: f64 }
+    /// A 2D profile extruded on a coordinate plane from level `lo` to `hi` along its normal.
+    Extruded { profile: sketch.Profile2D, plane: geom.Plane, lo: f64, hi: f64 }
+    /// A 2D profile in a plane's coordinates revolved about an arbitrary axis through
+    /// `axis_point` along `axis_dir` by `angle_deg`.
+    Revolved {
+        profile: sketch.Profile2D
+        plane: geom.Plane
+        axis_point: geom.Vec3
+        axis_dir: geom.Vec3
+        angle_deg: f64
+    }
+    /// A STEP file imported as a brep.
+    ImportedStep { text: str }
+    /// Union of placed nodes (all at their own placements).
+    Union { nodes: Vec<SceneNode> }
+    /// `base` minus every node in `cutters`.
+    Difference { base: Box<SceneNode>, cutters: Vec<SceneNode> }
+    /// Intersection of two placed nodes.
+    Intersect { a: Box<SceneNode>, b: Box<SceneNode> }
+    /// Round the selected edges of `base` by `radius`.
+    Fillet { base: Box<SceneNode>, radius: f64, selector: EdgeSelector }
+    /// Chamfer the selected edges of `base` by `size`.
+    Chamfer { base: Box<SceneNode>, size: f64, selector: EdgeSelector }
+    /// Hollow `base` to wall `thickness`, opening the selected faces.
+    Shell { base: Box<SceneNode>, thickness: f64, selector: FaceSelector }
+}
+
+/// A named, colored, placed solid: the fluent unit of `solid` models.
+pub struct SceneNode {
+    pub shape: Shape
+    pub name: str
+    pub color: geom.Rgb
+    pub placement: geom.Transform
+}
+
+// ---------------------------------------------------------------------------------------------
+// Shape constructors
+
+/// Box of `sx` x `sy` x `sz` centered on the origin.
+pub fn Shape.box(sx: f64, sy: f64, sz: f64) -> Shape {
+    Shape.Box { size: geom.Vec3 { x: sx, y: sy, z: sz } }
+}
+
+pub fn Shape.cylinder(diameter: f64, height: f64) -> Shape {
+    Shape.Cylinder { diameter, height }
+}
+
+pub fn Shape.cone(base_diameter: f64, top_diameter: f64, height: f64) -> Shape {
+    Shape.Cone { base_diameter, top_diameter, height }
+}
+
+pub fn Shape.sphere(diameter: f64) -> Shape { Shape.Sphere { diameter } }
+
+pub fn Shape.torus(major_diameter: f64, minor_diameter: f64) -> Shape {
+    Shape.Torus { major_diameter, minor_diameter }
+}
+
+/// Extrude a `Profile2D` from level 0 to `thickness` along the plane normal.
+pub fn Shape.extruded(move profile: sketch.Profile2D, plane: geom.Plane, thickness: f64) -> Shape {
+    Shape.Extruded { profile, plane, lo: 0.0, hi: thickness }
+}
+
+/// Extrude a `Profile2D` between two levels along the plane normal.
+pub fn Shape.extruded_between(
+    move profile: sketch.Profile2D, plane: geom.Plane, lo: f64, hi: f64,
+) -> Shape {
+    Shape.Extruded { profile, plane, lo, hi }
+}
+
+/// Extrude a `Sketch2D` from level 0 to `thickness` along the plane normal.
+pub fn Shape.extruded_sketch(move s: sketch.Sketch2D, plane: geom.Plane, thickness: f64) -> Shape {
+    Shape.Extruded { profile: s.to_profile(), plane, lo: 0.0, hi: thickness }
+}
+
+/// Extrude a `Sketch2D` centered on the plane (`-thickness/2` to `+thickness/2`).
+pub fn Shape.extruded_sketch_centered(
+    move s: sketch.Sketch2D, plane: geom.Plane, thickness: f64,
+) -> Shape {
+    Shape.Extruded { profile: s.to_profile(), plane, lo: -thickness * 0.5, hi: thickness * 0.5 }
+}
+
+/// Revolve a `Profile2D` (in `plane` coordinates) about `axis_point` along `axis_dir`.
+pub fn Shape.revolved_about(
+    move profile: sketch.Profile2D,
+    plane: geom.Plane,
+    axis_point: geom.Vec3,
+    axis_dir: geom.Vec3,
+    angle_deg: f64,
+) -> Shape {
+    Shape.Revolved { profile, plane, axis_point, axis_dir, angle_deg }
+}
+
+/// Revolve a profile lying in the XZ plane (`x` = radius, `y` = height) about the Z axis.
+pub fn Shape.revolved_z(move profile: sketch.Profile2D, angle_deg: f64) -> Shape {
+    Shape.Revolved {
+        profile
+        plane: geom.Plane.XZ
+        axis_point: geom.Vec3.zero()
+        axis_dir: geom.Vec3.unit_z()
+        angle_deg
+    }
+}
+
+/// A STEP file imported as a solid (text of the ISO 10303-21 exchange file).
+pub fn Shape.imported_step(move text: str) -> Shape { Shape.ImportedStep { text } }
+
+// ---------------------------------------------------------------------------------------------
+// Fluent SceneNode methods
+
+pub fn Shape.with_name(move s: Shape, move name: str) -> SceneNode {
+    SceneNode { shape: s, name, color: geom.Rgb.gray(), placement: geom.Transform.identity() }
+}
+
+pub fn Shape.with_color(move s: Shape, color: geom.Rgb) -> SceneNode {
+    SceneNode { shape: s, name: "", color, placement: geom.Transform.identity() }
+}
+
+pub fn Shape.to_node(move s: Shape) -> SceneNode {
+    SceneNode { shape: s, name: "", color: geom.Rgb.gray(), placement: geom.Transform.identity() }
+}
+
+pub fn SceneNode.with_name(move n: SceneNode, move name: str) -> SceneNode {
+    SceneNode { name, ..n }
+}
+
+pub fn SceneNode.with_color(move n: SceneNode, color: geom.Rgb) -> SceneNode {
+    SceneNode { color, ..n }
+}
+
+/// Move the node by `(dx, dy, dz)` in its parent frame.
+pub fn SceneNode.translate(move n: SceneNode, dx: f64, dy: f64, dz: f64) -> SceneNode {
+    let placement = n.placement.translate(dx, dy, dz)
+    SceneNode { placement, ..n }
+}
+
+pub fn SceneNode.translate_vec(move n: SceneNode, d: geom.Vec3) -> SceneNode {
+    n.translate(d.x, d.y, d.z)
+}
+
+/// Rotate the node about its local +X axis by `angle_deg` degrees (right-handed).
+pub fn SceneNode.rotate_x(move n: SceneNode, angle_deg: f64) -> SceneNode {
+    let placement = geom.Transform { rot: geom.Mat3.rotation_x_deg(angle_deg).mul(n.placement.rot), trans: n.placement.trans }
+    SceneNode { placement, ..n }
+}
+
+/// Rotate the node about its local +Y axis by `angle_deg` degrees (right-handed).
+pub fn SceneNode.rotate_y(move n: SceneNode, angle_deg: f64) -> SceneNode {
+    let placement = geom.Transform { rot: geom.Mat3.rotation_y_deg(angle_deg).mul(n.placement.rot), trans: n.placement.trans }
+    SceneNode { placement, ..n }
+}
+
+/// Rotate the node about its local +Z axis by `angle_deg` degrees (right-handed).
+pub fn SceneNode.rotate_z(move n: SceneNode, angle_deg: f64) -> SceneNode {
+    let placement = geom.Transform { rot: geom.Mat3.rotation_z_deg(angle_deg).mul(n.placement.rot), trans: n.placement.trans }
+    SceneNode { placement, ..n }
+}
+
+/// Rotate the node about `axis` by `angle_deg` degrees (right-handed).
+pub fn SceneNode.rotate_axis(move n: SceneNode, axis: geom.Vec3, angle_deg: f64) -> SceneNode {
+    let placement = geom.Transform {
+        rot: geom.Mat3.from_axis_angle_deg(axis, angle_deg).mul(n.placement.rot)
+        trans: n.placement.trans
+    }
+    SceneNode { placement, ..n }
+}
+
+/// Replace the node's placement with an explicit transform.
+pub fn SceneNode.with_placement(move n: SceneNode, placement: geom.Transform) -> SceneNode {
+    SceneNode { placement, ..n }
+}
+
+/// Compose `t` onto the node's placement (apply the node's existing placement first).
+pub fn SceneNode.transform(move n: SceneNode, t: geom.Transform) -> SceneNode {
+    let placement = t.compose(n.placement)
+    SceneNode { placement, ..n }
+}
+
+/// Union `other` onto `self`, keeping `self`'s name and color.
+pub fn SceneNode.union_with(move n: SceneNode, move other: SceneNode) -> SceneNode {
+    let name = n.name.clone()
+    let color = n.color
+    let a = n
+    SceneNode {
+        shape: Shape.Union { nodes: [a, other] }
+        name
+        color
+        placement: geom.Transform.identity()
+    }
+}
+
+/// Subtract `cutter` from `self`, keeping `self`'s name and color.
+pub fn SceneNode.cut_with(move n: SceneNode, move cutter: SceneNode) -> SceneNode {
+    let name = n.name.clone()
+    let color = n.color
+    SceneNode {
+        shape: Shape.Difference { base: Box.new(n), cutters: [cutter] }
+        name
+        color
+        placement: geom.Transform.identity()
+    }
+}
+
+/// Intersect `self` with `other`, keeping `self`'s name and color.
+pub fn SceneNode.intersect_with(move n: SceneNode, move other: SceneNode) -> SceneNode {
+    let name = n.name.clone()
+    let color = n.color
+    SceneNode {
+        shape: Shape.Intersect { a: Box.new(n), b: Box.new(other) }
+        name
+        color
+        placement: geom.Transform.identity()
+    }
+}
+
+/// Round the selected edges of the node.
+pub fn SceneNode.fillet(move n: SceneNode, radius: f64, move selector: EdgeSelector) -> SceneNode {
+    let name = n.name.clone()
+    let color = n.color
+    SceneNode {
+        shape: Shape.Fillet { base: Box.new(n), radius, selector }
+        name
+        color
+        placement: geom.Transform.identity()
+    }
+}
+
+/// Chamfer the selected edges of the node.
+pub fn SceneNode.chamfer(move n: SceneNode, size: f64, move selector: EdgeSelector) -> SceneNode {
+    let name = n.name.clone()
+    let color = n.color
+    SceneNode {
+        shape: Shape.Chamfer { base: Box.new(n), size, selector }
+        name
+        color
+        placement: geom.Transform.identity()
+    }
+}
+
+/// Hollow the node to wall `thickness`, opening the selected faces.
+pub fn SceneNode.shell(move n: SceneNode, thickness: f64, move selector: FaceSelector) -> SceneNode {
+    let name = n.name.clone()
+    let color = n.color
+    SceneNode {
+        shape: Shape.Shell { base: Box.new(n), thickness, selector }
+        name
+        color
+        placement: geom.Transform.identity()
+    }
+}
+
+/// Subtract cylindrical holes of diameter `hole_diameter` at every point of `pattern`,
+/// extending from `z0_mm` (world Z) up by `depth_mm`.
+pub fn SceneNode.drill(
+    move n: SceneNode,
+    pattern: sketch.PointPattern2D,
+    hole_diameter: f64,
+    z0_mm: f64,
+    depth_mm: f64,
+) -> SceneNode {
+    let cutters: Vec<SceneNode> = []
+    for pt in pattern.points {
+        let h = Shape.cylinder(hole_diameter, depth_mm)
+            .with_name("hole")
+            .translate(pt.x, pt.y, z0_mm + depth_mm * 0.5)
+        cutters.push(h)
+    }
+    if cutters.is_empty() {
+        return n
+    }
+    let name = n.name.clone()
+    let color = n.color
+    SceneNode {
+        shape: Shape.Difference { base: Box.new(n), cutters }
+        name
+        color
+        placement: geom.Transform.identity()
+    }
+}
+
+/// Duplicate the node at each placement point (translations in the parent frame).
+pub fn SceneNode.repeat_at(n: SceneNode, points: Vec<geom.Vec3>) -> Vec<SceneNode> {
+    let out: Vec<SceneNode> = []
+    for p in points {
+        out.push(n.clone().translate_vec(p))
+    }
+    out
+}
+
+/// Union of independently placed nodes.
+pub fn union_all(move nodes: Vec<SceneNode>, move name: str) -> SceneNode {
+    SceneNode {
+        shape: Shape.Union { nodes }
+        name
+        color: geom.Rgb.gray()
+        placement: geom.Transform.identity()
+    }
+}
+
+/// `base` minus every node in `cutters`.
+pub fn difference(move base: SceneNode, move cutters: Vec<SceneNode>, move name: str) -> SceneNode {
+    SceneNode {
+        shape: Shape.Difference { base: Box.new(base), cutters }
+        name
+        color: geom.Rgb.gray()
+        placement: geom.Transform.identity()
+    }
+}
+
+/// A top-level model: a named collection of placed nodes.
+pub struct Design {
+    pub name: str
+    pub description: str
+    pub nodes: Vec<SceneNode>
+}
+
+pub fn Design.new(move name: str) -> Design {
+    Design { name, description: "", nodes: [] }
+}
+
+pub fn Design.with_description(move d: Design, move description: str) -> Design {
+    Design { description, ..d }
+}
+
+pub fn Design.add(move d: Design, move node: SceneNode) -> Design {
+    let nodes = d.nodes
+    nodes.push(node)
+    Design { nodes, ..d }
+}
+
+pub fn Design.add_all(move d: Design, move nodes: Vec<SceneNode>) -> Design {
+    let out = d
+    for n in move nodes {
+        out = out.add(n)
+    }
+    out
+}

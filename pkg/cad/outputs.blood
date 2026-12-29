@@ -1,0 +1,448 @@
+namespace cad
+
+/// World-posed solid design nodes for every body of a compiled model (`scale` applies
+/// explosion offsets; 0 gives the assembled view).
+fn model_to_design(m: CompiledModel, scale_offset: bool) -> brep.Design {
+    let nodes: Vec<brep.SceneNode> = []
+    for link in m.links {
+        let world = if scale_offset {
+            geom.Transform { rot: link.world.rot, trans: link.world.trans.add(link.explode_offset) }
+        } else {
+            link.world
+        }
+        for b in link.bodies {
+            let name = if b.name.is_empty() { "${link.name}_body" } else { "${link.name}_${b.name}" }
+            let old = b.body.placement
+            let node = b.body.clone().with_name(name).with_placement(world.compose(old))
+            nodes.push(node)
+        }
+    }
+    brep.Design.new(m.name.clone()).with_description(m.description.clone()).add_all(nodes)
+}
+
+/// Compile the component tree into a world-posed `brep.Design` (zero joint pose).
+pub fn Component.to_design(c: Component) -> brep.Design {
+    model_to_design(c.compile(), false)
+}
+
+/// Compile the component tree into an exploded `brep.Design`; attachment explosion rules
+/// are scaled by `scale` (1.0 = as declared).
+pub fn Component.to_exploded_design(c: Component, scale: f64) -> brep.Design {
+    model_to_design(c.compile_exploded(scale), true)
+}
+
+/// Compile the component tree into a `brep.Design` posed at `joint_positions`
+/// (URDF units: radians for revolute/continuous joints, meters for prismatic joints).
+pub fn Component.to_design_posed(c: Component, joint_positions: Map<str, f64>) -> brep.Design {
+    let model = c.compile()
+    let robot = model.to_robot()
+    let fk = robot.forward_kinematics(joint_positions)
+    let nodes: Vec<brep.SceneNode> = []
+    for link in model.links {
+        let world = match fk.lookup(link.name.clone()) {
+            .Some(t) => geom.Transform {
+                rot: t.rot
+                trans: geom.Vec3 { x: t.trans.x * 1000.0, y: t.trans.y * 1000.0, z: t.trans.z * 1000.0 }
+            }
+            .None => link.world.clone()
+        }
+        for b in link.bodies {
+            let name = if b.name.is_empty() { "${link.name}_body" } else { "${link.name}_${b.name}" }
+            let old = b.body.placement
+            let node = b.body.clone().with_name(name).with_placement(world.compose(old))
+            nodes.push(node)
+        }
+    }
+    brep.Design.new(model.name).with_description(model.description).add_all(nodes)
+}
+
+/// Write the assembled component as a STEP file (needs the native kernel).
+pub fn Component.write_step(c: Component, path: str) -> i32 needs { kernel.Solidcore } fails { kernel.Error } {
+    c.to_design().write_step(path)?
+}
+
+/// Write the exploded component as a STEP file (needs the native kernel).
+pub fn Component.write_step_exploded(c: Component, path: str, scale: f64) -> i32 needs { kernel.Solidcore } fails { kernel.Error } {
+    c.to_exploded_design(scale).write_step(path)?
+}
+
+/// Write the STEP file posed at `joint_positions` (URDF units).
+pub fn Component.write_step_posed(
+    c: Component, path: str, joint_positions: Map<str, f64>,
+) -> i32 needs { kernel.Solidcore } fails { kernel.Error } {
+    c.to_design_posed(joint_positions).write_step(path)?
+}
+
+/// Write only the world-posed geometry of one link (used for `--posed-parts`).
+pub fn Component.write_link_step(
+    c: Component, link_name: str, path: str,
+) -> i32 needs { kernel.Solidcore } fails { kernel.Error } {
+    let model = c.compile()
+    let nodes: Vec<brep.SceneNode> = []
+    for link in model.links {
+        if link.name == link_name {
+            for b in link.bodies.clone() {
+                let name = if b.name.is_empty() { "${link.name}_body" } else { "${link.name}_${b.name}" }
+                let old = b.body.placement
+                nodes.push(b.body.clone().with_name(name).with_placement(link.world.compose(old)))
+            }
+        }
+    }
+    brep.Design.new(link_name.clone()).with_description("posed link").add_all(nodes).write_step(path)?
+}
+
+// ---------------------------------------------------------------------------------------------
+// BOM
+
+pub struct BomLine {
+    pub part_number: str
+    pub description: str
+    pub material: str
+    pub process: str
+    pub supplier: str
+    pub quantity: u64
+    pub unit_cost_usd: f64
+}
+
+pub struct Bom {
+    pub lines: Vec<BomLine>
+    pub unassigned: u64
+    pub total_cost_usd: f64
+}
+
+struct BomAcc {
+    lines: Vec<BomLine>
+    unassigned: u64
+}
+
+fn bom_add(mut acc: BomAcc, move meta: PartMeta) {
+    let n = acc.lines.len()
+    for i in 0..n {
+        if acc.lines[i].part_number == meta.part_number {
+            let line = acc.lines[i].clone()
+            acc.lines[i] = BomLine { quantity: line.quantity + meta.bom_quantity, ..line }
+            return
+        }
+    }
+    acc.lines.push(BomLine {
+        part_number: meta.part_number
+        description: meta.description
+        material: meta.material
+        process: meta.process
+        supplier: meta.supplier
+        quantity: meta.bom_quantity
+        unit_cost_usd: meta.unit_cost_usd
+    })
+}
+
+fn bom_collect(c: Component, external: bool, mut acc: BomAcc) {
+    match c.part.clone() {
+        .Some(p) => {
+            if external {
+                bom_add(mut acc, p.clone())
+            }
+            return
+        }
+        .None => ()
+    }
+    for b in c.bodies.clone() {
+        match b.part.clone() {
+            .Some(p) => bom_add(mut acc, p.clone())
+            .None => acc.unassigned += 1
+        }
+    }
+    for a in c.attachments {
+        bom_collect(a.child, a.bom_external, mut acc)
+    }
+}
+
+/// Aggregate a bill of materials over the whole component tree.
+pub fn Component.bom(c: Component) -> Bom {
+    let acc = BomAcc { lines: [], unassigned: 0 }
+    bom_collect(c, true, mut acc)
+    let total = 0.0
+    for l in acc.lines {
+        total += l.unit_cost_usd * l.quantity.to_f64()
+    }
+    Bom { lines: acc.lines, unassigned: acc.unassigned, total_cost_usd: total }
+}
+
+fn csv_escape(s: str) -> str {
+    let needs = s.contains(",") || s.contains("\"") || s.contains("\n")
+    if !needs {
+        return s.clone()
+    }
+    let out = "\""
+    for ch in s.chars() {
+        if ch == '"' {
+            out.push("\"\"")
+        } else {
+            out.push_scalar(ch)
+        }
+    }
+    out.push("\"")
+    out
+}
+
+pub fn Bom.to_csv(b: Bom) -> str {
+    let s = "part_number,description,quantity,unit_cost_usd,material,process,supplier\n"
+    for l in b.lines {
+        s.push("${csv_escape(l.part_number)},${csv_escape(l.description)},${l.quantity},${geom.fmt_fixed(l.unit_cost_usd, 2)},${csv_escape(l.material)},${csv_escape(l.process)},${csv_escape(l.supplier)}\n")
+    }
+    s
+}
+
+// ---------------------------------------------------------------------------------------------
+// Mass properties and inspection
+
+/// Combined inertial properties of a compiled model at zero pose (meters, kg).
+pub fn CompiledModel.combined_inertial(m: CompiledModel) -> urdf.Inertial {
+    let list: Vec<urdf.Inertial> = []
+    for link in m.links {
+        for b in link.bodies {
+            list.push(b.inertial.transformed_by_mm(link.world))
+        }
+    }
+    if list.is_empty() {
+        return urdf.Inertial.from_box_density(0.001, 0.001, 0.001, geom.Density.pla())
+    }
+    urdf.Inertial.combine(list)
+}
+
+pub fn Component.combined_inertial(c: Component) -> urdf.Inertial {
+    c.compile().combined_inertial()
+}
+
+/// Total mass in kg (via compiled inertials; identical to `total_mass_kg`).
+pub fn Component.mass_kg(c: Component) -> f64 {
+    c.combined_inertial().mass
+}
+
+/// Center of mass in meters in the root frame.
+pub fn Component.center_of_mass_m(c: Component) -> geom.Vec3 {
+    c.combined_inertial().origin.xyz
+}
+
+/// Deterministic JSON inspection summary (`blood-cad/inspect@1`).
+pub fn Component.inspect_json(c: Component) -> str {
+    let model = c.compile()
+    let comb = model.combined_inertial()
+    let bom = c.bom()
+    let s = "{\n"
+    s.push("  \"schema\": \"blood-cad/inspect@1\",\n")
+    s.push("  \"name\": ${geom.json_escape(c.name)},\n")
+    s.push("  \"description\": ${geom.json_escape(c.description)},\n")
+    s.push("  \"mass_kg\": ${geom.fmt_num(comb.mass)},\n")
+    s.push("  \"center_of_mass_m\": [${geom.fmt_num(comb.origin.xyz.x)}, ${geom.fmt_num(comb.origin.xyz.y)}, ${geom.fmt_num(comb.origin.xyz.z)}],\n")
+    s.push("  \"inertia_kg_m2\": {\n")
+    s.push("    \"ixx\": ${geom.fmt_num(comb.inertia.ixx)}, \"ixy\": ${geom.fmt_num(comb.inertia.ixy)}, \"ixz\": ${geom.fmt_num(comb.inertia.ixz)},\n")
+    s.push("    \"iyy\": ${geom.fmt_num(comb.inertia.iyy)}, \"iyz\": ${geom.fmt_num(comb.inertia.iyz)}, \"izz\": ${geom.fmt_num(comb.inertia.izz)}\n")
+    s.push("  },\n")
+    s.push("  \"links\": [\n")
+    let nl = model.links.len()
+    for i in 0..nl {
+        let l = model.links[i].clone()
+        let lm = 0.0
+        for b in l.bodies {
+            lm += b.inertial.mass
+        }
+        s.push("    {\"name\": ${geom.json_escape(l.name)}, \"component\": ${geom.json_escape(l.component_name)}, \"bodies\": ${l.bodies.len()}, \"mass_kg\": ${geom.fmt_num(lm)}}")
+        if i + 1 < nl { s.push(",") }
+        s.push("\n")
+    }
+    s.push("  ],\n")
+    s.push("  \"joints\": [\n")
+    let nj = model.joints.len()
+    for i in 0..nj {
+        let j = model.joints[i].clone()
+        s.push("    {\"name\": ${geom.json_escape(j.name)}, \"type\": ${geom.json_escape(j.joint_type.to_urdf_str())}, \"parent\": ${geom.json_escape(j.parent)}, \"child\": ${geom.json_escape(j.child)}")
+        match j.limit {
+            .Some(lim) => {
+                s.push(", \"lower\": ")
+                match lim.lower {
+                    .Some(v) => s.push("${geom.fmt_num(v)}")
+                    .None => s.push("null")
+                }
+                s.push(", \"upper\": ")
+                match lim.upper {
+                    .Some(v) => s.push("${geom.fmt_num(v)}")
+                    .None => s.push("null")
+                }
+                s.push(", \"effort\": ${geom.fmt_num(lim.effort)}, \"velocity\": ${geom.fmt_num(lim.velocity)}")
+            }
+            .None => ()
+        }
+        s.push("}")
+        if i + 1 < nj { s.push(",") }
+        s.push("\n")
+    }
+    s.push("  ],\n")
+    s.push("  \"bodies\": ${c.body_count()},\n")
+    s.push("  \"bom\": {\"lines\": ${bom.lines.len()}, \"unassigned\": ${bom.unassigned}, \"total_cost_usd\": ${geom.fmt_num(bom.total_cost_usd)}},\n")
+    s.push("  \"parameters\": {")
+    let keys = c.parameters.keys_view()
+    let nk = keys.len()
+    for i in 0..nk {
+        let k = keys[i]
+        match c.parameters.lookup(k.clone()) {
+            .Some(v) => s.push("${geom.json_escape(k)}: ${geom.json_escape(v)}")
+            .None => ()
+        }
+        if i + 1 < nk { s.push(", ") }
+    }
+    s.push("}\n")
+    s.push("}\n")
+    s
+}
+
+// ---------------------------------------------------------------------------------------------
+// Static analysis
+
+pub struct AnalysisReport {
+    pub text: str
+    pub total_mass_kg: f64
+    pub center_of_mass_m: geom.Vec3
+    pub warnings: Vec<str>
+}
+
+fn parent_map(joints: Vec<urdf.Joint>) -> Map<str, str> {
+    let m = Map.new<str, str>()
+    for j in joints {
+        m.insert(j.child.clone(), j.parent.clone())
+    }
+    m
+}
+
+fn is_descendant_of(parents: Map<str, str>, link: str, ancestor: str) -> bool {
+    let cur = link.clone()
+    for _ in 0..64 {
+        match parents.lookup(cur.clone()) {
+            .Some(p) => {
+                if p == ancestor {
+                    return true
+                }
+                cur = p
+            }
+            .None => return false
+        }
+    }
+    false
+}
+
+fn link_world_m(model: CompiledModel, fk: Map<str, geom.Transform>, link_name: str) -> geom.Transform {
+    match fk.lookup(link_name) {
+        .Some(t) => t
+        .None => geom.Transform.identity()
+    }
+}
+
+/// Static gravity analysis at zero pose: mass, center of mass, and per-joint static torque
+/// against the declared effort limits.
+pub fn Component.analyze(c: Component) -> AnalysisReport {
+    let model = c.compile()
+    let robot = model.to_robot()
+    let fk = robot.forward_kinematics(Map.new<str, f64>())
+    let comb = model.combined_inertial()
+    let gravity = 9.81
+    let parents = parent_map(model.joints.clone())
+    let warnings: Vec<str> = []
+    let text = "Static analysis (zero pose, gravity 9.81 m/s^2)\n"
+    text.push("  total mass: ${geom.fmt_fixed(comb.mass * 1000.0, 1)} g (${geom.fmt_fixed(comb.mass, 4)} kg)\n")
+    text.push("  center of mass: (${geom.fmt_fixed(comb.origin.xyz.x, 4)}, ${geom.fmt_fixed(comb.origin.xyz.y, 4)}, ${geom.fmt_fixed(comb.origin.xyz.z, 4)}) m\n")
+    text.push("  joints:\n")
+    for j in model.joints {
+        let limit = match j.limit {
+            .Some(l) => l
+            .None => urdf.JointLimit.limit(0.0, 0.0)
+        }
+        match j.joint_type {
+            urdf.JointType.Revolute | urdf.JointType.Continuous => {
+                let world = link_world_m(model.clone(), fk.clone(), j.child.clone())
+                let origin_w = world.trans
+                let axis_w = world.rot.mul_vec(j.axis)
+                let mut_arm = geom.Vec3.zero()
+                let mut_mass = 0.0
+                for l in model.links {
+                    if l.name == j.child || is_descendant_of(parents.clone(), l.name.clone(), j.child.clone()) {
+                        let lw = link_world_m(model.clone(), fk.clone(), l.name.clone())
+                        for b in l.bodies {
+                            let m = b.inertial.mass
+                            let com_l = b.inertial.origin.xyz
+                            let com_w = lw.apply_point(com_l)
+                            mut_arm = mut_arm.add(com_w.sub(origin_w).scale(m))
+                            mut_mass += m
+                        }
+                    }
+                }
+                let com_rel = if mut_mass > 1.0e-12 { mut_arm.scale(1.0 / mut_mass) } else { geom.Vec3.zero() }
+                let force = geom.Vec3 { x: 0.0, y: 0.0, z: -mut_mass * gravity }
+                let torque = com_rel.cross(force).dot(axis_w).abs()
+                let safety = if torque > 1.0e-9 { limit.effort / torque } else { 1.0e9 }
+                text.push("    ${j.name}: subtree ${geom.fmt_fixed(mut_mass * 1000.0, 1)} g, static torque ${geom.fmt_fixed(torque, 4)} N*m, effort ${geom.fmt_fixed(limit.effort, 3)} N*m, safety ${geom.fmt_fixed(safety, 2)}\n")
+                if limit.effort > 0.0 && safety < 1.5 {
+                    warnings.push("joint ${j.name}: static torque safety factor ${geom.fmt_fixed(safety, 2)} is below 1.5")
+                }
+            }
+            _ => {
+                text.push("    ${j.name}: ${j.joint_type.to_urdf_str()} (no gravity torque)\n")
+            }
+        }
+    }
+    for w in warnings {
+        text.push("  warning: $w\n")
+    }
+    AnalysisReport { text, total_mass_kg: comb.mass, center_of_mass_m: comb.origin.xyz, warnings }
+}
+
+/// Human-readable structure summary: links, bodies, joints and attachment order.
+pub fn Component.summary_text(c: Component) -> str {
+    let model = c.compile()
+    let s = "${c.display_name()}: ${model.links.len()} link(s), ${c.body_count()} bod(ies), ${model.joints.len()} joint(s), ${geom.fmt_fixed(c.mass_kg(), 4)} kg\n"
+    for l in model.links {
+        s.push("  link ${l.name}")
+        if l.bodies.len() > 0 {
+            s.push(":")
+            for b in l.bodies {
+                s.push(" ${b.name}")
+            }
+        }
+        s.push("\n")
+    }
+    for j in model.joints {
+        s.push("  joint ${j.name} (${j.joint_type.to_urdf_str()}): ${j.parent} -> ${j.child}\n")
+    }
+    for l in model.loops {
+        s.push("  loop constraint ${l.name}: ${l.body1} <-> ${l.body2}\n")
+    }
+    s
+}
+
+/// Depth-first assembly steps: children before the joint that attaches them.
+pub fn Component.assembly_plan_text(c: Component) -> str {
+    let s = "Assembly plan for ${c.display_name()}\n"
+    s.push(assembly_steps(c, 0))
+    s
+}
+
+fn assembly_steps(c: Component, depth: u64) -> str {
+    let out = ""
+    for _ in 0..depth {
+        out.push("  ")
+    }
+    out.push("- ${c.name} (${c.bodies.len()} part(s))\n")
+    for a in c.attachments {
+        let mut_o = ""
+        for _ in 0..(depth + 1) {
+            mut_o.push("  ")
+        }
+        mut_o.push("attach ${a.joint_name}: ${a.child.name} at ${a.parent_mate}/${a.child_mate}\n")
+        out.push(mut_o)
+        out.push(assembly_steps(a.child, depth + 2))
+    }
+    out
+}
+
+/// URDF XML text for the component.
+pub fn Component.to_urdf_xml(c: Component) -> str {
+    c.to_robot().to_urdf_xml()
+}

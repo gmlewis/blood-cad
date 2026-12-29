@@ -1,0 +1,389 @@
+namespace cad
+
+/// Geometry maturity level for assembly/simplified outputs.
+@derive(Copy, Show, Eq)
+pub enum DetailLevel {
+    Simplified
+    Detailed
+    FullyModeled
+}
+
+pub fn DetailLevel.rank(d: DetailLevel) -> u64 {
+    match d {
+        DetailLevel.Simplified => 1
+        DetailLevel.Detailed => 2
+        DetailLevel.FullyModeled => 3
+    }
+}
+
+pub fn DetailLevel.name(d: DetailLevel) -> str {
+    match d {
+        DetailLevel.Simplified => "simplified"
+        DetailLevel.Detailed => "detailed"
+        DetailLevel.FullyModeled => "fully-modeled"
+    }
+}
+
+/// Purchasing and manufacturing metadata attached to a body or component.
+pub struct PartMeta {
+    pub part_number: str
+    pub description: str
+    pub material: str
+    pub process: str
+    pub finish: str
+    pub supplier: str
+    pub supplier_url: str
+    pub unit_cost_usd: f64
+    pub notes: str
+    pub bom_quantity: u64
+    pub detail: DetailLevel
+    pub single_body_print: bool
+}
+
+pub fn PartMeta.new(move part_number: str) -> PartMeta {
+    PartMeta {
+        part_number
+        description: ""
+        material: ""
+        process: ""
+        finish: ""
+        supplier: ""
+        supplier_url: ""
+        unit_cost_usd: 0.0
+        notes: ""
+        bom_quantity: 1
+        detail: DetailLevel.Detailed
+        single_body_print: false
+    }
+}
+
+pub fn PartMeta.with_description(move p: PartMeta, move description: str) -> PartMeta {
+    PartMeta { description, ..p }
+}
+
+pub fn PartMeta.with_material(move p: PartMeta, move material: str) -> PartMeta {
+    PartMeta { material, ..p }
+}
+
+pub fn PartMeta.with_process(move p: PartMeta, move process: str) -> PartMeta {
+    PartMeta { process, ..p }
+}
+
+pub fn PartMeta.with_finish(move p: PartMeta, move finish: str) -> PartMeta {
+    PartMeta { finish, ..p }
+}
+
+pub fn PartMeta.with_supplier(move p: PartMeta, move supplier: str, move url: str) -> PartMeta {
+    PartMeta { supplier, supplier_url: url, ..p }
+}
+
+pub fn PartMeta.with_cost_usd(move p: PartMeta, unit_cost_usd: f64) -> PartMeta {
+    PartMeta { unit_cost_usd, ..p }
+}
+
+pub fn PartMeta.with_notes(move p: PartMeta, move notes: str) -> PartMeta {
+    PartMeta { notes, ..p }
+}
+
+pub fn PartMeta.with_bom_quantity(move p: PartMeta, bom_quantity: u64) -> PartMeta {
+    PartMeta { bom_quantity, ..p }
+}
+
+pub fn PartMeta.with_detail(move p: PartMeta, detail: DetailLevel) -> PartMeta {
+    PartMeta { detail, ..p }
+}
+
+pub fn PartMeta.with_single_body_print(move p: PartMeta, single_body_print: bool) -> PartMeta {
+    PartMeta { single_body_print, ..p }
+}
+
+/// A named rigid body: local-frame geometry (mm/degrees), density, and inertial properties
+/// in the owning component's frame (meters/radians internally).
+pub struct BodyPart {
+    pub name: str
+    pub body: brep.SceneNode
+    pub density: geom.Density
+    pub inertial: urdf.Inertial
+    pub part: Option<PartMeta>
+    pub part_group: Option<str>
+}
+
+fn scale_inertial(move i: urdf.Inertial, ratio: f64) -> urdf.Inertial {
+    urdf.Inertial {
+        origin: i.origin
+        mass: i.mass * ratio
+        inertia: i.inertia.scale(ratio)
+    }
+}
+
+pub fn BodyPart.with_name(move p: BodyPart, move name: str) -> BodyPart {
+    let body = p.body.with_name(name.clone())
+    BodyPart { name, body, ..p }
+}
+
+pub fn BodyPart.with_color(move p: BodyPart, color: geom.Rgb) -> BodyPart {
+    let body = p.body.with_color(color)
+    BodyPart { body, ..p }
+}
+
+/// Change the material density and rescale mass/inertia.
+pub fn BodyPart.with_density(move p: BodyPart, density: geom.Density) -> BodyPart {
+    let ratio = if p.density.kg_per_m3 > 0.0 { density.kg_per_m3 / p.density.kg_per_m3 } else { 1.0 }
+    let inertial = scale_inertial(p.inertial, ratio)
+    BodyPart { density, inertial, ..p }
+}
+
+pub fn BodyPart.with_part(move p: BodyPart, move part: PartMeta) -> BodyPart {
+    BodyPart { part: .Some(part), ..p }
+}
+
+pub fn BodyPart.with_part_group(move p: BodyPart, move group: str) -> BodyPart {
+    BodyPart { part_group: .Some(group), ..p }
+}
+
+/// Move the body in its component frame by `(x_mm, y_mm, z_mm)`.
+pub fn BodyPart.at(move p: BodyPart, x_mm: f64, y_mm: f64, z_mm: f64) -> BodyPart {
+    let body = p.body.translate(x_mm, y_mm, z_mm)
+    let inertial = p.inertial.transformed_by_mm(geom.Transform.from_translation(x_mm, y_mm, z_mm))
+    BodyPart { body, inertial, ..p }
+}
+
+/// Rotate the body about its component-frame origin by Euler angles `rx_deg, ry_deg, rz_deg`
+/// (applied X, then Y, then Z).
+pub fn BodyPart.rotated(move p: BodyPart, rx_deg: f64, ry_deg: f64, rz_deg: f64) -> BodyPart {
+    let body = p.body.rotate_x(rx_deg).rotate_y(ry_deg).rotate_z(rz_deg)
+    let inertial = p.inertial.transformed_by_mm(geom.Transform.from_euler_deg(rx_deg, ry_deg, rz_deg))
+    BodyPart { body, inertial, ..p }
+}
+
+/// Place the body at `(x, y, z)` mm and orientation `(rx, ry, rz)` degrees.
+pub fn BodyPart.place_mm_deg(
+    move p: BodyPart, x_mm: f64, y_mm: f64, z_mm: f64, rx_deg: f64, ry_deg: f64, rz_deg: f64,
+) -> BodyPart {
+    let t = geom.Transform.from_euler_deg(rx_deg, ry_deg, rz_deg).with_translation(x_mm, y_mm, z_mm)
+    let old = p.body.placement
+    let body = p.body.with_placement(t.compose(old))
+    let inertial = p.inertial.transformed_by_mm(t)
+    BodyPart { body, inertial, ..p }
+}
+
+/// Apply an arbitrary rigid transform (mm/degrees).
+pub fn BodyPart.transform_by_mm(move p: BodyPart, t: geom.Transform) -> BodyPart {
+    let old = p.body.placement
+    let body = p.body.with_placement(t.compose(old))
+    let inertial = p.inertial.transformed_by_mm(t)
+    BodyPart { body, inertial, ..p }
+}
+
+fn density_or(d: Option<geom.Density>) -> geom.Density {
+    match d {
+        .Some(x) => x
+        .None => geom.Density.aluminum_6061()
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Constructors (geometry centered on the part frame)
+
+/// Box `sx` x `sy` x `sz` mm centered on the part frame.
+pub fn BodyPart.box_mm(move name: str, sx_mm: f64, sy_mm: f64, sz_mm: f64) -> BodyPart {
+    let density = geom.Density.aluminum_6061()
+    let body = brep.Shape.box(sx_mm, sy_mm, sz_mm).with_name(name.clone())
+    let inertial = urdf.Inertial.from_box_density(sx_mm / 1000.0, sy_mm / 1000.0, sz_mm / 1000.0, density)
+    BodyPart { name, body, density, inertial, part: .None, part_group: .None }
+}
+
+/// Cylinder along Z with `diameter_mm` and `length_mm`, centered on the part frame.
+pub fn BodyPart.cylinder_mm(move name: str, diameter_mm: f64, length_mm: f64) -> BodyPart {
+    let density = geom.Density.aluminum_6061()
+    let body = brep.Shape.cylinder(diameter_mm, length_mm).with_name(name.clone())
+    let inertial = urdf.Inertial.from_cylinder_density(diameter_mm * 0.0005, length_mm / 1000.0, density)
+    BodyPart { name, body, density, inertial, part: .None, part_group: .None }
+}
+
+/// Hollow tube along Z (`outer_diam_mm`, `inner_diam_mm`, `length_mm`), centered on the frame.
+pub fn BodyPart.tube_mm(
+    move name: str, outer_diam_mm: f64, inner_diam_mm: f64, length_mm: f64,
+) -> BodyPart {
+    let density = geom.Density.aluminum_6061()
+    let outer = brep.Shape.cylinder(outer_diam_mm, length_mm).with_name(name.clone())
+    let inner = brep.Shape.cylinder(inner_diam_mm, length_mm * 1.25).with_name("inner")
+    let body = outer.cut_with(inner)
+    let inertial = urdf.Inertial.from_tube_density(
+        inner_diam_mm * 0.0005, outer_diam_mm * 0.0005, length_mm / 1000.0, density,
+    )
+    BodyPart { name, body, density, inertial, part: .None, part_group: .None }
+}
+
+pub fn BodyPart.sphere_mm(move name: str, diameter_mm: f64) -> BodyPart {
+    let density = geom.Density.aluminum_6061()
+    let body = brep.Shape.sphere(diameter_mm).with_name(name.clone())
+    let inertial = urdf.Inertial.from_sphere_density(diameter_mm * 0.0005, density)
+    BodyPart { name, body, density, inertial, part: .None, part_group: .None }
+}
+
+pub fn BodyPart.cone_mm(
+    move name: str, base_diameter_mm: f64, top_diameter_mm: f64, height_mm: f64,
+) -> BodyPart {
+    let density = geom.Density.aluminum_6061()
+    let body = brep.Shape.cone(base_diameter_mm, top_diameter_mm, height_mm).with_name(name.clone())
+    let d = std.f64.max(base_diameter_mm, top_diameter_mm) / 1000.0
+    let raw = urdf.Inertial.from_box_density(d, d, height_mm / 1000.0, density)
+    let inertial = urdf.Inertial { origin: raw.origin, mass: raw.mass * 0.6, inertia: raw.inertia.scale(0.6) }
+    BodyPart { name, body, density, inertial, part: .None, part_group: .None }
+}
+
+/// Extrude a polygon outline (with optional polygon holes) by `height_mm`, centered on Z.
+pub fn BodyPart.extruded_profile_mm(
+    move name: str,
+    outer: Vec<geom.Vec2>,
+    height_mm: f64,
+    holes: Vec<Vec<geom.Vec2>>,
+) -> BodyPart {
+    let density = geom.Density.aluminum_6061()
+    let mut_profile = sketch.Profile2D.new(sketch.Loop2.polygon(outer))
+    let n = holes.len()
+    for i in 0..n {
+        mut_profile = mut_profile.add_hole(sketch.Loop2.polygon(holes[i].clone()))
+    }
+    let shape = brep.Shape.extruded_between(mut_profile, geom.Plane.XY, -height_mm * 0.5, height_mm * 0.5)
+    let body = shape.with_name(name.clone())
+    // Bounding-box prism inertia approximation.
+    let (x0, y0, x1, y1) = profile_bounds(outer)
+    let inertial = urdf.Inertial.from_box_density(
+        std.f64.max(x1 - x0, 1.0) / 1000.0,
+        std.f64.max(y1 - y0, 1.0) / 1000.0,
+        height_mm / 1000.0,
+        density,
+    )
+    BodyPart { name, body, density, inertial, part: .None, part_group: .None }
+}
+
+fn profile_bounds(pts: Vec<geom.Vec2>) -> (f64, f64, f64, f64) {
+    let min_x = 1.0e300
+    let min_y = 1.0e300
+    let max_x = -1.0e300
+    let max_y = -1.0e300
+    for p in pts {
+        if p.x < min_x { min_x = p.x }
+        if p.y < min_y { min_y = p.y }
+        if p.x > max_x { max_x = p.x }
+        if p.y > max_y { max_y = p.y }
+    }
+    (min_x, min_y, max_x, max_y)
+}
+
+fn sketch_bounds_xy(s: sketch.Sketch2D) -> (f64, f64, f64, f64) {
+    let (x0, y0, x1, y1) = s.outer.bounds(32)
+    (x0, y0, x1, y1)
+}
+
+/// Extrude a sketch on `plane` from level 0 to `thickness_mm` along the plane normal.
+pub fn BodyPart.extruded_sketch_mm(
+    move name: str, move s: sketch.Sketch2D, plane: geom.Plane, thickness_mm: f64,
+) -> BodyPart {
+    let density = geom.Density.aluminum_6061()
+    let (x0, y0, x1, y1) = sketch_bounds_xy(s.clone())
+    let shape = brep.Shape.extruded_sketch(s, plane, thickness_mm)
+    let body = shape.with_name(name.clone())
+    let inertial = urdf.Inertial.from_box_density(
+        std.f64.max(x1 - x0, 1.0) / 1000.0,
+        std.f64.max(y1 - y0, 1.0) / 1000.0,
+        thickness_mm / 1000.0,
+        density,
+    )
+    BodyPart { name, body, density, inertial, part: .None, part_group: .None }
+}
+
+/// Extrude a sketch centered on `plane` (`-thickness/2` to `+thickness/2`).
+pub fn BodyPart.extruded_sketch_centered_mm(
+    move name: str, move s: sketch.Sketch2D, plane: geom.Plane, thickness_mm: f64,
+) -> BodyPart {
+    let density = geom.Density.aluminum_6061()
+    let (x0, y0, x1, y1) = sketch_bounds_xy(s.clone())
+    let shape = brep.Shape.extruded_sketch_centered(s, plane, thickness_mm)
+    let body = shape.with_name(name.clone())
+    let inertial = urdf.Inertial.from_box_density(
+        std.f64.max(x1 - x0, 1.0) / 1000.0,
+        std.f64.max(y1 - y0, 1.0) / 1000.0,
+        thickness_mm / 1000.0,
+        density,
+    )
+    BodyPart { name, body, density, inertial, part: .None, part_group: .None }
+}
+
+/// Rectangular plate with optional corner radius, centered on the origin (XY plane).
+pub fn BodyPart.rect_plate_mm(
+    move name: str, width_mm: f64, height_mm: f64, thickness_mm: f64, corner_radius_mm: f64,
+) -> BodyPart {
+    let s = if corner_radius_mm > 0.0 {
+        sketch.Sketch2D.rounded_rect(width_mm, height_mm, corner_radius_mm)
+    } else {
+        sketch.Sketch2D.rect(width_mm, height_mm)
+    }
+    BodyPart.extruded_sketch_centered_mm(name, s, geom.Plane.XY, thickness_mm)
+}
+
+/// Round plate centered on the origin (XY plane).
+pub fn BodyPart.round_plate_mm(move name: str, outer_diam_mm: f64, thickness_mm: f64) -> BodyPart {
+    let s = sketch.Sketch2D.circle(outer_diam_mm * 0.5)
+    BodyPart.extruded_sketch_centered_mm(name, s, geom.Plane.XY, thickness_mm)
+}
+
+/// Build a body from arbitrary local-frame geometry, estimating inertial properties from the
+/// tessellated solid (exact mass, center of mass and inertia for the kernel mesh).
+pub fn BodyPart.from_node(
+    move name: str, move node: brep.SceneNode, density: geom.Density,
+) -> BodyPart needs { kernel.Solidcore } fails { kernel.Error } {
+    let mesh = node.clone().tessellate(0.2)?
+    let tris: Vec<(geom.Vec3, geom.Vec3, geom.Vec3)> = []
+    let n = mesh.triangle_count()
+    for k in 0..n {
+        let a = mesh.vertex(mesh.indices[k * 3].to_u64())
+        let b = mesh.vertex(mesh.indices[k * 3 + 1].to_u64())
+        let c = mesh.vertex(mesh.indices[k * 3 + 2].to_u64())
+        tris.push((a, b, c))
+    }
+    let inertial = urdf.Inertial.from_triangles_mm_density(tris, density)
+    let body = node.with_name(name.clone())
+    BodyPart { name, body, density, inertial, part: .None, part_group: .None }
+}
+
+/// Build a body from a STEP file text, estimating inertial properties from the imported brep.
+pub fn BodyPart.imported_step(
+    move name: str, move step_text: str, density: geom.Density,
+) -> BodyPart needs { kernel.Solidcore } fails { kernel.Error } {
+    let node = brep.Shape.imported_step(step_text).to_node()
+    BodyPart.from_node(name, node, density)?
+}
+
+/// Like `from_node`, but falls back to a bounding-box inertial estimate when the kernel cannot
+/// tessellate the shape (e.g. an unsupported boolean); never fails.
+pub fn BodyPart.from_node_best_effort(
+    move name: str, move node: brep.SceneNode, density: geom.Density,
+) -> BodyPart needs { kernel.Solidcore } {
+    let estimated: Option<BodyPart> = try {
+        .Some(BodyPart.from_node(name.clone(), node.clone(), density)?)
+    } catch {
+        kernel.Error { .. } => .None
+    }
+    match estimated {
+        .Some(p) => p
+        .None => {
+            let e = node_ext(node.clone())
+            let inertial = if e.has {
+                let size = e.hi.sub(e.lo)
+                urdf.Inertial.from_box_density(
+                    std.f64.max(size.x, 1.0) / 1000.0,
+                    std.f64.max(size.y, 1.0) / 1000.0,
+                    std.f64.max(size.z, 1.0) / 1000.0,
+                    density,
+                )
+            } else {
+                urdf.Inertial.from_box_density(0.01, 0.01, 0.01, density)
+            }
+            let body = node.with_name(name.clone())
+            BodyPart { name, body, density, inertial, part: .None, part_group: .None }
+        }
+    }
+}

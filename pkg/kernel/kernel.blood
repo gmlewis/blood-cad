@@ -1,0 +1,92 @@
+namespace kernel
+
+/// Raw C ABI exported by the SolidCore bridge (`libbloodcad_kernel.a`).
+pub extern service Solidcore {
+    fn bc_last_error_copy(mut out: [u8]) -> u64 = "bc_last_error_copy"
+    fn bc_body_free(h: u64) -> i32 = "bc_body_free"
+    fn bc_body_copy(h: u64) -> u64 = "bc_body_copy"
+    fn bc_box(ox: f64, oy: f64, oz: f64, sx: f64, sy: f64, sz: f64) -> u64 = "bc_box"
+    fn bc_cylinder(cx: f64, cy: f64, cz: f64, radius: f64, height: f64) -> u64 = "bc_cylinder"
+    fn bc_cone(cx: f64, cy: f64, cz: f64, r_base: f64, r_top: f64, height: f64) -> u64 = "bc_cone"
+    fn bc_sphere(cx: f64, cy: f64, cz: f64, radius: f64) -> u64 = "bc_sphere"
+    fn bc_torus(cx: f64, cy: f64, cz: f64, major: f64, minor: f64) -> u64 = "bc_torus"
+    fn bc_cylinder_between(x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64, radius: f64) -> u64 = "bc_cylinder_between"
+    fn bc_extrude(
+        types: [u8], data: [f64], roles: [u8], starts: [u32], counts: [u32],
+        origin: [f64], x_axis: [f64], y_axis: [f64], lo: f64, hi: f64,
+    ) -> u64 = "bc_extrude"
+    fn bc_revolve(
+        types: [u8], data: [f64], starts: [u32], counts: [u32],
+        origin: [f64], x_axis: [f64], y_axis: [f64],
+        axis_pt: [f64], axis_dir: [f64], angle_deg: f64, cap: u32,
+    ) -> u64 = "bc_revolve"
+    fn bc_boolean(a: u64, b: u64, op: u32) -> u64 = "bc_boolean"
+    fn bc_transform(h: u64, r: [f64], t: [f64]) -> i32 = "bc_transform"
+    fn bc_bounds(h: u64, mut out: [f64]) -> i32 = "bc_bounds"
+    fn bc_mass(h: u64, mut out: [f64]) -> i32 = "bc_mass"
+    fn bc_tessellate(h: u64, chord: f64) -> u64 = "bc_tessellate"
+    fn bc_mesh_vertex_count(m: u64) -> u32 = "bc_mesh_vertex_count"
+    fn bc_mesh_triangle_count(m: u64) -> u32 = "bc_mesh_triangle_count"
+    fn bc_mesh_copy_positions(m: u64, mut out: [f64]) -> u32 = "bc_mesh_copy_positions"
+    fn bc_mesh_copy_indices(m: u64, mut out: [u32]) -> u32 = "bc_mesh_copy_indices"
+    fn bc_mesh_free(m: u64) -> i32 = "bc_mesh_free"
+    fn bc_blend_edges(
+        h: u64, kind: u32, size: f64, selector: u32,
+        ax: f64, ay: f64, az: f64, px: f64, py: f64, pz: f64, tol: f64,
+    ) -> i32 = "bc_blend_edges"
+    fn bc_shell(
+        h: u64, thickness: f64, selector: u32,
+        ax: f64, ay: f64, az: f64, px: f64, py: f64, pz: f64, tol: f64,
+    ) -> i32 = "bc_shell"
+    fn bc_step_session_new() -> u64 = "bc_step_session_new"
+    fn bc_step_add(sess: u64, h: u64, name: [u8], r: f32, g: f32, b: f32, opacity: f32, has_color: u32) -> i32 = "bc_step_add"
+    fn bc_step_write(sess: u64, path: [u8], file_name: [u8], part_number: [u8], description: [u8]) -> i64 = "bc_step_write"
+    fn bc_step_render(sess: u64, mut out: [u8]) -> u64 = "bc_step_render"
+    fn bc_step_session_free(sess: u64) -> i32 = "bc_step_session_free"
+    fn bc_step_import(data: [u8]) -> u64 = "bc_step_import"
+    fn bc_import_count(imp: u64) -> u32 = "bc_import_count"
+    fn bc_import_take(imp: u64, index: u32) -> u64 = "bc_import_take"
+    fn bc_import_free(imp: u64) -> i32 = "bc_import_free"
+}
+
+/// Read the kernel's last error message.
+pub fn last_error() -> str needs { Solidcore } {
+    let buf: Vec<u8> = Vec.filled(2048, 0)
+    let n = Solidcore.bc_last_error_copy(mut buf)
+    let len = if n < 2048 { n } else { 2048 }
+    let text = std.text.from_utf8_slice(buf[..len]) ?? "kernel error (non-UTF-8 message)"
+    text
+}
+
+/// Error raised by kernel-backed evaluation.
+pub struct Error {
+    pub message: str
+}
+
+pub fn Error.new(move message: str) -> Error { Error { message } }
+
+/// Check a nonzero handle; on zero, fail with `what` plus the kernel's last error.
+pub fn require_handle(h: u64, what: str) -> u64 needs { Solidcore } fails { Error } {
+    if h != 0 {
+        return h
+    }
+    let msg = last_error()
+    if msg.is_empty() {
+        fail Error { message: what.clone() }
+    } else {
+        fail Error { message: "$what: $msg" }
+    }
+}
+
+/// Check a positive status code (`1`); on failure, fail with `what` plus the kernel's last error.
+pub fn require_ok(ok: i32, what: str) -> () needs { Solidcore } fails { Error } {
+    if ok > 0 {
+        return ()
+    }
+    let msg = last_error()
+    if msg.is_empty() {
+        fail Error { message: what.clone() }
+    } else {
+        fail Error { message: "$what: $msg" }
+    }
+}

@@ -1,0 +1,105 @@
+namespace sketch
+
+
+/// One boundary segment in sketch coordinates (millimeters, degrees).
+@derive(Copy, Show)
+pub enum Seg2 {
+    /// Straight segment from `a` to `b`.
+    Line { a: geom.Vec2, b: geom.Vec2 }
+    /// Circular arc about `center` starting at angle `start_deg`, sweeping `sweep_deg`
+    /// counter-clockwise when positive.
+    Arc { center: geom.Vec2, radius: f64, start_deg: f64, sweep_deg: f64 }
+}
+
+pub fn Seg2.line(a: geom.Vec2, b: geom.Vec2) -> Seg2 { Seg2.Line { a, b } }
+
+pub fn Seg2.arc(center: geom.Vec2, radius: f64, start_deg: f64, sweep_deg: f64) -> Seg2 {
+    Seg2.Arc { center, radius, start_deg, sweep_deg }
+}
+
+/// Start point of the segment.
+pub fn Seg2.start(s: Seg2) -> geom.Vec2 {
+    match s {
+        Seg2.Line { a, .. } => a
+        Seg2.Arc { center, radius, start_deg, .. } => {
+            geom.Vec2 { x: center.x + radius * geom.deg_to_rad(start_deg).cos(), y: center.y + radius * geom.deg_to_rad(start_deg).sin() }
+        }
+    }
+}
+
+/// End point of the segment.
+pub fn Seg2.end(s: Seg2) -> geom.Vec2 {
+    match s {
+        Seg2.Line { b, .. } => b
+        Seg2.Arc { center, radius, start_deg, sweep_deg } => {
+            let ang = geom.deg_to_rad(start_deg + sweep_deg)
+            geom.Vec2 { x: center.x + radius * ang.cos(), y: center.y + radius * ang.sin() }
+        }
+    }
+}
+
+/// Reverse the direction of travel along the segment.
+pub fn Seg2.reversed(s: Seg2) -> Seg2 {
+    match s {
+        Seg2.Line { a, b } => Seg2.Line { a: b, b: a }
+        Seg2.Arc { center, radius, start_deg, sweep_deg } => Seg2.Arc {
+            center,
+            radius,
+            start_deg: start_deg + sweep_deg,
+            sweep_deg: -sweep_deg,
+        }
+    }
+}
+
+pub fn Seg2.translate(s: Seg2, dx: f64, dy: f64) -> Seg2 {
+    let shift = geom.Vec2 { x: dx, y: dy }
+    match s {
+        Seg2.Line { a, b } => Seg2.Line { a: a.add(shift), b: b.add(shift) }
+        Seg2.Arc { center, radius, start_deg, sweep_deg } => Seg2.Arc {
+            center: center.add(shift),
+            radius,
+            start_deg,
+            sweep_deg,
+        }
+    }
+}
+
+pub fn Seg2.rotate_deg(s: Seg2, angle_deg: f64) -> Seg2 {
+    match s {
+        Seg2.Line { a, b } => Seg2.Line { a: a.rotate_deg(angle_deg), b: b.rotate_deg(angle_deg) }
+        Seg2.Arc { center, radius, start_deg, sweep_deg } => Seg2.Arc {
+            center: center.rotate_deg(angle_deg),
+            radius,
+            start_deg: start_deg + angle_deg,
+            sweep_deg,
+        }
+    }
+}
+
+pub fn Seg2.scale(s: Seg2, factor: f64) -> Seg2 {
+    match s {
+        Seg2.Line { a, b } => Seg2.Line { a: a.scale(factor), b: b.scale(factor) }
+        Seg2.Arc { center, radius, start_deg, sweep_deg } => Seg2.Arc {
+            center: center.scale(factor),
+            radius: radius * factor,
+            start_deg,
+            sweep_deg,
+        }
+    }
+}
+
+/// Sample the segment into points (including both ends).
+pub fn Seg2.sample(s: Seg2, arc_segs: u64) -> Vec<geom.Vec2> {
+    match s {
+        Seg2.Line { a, .. } => [a]
+        Seg2.Arc { center, radius, start_deg, sweep_deg } => {
+            let n = if arc_segs < 1 { 1 } else { arc_segs }
+            let out: Vec<geom.Vec2> = []
+            for i in 0..n {
+                let ang = geom.deg_to_rad(start_deg + sweep_deg * (i.to_f64() / n.to_f64()))
+                out.push(geom.Vec2 { x: center.x + radius * ang.cos(), y: center.y + radius * ang.sin() })
+            }
+            out
+        }
+    }
+}

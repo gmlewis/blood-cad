@@ -1,0 +1,16 @@
+Package {
+    name: "flange"
+    version: "0.1.0"
+    entry: "flange.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio, .Tty]
+    deps: [
+        Dep { name: "geom" }
+        Dep { name: "sketch" }
+        Dep { name: "brep", allow_ffi: true }
+        Dep { name: "cad", allow_ffi: true }
+        Dep { name: "urdf" }
+        Dep { name: "components", allow_ffi: true }
+        Dep { name: "cadcli", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio, .Tty], allow_ffi: true }
+        Dep { name: "kernel", allow_ffi: true }
+    ]
+}

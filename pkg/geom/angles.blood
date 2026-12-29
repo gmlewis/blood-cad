@@ -1,0 +1,7 @@
+namespace geom
+
+/// Convert degrees to radians.
+pub fn deg_to_rad(angle_deg: f64) -> f64 { angle_deg * (std.f64.PI / 180.0) }
+
+/// Convert radians to degrees.
+pub fn rad_to_deg(angle_rad: f64) -> f64 { angle_rad * (180.0 / std.f64.PI) }

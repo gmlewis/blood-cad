@@ -1,0 +1,59 @@
+namespace geom
+
+test "vector arithmetic and cross products" {
+    let a = Vec3 { x: 1.0, y: 2.0, z: 3.0 }
+    let b = Vec3 { x: 4.0, y: -5.0, z: 6.0 }
+    assert a.add(b).x == 5.0
+    assert a.dot(b) == 12.0
+    let c = Vec3.unit_x().cross(Vec3.unit_y())
+    assert c.z == 1.0 && c.x == 0.0
+    assert Vec2 { x: 3.0, y: 4.0 }.length() == 5.0
+    assert Vec2 { x: 1.0, y: 0.0 }.rotate_deg(90.0).y == 1.0
+}
+
+test "euler rotations compose as Rz Ry Rx" {
+    let m = Mat3.from_euler_deg(90.0, 0.0, 90.0)
+    // Rx(90): y->z ; then Rz(90): x->y
+    let p = m.mul_vec(Vec3 { x: 0.0, y: 1.0, z: 0.0 })
+    assert std.f64.abs(p.z - 1.0) < 1.0e-12
+    assert std.f64.abs(p.x) < 1.0e-12
+    let t = Transform.from_euler_deg(0.0, 0.0, 90.0).with_translation(10.0, 0.0, 0.0)
+    let q = t.apply_point(Vec3 { x: 1.0, y: 0.0, z: 0.0 })
+    assert std.f64.abs(q.x - 10.0) < 1.0e-12
+    assert std.f64.abs(q.y - 1.0) < 1.0e-12
+}
+
+test "transform inverse round trips" {
+    let t = Transform.from_euler_deg(30.0, -20.0, 50.0).with_translation(5.0, -7.0, 11.0)
+    let p = Vec3 { x: 3.0, y: 4.0, z: 5.0 }
+    let back = t.inverse().apply_point(t.apply_point(p))
+    assert back.near(p, 1.0e-9)
+}
+
+test "deterministic number formatting" {
+    assert fmt_num(0.0) == "0"
+    assert fmt_num(-1.0e-13) == "0"
+    assert fmt_num(12.0) == "12"
+    assert fmt_num(1.5) == "1.5"
+    assert fmt_num(-0.25) == "-0.25"
+    assert fmt_num(1.0 / 3.0) == "0.333333333"
+    assert fmt_fixed(3.14159, 2) == "3.14"
+    assert fmt_fixed(3.0, 3) == "3.000"
+    assert json_escape("a\"b") == "\"a\\\"b\""
+    assert xml_escape("a<b>&") == "a&lt;b&gt;&amp;"
+}
+
+test "bounding boxes" {
+    let b = Aabb.from_points([Vec3 { x: 0.0, y: 0.0, z: 0.0 }, Vec3 { x: 2.0, y: 4.0, z: 6.0 }])
+    assert b.size().x == 2.0 && b.size().y == 4.0 && b.size().z == 6.0
+    assert b.center().z == 3.0
+    let c = Aabb.new(Vec3 { x: 1.0, y: 1.0, z: 1.0 }, Vec3 { x: 3.0, y: 3.0, z: 3.0 })
+    assert b.intersects(c)
+    assert b.overlap_volume(c) == 4.0
+}
+
+test "units and densities" {
+    assert Length.inches(1.0).to_mm() == 25.4
+    assert Angle.rad(std.f64.PI).to_deg() == 180.0
+    assert Density.aluminum_6061().kg_per_m3 == 2700.0
+}

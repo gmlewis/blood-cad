@@ -1,0 +1,92 @@
+namespace geom
+
+/// Linear RGB color in 0..1 (used for STEP/glTF presentation and exploded views).
+@derive(Copy, Show)
+pub struct Rgb {
+    pub r: f64
+    pub g: f64
+    pub b: f64
+}
+
+/// RGB plus alpha in 0..1 (URDF materials).
+@derive(Copy, Show)
+pub struct Rgba {
+    pub r: f64
+    pub g: f64
+    pub b: f64
+    pub a: f64
+}
+
+pub fn Rgb.new(r: f64, g: f64, b: f64) -> Rgb { Rgb { r, g, b } }
+
+pub fn Rgb.orange() -> Rgb { Rgb { r: 1.0, g: 0.6, b: 0.0 } }
+
+pub fn Rgb.blue() -> Rgb { Rgb { r: 0.2, g: 0.6, b: 1.0 } }
+
+pub fn Rgb.gray() -> Rgb { Rgb { r: 0.5, g: 0.5, b: 0.5 } }
+
+pub fn Rgb.dark_gray() -> Rgb { Rgb { r: 0.2, g: 0.2, b: 0.2 } }
+
+pub fn Rgb.red() -> Rgb { Rgb { r: 0.8, g: 0.0, b: 0.0 } }
+
+pub fn Rgb.green() -> Rgb { Rgb { r: 0.0, g: 0.8, b: 0.0 } }
+
+pub fn Rgb.cyan() -> Rgb { Rgb { r: 0.0, g: 0.8, b: 0.8 } }
+
+pub fn Rgb.magenta() -> Rgb { Rgb { r: 1.0, g: 0.0, b: 1.0 } }
+
+pub fn Rgb.blue_steel() -> Rgb { Rgb { r: 0.2, g: 0.6, b: 1.0 } }
+
+pub fn Rgb.white() -> Rgb { Rgb { r: 1.0, g: 1.0, b: 1.0 } }
+
+pub fn Rgb.black() -> Rgb { Rgb { r: 0.0, g: 0.0, b: 0.0 } }
+
+pub fn Rgb.purple() -> Rgb { Rgb { r: 0.5, g: 0.0, b: 0.5 } }
+
+pub fn Rgb.yellow() -> Rgb { Rgb { r: 1.0, g: 1.0, b: 0.0 } }
+
+pub fn Rgb.with_rgb(c: Rgb, r: f64, g: f64, b: f64) -> Rgb { Rgb { r, g, b } }
+
+pub fn Rgb.to_rgba(c: Rgb) -> Rgba { Rgba { r: c.r, g: c.g, b: c.b, a: 1.0 } }
+
+/// `#rrggbb` hex string for renderers and logs.
+pub fn Rgb.to_hex(c: Rgb) -> str {
+    let r = (std.f64.clamp(c.r, 0.0, 1.0) * 255.0).round().to_u8()
+    let g = (std.f64.clamp(c.g, 0.0, 1.0) * 255.0).round().to_u8()
+    let b = (std.f64.clamp(c.b, 0.0, 1.0) * 255.0).round().to_u8()
+    let digits = "0123456789abcdef"
+    let out = "#"
+    out.push(digits[(r >> 4).to_u64()..(r >> 4).to_u64() + 1])
+    out.push(digits[(r & 15).to_u64()..(r & 15).to_u64() + 1])
+    out.push(digits[(g >> 4).to_u64()..(g >> 4).to_u64() + 1])
+    out.push(digits[(g & 15).to_u64()..(g & 15).to_u64() + 1])
+    out.push(digits[(b >> 4).to_u64()..(b >> 4).to_u64() + 1])
+    out.push(digits[(b & 15).to_u64()..(b & 15).to_u64() + 1])
+    out
+}
+
+pub fn Rgba.new(r: f64, g: f64, b: f64, a: f64) -> Rgba { Rgba { r, g, b, a } }
+
+pub fn Rgba.orange() -> Rgba { Rgba { r: 1.0, g: 0.6, b: 0.0, a: 1.0 } }
+
+pub fn Rgba.blue() -> Rgba { Rgba { r: 0.2, g: 0.6, b: 1.0, a: 1.0 } }
+
+pub fn Rgba.gray() -> Rgba { Rgba { r: 0.2, g: 0.2, b: 0.2, a: 1.0 } }
+
+pub fn Rgba.silver() -> Rgba { Rgba { r: 0.75, g: 0.75, b: 0.75, a: 1.0 } }
+
+pub fn Rgba.purple() -> Rgba { Rgba { r: 0.5, g: 0.0, b: 0.5, a: 1.0 } }
+
+pub fn Rgba.magenta() -> Rgba { Rgba { r: 1.0, g: 0.0, b: 1.0, a: 1.0 } }
+
+pub fn Rgba.white() -> Rgba { Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } }
+
+pub fn Rgba.black() -> Rgba { Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 } }
+
+pub fn Rgba.green() -> Rgba { Rgba { r: 0.0, g: 0.8, b: 0.0, a: 1.0 } }
+
+pub fn Rgba.red() -> Rgba { Rgba { r: 0.8, g: 0.0, b: 0.0, a: 1.0 } }
+
+pub fn Rgba.cyan() -> Rgba { Rgba { r: 0.0, g: 0.8, b: 0.8, a: 1.0 } }
+
+pub fn Rgba.yellow() -> Rgba { Rgba { r: 1.0, g: 1.0, b: 0.0, a: 1.0 } }

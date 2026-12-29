@@ -1,0 +1,275 @@
+namespace sketch
+
+
+/// A closed loop of segments; each segment starts where the previous one ends.
+pub struct Loop2 {
+    pub segs: Vec<Seg2>
+}
+
+/// A planar region: a counter-clockwise outer loop minus clockwise holes.
+pub struct Profile2D {
+    pub outer: Loop2
+    pub holes: Vec<Loop2>
+}
+
+pub fn Loop2.new(move segs: Vec<Seg2>) -> Loop2 { Loop2 { segs } }
+
+/// Closed polyline loop through `points` (closing segment added implicitly).
+pub fn Loop2.polygon(points: Vec<geom.Vec2>) -> Loop2 {
+    let segs: Vec<Seg2> = []
+    let n = points.len()
+    for i in 0..n {
+        let a = points[i]
+        let b = points[(i + 1) % n]
+        segs.push(Seg2.Line { a, b })
+    }
+    Loop2 { segs }
+}
+
+/// Full circle centered at `center` with `radius`.
+pub fn Loop2.circle(center: geom.Vec2, radius: f64) -> Loop2 {
+    Loop2 { segs: [Seg2.Arc { center, radius, start_deg: 0.0, sweep_deg: 360.0 }] }
+}
+
+/// Counter-clockwise rectangle with its lower-left corner at the origin.
+pub fn Loop2.rect(width: f64, height: f64) -> Loop2 {
+    Loop2.polygon([
+        geom.Vec2 { x: 0.0, y: 0.0 },
+        geom.Vec2 { x: width, y: 0.0 },
+        geom.Vec2 { x: width, y: height },
+        geom.Vec2 { x: 0.0, y: height },
+    ])
+}
+
+/// Counter-clockwise rectangle centered on the origin.
+pub fn Loop2.centered_rect(width: f64, height: f64) -> Loop2 {
+    let hw = width * 0.5
+    let hh = height * 0.5
+    Loop2.polygon([
+        geom.Vec2 { x: -hw, y: -hh },
+        geom.Vec2 { x: hw, y: -hh },
+        geom.Vec2 { x: hw, y: hh },
+        geom.Vec2 { x: -hw, y: hh },
+    ])
+}
+
+/// Counter-clockwise rounded rectangle centered on the origin with corner `radius`.
+pub fn Loop2.rounded_rect(width: f64, height: f64, radius: f64) -> Loop2 {
+    let hw = width * 0.5
+    let hh = height * 0.5
+    let r = std.f64.clamp(radius, 0.0, std.f64.min(hw, hh))
+    if r <= 1.0e-9 {
+        return Loop2.centered_rect(width, height)
+    }
+    // Counter-clockwise: bottom edge to the right, up the right side, and around.
+    let segs: Vec<Seg2> = [
+        Seg2.Line { a: geom.Vec2 { x: -(hw - r), y: -hh }, b: geom.Vec2 { x: hw - r, y: -hh } },
+        Seg2.Arc { center: geom.Vec2 { x: hw - r, y: -(hh - r) }, radius: r, start_deg: -90.0, sweep_deg: 90.0 },
+        Seg2.Line { a: geom.Vec2 { x: hw, y: -(hh - r) }, b: geom.Vec2 { x: hw, y: hh - r } },
+        Seg2.Arc { center: geom.Vec2 { x: hw - r, y: hh - r }, radius: r, start_deg: 0.0, sweep_deg: 90.0 },
+        Seg2.Line { a: geom.Vec2 { x: hw - r, y: hh }, b: geom.Vec2 { x: -(hw - r), y: hh } },
+        Seg2.Arc { center: geom.Vec2 { x: -(hw - r), y: hh - r }, radius: r, start_deg: 90.0, sweep_deg: 90.0 },
+        Seg2.Line { a: geom.Vec2 { x: -hw, y: hh - r }, b: geom.Vec2 { x: -hw, y: -(hh - r) } },
+        Seg2.Arc { center: geom.Vec2 { x: -(hw - r), y: -(hh - r) }, radius: r, start_deg: 180.0, sweep_deg: 90.0 },
+    ]
+    Loop2 { segs }
+}
+
+/// Counter-clockwise parallel-sided slot of overall `length` and `width` along X, centered at
+/// the origin.
+pub fn Loop2.slot(length: f64, width: f64) -> Loop2 {
+    let r = width * 0.5
+    let half = if length > width { (length - width) * 0.5 } else { 0.0 }
+    if half <= 1.0e-9 {
+        return Loop2.circle(geom.Vec2.zero(), r)
+    }
+    let segs: Vec<Seg2> = [
+        Seg2.Line { a: geom.Vec2 { x: -half, y: -r }, b: geom.Vec2 { x: half, y: -r } },
+        Seg2.Arc { center: geom.Vec2 { x: half, y: 0.0 }, radius: r, start_deg: -90.0, sweep_deg: 180.0 },
+        Seg2.Line { a: geom.Vec2 { x: half, y: r }, b: geom.Vec2 { x: -half, y: r } },
+        Seg2.Arc { center: geom.Vec2 { x: -half, y: 0.0 }, radius: r, start_deg: 90.0, sweep_deg: 180.0 },
+    ]
+    Loop2 { segs }
+}
+
+/// Counter-clockwise regular polygon with `sides` vertices on `radius`, starting at `start_deg`.
+pub fn Loop2.regular_polygon(sides: u64, radius: f64, start_deg: f64) -> Loop2 {
+    let pts: Vec<geom.Vec2> = []
+    let n = if sides < 3 { 3 } else { sides }
+    for i in 0..n {
+        pts.push(geom.Vec2.polar(radius, start_deg + 360.0 * i.to_f64() / n.to_f64()))
+    }
+    Loop2.polygon(pts)
+}
+
+/// Signed area in mm^2 (positive for counter-clockwise loops), exact for arcs.
+pub fn Loop2.signed_area(l: Loop2) -> f64 {
+    let area = 0.0
+    for s in l.segs {
+        match s {
+            Seg2.Line { a, b } => area += (a.x * b.y - b.x * a.y) * 0.5,
+            Seg2.Arc { center, radius, start_deg, sweep_deg } => {
+                let a0 = geom.deg_to_rad(start_deg)
+                let a1 = geom.deg_to_rad(start_deg + sweep_deg)
+                let p0 = geom.Vec2 { x: center.x + radius * a0.cos(), y: center.y + radius * a0.sin() }
+                let p1 = geom.Vec2 { x: center.x + radius * a1.cos(), y: center.y + radius * a1.sin() }
+                // Chord contribution plus signed circular segment.
+                area += (p0.x * p1.y - p1.x * p0.y) * 0.5
+                area += radius * radius * 0.5 * (geom.deg_to_rad(sweep_deg) - geom.deg_to_rad(sweep_deg).sin())
+            }
+        }
+    }
+    area
+}
+
+/// Reverse the loop direction (turns a CCW outer loop into a CW hole loop and back).
+pub fn Loop2.reversed(l: Loop2) -> Loop2 {
+    let segs: Vec<Seg2> = []
+    let n = l.segs.len()
+    for k in 0..n {
+        segs.push(l.segs[n - 1 - k].reversed())
+    }
+    Loop2 { segs }
+}
+
+pub fn Loop2.translate(l: Loop2, dx: f64, dy: f64) -> Loop2 {
+    let segs: Vec<Seg2> = []
+    for s in l.segs {
+        segs.push(s.translate(dx, dy))
+    }
+    Loop2 { segs }
+}
+
+pub fn Loop2.rotate_deg(l: Loop2, angle_deg: f64) -> Loop2 {
+    let segs: Vec<Seg2> = []
+    for s in l.segs {
+        segs.push(s.rotate_deg(angle_deg))
+    }
+    Loop2 { segs }
+}
+
+pub fn Loop2.scale(l: Loop2, factor: f64) -> Loop2 {
+    let segs: Vec<Seg2> = []
+    for s in l.segs {
+        segs.push(s.scale(factor))
+    }
+    Loop2 { segs }
+}
+
+/// Sample the loop into a closed polygon polyline (`points` excludes the duplicate closing point).
+pub fn Loop2.polyline(l: Loop2, arc_segs: u64) -> Vec<geom.Vec2> {
+    let out: Vec<geom.Vec2> = []
+    for s in l.segs {
+        for p in s.sample(arc_segs) {
+            out.push(p)
+        }
+    }
+    out
+}
+
+/// Axis-aligned 2D bounding box `(min_x, min_y, max_x, max_y)` of the sampled loop.
+pub fn Loop2.bounds(l: Loop2, arc_segs: u64) -> (f64, f64, f64, f64) {
+    let pts = l.polyline(arc_segs)
+    let min_x = 1.0e300
+    let min_y = 1.0e300
+    let max_x = -1.0e300
+    let max_y = -1.0e300
+    for p in pts {
+        if p.x < min_x { min_x = p.x }
+        if p.y < min_y { min_y = p.y }
+        if p.x > max_x { max_x = p.x }
+        if p.y > max_y { max_y = p.y }
+    }
+    (min_x, min_y, max_x, max_y)
+}
+
+pub fn Profile2D.new(move outer: Loop2) -> Profile2D { Profile2D { outer, holes: [] } }
+
+pub fn Profile2D.add_hole(move p: Profile2D, move hole: Loop2) -> Profile2D {
+    let holes = p.holes.clone()
+    let h = hole
+    // Holes wind clockwise; reverse a counter-clockwise loop automatically.
+    if h.signed_area() > 0.0 {
+        holes.push(h.reversed())
+    } else {
+        holes.push(h)
+    }
+    Profile2D { outer: p.outer, holes }
+}
+
+/// Add a circular hole centered at `(x, y)` with diameter `diam`.
+pub fn Profile2D.with_hole_circle(move p: Profile2D, x: f64, y: f64, diam: f64) -> Profile2D {
+    if diam <= 0.0 {
+        return p
+    }
+    p.add_hole(Loop2.circle(geom.Vec2 { x, y }, diam * 0.5))
+}
+
+/// Add `count` circular holes of diameter `hole_diam`, one every `start_deg + 360*i/count`
+/// degrees on a bolt circle of radius `bcd_radius` centered at `(cx, cy)`.
+pub fn Profile2D.with_bolt_circle(
+    move p: Profile2D,
+    cx: f64, cy: f64,
+    count: u64,
+    bcd_radius: f64,
+    hole_diam: f64,
+    start_deg: f64,
+) -> Profile2D {
+    let holes = p.holes.clone()
+    for i in 0..count {
+        let ang = start_deg + 360.0 * i.to_f64() / count.to_f64()
+        let c = geom.Vec2 { x: cx, y: cy }
+        let pt = c.add(geom.Vec2.polar(bcd_radius, ang))
+        holes.push(Loop2.circle(pt, hole_diam * 0.5).reversed())
+    }
+    Profile2D { outer: p.outer, holes }
+}
+
+pub fn Profile2D.translate(p: Profile2D, dx: f64, dy: f64) -> Profile2D {
+    let holes: Vec<Loop2> = []
+    for h in p.holes {
+        holes.push(h.translate(dx, dy))
+    }
+    Profile2D { outer: p.outer.translate(dx, dy), holes }
+}
+
+pub fn Profile2D.rotate_deg(p: Profile2D, angle_deg: f64) -> Profile2D {
+    let holes: Vec<Loop2> = []
+    for h in p.holes {
+        holes.push(h.rotate_deg(angle_deg))
+    }
+    Profile2D { outer: p.outer.rotate_deg(angle_deg), holes }
+}
+
+pub fn Profile2D.scale(p: Profile2D, factor: f64) -> Profile2D {
+    let holes: Vec<Loop2> = []
+    for h in p.holes {
+        holes.push(h.scale(factor))
+    }
+    Profile2D { outer: p.outer.scale(factor), holes }
+}
+
+/// Net area (outer minus holes) in mm^2.
+pub fn Profile2D.area(p: Profile2D) -> f64 {
+    let a = p.outer.signed_area().abs()
+    for h in p.holes {
+        a -= h.signed_area().abs()
+    }
+    a
+}
+
+/// Ensure the outer loop runs counter-clockwise and every hole clockwise.
+pub fn Profile2D.normalized(p: Profile2D) -> Profile2D {
+    let outer = if p.outer.signed_area() < 0.0 { p.outer.reversed() } else { p.outer.clone() }
+    let holes: Vec<Loop2> = []
+    let n = p.holes.len()
+    for i in 0..n {
+        let h = p.holes[i]
+        if h.signed_area() > 0.0 {
+            holes.push(h.reversed())
+        } else {
+            holes.push(h.clone())
+        }
+    }
+    Profile2D { outer, holes }
+}

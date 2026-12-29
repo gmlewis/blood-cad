@@ -1,0 +1,15 @@
+/// `kernel`: C ABI bindings to the SolidCore B-rep kernel (Rust static library built from
+/// `kernel/`). Bodies are opaque `u64` handles; see `brep` for the safe evaluator and fluent
+/// API. Build the native library with `scripts/build-kernel.sh` before linking.
+Package {
+    name: "kernel"
+    version: "0.1.0"
+    caps: []
+    ffi: Ffi {
+        symbols: ["bc_*"]
+        common: Link {
+            libs: ["bloodcad_kernel"]
+            lib_dirs: ["vendor/lib"]
+        }
+    }
+}

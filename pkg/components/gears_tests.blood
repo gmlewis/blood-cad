@@ -1,0 +1,48 @@
+namespace components
+
+test "spur gear outline geometry" {
+    let l = external_gear_loop(2.0, 20, 20.0, 0.1)
+    let pts = l.polyline(1)
+    assert pts.len() > 100
+    assert l.signed_area() > 0.0
+    let (x0, y0, x1, y1) = l.bounds(1)
+    let tip_r = gear_tip_radius(2.0, 20)
+    assert std.f64.abs(x1 - tip_r) < 0.05
+    assert std.f64.abs(y1 - tip_r) < 0.05
+    // Pitch circle radius: 20 mm; addendum 2 mm -> tip radius 22 mm, root 17.5 mm.
+    let expected_area = std.f64.PI * 20.0 * 20.0
+    let area = l.signed_area()
+    assert std.f64.abs(area - expected_area) / expected_area < 0.25
+}
+
+test "ring gear inner loop and profile" {
+    let inner = internal_gear_loop(2.0, 52, 20.0, 0.1)
+    assert inner.signed_area() > 0.0
+    let (_, _, x1, _) = inner.bounds(1)
+    let expected_outer_root = 52.0 + 1.25 * 2.0
+    assert std.f64.abs(x1 - expected_outer_root) < 0.1
+    let p = ring_gear_profile(2.0, 52, 20.0, 0.1, 60.0)
+    let expected = std.f64.PI * 60.0 * 60.0 - inner.signed_area()
+    assert std.f64.abs(p.area() - expected) / expected < 0.1
+}
+
+test "cycloidal disk has expected lobe count and size" {
+    let l = cycloidal_disk_loop(11, 42.0, 3.0, 1.5, 24)
+    let pts = l.polyline(1)
+    assert pts.len() == 264
+    let (x0, y0, x1, y1) = l.bounds(1)
+    // Outer extent ~ R + e - r + ... (disk fits inside pins): roughly 40.5 mm.
+    assert x1 > 38.0 && x1 < 44.0
+    assert y0 < -38.0 && y1 > 38.0
+    let area = l.signed_area().abs()
+    let circle = std.f64.PI * 40.0 * 40.0
+    assert area > circle * 0.8 && area < circle * 1.1
+    let p = cycloidal_disk_profile(11, 42.0, 3.0, 1.5, 5.0, 23.5, 3.0, 6)
+    assert p.holes.len() == 7
+    assert p.area() < area
+}
+
+test "safe bore radii" {
+    assert std.f64.abs(safe_bore_radius(2.0, 12) - 3.99) < 1.0e-9
+    assert safe_bore_radius(1.0, 8) == 0.0
+}

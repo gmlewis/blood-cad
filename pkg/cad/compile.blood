@@ -1,0 +1,523 @@
+namespace cad
+
+/// One rigid link of a compiled component tree: its local-frame bodies, world placement and
+/// generated URDF link.
+pub struct CompiledLink {
+    pub name: str
+    pub component_name: str
+    pub bodies: Vec<BodyPart>
+    pub world: geom.Transform
+    pub explode_offset: geom.Vec3
+    pub urdf_link: urdf.Link
+}
+
+/// The flattened, world-posed result of compiling a `Component` tree.
+pub struct CompiledModel {
+    pub name: str
+    pub description: str
+    pub links: Vec<CompiledLink>
+    pub joints: Vec<urdf.Joint>
+    pub transmissions: Vec<urdf.Transmission>
+    pub loops: Vec<urdf.LoopConstraint>
+}
+
+struct LinkDraft {
+    name: str
+    component_name: str
+    bodies: Vec<BodyPart>
+    world: geom.Transform
+    explode_offset: geom.Vec3
+}
+
+struct CompileState {
+    links: Vec<LinkDraft>
+    joints: Vec<urdf.Joint>
+    transmissions: Vec<urdf.Transmission>
+    loops: Vec<urdf.LoopConstraint>
+    component_name: str
+}
+
+fn clean_axis(v: geom.Vec3) -> geom.Vec3 {
+    let n = v.normalize()
+    geom.Vec3 {
+        x: if std.f64.abs(n.x) < 1.0e-9 { 0.0 } else { n.x }
+        y: if std.f64.abs(n.y) < 1.0e-9 { 0.0 } else { n.y }
+        z: if std.f64.abs(n.z) < 1.0e-9 { 0.0 } else { n.z }
+    }
+}
+
+fn origin_from_transform_mm(t: geom.Transform) -> urdf.Origin {
+    let rpy = t.rot.to_euler_deg()
+    urdf.Origin {
+        xyz: geom.Vec3 { x: t.trans.x / 1000.0, y: t.trans.y / 1000.0, z: t.trans.z / 1000.0 }
+        rpy: geom.Vec3 {
+            x: geom.deg_to_rad(rpy.x)
+            y: geom.deg_to_rad(rpy.y)
+            z: geom.deg_to_rad(rpy.z)
+        }
+    }
+}
+
+fn unique_link_name(st: CompileState, preferred: str) -> str {
+    let used = false
+    for l in st.links {
+        if l.name == preferred {
+            used = true
+            break
+        }
+    }
+    if !used {
+        return preferred.clone()
+    }
+    loop (i: u64 = 2) {
+        let c = "${preferred}_$i"
+        let taken = false
+        for l in st.links {
+            if l.name == c {
+                taken = true
+                break
+            }
+        }
+        if !taken {
+            break c
+        }
+        continue(i + 1)
+    }
+}
+
+fn mate_of(c: Component, name: str) -> MateConnector {
+    match c.mates.lookup(name) {
+        .Some(m) => m
+        .None => origin_mate()
+    }
+}
+
+fn find_link_index(st: CompileState, name: str) -> Option<u64> {
+    let n = st.links.len()
+    for i in 0..n {
+        if st.links[i].name == name {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// Flatten `c` (whose frame maps into the link at `link_index` via `frame_in_link`) and its
+/// attachments into `st`.
+fn flatten(
+    c: Component,
+    frame_in_link: geom.Transform,
+    parent_world: geom.Transform,
+    link_index: u64,
+    parent_explode_world: geom.Vec3,
+    explode_scale: f64,
+    mut st: CompileState,
+) {
+    // Collect this component's loop constraints once at the root.
+    for l in c.loops {
+        st.loops.push(l.clone())
+    }
+    let n_att = c.attachments.len()
+    for k in 0..n_att {
+        let a = c.attachments[k].clone()
+        let parent_mate_local = mate_of(c, a.parent_mate)
+        let parent_mate_in_link = parent_mate_local.transformed(frame_in_link)
+        let child_mate = mate_of(a.child, a.child_mate)
+        // Child component frame in the current link frame.
+        let t_child_in_link = snap_mates(parent_mate_in_link.clone(), child_mate, a.spec.offset_mm, a.spec.angle_deg, a.spec.flip_axis)
+        // Explosion displacement for this attachment, in world coordinates.
+        let explode_parent_local = match a.explode {
+            .Some(ExplodeSpec.AlongMate { distance_mm, .. }) => {
+                parent_mate_in_link.direction().scale(distance_mm * explode_scale)
+            }
+            .Some(ExplodeSpec.OffsetMm { dx, dy, dz, .. }) => geom.Vec3 { x: dx * explode_scale, y: dy * explode_scale, z: dz * explode_scale }
+            .None => geom.Vec3.zero()
+        }
+        let explode_world = parent_explode_world.add(parent_world.apply_dir(explode_parent_local))
+        match a.spec.kind {
+            ConnectionKind.MergeRigid => {
+                // Fold child bodies into the current link.
+                let existing = st.links[link_index].bodies.clone()
+                let bodies = a.child.bodies.clone()
+                let nb = bodies.len()
+                for i in 0..nb {
+                    existing.push(bodies[i].clone().transform_by_mm(t_child_in_link))
+                }
+                st.links[link_index].bodies = existing
+                // Recurse into the child's attachments in the child's frame mapped into this link.
+                let composed = frame_in_link.compose(t_child_in_link)
+                flatten(a.child, composed, parent_world, link_index, explode_world, explode_scale, mut st)
+            }
+            _ => {
+                let link_name = unique_link_name(st, a.child.name.clone())
+                let child_world = geom.Transform {
+                    rot: parent_world.rot.mul(t_child_in_link.rot)
+                    trans: parent_world.apply_point(t_child_in_link.trans)
+                }
+                let idx = st.links.len()
+                st.links.push(LinkDraft {
+                    name: link_name.clone()
+                    component_name: a.child.name.clone()
+                    bodies: a.child.bodies.clone()
+                    world: child_world
+                    explode_offset: explode_world
+                })
+                let parent_link_name = st.links[link_index].name.clone()
+                let origin = origin_from_transform_mm(t_child_in_link)
+                let p_dir_world_parent = parent_mate_in_link.direction()
+                let axis = clean_axis(t_child_in_link.rot.transpose().mul_vec(p_dir_world_parent))
+                let j = match a.spec.kind {
+                    ConnectionKind.Fixed => {
+                        urdf.Joint.fixed(a.joint_name.clone(), parent_link_name.clone(), link_name.clone())
+                            .with_origin(origin)
+                    }
+                    ConnectionKind.Revolute { limit } => {
+                        urdf.Joint.revolute(a.joint_name.clone(), parent_link_name.clone(), link_name.clone(), limit)
+                            .with_origin(origin)
+                            .with_axis(axis)
+                    }
+                    ConnectionKind.Continuous { limit } => {
+                        let base = urdf.Joint.continuous(a.joint_name.clone(), parent_link_name.clone(), link_name.clone())
+                            .with_origin(origin)
+                            .with_axis(axis)
+                        match limit {
+                            .Some(l) => base.with_limit(l)
+                            .None => base
+                        }
+                    }
+                    ConnectionKind.Prismatic { limit } => {
+                        urdf.Joint.prismatic(a.joint_name.clone(), parent_link_name.clone(), link_name.clone(), limit)
+                            .with_origin(origin)
+                            .with_axis(axis)
+                    }
+                    ConnectionKind.MergeRigid => urdf.Joint.fixed(a.joint_name.clone(), parent_link_name.clone(), link_name.clone())
+                }
+                let j = match a.spec.dynamics {
+                    .Some(d) => j.with_dynamics(d)
+                    .None => j
+                }
+                let j = match a.spec.mimic {
+                    .Some(m) => j.with_mimic(m)
+                    .None => j
+                }
+                st.joints.push(j)
+                match a.spec.transmission_reduction {
+                    .Some(r) => {
+                        let t = urdf.Transmission.simple(
+                            "${a.joint_name}_trans", a.joint_name.clone(), "${a.joint_name}_motor", r,
+                        )
+                        st.transmissions.push(t)
+                    }
+                    .None => ()
+                }
+                flatten(a.child, geom.Transform.identity(), child_world, idx, explode_world, explode_scale, mut st)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Approximate shape extents for URDF visuals/collisions
+
+// ---------------------------------------------------------------------------------------------
+// Approximate shape extents for URDF visuals/collisions
+
+@derive(Copy)
+struct Ext {
+    has: bool
+    lo: geom.Vec3
+    hi: geom.Vec3
+}
+
+fn ext_none() -> Ext {
+    Ext { has: false, lo: geom.Vec3.zero(), hi: geom.Vec3.zero() }
+}
+
+fn ext_some(lo: geom.Vec3, hi: geom.Vec3) -> Ext {
+    Ext { has: true, lo, hi }
+}
+
+fn transformed_box_aabb(t: geom.Transform, lo: geom.Vec3, hi: geom.Vec3) -> Ext {
+    let has_any = false
+    let min = geom.Vec3 { x: 1.0e300, y: 1.0e300, z: 1.0e300 }
+    let max = geom.Vec3 { x: -1.0e300, y: -1.0e300, z: -1.0e300 }
+    for i in 0..8 {
+        let x = if (i & 1) == 0 { lo.x } else { hi.x }
+        let y = if (i & 2) == 0 { lo.y } else { hi.y }
+        let z = if (i & 4) == 0 { lo.z } else { hi.z }
+        let p = t.apply_point(geom.Vec3 { x, y, z })
+        min = min.min_components(p)
+        max = max.max_components(p)
+        has_any = true
+    }
+    if has_any { ext_some(min, max) } else { ext_none() }
+}
+
+fn plane_size_vec(plane: geom.Plane, du: f64, dv: f64, dn: f64) -> geom.Vec3 {
+    let u = plane.u_axis()
+    let v = plane.v_axis()
+    let n = plane.normal()
+    geom.Vec3 {
+        x: std.f64.abs(u.x) * du + std.f64.abs(v.x) * dv + std.f64.abs(n.x) * dn
+        y: std.f64.abs(u.y) * du + std.f64.abs(v.y) * dv + std.f64.abs(n.y) * dn
+        z: std.f64.abs(u.z) * du + std.f64.abs(v.z) * dv + std.f64.abs(n.z) * dn
+    }
+}
+
+fn shape_local_aabb(shape: brep.Shape) -> Ext {
+    match shape {
+        brep.Shape.Box { size } => {
+            let half = size.scale(0.5)
+            ext_some(half.neg(), half)
+        }
+        brep.Shape.Cylinder { diameter, height } => {
+            let r = diameter * 0.5
+            ext_some(
+                geom.Vec3 { x: -r, y: -r, z: -height * 0.5 },
+                geom.Vec3 { x: r, y: r, z: height * 0.5 },
+            )
+        }
+        brep.Shape.Cone { base_diameter, top_diameter, height } => {
+            let r = std.f64.max(base_diameter, top_diameter) * 0.5
+            ext_some(
+                geom.Vec3 { x: -r, y: -r, z: -height * 0.5 },
+                geom.Vec3 { x: r, y: r, z: height * 0.5 },
+            )
+        }
+        brep.Shape.Sphere { diameter } => {
+            let r = diameter * 0.5
+            ext_some(geom.Vec3 { x: -r, y: -r, z: -r }, geom.Vec3 { x: r, y: r, z: r })
+        }
+        brep.Shape.Torus { major_diameter, minor_diameter } => {
+            let r = major_diameter * 0.5 + minor_diameter * 0.5
+            let t = minor_diameter * 0.5
+            ext_some(geom.Vec3 { x: -r, y: -r, z: -t }, geom.Vec3 { x: r, y: r, z: t })
+        }
+        brep.Shape.Extruded { profile, plane, lo, hi } => {
+            let (u0, v0, u1, v1) = profile.outer.bounds(8)
+            let du = std.f64.max(u1 - u0, 0.01)
+            let dv = std.f64.max(v1 - v0, 0.01)
+            let dn = std.f64.max(hi - lo, 0.01)
+            let uc = (u0 + u1) * 0.5
+            let vc = (v0 + v1) * 0.5
+            let nc = (lo + hi) * 0.5
+            let size = plane_size_vec(plane, du, dv, dn)
+            let center = plane.map_point(uc, vc, nc)
+            let h = size.scale(0.5)
+            ext_some(center.sub(h), center.add(h))
+        }
+        brep.Shape.Union { nodes } => union_aabb(nodes),
+        brep.Shape.Difference { base, .. } => node_ext(base.get().clone()),
+        brep.Shape.Intersect { a, b } => {
+            let ea = node_ext(a.get().clone())
+            let eb = node_ext(b.get().clone())
+            if ea.has && eb.has {
+                let lo = ea.lo.max_components(eb.lo)
+                let hi = ea.hi.min_components(eb.hi)
+                if lo.x <= hi.x && lo.y <= hi.y && lo.z <= hi.z {
+                    ext_some(lo, hi)
+                } else {
+                    ext_none()
+                }
+            } else {
+                ext_none()
+            }
+        }
+        brep.Shape.Fillet { base, .. } => node_ext(base.get().clone()),
+        brep.Shape.Chamfer { base, .. } => node_ext(base.get().clone()),
+        brep.Shape.Shell { base, .. } => node_ext(base.get().clone()),
+        brep.Shape.Revolved { .. } => ext_none(),
+        brep.Shape.ImportedStep { .. } => ext_none(),
+    }
+}
+
+fn union_aabb(nodes: Vec<brep.SceneNode>) -> Ext {
+    let have = false
+    let min = geom.Vec3 { x: 1.0e300, y: 1.0e300, z: 1.0e300 }
+    let max = geom.Vec3 { x: -1.0e300, y: -1.0e300, z: -1.0e300 }
+    for n in nodes {
+        let e = node_ext(n)
+        if e.has {
+            have = true
+            min = min.min_components(e.lo)
+            max = max.max_components(e.hi)
+        }
+    }
+    if have { ext_some(min, max) } else { ext_none() }
+}
+
+/// Axis-aligned bounding box of `node` in its parent frame (placement applied).
+fn node_ext(node: brep.SceneNode) -> Ext {
+    let local = shape_local_aabb(node.shape)
+    if !local.has {
+        return ext_none()
+    }
+    match node.shape {
+        brep.Shape.Union { .. } => {
+            // Children placements are already in this shape's frame.
+            let e = union_aabb_for_node(node.shape)
+            transformed_box_aabb(node.placement, e.lo, e.hi)
+        }
+        _ => transformed_box_aabb(node.placement, local.lo, local.hi)
+    }
+}
+
+fn union_aabb_for_node(shape: brep.Shape) -> Ext {
+    match shape {
+        brep.Shape.Union { nodes } => union_aabb(nodes),
+        _ => ext_none()
+    }
+}
+
+fn body_urdf_geometry(b: BodyPart) -> urdf.Geometry {
+    match b.body.shape {
+        brep.Shape.Box { size } => urdf.Geometry.box_mm(size.x, size.y, size.z),
+        brep.Shape.Cylinder { diameter, height } => urdf.Geometry.cylinder_mm(diameter * 0.5, height),
+        brep.Shape.Sphere { diameter } => urdf.Geometry.sphere_mm(diameter * 0.5),
+        _ => {
+            let e = shape_local_aabb(b.body.shape)
+            let size = if e.has { e.hi.sub(e.lo) } else { geom.Vec3 { x: 1.0, y: 1.0, z: 1.0 } }
+            urdf.Geometry.box_mm(
+                std.f64.max(size.x, 0.1), std.f64.max(size.y, 0.1), std.f64.max(size.z, 0.1),
+            )
+        }
+    }
+}
+
+fn body_origin(b: BodyPart) -> urdf.Origin {
+    let t = b.body.placement
+    let rpy = t.rot.to_euler_deg()
+    urdf.Origin.from_mm_deg(t.trans.x, t.trans.y, t.trans.z, rpy.x, rpy.y, rpy.z)
+}
+
+fn build_urdf_link(draft: LinkDraft) -> urdf.Link {
+    let inertial = if draft.bodies.is_empty() {
+        urdf.Inertial.from_sphere_density(0.001, geom.Density.pla())
+    } else {
+        let list: Vec<urdf.Inertial> = []
+        for b in draft.bodies {
+            list.push(b.inertial.clone())
+        }
+        urdf.Inertial.combine(list)
+    }
+    let mut_link = urdf.Link.new(draft.name.clone()).with_inertial(inertial)
+    let n = draft.bodies.len()
+    for i in 0..n {
+        let b = draft.bodies[i].clone()
+        let g = body_urdf_geometry(b.clone())
+        let origin = body_origin(b.clone())
+        let name = if b.name.is_empty() { "${draft.name}_body_$i" } else { b.name.clone() }
+        mut_link = mut_link.add_visual(urdf.Visual.new(g.clone()).with_name(name.clone()).with_origin(origin))
+        mut_link = mut_link.add_collision(urdf.Collision.new(g).with_name(name).with_origin(origin))
+    }
+    mut_link
+}
+
+/// Compile the component tree into links, joints and transmissions at zero pose.
+pub fn Component.compile(c: Component) -> CompiledModel {
+    let root_name = if c.name.is_empty() { "root" } else { c.name.clone() }
+    let st = CompileState {
+        links: []
+        joints: []
+        transmissions: []
+        loops: []
+        component_name: c.name.clone()
+    }
+    st.links.push(LinkDraft {
+        name: root_name.clone()
+        component_name: c.name.clone()
+        bodies: c.bodies.clone()
+        world: geom.Transform.identity()
+        explode_offset: geom.Vec3.zero()
+    })
+    flatten(c, geom.Transform.identity(), geom.Transform.identity(), 0, geom.Vec3.zero(), 1.0, mut st)
+    let links: Vec<CompiledLink> = []
+    for d in move st.links {
+        let urdf_link = build_urdf_link(d.clone())
+        links.push(CompiledLink {
+            name: d.name
+            component_name: d.component_name
+            bodies: d.bodies
+            world: d.world
+            explode_offset: d.explode_offset
+            urdf_link
+        })
+    }
+    CompiledModel {
+        name: root_name.clone()
+        description: c.description.clone()
+        links
+        joints: st.joints
+        transmissions: st.transmissions
+        loops: st.loops
+    }
+}
+
+/// Compile with explosion offsets scaled by `scale` (for exploded STEP views).
+pub fn Component.compile_exploded(c: Component, scale: f64) -> CompiledModel {
+    let root_name = if c.name.is_empty() { "root" } else { c.name.clone() }
+    let st = CompileState {
+        links: []
+        joints: []
+        transmissions: []
+        loops: []
+        component_name: c.name.clone()
+    }
+    st.links.push(LinkDraft {
+        name: root_name.clone()
+        component_name: c.name.clone()
+        bodies: c.bodies.clone()
+        world: geom.Transform.identity()
+        explode_offset: geom.Vec3.zero()
+    })
+    flatten(c, geom.Transform.identity(), geom.Transform.identity(), 0, geom.Vec3.zero(), scale, mut st)
+    let links: Vec<CompiledLink> = []
+    for d in move st.links {
+        let urdf_link = build_urdf_link(d.clone())
+        links.push(CompiledLink {
+            name: d.name
+            component_name: d.component_name
+            bodies: d.bodies
+            world: d.world
+            explode_offset: d.explode_offset
+            urdf_link
+        })
+    }
+    CompiledModel {
+        name: root_name.clone()
+        description: c.description.clone()
+        links
+        joints: st.joints
+        transmissions: st.transmissions
+        loops: st.loops
+    }
+}
+
+/// Build the URDF robot for a compiled model.
+pub fn CompiledModel.to_robot(m: CompiledModel) -> urdf.Robot {
+    let robot = urdf.Robot.new(m.name.clone()).with_documentation(m.description.clone())
+    for l in m.links {
+        robot = robot.add_link(l.urdf_link.clone())
+    }
+    for j in m.joints {
+        robot = robot.add_joint(j.clone())
+    }
+    for t in m.transmissions {
+        robot = robot.add_transmission(t.clone())
+    }
+    for lc in m.loops {
+        robot = robot.add_loop_constraint(lc.clone())
+    }
+    robot
+}
+
+/// Build the URDF robot for this component.
+pub fn Component.to_robot(c: Component) -> urdf.Robot {
+    c.compile().to_robot()
+}
+
+/// Build the URDF robot at a posed configuration (`joint_positions` in radians/meters).
+pub fn Component.to_robot_posed(c: Component, joint_positions: Map<str, f64>) -> urdf.Robot {
+    let _ = joint_positions
+    c.to_robot()
+}

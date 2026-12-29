@@ -1,0 +1,201 @@
+namespace components
+
+/// Complete motorized actuator specification: stage, number of stages, motor preset and
+/// output-side options.
+pub struct ActuatorSpec {
+    pub stage: StageSpec
+    pub stages: u64
+    pub motor: MotorPreset
+    pub output_hub: bool
+    pub output_hub_thickness_mm: f64
+    pub output_free_length_mm: f64
+    pub heat_set_inserts: bool
+    pub moteus_shroud: bool
+    pub motor_enclosure: bool
+    pub tire_mount_flush: bool
+}
+
+pub fn ActuatorSpec.new(stage: StageSpec, motor: MotorPreset) -> ActuatorSpec {
+    ActuatorSpec {
+        stage: stage.clone()
+        stages: 1
+        motor: motor.clone()
+        output_hub: true
+        output_hub_thickness_mm: 10.0
+        output_free_length_mm: 0.0
+        heat_set_inserts: true
+        moteus_shroud: false
+        motor_enclosure: true
+        tire_mount_flush: true
+    }
+}
+
+pub fn ActuatorSpec.with_stages(move a: ActuatorSpec, stages: u64) -> ActuatorSpec {
+    ActuatorSpec { stages: if stages < 1 { 1 } else if stages > 2 { 2 } else { stages }, ..a }
+}
+
+pub fn ActuatorSpec.with_output_hub(move a: ActuatorSpec, enabled: bool) -> ActuatorSpec {
+    ActuatorSpec { output_hub: enabled, ..a }
+}
+
+pub fn ActuatorSpec.with_hub_thickness(move a: ActuatorSpec, thickness_mm: f64) -> ActuatorSpec {
+    ActuatorSpec { output_hub_thickness_mm: thickness_mm, ..a }
+}
+
+pub fn ActuatorSpec.with_free_length(move a: ActuatorSpec, free_length_mm: f64) -> ActuatorSpec {
+    ActuatorSpec { output_free_length_mm: free_length_mm, ..a }
+}
+
+pub fn ActuatorSpec.with_heat_set_inserts(move a: ActuatorSpec, enabled: bool) -> ActuatorSpec {
+    ActuatorSpec { heat_set_inserts: enabled, ..a }
+}
+
+pub fn ActuatorSpec.with_moteus_shroud(move a: ActuatorSpec, enabled: bool) -> ActuatorSpec {
+    ActuatorSpec { moteus_shroud: enabled, ..a }
+}
+
+pub fn ActuatorSpec.with_motor_enclosure(move a: ActuatorSpec, enabled: bool) -> ActuatorSpec {
+    ActuatorSpec { motor_enclosure: enabled, ..a }
+}
+
+pub fn ActuatorSpec.with_tire_mount_flush(move a: ActuatorSpec, enabled: bool) -> ActuatorSpec {
+    ActuatorSpec { tire_mount_flush: enabled, ..a }
+}
+
+/// Signed total reduction of the actuator (stage ratio raised to the stage count).
+pub fn ActuatorSpec.total_ratio(a: ActuatorSpec) -> f64 {
+    let r = a.stage.ratio()
+    let n = if a.stages < 1 { 1 } else { a.stages }
+    if n == 1 { r } else { r * r }
+}
+
+/// Estimated axial height (mm) of one stage along Z.
+pub fn stage_height_estimate(s: StageSpec) -> f64 {
+    match s {
+        StageSpec.Planetary(p) => p.gear_length_mm + 8.0,
+        StageSpec.Stepped(p) => p.tier1_length_mm + p.tier2_length_mm + p.gap_mm + 2.0,
+        StageSpec.Wolfrom(p) => p.fixed_length_mm + p.output_length_mm + p.gap_mm + 2.0,
+        StageSpec.Cycloidal(p) => p.num_disks.to_f64() * p.disk_thickness_mm + (p.num_disks.to_f64() - 1.0) * p.gap_mm + 9.0,
+        StageSpec.Harmonic(p) => std.f64.max(p.cup_length_mm, p.gear_length_mm),
+        StageSpec.FlatHarmonic(p) => p.ring_length_mm + 2.0,
+    }
+}
+
+fn stage_outer_radius_estimate(s: StageSpec) -> f64 {
+    match s {
+        StageSpec.Planetary(p) => gear_pitch_radius(p.module_mm, planetary_ring_teeth(p)) + 1.25 * p.module_mm + std.f64.max(2.6 * p.module_mm, 4.0),
+        StageSpec.Stepped(p) => gear_pitch_radius(p.module_mm, umax(stepped_fixed_ring_teeth(p), stepped_output_ring_teeth(p))) + 1.25 * p.module_mm + std.f64.max(2.6 * p.module_mm, 4.0),
+        StageSpec.Wolfrom(p) => gear_pitch_radius(p.module_mm, umax(wolfrom_ring1_teeth(p), wolfrom_ring2_teeth(p))) + 1.25 * p.module_mm + std.f64.max(2.6 * p.module_mm, 4.0),
+        StageSpec.Cycloidal(p) => p.pin_circle_radius_mm + p.ring_pin_radius_mm + 6.0,
+        StageSpec.Harmonic(p) => gear_pitch_radius(p.module_mm, p.flex_teeth + p.tooth_diff) + 1.25 * p.module_mm + std.f64.max(2.5 * p.module_mm, 3.0),
+        StageSpec.FlatHarmonic(p) => gear_pitch_radius(p.module_mm, p.flex_teeth + p.tooth_diff) + 1.25 * p.module_mm + std.f64.max(2.5 * p.module_mm, 3.0),
+    }
+}
+
+fn motor_radius_estimate(m: MotorPreset) -> f64 {
+    if m.kind is MotorKind.Nema { m.face_mm * 0.5 } else { m.diameter_mm * 0.5 }
+}
+
+/// Build the full motorized gearbox actuator component: motor, motor cap/housing, one or two
+/// gearbox stages, and an output hub, joined by mates and joints.
+pub fn motorized_gearbox(name: str, spec: ActuatorSpec) -> cad.Component needs { kernel.Solidcore } {
+    let motor = spec.motor
+    let n_stages = if spec.stages < 1 { 1 } else if spec.stages > 2 { 2 } else { spec.stages }
+    let h = stage_height_estimate(spec.stage)
+    let gap = 1.0
+    let rm = motor_radius_estimate(motor)
+    let cap_t = 5.0
+    let stage_r = stage_outer_radius_estimate(spec.stage)
+    let body_r = std.f64.max(rm, stage_r * 0.55)
+    let body_len = motor.body_length_mm
+    // Axial layout: stage 1 centered on z = 0, stage 2 above it, motor below z = -h/2.
+    let motor_top_z = -h * 0.5 - 1.0
+    let cap_z = motor_top_z - cap_t * 0.5
+    let motor_z = motor_top_z - cap_t - body_len * 0.5
+    let top_z = if n_stages == 1 { h * 0.5 } else { h * 0.5 + gap + h }
+    let pla = geom.Density.pla()
+    let aluminum = geom.Density.aluminum_6061()
+    let comp = cad.Component.new(name.clone())
+        .with_description("Motorized ${spec.stage.display_name()} actuator (${motor.name}, ${n_stages} stage)")
+        .with_param("motor", motor.name.clone())
+        .with_param("stage", spec.stage.kind())
+        .with_param_f64("stages", n_stages.to_f64())
+        .with_param_f64("ratio", spec.total_ratio())
+    // Motor body.
+    let motor_body = if motor.kind is MotorKind.Nema {
+        cad.BodyPart.box_mm("motor", motor.face_mm, motor.face_mm, body_len).at(0.0, 0.0, motor_z)
+    } else {
+        cad.BodyPart.cylinder_mm("motor", motor.diameter_mm, body_len).at(0.0, 0.0, motor_z)
+    }
+    comp = comp.add_body(motor_body.with_color(geom.Rgb.dark_gray()))
+    // Motor shaft.
+    let shaft_len = motor.shaft_length_mm
+    if shaft_len > 0.0 && motor.shaft_diameter_mm > 0.0 {
+        let shaft = cad.BodyPart.cylinder_mm("motor_shaft", motor.shaft_diameter_mm, shaft_len)
+            .at(0.0, 0.0, motor_top_z - cap_t + shaft_len * 0.5)
+        comp = comp.add_body(shaft.with_color(geom.Rgb.white()))
+    }
+    // Motor cap plate.
+    let cap = if motor.kind is MotorKind.Nema {
+        cad.BodyPart.box_mm("motor_cap", motor.face_mm + 8.0, motor.face_mm + 8.0, cap_t).at(0.0, 0.0, cap_z)
+    } else {
+        cad.BodyPart.cylinder_mm("motor_cap", motor.diameter_mm + 8.0, cap_t).at(0.0, 0.0, cap_z)
+    }
+    comp = comp.add_body(cap.with_color(geom.Rgb.blue()))
+    // Motor enclosure barrel.
+    if spec.motor_enclosure && !(motor.kind is MotorKind.Nema) {
+        let enc_h = body_len + 4.0
+        let enc = cad.BodyPart.tube_mm("motor_enclosure", motor.diameter_mm + 6.0, motor.diameter_mm + 1.2, enc_h)
+            .at(0.0, 0.0, motor_z)
+        comp = comp.add_body(enc.with_color(geom.Rgb.gray()))
+    }
+    // Moteus rear shroud.
+    if spec.moteus_shroud {
+        let shroud = cad.BodyPart.tube_mm("moteus_shroud", motor.diameter_mm + 4.0, motor.diameter_mm - 2.0, 10.0)
+            .at(0.0, 0.0, motor_z - body_len * 0.5 - 5.0)
+        comp = comp.add_body(shroud.with_color(geom.Rgb.dark_gray()))
+    }
+    // Stage attachment mates.
+    comp = comp.add_mate_mm_deg("gearbox_mount", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+        .add_mate_mm_deg("motor_mount", 0.0, 0.0, motor_top_z, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    // Stage 1.
+    let stage1 = spec.stage.build()
+    comp = comp.attach_exploded("stage1_input", "gearbox_mount", stage1, "input", cad.JointSpec.fixed().with_flip_axis(), cad.ExplodeSpec.along_mate(25.0, 1))
+    // For clarity the stage gearbox is held fixed to the actuator body in the simplified model.
+    if n_stages >= 2 {
+        comp = comp.add_mate_mm_deg("stage2_mount", 0.0, 0.0, h + gap, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+        let stage2 = spec.stage.build()
+        comp = comp.attach_exploded("stage2_input", "stage2_mount", stage2, "input", cad.JointSpec.fixed().with_flip_axis(), cad.ExplodeSpec.along_mate(25.0, 2))
+    }
+    // Output hub attached at the top of the last stage.
+    if spec.output_hub {
+        let hub_t = spec.output_hub_thickness_mm
+        let hub_r = std.f64.max(stage_r * 0.72, std.f64.max(sun_r_estimate(spec.stage), rm * 0.8))
+        let hub = cad.Component.new("output_hub")
+            .with_description("Output hub plate (${hub_t} mm thick)")
+        let plate = cad.BodyPart.cylinder_mm("output_hub", hub_r * 2.0, hub_t).at(0.0, 0.0, hub_t * 0.5)
+        let bore_d = if spec.heat_set_inserts { 4.2 } else { 5.2 }
+        let mut_hub = hub
+        let hub_node = plate.body
+            .cut_with(brep.Shape.cylinder(bore_d, hub_t * 1.4).with_name("bore").translate(0.0, 0.0, hub_t * 0.5))
+        let hub_body = cad.BodyPart.from_node_best_effort("output_hub", hub_node, aluminum)
+        mut_hub = mut_hub.add_body(hub_body.with_color(geom.Rgb.orange()))
+        comp = comp.add_mate_mm_deg("output_mount", 0.0, 0.0, top_z, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+        comp = comp.attach_exploded("output", "output_mount", mut_hub, "origin", cad.JointSpec.fixed().with_flip_axis(), cad.ExplodeSpec.along_mate(12.0, 3))
+    }
+    let _ = (pla, body_r)
+    comp
+}
+
+fn sun_r_estimate(s: StageSpec) -> f64 {
+    match s {
+        StageSpec.Planetary(p) => gear_tip_radius(p.module_mm, p.sun_teeth),
+        StageSpec.Stepped(p) => gear_tip_radius(p.module_mm, p.sun_teeth),
+        StageSpec.Wolfrom(p) => gear_tip_radius(p.module_mm, p.sun_teeth),
+        StageSpec.Cycloidal(p) => p.pin_circle_radius_mm * 0.28,
+        StageSpec.Harmonic(p) => p.flex_teeth.to_f64() * p.module_mm * 0.2,
+        StageSpec.FlatHarmonic(p) => p.flex_teeth.to_f64() * p.module_mm * 0.2,
+    }
+}
+
+fn umax(a: u64, b: u64) -> u64 { if a > b { a } else { b } }

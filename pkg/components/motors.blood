@@ -1,0 +1,177 @@
+namespace components
+
+@derive(Copy, Show, Eq)
+pub enum MotorKind {
+    Bldc
+    Nema
+    A12
+}
+
+/// A motor or actuator preset (dimensions in mm, torque in N*m, mass in grams).
+pub struct MotorPreset {
+    pub name: str
+    pub kind: MotorKind
+    pub diameter_mm: f64
+    pub face_mm: f64
+    pub body_length_mm: f64
+    pub shaft_diameter_mm: f64
+    pub shaft_length_mm: f64
+    pub kv: f64
+    pub pole_pairs: u64
+    pub voltage_v: f64
+    pub current_rated_a: f64
+    pub current_peak_a: f64
+    pub rated_torque_nm: f64
+    pub max_rad_s: f64
+    pub mass_g: f64
+    pub cost_usd: f64
+    pub bolt_circle_mm: f64
+    pub mount_hole_mm: f64
+    pub bearing: str
+    pub driver: str
+}
+
+fn bldc(
+    move name: str, diameter_mm: f64, body_length_mm: f64, kv: f64, pole_pairs: u64, voltage_v: f64,
+    current_rated_a: f64, current_peak_a: f64, shaft_diameter_mm: f64, shaft_length_mm: f64,
+    mass_g: f64, cost_usd: f64, bolt_circle_mm: f64, mount_hole_mm: f64, move bearing: str,
+) -> MotorPreset {
+    let kt = if kv > 0.0 { 8.27 / kv } else { 0.0 }
+    MotorPreset {
+        name
+        kind: MotorKind.Bldc
+        diameter_mm
+        face_mm: 0.0
+        body_length_mm
+        shaft_diameter_mm
+        shaft_length_mm
+        kv
+        pole_pairs
+        voltage_v
+        current_rated_a
+        current_peak_a
+        rated_torque_nm: kt * current_rated_a
+        max_rad_s: 200.0
+        mass_g
+        cost_usd
+        bolt_circle_mm
+        mount_hole_mm
+        bearing
+        driver: "moteus"
+    }
+}
+
+fn nema(
+    move name: str, face_mm: f64, body_length_mm: f64, shaft_diameter_mm: f64, shaft_length_mm: f64,
+    rated_torque_nm: f64, max_rad_s: f64, voltage_v: f64, current_rated_a: f64,
+    current_peak_a: f64, move driver: str, cost_usd: f64, bolt_circle_mm: f64, mount_hole_mm: f64,
+) -> MotorPreset {
+    MotorPreset {
+        name
+        kind: MotorKind.Nema
+        diameter_mm: face_mm
+        face_mm
+        body_length_mm
+        shaft_diameter_mm
+        shaft_length_mm
+        kv: 0.0
+        pole_pairs: 50
+        voltage_v
+        current_rated_a
+        current_peak_a
+        rated_torque_nm
+        max_rad_s
+        mass_g: face_mm * face_mm * body_length_mm * 0.0024
+        cost_usd
+        bolt_circle_mm
+        mount_hole_mm
+        bearing: "6000"
+        driver
+    }
+}
+
+/// The five low-KV BLDC outrunner presets plus the measured A12 8318 100KV motor.
+pub fn bldc_presets() -> Vec<MotorPreset> {
+    [
+        bldc("5010_360kv", 50.0, 20.0, 360.0, 12, 24.0, 15.0, 20.0, 4.0, 20.0, 80.0, 16.0, 19.0, 3.2, "624"),
+        bldc("5008_335kv", 52.0, 25.0, 335.0, 12, 24.0, 12.0, 18.0, 4.0, 20.0, 100.0, 18.0, 19.0, 3.2, "624"),
+        bldc("5208_180kv", 52.0, 28.0, 180.0, 12, 24.0, 12.0, 18.0, 6.0, 22.0, 110.0, 22.0, 25.0, 3.2, "626"),
+        bldc("5065_270kv", 50.0, 65.0, 270.0, 12, 36.0, 35.0, 45.0, 8.0, 25.0, 420.0, 32.0, 25.0, 3.2, "688"),
+        bldc("6354_190kv", 63.0, 54.0, 190.0, 14, 36.0, 45.0, 55.0, 10.0, 30.0, 580.0, 38.0, 30.0, 4.2, "6000"),
+        a12_preset(),
+    ]
+}
+
+/// A12 8318 100KV measured outrunner.
+pub fn a12_preset() -> MotorPreset {
+    let kt = 8.27 / 100.0
+    MotorPreset {
+        name: "a12"
+        kind: MotorKind.A12
+        diameter_mm: 91.0
+        face_mm: 0.0
+        body_length_mm: 32.0
+        shaft_diameter_mm: 12.0
+        shaft_length_mm: 0.0
+        kv: 100.0
+        pole_pairs: 21
+        voltage_v: 48.0
+        current_rated_a: 60.0
+        current_peak_a: 120.0
+        rated_torque_nm: kt * 60.0
+        max_rad_s: 150.0
+        mass_g: 510.0
+        cost_usd: 159.0
+        bolt_circle_mm: 32.0
+        mount_hole_mm: 4.5
+        bearing: "6901"
+        driver: "moteus"
+    }
+}
+
+pub fn nema_presets() -> Vec<MotorPreset> {
+    [
+        nema("nema8", 20.0, 28.0, 4.0, 20.0, 0.03, 40.0, 24.0, 0.6, 0.8, "A4988", 12.0, 16.0, 2.5),
+        nema("nema11", 28.0, 32.0, 5.0, 20.0, 0.09, 35.0, 24.0, 1.0, 1.2, "A4988", 14.0, 23.0, 2.5),
+        nema("nema14", 35.0, 34.0, 5.0, 20.0, 0.18, 30.0, 24.0, 1.2, 1.6, "A4988", 16.0, 26.0, 3.0),
+        nema("nema17", 42.3, 40.0, 5.0, 24.0, 0.45, 30.0, 24.0, 1.5, 1.9, "A4988", 12.0, 31.0, 3.0),
+        nema("nema23", 56.4, 56.0, 6.35, 21.0, 1.2, 25.0, 24.0, 2.8, 3.5, "TMC2209", 25.0, 47.14, 5.0),
+        nema("nema24", 60.0, 60.0, 8.0, 24.0, 2.0, 20.0, 24.0, 3.5, 4.5, "TMC2209", 35.0, 50.0, 8.0),
+        nema("nema34", 86.0, 86.0, 14.0, 32.0, 6.0, 15.0, 48.0, 4.2, 5.5, "DM542", 55.0, 69.6, 6.0),
+        nema("nema42", 110.4, 120.0, 19.05, 38.1, 12.0, 10.0, 48.0, 5.0, 6.5, "DM542", 110.0, 88.9, 8.0),
+    ]
+}
+
+pub fn motor_presets() -> Vec<MotorPreset> {
+    let out = bldc_presets()
+    for p in move nema_presets() {
+        out.push(p)
+    }
+    out
+}
+
+/// Look up a motor preset by name (case-insensitive; accepts `nema17`/`NEMA17`/`17` and
+/// `a12`/`a12_8318_100kv`).
+pub fn motor_preset(name: str) -> Option<MotorPreset> {
+    let lower = std.text.ascii_lower_str(name.trim())
+    let key = if lower == "a12_8318_100kv" || lower == "a12-8318-100kv" { "a12" } else if lower == "17" { "nema17" } else if lower == "23" { "nema23" } else if lower.starts_with("nema") || lower == "a12" || lower.contains("kv") { lower.clone() } else if lower.starts_with("a12") { "a12" } else { lower.clone() }
+    for p in motor_presets() {
+        if p.name == key {
+            return .Some(p.clone())
+        }
+    }
+    .None
+}
+
+pub fn motor_preset_names() -> Vec<str> {
+    let out: Vec<str> = []
+    for p in motor_presets() {
+        out.push(p.name.clone())
+    }
+    out
+}
+
+/// Rated torque of a BLDC motor from its KV and rated current (Kt = 8.27 / KV).
+pub fn bldc_torque_constant(kv: f64) -> f64 {
+    if kv > 0.0 { 8.27 / kv } else { 0.0 }
+}

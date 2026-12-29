@@ -1,0 +1,17 @@
+/// `components`: parametric mechanical parts and gearbox designs. Involute spur gears, internal
+/// ring gears, cycloidal disks, all six coaxial gearbox topologies (planetary, stepped,
+/// wolfrom, cycloidal, cup harmonic, flat harmonic), BLDC/A12/NEMA motor presets, stage
+/// recommendations, and the motorized gearbox actuator builder.
+Package {
+    name: "components"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "geom" }
+        Dep { name: "sketch" }
+        Dep { name: "brep" }
+        Dep { name: "cad" }
+        Dep { name: "urdf" }
+        Dep { name: "kernel", allow_ffi: true }
+    ]
+    caps: []
+}

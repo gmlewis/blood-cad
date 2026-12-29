@@ -1,0 +1,97 @@
+# Architecture
+
+```
+ Blood design package (main.blood)
+   │  uses fluent values
+   ▼
+ pkg/components ──► pkg/cad ──► pkg/urdf
+   │                  │
+   │                  ▼
+   └──────────────► pkg/brep ──► pkg/sketch ──► pkg/geom
+                      │  (geometry tree, evaluation, STEP/STL)
+                      ▼
+                   pkg/kernel  (extern service kernel.Solidcore)
+                      │  FFI static library
+                      ▼
+ kernel/ (Rust staticlib) ──► SolidCore crates (solidcore, solidcore-ops,
+                                              solidcore-step, solidcore-tess,
+                                              solidcore-record)
+```
+
+## Layers
+
+### `geom` — pure math
+`Vec2`, `Vec3`, `Mat3`, `Transform` (rotate `Rz*Ry*Rx` then translate), `Plane`, `Aabb`, `Rgb`,
+`Rgba`, `Length`, `Angle`, `Mass`, `Density`, deterministic `fmt_num`/`fmt_fixed`, JSON/XML
+escaping. No external dependencies.
+
+### `sketch` — 2D profiles
+`Seg2` (line, arc), `Loop2` (closed segment loop with exact signed area and bounds),
+`Profile2D` (outer loop + holes, normalized windings), `Sketch2D` (centered fluent 2D kit),
+`PointPattern2D`, `HolePattern`, `Fit`. Profiles encode to flat arrays for the kernel's
+`bc_extrude` / `bc_revolve`.
+
+### `kernel` — FFI surface
+Declares `pub extern service Solidcore` with the `bc_*` C symbols and links
+`vendor/lib/libbloodcad_kernel.a` (built by `scripts/build-kernel.sh`). `Error`,
+`require_handle`, `require_ok`, `last_error` wrap statuses into a Blood failure type.
+
+### `brep` — solid tree + evaluator
+Immutable `brep.Shape` tree (`Box`, `Cylinder`, `Cone`, `Sphere`, `Torus`, `Extruded`,
+`Revolved`, `ImportedStep`, `Union`, `Difference`, `Intersect`, `Fillet`, `Chamfer`, `Shell`)
+with `SceneNode { shape, name, color, placement }`. `brep/eval.blood` walks the tree, encodes
+profiles, and calls kernel operations into a body-handle arena; queries free their handles.
+Public queries (`mass_properties`, `bounds`, `tessellate`, `to_step_text`, `write_step`,
+`write_stl`) are offered on `SceneNode` and `Design`.
+
+### `urdf` — robot model
+`Robot`/`Link`/`Joint`/`Inertial` etc. in SI units, analytic and triangle-mesh inertia,
+forward kinematics (including mimic joints), structural/physical diagnostics, deterministic
+URDF XML, and MuJoCo MJCF export.
+
+### `cad` — intent tree
+`BodyPart` (geometry + density + inertial + `PartMeta`), `MateConnector` and `snap_mates`,
+`JointSpec` / `ConnectionKind`, `Component` with `attach`/`attach_internal`/`attach_exploded`.
+`compile.blood` flattens the tree into `CompiledLink`s (world transforms in mm/degrees),
+merges `MergeRigid` children, creates URDF links/joints/transmissions, and estimates shape
+bounds for URDF collision geometry. `outputs.blood` produces world-posed `brep.Design`s
+(assembled, exploded, posed, per-link), BOM CSV, inspection JSON, static torque analysis, and
+summary/assembly-plan text.
+
+### `components` — mechanical library
+Involute gear and cycloidal disk outline generators (`gears.blood`), the six coaxial gearbox
+builders (`gearboxes.blood`), motor presets (`motors.blood`), `StageSpec` + recommendation
+search (`stages.blood`), and the motorized actuator assembler (`actuator.blood`).
+
+### `view` — SVG renderer
+Orthographic projection with configurable yaw/pitch, back-face culling, painter's sort and
+Lambert shading on `brep.Mesh`; single view, four-view sheet, or file writers.
+
+### `cli` — command-line runner
+`run_component` and `run_design` parse flags, print reports, export files, optionally invoke
+`solidcraft-cli snapshot` for PNG, and return exit codes (0 ok, 1 failure, 2 usage).
+
+### `tools/*` — studios
+`gearbox_studio` and `actuator_studio` hold a parameter `State`, parse CLI flags (including
+`--goal`/`--pick` recommendation search), export STEP/STL/PNG in-process through the kernel,
+and emit standalone Blood packages via `--export-blood`.
+
+### `kernel/` — SolidCore bridge
+`State` holds a mutex-guarded registry of `solidcore_ops::Body` handles, tessellation meshes,
+import sessions, and STEP export sessions. Booleans consume both operands; STEP export
+sessions take ownership and convert bodies to records via `to_record`. Extrusion builds
+record `Region2` loops with exact line/arc segments and calls
+`solidcore_ops::prism::extrude_planar_regions`; revolutions use
+`solidcore_ops::sweep::revolve`; fillet/chamfer select record edges geometrically and call
+`solidcore_ops::blend::blend_ordered`; shell selects planar faces and calls
+`solidcore_ops::offset::shell`; tessellation uses `solidcore_tess::plan`; STEP export uses
+`solidcore_step::write::product::bodies`; STEP import parses with `solidcore_step::p21` and
+`solidcore_step::topology::read_solids`.
+
+## Units and coordinates
+
+- CAD: millimeters, degrees for Euler/axis-angle builders, Z up.
+- `urdf`: meters, radians, kilograms.
+- `Transform`: row-major `Mat3` + translation; `Rz*Ry*Rx`.
+- `BodyPart` inertial is kept in the owning component frame; `.at`, `.rotated`,
+  `.place_mm_deg`, `.transform_by_mm` update both geometry and inertial.

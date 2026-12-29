@@ -1,0 +1,113 @@
+namespace brep
+
+test "box volume, bounds and tessellation" {
+    provide { kernel.Solidcore } {
+        let n = Shape.box(10.0, 20.0, 30.0).with_name("box")
+        let mp = n.mass_properties()?
+        assert std.f64.abs(mp.volume_mm3 - 6000.0) < 1.0e-6
+        assert std.f64.abs(mp.area_mm2 - 2200.0) < 1.0e-6
+        assert std.f64.abs(mp.centroid.x) < 1.0e-9
+        let b = n.bounds()?
+        assert std.f64.abs(b.min.x + 5.0) < 1.0e-9 && std.f64.abs(b.max.z - 15.0) < 1.0e-9
+        let m = n.tessellate(0.1)?
+        assert m.triangle_count() == 12
+        assert m.vertex_count() == 24
+    }
+}
+
+test "cylinder subtract and union" {
+    provide { kernel.Solidcore } {
+        let plate = Shape.box(40.0, 40.0, 10.0).with_name("plate")
+        let hole = Shape.cylinder(10.0, 20.0).with_name("hole")
+        let drilled = plate.cut_with(hole)
+        let v = drilled.volume_mm3()?
+        let expected = 40.0 * 40.0 * 10.0 - std.f64.PI * 25.0 * 10.0
+        assert std.f64.abs(v - expected) / expected < 1.0e-5
+        let boss = Shape.cylinder(12.0, 8.0).with_name("boss").translate(0.0, 0.0, 9.0)
+        let part = drilled.union_with(boss)
+        let v2 = part.volume_mm3()?
+        assert std.f64.abs(v2 - (expected + std.f64.PI * 36.0 * 8.0)) / v2 < 1.0e-5
+    }
+}
+
+test "extruded rounded rect with hole" {
+    provide { kernel.Solidcore } {
+        let s = sketch.Sketch2D.rounded_rect(60.0, 40.0, 6.0).with_hole_circle(0.0, 0.0, 8.0)
+        let n = Shape.extruded_sketch(s, geom.Plane.XY, 5.0).with_name("bracket")
+        let v = n.volume_mm3()?
+        let area = 60.0 * 40.0 - (4.0 - std.f64.PI) * 36.0 - std.f64.PI * 16.0
+        assert std.f64.abs(v - area * 5.0) / (area * 5.0) < 1.0e-5
+    }
+}
+
+test "step export and re-import round trip" {
+    provide { kernel.Solidcore } {
+        let n = Shape.box(20.0, 10.0, 5.0).with_name("block")
+        let v1 = n.clone().volume_mm3()?
+        let text = n.clone().to_step_text()?
+        assert text.contains("ISO-10303-21")
+        assert text.contains("MANIFOLD_SOLID_BREP")
+        let back = Shape.imported_step(text).with_name("reimported")
+        let v2 = back.volume_mm3()?
+        assert std.f64.abs(v1 - v2) / v1 < 1.0e-6
+    }
+}
+
+test "transform and fuse two boxes" {
+    provide { kernel.Solidcore } {
+        let a = Shape.box(10.0, 10.0, 10.0).with_name("a").translate(0.0, 0.0, 0.0)
+        let b = Shape.box(10.0, 10.0, 10.0).with_name("b").translate(10.0, 0.0, 0.0)
+        let u = a.union_with(b)
+        assert std.f64.abs(u.volume_mm3()? - 2000.0) < 1.0e-6
+        let c = Shape.box(10.0, 10.0, 10.0).with_name("c").rotate_z(45.0)
+        assert std.f64.abs(c.volume_mm3()? - 1000.0) < 1.0e-6
+    }
+}
+
+test "fillet and chamfer all edges of a box" {
+    provide { kernel.Solidcore } {
+        let block = Shape.box(20.0, 20.0, 10.0).with_name("block")
+        let rounded = block.clone().fillet(2.0, EdgeSelector.all())
+        let v = rounded.volume_mm3()?
+        // Box volume minus the 12 edge round losses (approx: 12 edges * (r^2 - pi r^2/4) * L) and corners.
+        assert v > 3000.0 && v < 4000.0
+        let chamfered = block.chamfer(1.5, EdgeSelector.all())
+        let vc = chamfered.volume_mm3()?
+        assert vc < 4000.0 && vc > 3000.0
+    }
+}
+
+test "shell opens top face" {
+    provide { kernel.Solidcore } {
+        let box = Shape.box(40.0, 30.0, 20.0).with_name("box")
+        let cup = box.shell(2.0, FaceSelector.on_horizontal_plane(10.0))
+        let v = cup.volume_mm3()?
+        // Outer shell walls: bottom 40*30*2 + walls approx 2*(40+30)*2*18 = 2400 + 5040 = 7440 mm^3.
+        assert v > 6000.0 && v < 9000.0
+    }
+}
+
+test "revolve a rectangle into a ring" {
+    provide { kernel.Solidcore } {
+        // Profile in XZ: x = radius (20..30), y = z (0..10).
+        let p = sketch.Loop2.rect(10.0, 10.0).translate(20.0, 0.0)
+        let prof = sketch.Profile2D.new(p)
+        let ring = Shape.revolved_z(prof, 360.0).with_name("ring")
+        let v = ring.volume_mm3()?
+        let expected = std.f64.PI * (30.0 * 30.0 - 20.0 * 20.0) * 10.0
+        assert std.f64.abs(v - expected) / expected < 1.0e-4
+    }
+}
+
+test "design writes multi-body step file" {
+    provide { kernel.Solidcore } {
+        let d = Design.new("assembly")
+            .with_description("two bodies")
+            .add(Shape.box(10.0, 10.0, 10.0).with_name("base").with_color(geom.Rgb.blue()))
+            .add(Shape.cylinder(8.0, 12.0).with_name("post").with_color(geom.Rgb.orange()).translate(0.0, 0.0, 5.0))
+        let text = d.to_step_text()?
+        assert text.contains("base") && text.contains("post")
+        let b = d.bounds()?
+        assert std.f64.abs(b.max.z - 11.0) < 1.0e-9
+    }
+}

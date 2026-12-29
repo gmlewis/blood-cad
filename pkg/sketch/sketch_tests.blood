@@ -1,0 +1,47 @@
+namespace sketch
+
+
+test "polygon loop area matches shoelace" {
+    let l = Loop2.rect(10.0, 4.0)
+    assert l.signed_area() == 40.0
+    let c = Loop2.circle(geom.Vec2.zero(), 5.0)
+    assert std.f64.abs(c.signed_area() - std.f64.PI * 25.0) < 1.0e-9
+}
+
+test "rounded rect and slot profiles" {
+    let rr = Loop2.rounded_rect(40.0, 20.0, 5.0)
+    let expected = 40.0 * 20.0 - (4.0 - std.f64.PI) * 25.0
+    assert std.f64.abs(rr.signed_area() - expected) < 1.0e-6
+    let slot = Loop2.slot(30.0, 10.0)
+    let expected_slot = 20.0 * 10.0 + std.f64.PI * 25.0
+    assert std.f64.abs(slot.signed_area() - expected_slot) < 1.0e-6
+    let (x0, y0, x1, y1) = slot.bounds(32)
+    assert std.f64.abs(x1 - 15.0) < 0.05 && std.f64.abs(y1 - 5.0) < 1.0e-9
+    assert std.f64.abs(x0 + 15.0) < 0.05 && std.f64.abs(y0 + 5.0) < 1.0e-9
+}
+
+test "sketch holes subtract area and wind clockwise" {
+    let s = Sketch2D.rounded_rect(60.0, 40.0, 6.0)
+        .with_hole_circle(0.0, 0.0, 8.0)
+        .with_bolt_circle(0.0, 0.0, 4, 40.0, 3.4, 45.0)
+    let p = s.to_profile()
+    assert p.holes.len() == 5
+    for h in p.holes {
+        assert h.signed_area() < 0.0
+    }
+    let expected = 60.0 * 40.0 - (4.0 - std.f64.PI) * 36.0 - std.f64.PI * 16.0 - 4.0 * std.f64.PI * 2.89
+    assert std.f64.abs(p.area() - expected) < 1.0e-6
+}
+
+test "patterns place points" {
+    let ring = PointPattern2D.ring(4, 20.0, 0.0, 0.0, 0.0)
+    assert ring.points.len() == 4
+    assert std.f64.abs(ring.points[0].x - 10.0) < 1.0e-12
+    assert std.f64.abs(ring.points[1].y - 10.0) < 1.0e-12
+    let grid = PointPattern2D.grid(2, 3, 5.0, 4.0, 0.0, 0.0)
+    assert grid.points.len() == 6
+    let p0 = grid.points[0]
+    let x0 = p0.x
+    let y0 = p0.y
+    assert x0 == -2.5 && y0 == -4.0
+}

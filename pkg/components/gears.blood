@@ -1,0 +1,208 @@
+namespace components
+
+/// Involute function `inv(a) = tan(a) - a` (radians).
+pub fn involute_inv(a_rad: f64) -> f64 { std.f64.tan(a_rad) - a_rad }
+
+pub fn gear_pitch_radius(module_mm: f64, teeth: u64) -> f64 {
+    module_mm * teeth.to_f64() * 0.5
+}
+
+/// Root circle radius of an external gear.
+pub fn gear_root_radius(module_mm: f64, teeth: u64) -> f64 {
+    module_mm * (teeth.to_f64() * 0.5 - 1.25)
+}
+
+/// Tip (addendum) circle radius of an external gear.
+pub fn gear_tip_radius(module_mm: f64, teeth: u64) -> f64 {
+    module_mm * (teeth.to_f64() * 0.5 + 1.0)
+}
+
+/// Recommended bore radius leaving safe wall under a gear's root circle (0 when too thin).
+pub fn safe_bore_radius(module_mm: f64, teeth: u64) -> f64 {
+    let root_r = module_mm * (teeth.to_f64() * 0.5 - 1.25)
+    let b = std.f64.min(root_r * 0.42, root_r - 1.6)
+    if root_r <= 0.0 || b < 1.2 { 0.0 } else { b }
+}
+
+fn push_pt(mut pts: Vec<geom.Vec2>, r: f64, ang_rad: f64) {
+    pts.push(geom.Vec2 { x: r * ang_rad.cos(), y: r * ang_rad.sin() })
+}
+
+/// Half-tooth angle of a spur gear tooth at radius `r`.
+fn half_tooth_angle(r: f64, rb: f64, half_pitch: f64, inv_p: f64, external: bool) -> f64 {
+    let alpha_r = std.f64.acos(std.f64.clamp(rb / std.f64.max(r, 1.0e-9), -1.0, 1.0))
+    let inv_r = involute_inv(alpha_r)
+    if external { half_pitch - (inv_r - inv_p) } else { half_pitch + (inv_r - inv_p) }
+}
+
+/// Closed counter-clockwise outline of an external involute spur gear.
+pub fn external_gear_loop(
+    module_mm: f64, teeth: u64, pressure_angle_deg: f64, backlash_mm: f64,
+) -> sketch.Loop2 {
+    let z = std.f64.max(teeth.to_f64(), 6.0)
+    let rp = module_mm * z * 0.5
+    let pa = geom.deg_to_rad(pressure_angle_deg)
+    let rb = rp * pa.cos()
+    let ra = rp + module_mm
+    let rf = std.f64.max(rp - 1.25 * module_mm, module_mm * 0.25)
+    let inv_p = involute_inv(pa)
+    let half_pitch = std.f64.PI / (2.0 * z) - backlash_mm / (2.0 * rp)
+    let r_start = std.f64.max(rf, rb * 1.000001)
+    let steps: u64 = 5
+    let pts: Vec<geom.Vec2> = []
+    let pitch_step = 2.0 * std.f64.PI / z
+    let h_root = half_tooth_angle(rf, rb, half_pitch, inv_p, true)
+    let h_tip = half_tooth_angle(ra, rb, half_pitch, inv_p, true)
+    for k in 0..teeth {
+        let center = k.to_f64() * pitch_step
+        if rf < rb {
+            push_pt(mut pts, rf, center - h_root)
+        }
+        for i in 0..(steps + 1) {
+            let t = i.to_f64() / steps.to_f64()
+            let r = r_start + (ra - r_start) * t
+            push_pt(mut pts, r, center - half_tooth_angle(r, rb, half_pitch, inv_p, true))
+        }
+        for i in 1..5 {
+            let t = i.to_f64() / 5.0
+            push_pt(mut pts, ra, center - h_tip + 2.0 * h_tip * t)
+        }
+        for i in 0..(steps + 1) {
+            let t = i.to_f64() / steps.to_f64()
+            let r = ra - (ra - r_start) * t
+            push_pt(mut pts, r, center + half_tooth_angle(r, rb, half_pitch, inv_p, true))
+        }
+        if rf < rb {
+            push_pt(mut pts, rf, center + h_root)
+        }
+        // Root arc to the next tooth.
+        let a_from = center + h_root
+        let a_to = center + pitch_step - h_root
+        for i in 1..4 {
+            let t = i.to_f64() / 4.0
+            push_pt(mut pts, rf, a_from + (a_to - a_from) * t)
+        }
+    }
+    sketch.Loop2.polygon(pts)
+}
+
+/// Closed outline of the toothed inner boundary of an internal (ring) gear; use it as a hole
+/// loop of a ring profile.
+pub fn internal_gear_loop(
+    module_mm: f64, teeth: u64, pressure_angle_deg: f64, backlash_mm: f64,
+) -> sketch.Loop2 {
+    let z = std.f64.max(teeth.to_f64(), 12.0)
+    let rp = module_mm * z * 0.5
+    let pa = geom.deg_to_rad(pressure_angle_deg)
+    let rb = rp * pa.cos()
+    let r_tip = std.f64.max(rp - module_mm, rb * 1.05)
+    let r_root = rp + 1.25 * module_mm
+    let inv_p = involute_inv(pa)
+    let half_pitch = std.f64.PI / (2.0 * z) - backlash_mm / (2.0 * rp)
+    let steps: u64 = 5
+    let pts: Vec<geom.Vec2> = []
+    let pitch_step = 2.0 * std.f64.PI / z
+    let h_tip = half_tooth_angle(r_tip, rb, half_pitch, inv_p, false)
+    let h_root = half_tooth_angle(r_root, rb, half_pitch, inv_p, false)
+    for k in 0..teeth {
+        let center = k.to_f64() * pitch_step
+        // Root arc from previous tooth exit to this tooth entry.
+        let prev_exit = center - pitch_step + h_root
+        for i in 1..4 {
+            let t = i.to_f64() / 4.0
+            push_pt(mut pts, r_root, prev_exit + (center - h_root - prev_exit) * t)
+        }
+        for i in 0..(steps + 1) {
+            let t = i.to_f64() / steps.to_f64()
+            let r = r_root + (r_tip - r_root) * t
+            push_pt(mut pts, r, center - half_tooth_angle(r, rb, half_pitch, inv_p, false))
+        }
+        for i in 1..5 {
+            let t = i.to_f64() / 5.0
+            push_pt(mut pts, r_tip, center - h_tip + 2.0 * h_tip * t)
+        }
+        for i in 0..(steps + 1) {
+            let t = i.to_f64() / steps.to_f64()
+            let r = r_tip + (r_root - r_tip) * t
+            push_pt(mut pts, r, center + half_tooth_angle(r, rb, half_pitch, inv_p, false))
+        }
+    }
+    sketch.Loop2.polygon(pts)
+}
+
+/// Full profile of an external spur gear with an optional centered bore (diameter 0 = solid).
+pub fn spur_gear_profile(
+    module_mm: f64, teeth: u64, pressure_angle_deg: f64, backlash_mm: f64, bore_diam_mm: f64,
+) -> sketch.Profile2D {
+    let outer = external_gear_loop(module_mm, teeth, pressure_angle_deg, backlash_mm)
+    let prof = sketch.Profile2D.new(outer)
+    if bore_diam_mm > 0.0 {
+        prof.with_hole_circle(0.0, 0.0, bore_diam_mm)
+    } else {
+        prof
+    }
+}
+
+/// Full profile of an internal ring gear: outer circle of `outer_radius_mm` minus the toothed
+/// inner boundary.
+pub fn ring_gear_profile(
+    module_mm: f64, ring_teeth: u64, pressure_angle_deg: f64, backlash_mm: f64, outer_radius_mm: f64,
+) -> sketch.Profile2D {
+    let outer = sketch.Loop2.circle(geom.Vec2.zero(), outer_radius_mm)
+    let inner = internal_gear_loop(module_mm, ring_teeth, pressure_angle_deg, backlash_mm)
+    sketch.Profile2D.new(outer).add_hole(inner)
+}
+/// Cycloidal disk outline with `lobes` lobes driven by `lobes + 1` ring pins on a circle of
+/// radius `pin_circle_radius_mm`, ring pin radius `ring_pin_radius_mm`, eccentricity
+/// `eccentricity_mm`. Counter-clockwise, sampled at `points_per_lobe` points per lobe.
+pub fn cycloidal_disk_loop(
+    lobes: u64, pin_circle_radius_mm: f64, ring_pin_radius_mm: f64, eccentricity_mm: f64,
+    points_per_lobe: u64,
+) -> sketch.Loop2 {
+    let n = std.f64.max(lobes.to_f64(), 2.0)
+    let big_n = n + 1.0
+    let radius = pin_circle_radius_mm
+    let pin_r = ring_pin_radius_mm
+    let ecc = eccentricity_mm
+    let samples = std.f64.max(lobes.to_f64() * points_per_lobe.to_f64(), 48.0).to_u64()
+    let pts: Vec<geom.Vec2> = []
+    for i in 0..samples {
+        let u = 2.0 * std.f64.PI * i.to_f64() / samples.to_f64()
+        let qx = radius * u.cos() - ecc * (big_n * u).cos()
+        let qy = radius * u.sin() - ecc * (big_n * u).sin()
+        // Tangent of the epitrochoid.
+        let tx = -radius * u.sin() + ecc * big_n * (big_n * u).sin()
+        let ty = radius * u.cos() - ecc * big_n * (big_n * u).cos()
+        let tlen = std.f64.sqrt(tx * tx + ty * ty)
+        // Unit normal, oriented inward (toward the disk centre).
+        let nx = ty / tlen
+        let ny = -tx / tlen
+        let inward = nx * (-qx) + ny * (-qy) >= 0.0
+        let sx = if inward { nx } else { -nx }
+        let sy = if inward { ny } else { -ny }
+        pts.push(geom.Vec2 { x: qx + pin_r * sx, y: qy + pin_r * sy })
+    }
+    sketch.Loop2.polygon(pts)
+}
+
+/// Cycloidal disk profile: the lobe outline with a central input bore and optional output pin
+/// holes (circles of radius `output_pin_radius_mm` on `output_pin_circle_radius_mm`).
+pub fn cycloidal_disk_profile(
+    lobes: u64,
+    pin_circle_radius_mm: f64,
+    ring_pin_radius_mm: f64,
+    eccentricity_mm: f64,
+    bore_radius_mm: f64,
+    output_pin_circle_radius_mm: f64,
+    output_pin_radius_mm: f64,
+    output_pin_count: u64,
+) -> sketch.Profile2D {
+    let outer = cycloidal_disk_loop(lobes, pin_circle_radius_mm, ring_pin_radius_mm, eccentricity_mm, 24)
+    let prof = sketch.Profile2D.new(outer)
+    let p1 = if bore_radius_mm > 0.0 { prof.with_hole_circle(0.0, 0.0, bore_radius_mm * 2.0) } else { prof }
+    if output_pin_count > 0 && output_pin_radius_mm > 0.0 {
+        p1.with_bolt_circle(0.0, 0.0, output_pin_count, output_pin_circle_radius_mm, output_pin_radius_mm * 2.0, 0.0)
+    } else {
+        p1
+    }
+}

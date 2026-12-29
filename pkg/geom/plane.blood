@@ -1,0 +1,52 @@
+namespace geom
+
+/// The three coordinate planes used for sketches and extrusion.
+@derive(Copy, Show)
+pub enum Plane {
+    /// Sketch u = +X, v = +Y, normal = +Z. Extrusion goes toward +Z.
+    XY
+    /// Sketch u = +X, v = +Z (sketch +Y maps to model +Z), normal = -Y.
+    XZ
+    /// Sketch u = +Y, v = +Z (sketch +X maps to model +Y), normal = +X.
+    YZ
+}
+
+/// In-plane direction of sketch +u.
+pub fn Plane.u_axis(p: Plane) -> Vec3 {
+    match p {
+        Plane.XY => Vec3.unit_x()
+        Plane.XZ => Vec3.unit_x()
+        Plane.YZ => Vec3.unit_y()
+    }
+}
+
+/// In-plane direction of sketch +v.
+pub fn Plane.v_axis(p: Plane) -> Vec3 {
+    match p {
+        Plane.XY => Vec3.unit_y()
+        Plane.XZ => Vec3.unit_z()
+        Plane.YZ => Vec3.unit_z()
+    }
+}
+
+/// Unit normal pointing in the positive extrusion direction (`u x v`).
+pub fn Plane.normal(p: Plane) -> Vec3 {
+    match p {
+        Plane.XY => Vec3.unit_z()
+        Plane.XZ => Vec3 { x: 0.0, y: -1.0, z: 0.0 }
+        Plane.YZ => Vec3.unit_x()
+    }
+}
+
+/// Map a 2D sketch point and an in-plane offset to world coordinates.
+pub fn Plane.map_point(p: Plane, u: f64, v: f64, offset: f64) -> Vec3 {
+    p.u_axis().scale(u).add(p.v_axis().scale(v)).add(p.normal().scale(offset))
+}
+
+pub fn Plane.name(p: Plane) -> str {
+    match p {
+        Plane.XY => "XY"
+        Plane.XZ => "XZ"
+        Plane.YZ => "YZ"
+    }
+}

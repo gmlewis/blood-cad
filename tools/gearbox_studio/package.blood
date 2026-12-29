@@ -1,0 +1,19 @@
+/// Gearbox Studio CLI: configure any of the six coaxial gearbox topologies from the command
+/// line, search for a goal reduction, export STEP/STL/PNG through the native kernel, and
+/// generate a standalone Blood design program.
+Package {
+    name: "gearbox_studio"
+    version: "0.1.0"
+    entry: "gearbox_studio.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio, .Tty]
+    deps: [
+        Dep { name: "geom" }
+        Dep { name: "sketch" }
+        Dep { name: "brep", allow_ffi: true }
+        Dep { name: "cad", allow_ffi: true }
+        Dep { name: "urdf" }
+        Dep { name: "components", allow_ffi: true }
+        Dep { name: "cadcli", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio, .Tty], allow_ffi: true }
+        Dep { name: "kernel", allow_ffi: true }
+    ]
+}

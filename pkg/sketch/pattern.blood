@@ -1,0 +1,82 @@
+namespace sketch
+
+
+/// A reusable set of 2D placement points (bolt circles, grids, lines).
+pub struct PointPattern2D {
+    pub points: Vec<geom.Vec2>
+}
+
+pub fn PointPattern2D.from_points(move points: Vec<geom.Vec2>) -> PointPattern2D {
+    PointPattern2D { points }
+}
+
+/// `count` points equally spaced on a circle of diameter `diam_mm` centered at `(cx, cy)`.
+pub fn PointPattern2D.ring(count: u64, diam_mm: f64, phase_deg: f64, cx: f64, cy: f64) -> PointPattern2D {
+    let pts: Vec<geom.Vec2> = []
+    for i in 0..count {
+        let ang = phase_deg + 360.0 * i.to_f64() / count.to_f64()
+        pts.push(geom.Vec2 { x: cx, y: cy }.add(geom.Vec2.polar(diam_mm * 0.5, ang)))
+    }
+    PointPattern2D { points: pts }
+}
+
+/// `cols` x `rows` grid with spacings `dx`, `dy`, centered at `(cx, cy)`.
+pub fn PointPattern2D.grid(cols: u64, rows: u64, dx: f64, dy: f64, cx: f64, cy: f64) -> PointPattern2D {
+    let pts: Vec<geom.Vec2> = []
+    let x0 = -(cols.to_f64() - 1.0) * dx * 0.5
+    let y0 = -(rows.to_f64() - 1.0) * dy * 0.5
+    for r in 0..rows {
+        for c in 0..cols {
+            pts.push(geom.Vec2 { x: cx + x0 + c.to_f64() * dx, y: cy + y0 + r.to_f64() * dy })
+        }
+    }
+    PointPattern2D { points: pts }
+}
+
+/// `count` points along a line starting at `(x0, y0)` with `spacing`, at `angle_deg`.
+pub fn PointPattern2D.line(count: u64, spacing: f64, angle_deg: f64, x0: f64, y0: f64) -> PointPattern2D {
+    let pts: Vec<geom.Vec2> = []
+    let dir = geom.Vec2.polar(spacing, angle_deg)
+    for i in 0..count {
+        pts.push(geom.Vec2 { x: x0 + dir.x * i.to_f64(), y: y0 + dir.y * i.to_f64() })
+    }
+    PointPattern2D { points: pts }
+}
+
+/// Four points at the corners of a `width` x `height` rectangle centered at `(cx, cy)`.
+pub fn PointPattern2D.rect(width: f64, height: f64, cx: f64, cy: f64) -> PointPattern2D {
+    let hw = width * 0.5
+    let hh = height * 0.5
+    PointPattern2D {
+        points: [
+            geom.Vec2 { x: cx - hw, y: cy - hh },
+            geom.Vec2 { x: cx + hw, y: cy - hh },
+            geom.Vec2 { x: cx + hw, y: cy + hh },
+            geom.Vec2 { x: cx - hw, y: cy + hh },
+        ]
+    }
+}
+
+pub fn PointPattern2D.translate(p: PointPattern2D, dx: f64, dy: f64) -> PointPattern2D {
+    let pts: Vec<geom.Vec2> = []
+    for q in p.points {
+        pts.push(q.add(geom.Vec2 { x: dx, y: dy }))
+    }
+    PointPattern2D { points: pts }
+}
+
+pub fn PointPattern2D.rotate_deg(p: PointPattern2D, angle_deg: f64) -> PointPattern2D {
+    let pts: Vec<geom.Vec2> = []
+    for q in p.points {
+        pts.push(q.rotate_deg(angle_deg))
+    }
+    PointPattern2D { points: pts }
+}
+
+pub fn PointPattern2D.combine(a: PointPattern2D, b: PointPattern2D) -> PointPattern2D {
+    let pts = a.points.clone()
+    for q in b.points {
+        pts.push(q)
+    }
+    PointPattern2D { points: pts }
+}

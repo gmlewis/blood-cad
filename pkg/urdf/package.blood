@@ -1,0 +1,11 @@
+/// `urdf`: URDF robot description models with a fluent Blood API: links, joints, visual and
+/// collision geometry, rigid-body inertia (analytic solids and closed triangle meshes),
+/// forward kinematics with mimic joints, validation diagnostics, URDF XML export and
+/// MuJoCo MJCF export. Model units are meters, radians and kilograms; builders with `_mm` or
+/// `_deg` suffixes accept millimeters and degrees.
+Package {
+    name: "urdf"
+    version: "0.1.0"
+    deps: [Dep { name: "geom" }]
+    caps: []
+}

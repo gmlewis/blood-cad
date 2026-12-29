@@ -1,0 +1,63 @@
+namespace geom
+
+/// Axis-aligned bounding box in millimeters.
+@derive(Copy, Show)
+pub struct Aabb {
+    pub min: Vec3
+    pub max: Vec3
+}
+
+pub fn Aabb.new(min: Vec3, max: Vec3) -> Aabb { Aabb { min, max } }
+
+/// Empty box that absorbs any point through `.include`.
+pub fn Aabb.empty() -> Aabb {
+    Aabb {
+        min: Vec3 { x: 1.0e300, y: 1.0e300, z: 1.0e300 }
+        max: Vec3 { x: -1.0e300, y: -1.0e300, z: -1.0e300 }
+    }
+}
+
+pub fn Aabb.include(b: Aabb, p: Vec3) -> Aabb {
+    Aabb { min: b.min.min_components(p), max: b.max.max_components(p) }
+}
+
+pub fn Aabb.union(a: Aabb, b: Aabb) -> Aabb {
+    Aabb { min: a.min.min_components(b.min), max: a.max.max_components(b.max) }
+}
+
+pub fn Aabb.size(b: Aabb) -> Vec3 { b.max.sub(b.min) }
+
+pub fn Aabb.center(b: Aabb) -> Vec3 { b.min.add(b.max).scale(0.5) }
+
+pub fn Aabb.is_empty(b: Aabb) -> bool { b.min.x > b.max.x }
+
+pub fn Aabb.expand(b: Aabb, margin: f64) -> Aabb {
+    let m = Vec3 { x: margin, y: margin, z: margin }
+    Aabb { min: b.min.sub(m), max: b.max.add(m) }
+}
+
+pub fn Aabb.contains_point(b: Aabb, p: Vec3, tol: f64) -> bool {
+    p.x >= b.min.x - tol && p.x <= b.max.x + tol && p.y >= b.min.y - tol &&
+    p.y <= b.max.y + tol && p.z >= b.min.z - tol && p.z <= b.max.z + tol
+}
+
+pub fn Aabb.intersects(a: Aabb, b: Aabb) -> bool {
+    a.min.x <= b.max.x && a.max.x >= b.min.x && a.min.y <= b.max.y && a.max.y >= b.min.y &&
+    a.min.z <= b.max.z && a.max.z >= b.min.z
+}
+
+/// Overlap volume in mm^3 (zero when the boxes do not intersect).
+pub fn Aabb.overlap_volume(a: Aabb, b: Aabb) -> f64 {
+    let dx = std.f64.min(a.max.x, b.max.x) - std.f64.max(a.min.x, b.min.x)
+    let dy = std.f64.min(a.max.y, b.max.y) - std.f64.max(a.min.y, b.min.y)
+    let dz = std.f64.min(a.max.z, b.max.z) - std.f64.max(a.min.z, b.min.z)
+    if dx > 0.0 && dy > 0.0 && dz > 0.0 { dx * dy * dz } else { 0.0 }
+}
+
+pub fn Aabb.from_points(pts: Vec<Vec3>) -> Aabb {
+    let out = Aabb.empty()
+    for p in pts {
+        out = out.include(p)
+    }
+    out
+}

@@ -1,0 +1,22 @@
+[package]
+name = "bloodcad_kernel"
+version = "0.1.0"
+edition = "2021"
+description = "C ABI bridge from blood-cad to the SolidCore B-rep kernel"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "bloodcad_kernel"
+crate-type = ["staticlib"]
+
+[dependencies]
+solidcore-ops = { path = "../../../storytold/solidcraft/solidcore/crates/solidcore-ops", features = ["all-fixes"] }
+solidcore-step = { path = "../../../storytold/solidcraft/solidcore/crates/solidcore-step" }
+solidcore-tess = { path = "../../../storytold/solidcraft/solidcore/crates/solidcore-tess" }
+solidcore-record = { path = "../../../storytold/solidcraft/solidcore/crates/solidcore-record" }
+
+[profile.release]
+opt-level = 3
+debug = false
+panic = "abort"

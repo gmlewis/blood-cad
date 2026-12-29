@@ -1,0 +1,222 @@
+namespace view
+
+/// Camera and canvas settings for an orthographic SVG rendering.
+pub struct ViewConfig {
+    pub yaw_deg: f64
+    pub pitch_deg: f64
+    pub width: u64
+    pub height: u64
+    pub margin: u64
+    pub background: str
+    pub base_color: geom.Rgb
+    pub draw_edges: bool
+}
+
+pub fn ViewConfig.new() -> ViewConfig {
+    ViewConfig {
+        yaw_deg: -45.0
+        pitch_deg: 35.0
+        width: 800
+        height: 800
+        margin: 24
+        background: "#f4f5f7"
+        base_color: geom.Rgb { r: 0.58, g: 0.62, b: 0.68 }
+        draw_edges: true
+    }
+}
+
+pub fn ViewConfig.with_size(move c: ViewConfig, width: u64, height: u64) -> ViewConfig {
+    ViewConfig { width, height, ..c }
+}
+
+pub fn ViewConfig.with_angles(move c: ViewConfig, yaw_deg: f64, pitch_deg: f64) -> ViewConfig {
+    ViewConfig { yaw_deg, pitch_deg, ..c }
+}
+
+pub fn ViewConfig.iso() -> ViewConfig { ViewConfig.new() }
+
+pub fn ViewConfig.front() -> ViewConfig {
+    ViewConfig.new().with_angles(0.0, 0.0)
+}
+
+pub fn ViewConfig.top() -> ViewConfig {
+    ViewConfig.new().with_angles(0.0, 89.9)
+}
+
+pub fn ViewConfig.right() -> ViewConfig {
+    ViewConfig.new().with_angles(90.0, 0.0)
+}
+
+pub fn ViewConfig.with_color(move c: ViewConfig, color: geom.Rgb) -> ViewConfig {
+    ViewConfig { base_color: color, ..c }
+}
+
+/// Camera basis: rows are screen right, screen up, and view direction.
+fn camera_basis(c: ViewConfig) -> (geom.Vec3, geom.Vec3, geom.Vec3) {
+    let yaw = geom.deg_to_rad(c.yaw_deg)
+    let pitch = geom.deg_to_rad(c.pitch_deg)
+    let view = geom.Vec3 {
+        x: std.f64.cos(pitch) * std.f64.cos(yaw)
+        y: std.f64.cos(pitch) * std.f64.sin(yaw)
+        z: std.f64.sin(pitch)
+    }
+    let world_up = geom.Vec3.unit_z()
+    let right = world_up.cross(view).normalize()
+    let up = view.cross(right).normalize()
+    (right, up, view)
+}
+
+@derive(Copy)
+struct Projected {
+    x: f64
+    y: f64
+    depth: f64
+}
+
+@derive(Copy)
+struct Tri {
+    pts: [Projected; 3]
+    depth: f64
+    shade: f64
+    color: geom.Rgb
+}
+
+fn project(p: geom.Vec3, right: geom.Vec3, up: geom.Vec3, view: geom.Vec3) -> Projected {
+    let d = p.dot(view)
+    // Screen y points down in SVG.
+    Projected { x: p.dot(right), y: - p.dot(up), depth: d }
+}
+
+/// Render a mesh (positions in mm) to an SVG document using a painter's algorithm with flat
+/// Lambert shading.
+pub fn render_mesh_svg(mesh: brep.Mesh, c: ViewConfig) -> str {
+    let (right, up, view) = camera_basis(c)
+    let vc = mesh.vertex_count()
+    let proj: Vec<Projected> = []
+    let min_x = 1.0e300
+    let min_y = 1.0e300
+    let max_x = -1.0e300
+    let max_y = -1.0e300
+    for i in 0..vc {
+        let p = mesh.vertex(i)
+        let q = project(p, right, up, view)
+        proj.push(q)
+        if q.x < min_x { min_x = q.x }
+        if q.y < min_y { min_y = q.y }
+        if q.x > max_x { max_x = q.x }
+        if q.y > max_y { max_y = q.y }
+    }
+    let span_x = std.f64.max(max_x - min_x, 1.0e-6)
+    let span_y = std.f64.max(max_y - min_y, 1.0e-6)
+    let avail_w = (c.width - 2 * c.margin).to_f64()
+    let avail_h = (c.height - 2 * c.margin).to_f64()
+    let scale = std.f64.min(avail_w / span_x, avail_h / span_y)
+    let off_x = (c.width.to_f64() - span_x * scale) * 0.5 - min_x * scale
+    let off_y = (c.height.to_f64() - span_y * scale) * 0.5 - min_y * scale
+    let tris: Vec<Tri> = []
+    let tc = mesh.triangle_count()
+    let light = geom.Vec3 { x: 0.35, y: -0.45, z: 0.82 }.normalize()
+    for k in 0..tc {
+        let i0 = mesh.indices[k * 3].to_u64()
+        let i1 = mesh.indices[k * 3 + 1].to_u64()
+        let i2 = mesh.indices[k * 3 + 2].to_u64()
+        let a = mesh.vertex(i0)
+        let b = mesh.vertex(i1)
+        let d = mesh.vertex(i2)
+        let n = b.sub(a).cross(d.sub(a)).normalize()
+        // Back-face culling relative to the view direction.
+        if n.dot(view) <= 0.0 {
+            continue
+        }
+        let lambert = 0.35 + 0.65 * std.f64.max(n.dot(light), 0.0)
+        let p0 = proj[i0]
+        let p1 = proj[i1]
+        let p2 = proj[i2]
+        let depth = (p0.depth + p1.depth + p2.depth) / 3.0
+        tris.push(Tri {
+            pts: [p0, p1, p2]
+            depth
+            shade: lambert
+            color: c.base_color
+        })
+    }
+    tris.sort_by { a, b =>
+        if a.depth < b.depth { .Less } else if a.depth > b.depth { .Greater } else { .Equal }
+    }
+    let s = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${c.width}\" height=\"${c.height}\" viewBox=\"0 0 ${c.width} ${c.height}\">\n"
+    s.push("<rect width=\"100%\" height=\"100%\" fill=\"${c.background}\"/>\n")
+    for t in tris {
+        let r = std.f64.clamp(t.color.r * t.shade, 0.0, 1.0)
+        let g = std.f64.clamp(t.color.g * t.shade, 0.0, 1.0)
+        let bl = std.f64.clamp(t.color.b * t.shade, 0.0, 1.0)
+        let rgb = geom.Rgb { r, g, b: bl }
+        let pts_text = "${geom.fmt_fixed(off_x + t.pts[0].x * scale, 2)},${geom.fmt_fixed(off_y + t.pts[0].y * scale, 2)} ${geom.fmt_fixed(off_x + t.pts[1].x * scale, 2)},${geom.fmt_fixed(off_y + t.pts[1].y * scale, 2)} ${geom.fmt_fixed(off_x + t.pts[2].x * scale, 2)},${geom.fmt_fixed(off_y + t.pts[2].y * scale, 2)}"
+        if c.draw_edges {
+            s.push("<polygon points=\"$pts_text\" fill=\"${rgb.to_hex()}\" stroke=\"#30343a\" stroke-width=\"0.4\"/>\n")
+        } else {
+            s.push("<polygon points=\"$pts_text\" fill=\"${rgb.to_hex()}\"/>\n")
+        }
+    }
+    s.push("</svg>\n")
+    s
+}
+
+/// Tessellate a placed node and render it to SVG.
+pub fn render_node_svg(node: brep.SceneNode, c: ViewConfig, chord_mm: f64) -> str needs { kernel.Solidcore } fails { kernel.Error } {
+    let mesh = node.tessellate(chord_mm)?
+    render_mesh_svg(mesh, c)
+}
+
+/// Tessellate a design and render it to SVG.
+pub fn render_design_svg(d: brep.Design, c: ViewConfig, chord_mm: f64) -> str needs { kernel.Solidcore } fails { kernel.Error } {
+    let mesh = d.tessellate(chord_mm)?
+    render_mesh_svg(mesh, c)
+}
+
+/// Four-panel sheet (isometric, front, top, right) of a design.
+pub fn render_design_sheet_svg(d: brep.Design, chord_mm: f64) -> str needs { kernel.Solidcore } fails { kernel.Error } {
+    let mesh = d.tessellate(chord_mm)?
+    let w: u64 = 480
+    let h: u64 = 480
+    let s = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${w * 2}\" height=\"${h * 2}\" viewBox=\"0 0 ${w * 2} ${h * 2}\">\n"
+    s.push("<rect width=\"100%\" height=\"100%\" fill=\"#f4f5f7\"/>\n")
+    let cfg = ViewConfig.new().with_size(w, h)
+    let panels: Vec<(str, ViewConfig)> = [
+        ("isometric", cfg.clone()),
+        ("front", cfg.clone().with_angles(0.0, 0.0)),
+        ("top", cfg.clone().with_angles(0.0, 89.9)),
+        ("right", cfg.clone().with_angles(-90.0, 0.0)),
+    ]
+    for i in 0..4 {
+        let p = panels[i]
+        let inner = render_mesh_svg(mesh.clone(), p.1)
+        let x = if i % 2 == 0 { 0 } else { w }
+        let y = if i < 2 { 0 } else { h }
+        // Strip the outer <svg> wrapper and place the contents in a translated group.
+        let body = inner
+        let start = body.find("<rect") ?? 0
+        let end = body.find("</svg>") ?? body.len()
+        s.push("<g transform=\"translate($x,$y)\">\n")
+        s.push(body[start..end].clone())
+        s.push("</g>\n")
+        let _ = p.0
+    }
+    s.push("</svg>\n")
+    s
+}
+
+/// Write an SVG preview of a design to `path`.
+pub fn write_design_svg(
+    d: brep.Design, path: str, c: ViewConfig, chord_mm: f64,
+) -> () needs { kernel.Solidcore, std.sys.Fs } fails { kernel.Error, std.sys.IoError } {
+    let svg = render_design_svg(d, c, chord_mm)?
+    std.sys.Fs.write(path, std.bytes.of_str(svg))?
+}
+
+/// Write a four-view SVG sheet of a design to `path`.
+pub fn write_design_sheet_svg(
+    d: brep.Design, path: str, chord_mm: f64,
+) -> () needs { kernel.Solidcore, std.sys.Fs } fails { kernel.Error, std.sys.IoError } {
+    let svg = render_design_sheet_svg(d, chord_mm)?
+    std.sys.Fs.write(path, std.bytes.of_str(svg))?
+}

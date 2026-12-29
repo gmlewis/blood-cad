@@ -1,0 +1,906 @@
+namespace urdf
+
+fn approx(a: f64, b: f64, tol: f64) -> bool { std.f64.abs(a - b) <= tol }
+
+fn near_inertia(a: Inertia, b: Inertia, tol: f64) -> bool {
+    approx(a.ixx, b.ixx, tol) && approx(a.ixy, b.ixy, tol) && approx(a.ixz, b.ixz, tol) &&
+    approx(a.iyy, b.iyy, tol) && approx(a.iyz, b.iyz, tol) && approx(a.izz, b.izz, tol)
+}
+
+fn near_mat3(a: geom.Mat3, b: geom.Mat3, tol: f64) -> bool {
+    approx(a.m00, b.m00, tol) && approx(a.m01, b.m01, tol) && approx(a.m02, b.m02, tol) &&
+    approx(a.m10, b.m10, tol) && approx(a.m11, b.m11, tol) && approx(a.m12, b.m12, tol) &&
+    approx(a.m20, b.m20, tol) && approx(a.m21, b.m21, tol) && approx(a.m22, b.m22, tol)
+}
+
+/// Closed 12-triangle box spanning [0, sx] x [0, sy] x [0, sz] with outward winding.
+fn cube_tris(sx: f64, sy: f64, sz: f64) -> Vec<(geom.Vec3, geom.Vec3, geom.Vec3)> {
+    let a = geom.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    let b = geom.Vec3 { x: sx, y: 0.0, z: 0.0 }
+    let c = geom.Vec3 { x: sx, y: sy, z: 0.0 }
+    let d = geom.Vec3 { x: 0.0, y: sy, z: 0.0 }
+    let e = geom.Vec3 { x: 0.0, y: 0.0, z: sz }
+    let f = geom.Vec3 { x: sx, y: 0.0, z: sz }
+    let g = geom.Vec3 { x: sx, y: sy, z: sz }
+    let h = geom.Vec3 { x: 0.0, y: sy, z: sz }
+    let out = Vec.new<(geom.Vec3, geom.Vec3, geom.Vec3)>()
+    out.push((a, d, c))
+    out.push((a, c, b))
+    out.push((e, f, g))
+    out.push((e, g, h))
+    out.push((a, b, f))
+    out.push((a, f, e))
+    out.push((d, h, g))
+    out.push((d, g, c))
+    out.push((a, e, h))
+    out.push((a, h, d))
+    out.push((b, c, g))
+    out.push((b, g, f))
+    out
+}
+
+fn diag_messages(r: Robot) -> Vec<str> {
+    let ds = r.diagnostics()
+    let out = Vec.new<str>()
+    for i in 0..ds.len() {
+        out.push(ds[i].message())
+    }
+    out
+}
+
+fn has_message(messages: Vec<str>, needle: str) -> bool {
+    for i in 0..messages.len() {
+        if messages[i].contains(needle) {
+            return true
+        }
+    }
+    false
+}
+
+fn demo_arm_robot() -> Robot {
+    Robot.new("demo arm")
+        .with_version("1.0")
+        .with_documentation("Demo -- arm model")
+        .add_material(Material.color_only("alu", geom.Rgba.new(0.75, 0.75, 0.75, 1.0)))
+        .add_link(
+            Link.new("base")
+                .with_inertial(Inertial.from_box(0.1, 0.1, 0.2, 1.5))
+                .with_body(Geometry.box(0.1, 0.1, 0.2), "base_body")
+        )
+        .add_link(Link.new("arm").with_body(Geometry.cylinder_mm(20.0, 100.0), "arm_body"))
+        .add_joint(
+            Joint.revolute(
+                "shoulder", "base", "arm", JointLimit.deg(-90.0, 90.0, 20.0, 2.0),
+            )
+                .with_origin(Origin.at_mm(0.0, 0.0, 100.0))
+                .with_axis(geom.Vec3.unit_y())
+                .with_dynamics(JointDynamics.new(0.1, 0.0))
+        )
+        .add_transmission(Transmission.simple("t1", "shoulder", "motor1", 50.0))
+        .add_loop_constraint(
+            LoopConstraint.connect_mm("loop1", "base", 0.0, 0.0, 0.0, "arm", 100.0, 0.0, 0.0)
+        )
+}
+
+// ---------------------------------------------------------------------------------------------
+// Origin and geometry
+
+test "origin identity and mm/deg conversions" {
+    let id = Origin.identity()
+    assert id.is_identity(1.0e-12)
+    assert approx(id.xyz.x, 0.0, 0.0) && approx(id.rpy.z, 0.0, 0.0)
+    let o = Origin.from_mm_deg(100.0, -50.0, 25.0, 0.0, 0.0, 90.0)
+    assert approx(o.xyz.x, 0.1, 1.0e-15)
+    assert approx(o.xyz.y, -0.05, 1.0e-15)
+    assert approx(o.xyz.z, 0.025, 1.0e-15)
+    assert approx(o.rpy.z, std.f64.PI / 2.0, 1.0e-15)
+    assert !o.is_identity(1.0e-12)
+    let t = o.to_transform()
+    let p = t.apply_point(geom.Vec3 { x: 1.0, y: 0.0, z: 0.0 })
+    assert approx(p.x, 0.1, 1.0e-12)
+    assert approx(p.y, 0.95, 1.0e-12)
+    assert approx(p.z, 0.025, 1.0e-12)
+    let back = Origin.from_transform(t)
+    assert approx(back.xyz.x, 0.1, 1.0e-12)
+    assert approx(back.rpy.z, std.f64.PI / 2.0, 1.0e-12)
+}
+
+test "origin round trips an arbitrary transform" {
+    let t = geom.Transform.from_euler_deg(30.0, -20.0, 50.0).with_translation(0.3, -0.7, 1.1)
+    let o = Origin.from_transform(t)
+    let t2 = o.to_transform()
+    let p = geom.Vec3 { x: 0.2, y: 0.4, z: -0.3 }
+    let q1 = t.apply_point(p)
+    let q2 = t2.apply_point(p)
+    assert q1.near(q2, 1.0e-12)
+}
+
+test "geometry mm constructors scale by 0.001" {
+    let b = Geometry.box_mm(100.0, 200.0, 50.0)
+    match b {
+        Geometry.Box { sx, sy, sz } => {
+            assert approx(sx, 0.1, 1.0e-15)
+            assert approx(sy, 0.2, 1.0e-15)
+            assert approx(sz, 0.05, 1.0e-15)
+        }
+        _ => assert false
+    }
+    let c = Geometry.cylinder_mm(10.0, 50.0)
+    match c {
+        Geometry.Cylinder { radius, length } => {
+            assert approx(radius, 0.01, 1.0e-15)
+            assert approx(length, 0.05, 1.0e-15)
+        }
+        _ => assert false
+    }
+    let s = Geometry.sphere_mm(25.0)
+    match s {
+        Geometry.Sphere { radius } => assert approx(radius, 0.025, 1.0e-15)
+        _ => assert false
+    }
+    let m = Geometry.mesh_mm("meshes/part.stl")
+    match m {
+        Geometry.Mesh { filename, scale } => {
+            assert filename == "meshes/part.stl"
+            assert approx(scale.x, 0.001, 1.0e-18)
+            assert approx(scale.y, 0.001, 1.0e-18)
+            assert approx(scale.z, 0.001, 1.0e-18)
+        }
+        _ => assert false
+    }
+}
+
+test "material visual and collision builders" {
+    let m = Material.new("steel").with_color(geom.Rgba.red()).with_texture("steel.png")
+    assert m.name == "steel"
+    assert m.color.is_some() && m.texture.is_some()
+    let v = Visual.new(Geometry.box(0.1, 0.2, 0.3))
+        .with_name("v")
+        .with_origin(Origin.at_mm(10.0, 0.0, 0.0))
+        .with_material(m)
+    assert v.name == "v"
+    assert approx(v.origin.xyz.x, 0.01, 1.0e-15)
+    assert v.material.is_some()
+    let v2 = Visual.new(Geometry.sphere(0.05)).with_color("red", geom.Rgba.red())
+    if v2.material is Option.Some(mat) {
+        assert mat.name == "red"
+        if mat.color is Option.Some(c) {
+            assert approx(c.r, 0.8, 1.0e-15)
+        } else {
+            assert false
+        }
+    } else {
+        assert false
+    }
+    let c = Collision.new(Geometry.box(0.1, 0.2, 0.3)).with_name("c").with_origin(Origin.at_mm(0.0, 5.0, 0.0))
+    assert c.name == "c"
+    assert approx(c.origin.xyz.y, 0.005, 1.0e-15)
+    let link = Link.new("body").with_body(Geometry.box(0.1, 0.2, 0.3), "mesh")
+    assert link.visuals.len() == 1 && link.collisions.len() == 1
+    assert link.visuals[0].name == "mesh" && link.collisions[0].name == "mesh"
+}
+
+// ---------------------------------------------------------------------------------------------
+// Inertia
+
+test "box inertia matches analytic formula" {
+    let m = 2.0
+    let b = Inertial.from_box(0.1, 0.2, 0.3, m)
+    assert approx(b.mass, m, 0.0)
+    assert b.origin.is_identity(1.0e-12)
+    let ixx = m * (0.2 * 0.2 + 0.3 * 0.3) / 12.0
+    let iyy = m * (0.1 * 0.1 + 0.3 * 0.3) / 12.0
+    let izz = m * (0.1 * 0.1 + 0.2 * 0.2) / 12.0
+    assert near_inertia(b.inertia, Inertia.diagonal(ixx, iyy, izz), 1.0e-15)
+    assert approx(b.inertia.ixx, 2.0 * (0.04 + 0.09) / 12.0, 1.0e-15)
+}
+
+test "box density and origin placement" {
+    let d = Inertial.from_box_density(0.1, 0.2, 0.3, geom.Density.aluminum_6061())
+    let mass = 0.1 * 0.2 * 0.3 * 2700.0
+    assert approx(d.mass, mass, 1.0e-12)
+    assert approx(d.inertia.izz, mass * (0.01 + 0.04) / 12.0, 1.0e-15)
+    let at = Origin.at_mm(0.0, 0.0, 150.0)
+    let located = Inertial.from_box_density_at(0.1, 0.2, 0.3, geom.Density.aluminum_6061(), at)
+    assert approx(located.origin.xyz.z, 0.15, 1.0e-15)
+    assert near_inertia(located.inertia, d.inertia, 1.0e-15)
+}
+
+test "cylinder inertia matches analytic formula" {
+    let m = 1.5
+    let r = 0.02
+    let l = 0.1
+    let c = Inertial.from_cylinder(r, l, m)
+    let ixx = m * (3.0 * r * r + l * l) / 12.0
+    let izz = m * r * r / 2.0
+    assert near_inertia(c.inertia, Inertia.diagonal(ixx, ixx, izz), 1.0e-15)
+    let cd = Inertial.from_cylinder_density(r, l, geom.Density.pla())
+    let mass = std.f64.PI * r * r * l * 1240.0
+    assert approx(cd.mass, mass, 1.0e-12)
+    assert approx(cd.inertia.izz, mass * r * r / 2.0, 1.0e-15)
+}
+
+test "tube inertia matches analytic formula" {
+    let m = 3.0
+    let ri = 0.02
+    let ro = 0.03
+    let l = 0.08
+    let t = Inertial.from_tube(ri, ro, l, m)
+    let r2 = ro * ro + ri * ri
+    let ixx = m * (3.0 * r2 + l * l) / 12.0
+    let izz = m * r2 / 2.0
+    assert near_inertia(t.inertia, Inertia.diagonal(ixx, ixx, izz), 1.0e-15)
+    let td = Inertial.from_tube_density(ri, ro, l, geom.Density.steel())
+    let mass = std.f64.PI * (ro * ro - ri * ri) * l * 7850.0
+    assert approx(td.mass, mass, 1.0e-12)
+    assert near_inertia(td.inertia, Inertia.diagonal(mass * (3.0 * r2 + l * l) / 12.0, mass * (3.0 * r2 + l * l) / 12.0, mass * r2 / 2.0), 1.0e-12)
+}
+
+test "sphere inertia matches analytic formula" {
+    let m = 0.5
+    let r = 0.04
+    let s = Inertial.from_sphere(r, m)
+    let i = 2.0 * m * r * r / 5.0
+    assert near_inertia(s.inertia, Inertia.diagonal(i, i, i), 1.0e-15)
+    let sd = Inertial.from_sphere_density(r, geom.Density.abs())
+    let mass = (4.0 / 3.0) * std.f64.PI * r * r * r * 1040.0
+    assert approx(sd.mass, mass, 1.0e-12)
+    assert approx(sd.inertia.ixx, 2.0 * mass * r * r / 5.0, 1.0e-15)
+    assert approx(sd.inertia.iyy, 2.0 * mass * r * r / 5.0, 1.0e-15)
+    assert approx(sd.inertia.izz, 2.0 * mass * r * r / 5.0, 1.0e-15)
+}
+
+test "geometry density returns analytic inertial or none for mesh" {
+    let d = geom.Density.pla()
+    if Inertial.from_geometry_density(Geometry.box(0.1, 0.2, 0.3), d) is Option.Some(i) {
+        assert approx(i.mass, 0.1 * 0.2 * 0.3 * 1240.0, 1.0e-12)
+    } else {
+        assert false
+    }
+    if Inertial.from_geometry_density(Geometry.cylinder(0.02, 0.1), d) is Option.Some(_) {
+        assert true
+    } else {
+        assert false
+    }
+    if Inertial.from_geometry_density(Geometry.sphere(0.03), d) is Option.Some(_) {
+        assert true
+    } else {
+        assert false
+    }
+    if Inertial.from_geometry_density(Geometry.mesh_mm("a.stl"), d) is Option.None {
+        assert true
+    } else {
+        assert false
+    }
+}
+
+test "inertia matrix has negated off-diagonals and rotates as R I R^T" {
+    let inertia = Inertia.new(2.0, 0.3, -0.4, 3.0, 0.5, 4.0)
+    let j = inertia.to_matrix()
+    assert approx(j.m01, -0.3, 0.0) && approx(j.m02, 0.4, 0.0) && approx(j.m12, -0.5, 0.0)
+    assert approx(j.m10, -0.3, 0.0) && approx(j.m11, 3.0, 0.0) && approx(j.m22, 4.0, 0.0)
+    let r = geom.Mat3.rotation_z_deg(30.0)
+    let rotated = inertia.rotate(r)
+    let expected = geom.Mat3.rotate_tensor(r, j)
+    assert near_mat3(rotated.to_matrix(), expected, 1.0e-12)
+    // Diagonal tensor stays diagonal under a rotation about its own axis.
+    let diag = Inertia.diagonal(1.0, 2.0, 3.0)
+    let spun = diag.rotate(geom.Mat3.rotation_z_deg(37.0))
+    assert approx(spun.izz, 3.0, 1.0e-12)
+    // 45 degrees about Z mixes Ixx and Iyy.
+    let mixed = diag.rotate(geom.Mat3.rotation_z_deg(45.0))
+    assert approx(mixed.ixx, 1.5, 1.0e-12)
+    assert approx(mixed.iyy, 1.5, 1.0e-12)
+    assert approx(mixed.ixy, 0.5, 1.0e-12)
+    assert approx(mixed.izz, 3.0, 1.0e-12)
+}
+
+test "parallel axis shift_by_offset follows the published formulas" {
+    let base = Inertia.diagonal(0.1, 0.2, 0.3)
+    let s = base.shift_by_offset(2.0, 1.0, 2.0, 3.0)
+    assert approx(s.ixx, 0.1 + 2.0 * (4.0 + 9.0), 1.0e-12)
+    assert approx(s.iyy, 0.2 + 2.0 * (1.0 + 9.0), 1.0e-12)
+    assert approx(s.izz, 0.3 + 2.0 * (1.0 + 4.0), 1.0e-12)
+    assert approx(s.ixy, -2.0 * 1.0 * 2.0, 1.0e-12)
+    assert approx(s.ixz, -2.0 * 1.0 * 3.0, 1.0e-12)
+    assert approx(s.iyz, -2.0 * 2.0 * 3.0, 1.0e-12)
+    let sc = base.scale(3.0).add(base)
+    assert near_inertia(sc, base.scale(4.0), 1.0e-15)
+}
+
+test "combine half boxes matches a single box" {
+    let upper = Inertial.from_box_at(0.2, 0.2, 0.2, 1.0, Origin.at_mm(0.0, 0.0, 100.0))
+    let lower = Inertial.from_box_at(0.2, 0.2, 0.2, 1.0, Origin.at_mm(0.0, 0.0, -100.0))
+    let combined = Inertial.combine([upper, lower])
+    let single = Inertial.from_box(0.2, 0.2, 0.4, 2.0)
+    assert approx(combined.mass, 2.0, 1.0e-12)
+    assert combined.origin.xyz.length() < 1.0e-12
+    assert near_inertia(combined.inertia, single.inertia, 1.0e-12)
+}
+
+test "combine weighted center of mass and parallel axis" {
+    let a = Inertial.from_box_at(0.1, 0.1, 0.1, 1.0, Origin.at_mm(0.0, 0.0, 0.0))
+    let b = Inertial.from_box_at(0.1, 0.1, 0.1, 3.0, Origin.at_mm(400.0, 0.0, 0.0))
+    let c = Inertial.combine([a, b])
+    assert approx(c.mass, 4.0, 1.0e-12)
+    assert approx(c.origin.xyz.x, 0.3, 1.0e-12)
+    let expected_iyy = a.inertia.iyy + b.inertia.iyy + 1.0 * 0.3 * 0.3 + 3.0 * 0.1 * 0.1
+    assert approx(c.inertia.iyy, expected_iyy, 1.0e-12)
+    assert approx(c.inertia.ixx, a.inertia.ixx + b.inertia.ixx, 1.0e-12)
+    let empty = Inertial.combine([])
+    assert approx(empty.mass, 0.0, 0.0)
+    assert near_inertia(empty.inertia, Inertia.zero(), 0.0)
+}
+
+test "combine rotates parts by their origin rpy" {
+    let rot_origin = Origin.new(geom.Vec3.zero(), geom.Vec3 { x: 0.0, y: 0.0, z: std.f64.PI / 2.0 })
+    let box = Inertial.from_box_at(0.1, 0.3, 0.1, 1.0, rot_origin)
+    // 90 degrees about Z swaps the X and Y extents of the inertia tensor.
+    let combined = Inertial.combine([box])
+    let plain = Inertial.from_box(0.1, 0.3, 0.1, 1.0)
+    assert approx(combined.inertia.ixx, plain.inertia.iyy, 1.0e-12)
+    assert approx(combined.inertia.iyy, plain.inertia.ixx, 1.0e-12)
+    assert approx(combined.inertia.izz, plain.inertia.izz, 1.0e-12)
+    assert combined.origin.xyz.length() < 1.0e-12
+}
+
+test "triangles integration matches analytic box" {
+    let sx = 0.2
+    let sy = 0.3
+    let sz = 0.4
+    let density = geom.Density.aluminum_6061()
+    let tri = Inertial.from_triangles_density(cube_tris(sx, sy, sz), density)
+    let analytic = Inertial.from_box_density(sx, sy, sz, density)
+    assert approx(tri.mass, analytic.mass, 1.0e-12)
+    assert approx(tri.origin.xyz.x, sx / 2.0, 1.0e-12)
+    assert approx(tri.origin.xyz.y, sy / 2.0, 1.0e-12)
+    assert approx(tri.origin.xyz.z, sz / 2.0, 1.0e-12)
+    assert near_inertia(tri.inertia, analytic.inertia, 1.0e-11)
+    // Same mesh authored in millimeters.
+    let tri_mm = Inertial.from_triangles_mm_density(cube_tris(sx * 1000.0, sy * 1000.0, sz * 1000.0), density)
+    assert approx(tri_mm.mass, analytic.mass, 1.0e-9)
+    assert approx(tri_mm.origin.xyz.z, sz / 2.0, 1.0e-9)
+    assert near_inertia(tri_mm.inertia, analytic.inertia, 1.0e-9)
+    // Degenerate input yields zero mass.
+    let degenerate = Inertial.from_triangles_density([], density)
+    assert approx(degenerate.mass, 0.0, 0.0)
+}
+
+test "triangles integration handles reversed winding" {
+    let tris = cube_tris(0.2, 0.2, 0.2)
+    let flipped = Vec.new<(geom.Vec3, geom.Vec3, geom.Vec3)>()
+    for i in 0..tris.len() {
+        let (a, b, c) = tris[i]
+        flipped.push((a, c, b))
+    }
+    let d = geom.Density.pla()
+    let normal = Inertial.from_triangles_density(tris, d)
+    let reversed = Inertial.from_triangles_density(flipped, d)
+    assert approx(reversed.mass, normal.mass, 1.0e-12)
+    assert near_inertia(reversed.inertia, normal.inertia, 1.0e-12)
+}
+
+test "inertial transforms and offsets" {
+    let part = Inertial.from_box_at(0.1, 0.1, 0.1, 1.0, Origin.at_mm(100.0, 0.0, 0.0))
+    let moved = part.moved_mm(0.0, 200.0, 0.0)
+    assert approx(moved.origin.xyz.x, 0.1, 1.0e-12)
+    assert approx(moved.origin.xyz.y, 0.2, 1.0e-12)
+    let t_mm = geom.Transform.from_rotation_z_deg(90.0).with_translation(0.0, 50.0, 0.0)
+    let transformed = part.transformed_by_mm(t_mm)
+    assert transformed.origin.xyz.near(geom.Vec3 { x: 0.0, y: 0.15, z: 0.0 }, 1.0e-12)
+    assert approx(transformed.origin.rpy.z, std.f64.PI / 2.0, 1.0e-12)
+    let moved_m = part.transformed_m(geom.Vec3 { x: 0.5, y: 0.0, z: 0.0 }, geom.Vec3.zero())
+    assert approx(moved_m.origin.xyz.x, 0.6, 1.0e-12)
+    let direct = part.transform_by(geom.Transform.from_translation(0.1, 0.0, 0.0))
+    assert approx(direct.origin.xyz.x, 0.2, 1.0e-12)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Joints, links and robot builders
+
+test "joint type strings round trip" {
+    let all = [
+        (JointType.Revolute, "revolute"),
+        (JointType.Continuous, "continuous"),
+        (JointType.Prismatic, "prismatic"),
+        (JointType.Fixed, "fixed"),
+        (JointType.Floating, "floating"),
+        (JointType.Planar, "planar"),
+    ]
+    for i in 0..all.len() {
+        let (jt, name) = all[i]
+        assert jt.to_urdf_str() == name
+        if JointType.from_urdf_str(name) is Option.Some(parsed) {
+            assert parsed.to_urdf_str() == name
+        } else {
+            assert false
+        }
+    }
+    assert JointType.from_urdf_str("bogus").is_none()
+}
+
+test "joint limits dynamics mimic and gear reduction" {
+    let deg = JointLimit.deg(-90.0, 90.0, 10.0, 1.5)
+    if deg.lower is Option.Some(l) && deg.upper is Option.Some(u) {
+        assert approx(l, -std.f64.PI / 2.0, 1.0e-15)
+        assert approx(u, std.f64.PI / 2.0, 1.0e-15)
+    } else {
+        assert false
+    }
+    assert approx(deg.effort, 10.0, 0.0) && approx(deg.velocity, 1.5, 0.0)
+    let unbounded = JointLimit.limit(5.0, 2.0)
+    assert unbounded.lower.is_none() && unbounded.upper.is_none()
+    let rad = JointLimit.rad(-0.5, 0.5, 3.0, 1.0)
+    assert rad.lower.is_some() && rad.upper.is_some()
+    let custom = JointLimit.new(Option.Some(-1.0), Option.None, 4.0, 2.0)
+    assert custom.lower.is_some() && custom.upper.is_none()
+    let j = Joint.revolute("elbow", "upper", "fore", deg)
+        .with_dynamics(JointDynamics.new(0.05, 0.01))
+        .with_gear_reduction("shoulder", 4.0, 0.2)
+    assert j.joint_type.to_urdf_str() == "revolute"
+    assert j.parent == "upper" && j.child == "fore"
+    assert j.axis.near(geom.Vec3.unit_z(), 0.0)
+    assert j.limit.is_some() && j.dynamics.is_some()
+    if j.mimic is Option.Some(m) {
+        assert m.joint == "shoulder"
+        assert approx(m.multiplier, 0.25, 1.0e-15)
+        assert approx(m.offset, 0.2, 1.0e-15)
+    } else {
+        assert false
+    }
+    let zero = Joint.fixed("f", "a", "b").with_gear_reduction("x", 0.0, 0.0)
+    if zero.mimic is Option.Some(m) {
+        assert approx(m.multiplier, 1.0, 0.0)
+    } else {
+        assert false
+    }
+    let mimic = JointMimic.new("driver", 2.0, -0.1)
+    assert mimic.joint == "driver" && mimic.multiplier == 2.0 && mimic.offset == -0.1
+}
+
+test "robot attach builders lookup root and total mass" {
+    let base = Link.new("base").with_inertial(Inertial.from_box(0.2, 0.2, 0.1, 2.0))
+    let shoulder = Link.new("shoulder").with_inertial(Inertial.from_box(0.1, 0.1, 0.3, 1.0))
+    let wrist = Link.new("wrist").with_inertial(Inertial.from_box(0.05, 0.05, 0.05, 0.25))
+    let slider = Link.new("slider")
+    let r = Robot.new("arm")
+        .add_link(Link.new("world"))
+        .attach_fixed("world", "mount", base, Origin.identity())
+        .attach_revolute(
+            "base", "j1", shoulder, JointLimit.deg(-90.0, 90.0, 10.0, 1.0),
+            Origin.at_mm(0.0, 0.0, 100.0), geom.Vec3.unit_z(),
+        )
+        .attach_continuous("shoulder", "j2", wrist, Origin.at_mm(0.0, 0.0, 300.0), geom.Vec3.unit_x())
+        .attach_prismatic(
+            "shoulder", "j3", slider, JointLimit.rad(0.0, 0.1, 50.0, 0.5),
+            Origin.at_mm(0.0, 100.0, 0.0), geom.Vec3.unit_y(),
+        )
+    assert r.links.len() == 5 && r.joints.len() == 4
+    assert r.get_link("shoulder").is_some()
+    assert r.get_link("missing").is_none()
+    assert r.get_joint("j2").is_some()
+    assert r.get_joint("missing").is_none()
+    if r.root_link() is Option.Some(root) {
+        assert root == "world"
+    } else {
+        assert false
+    }
+    assert approx(r.total_mass_kg(), 3.25, 1.0e-12)
+    let detached = Robot.new("empty")
+    assert detached.root_link().is_none()
+}
+
+test "robot add_links and add_joints batch insertion" {
+    let links = Vec.new<Link>()
+    links.push(Link.new("a"))
+    links.push(Link.new("b").with_inertial(Inertial.from_sphere(0.05, 0.5)))
+    let joints = Vec.new<Joint>()
+    joints.push(Joint.fixed("j", "a", "b"))
+    let r = Robot.new("batch").add_links(links).add_joints(joints)
+    assert r.links.len() == 2 && r.joints.len() == 1
+    assert approx(r.total_mass_kg(), 0.5, 1.0e-15)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Forward kinematics
+
+test "forward kinematics two revolute joints" {
+    let r = Robot.new("arm2")
+        .add_link(Link.new("base"))
+        .add_link(Link.new("link1"))
+        .add_link(Link.new("link2"))
+        .add_link(Link.new("link3"))
+        .add_joint(
+            Joint.revolute("j1", "base", "link1", JointLimit.deg(-90.0, 90.0, 10.0, 1.0))
+                .with_origin(Origin.at_mm(0.0, 0.0, 100.0))
+        )
+        .add_joint(
+            Joint.revolute("j2", "link1", "link2", JointLimit.deg(-90.0, 90.0, 10.0, 1.0))
+                .with_origin(Origin.at_mm(200.0, 0.0, 0.0))
+        )
+        .add_joint(Joint.fixed("j3", "link2", "link3").with_origin(Origin.at_mm(200.0, 0.0, 0.0)))
+    let q = Map.new<str, f64>()
+    q.insert("j1", std.f64.PI / 2.0)
+    q.insert("j2", std.f64.PI / 2.0)
+    let poses = r.forward_kinematics(q)
+    let t0 = poses.get_cloned("base") ?? geom.Transform.identity()
+    assert t0.is_identity(1.0e-12)
+    let t1 = poses.get_cloned("link1") ?? geom.Transform.identity()
+    assert t1.trans.near(geom.Vec3 { x: 0.0, y: 0.0, z: 0.1 }, 1.0e-12)
+    let t2 = poses.get_cloned("link2") ?? geom.Transform.identity()
+    assert t2.trans.near(geom.Vec3 { x: 0.0, y: 0.2, z: 0.1 }, 1.0e-12)
+    let t3 = poses.get_cloned("link3") ?? geom.Transform.identity()
+    assert t3.trans.near(geom.Vec3 { x: -0.2, y: 0.2, z: 0.1 }, 1.0e-12)
+    let x_dir = t3.apply_dir(geom.Vec3.unit_x())
+    assert x_dir.near(geom.Vec3 { x: -1.0, y: 0.0, z: 0.0 }, 1.0e-12)
+    // Zero joint positions leave each link at its stacked origin translation.
+    let zero = r.forward_kinematics(Map.new<str, f64>())
+    let z2 = zero.get_cloned("link2") ?? geom.Transform.identity()
+    assert z2.trans.near(geom.Vec3 { x: 0.2, y: 0.0, z: 0.1 }, 1.0e-12)
+    let origins = r.link_world_origins(q)
+    let o3 = origins.get_cloned("link3") ?? Origin.identity()
+    assert o3.xyz.near(geom.Vec3 { x: -0.2, y: 0.2, z: 0.1 }, 1.0e-12)
+}
+
+test "forward kinematics prismatic joint normalizes axis" {
+    let r = Robot.new("slide")
+        .add_link(Link.new("base"))
+        .add_link(Link.new("carriage"))
+        .add_joint(
+            Joint.prismatic("slide", "base", "carriage", JointLimit.rad(-1.0, 1.0, 100.0, 1.0))
+                .with_origin(Origin.at_mm(100.0, 0.0, 0.0))
+                .with_axis(geom.Vec3 { x: 0.0, y: 0.0, z: 2.0 })
+        )
+    let q = Map.new<str, f64>()
+    q.insert("slide", 0.3)
+    let poses = r.forward_kinematics(q)
+    let t = poses.get_cloned("carriage") ?? geom.Transform.identity()
+    assert t.trans.near(geom.Vec3 { x: 0.1, y: 0.0, z: 0.3 }, 1.0e-12)
+    assert t.rot.m00 == 1.0 && t.rot.m11 == 1.0 && t.rot.m22 == 1.0
+}
+
+test "forward kinematics mimic joint follows driver through gear reduction" {
+    let r = Robot.new("geared")
+        .add_link(Link.new("base"))
+        .add_link(Link.new("driver"))
+        .add_link(Link.new("follower"))
+        .add_joint(Joint.revolute("j_drive", "base", "driver", JointLimit.deg(-180.0, 180.0, 10.0, 1.0)))
+        .add_joint(
+            Joint.revolute("j_follow", "driver", "follower", JointLimit.deg(-180.0, 180.0, 10.0, 1.0))
+                .with_origin(Origin.at_mm(100.0, 0.0, 0.0))
+                .with_gear_reduction("j_drive", 2.0, 0.0)
+        )
+    let q = Map.new<str, f64>()
+    q.insert("j_drive", std.f64.PI / 2.0)
+    // A directly supplied follower value must be ignored: mimic overrides it.
+    q.insert("j_follow", 3.0)
+    let poses = r.forward_kinematics(q)
+    let td = poses.get_cloned("driver") ?? geom.Transform.identity()
+    let tf = poses.get_cloned("follower") ?? geom.Transform.identity()
+    assert tf.trans.near(geom.Vec3 { x: 0.0, y: 0.1, z: 0.0 }, 1.0e-12)
+    let theta_driver = std.f64.PI / 2.0
+    let theta_follow = theta_driver + 0.5 * theta_driver
+    let expected_dir = geom.Vec3 { x: std.f64.cos(theta_follow), y: std.f64.sin(theta_follow), z: 0.0 }
+    let x_dir = tf.apply_dir(geom.Vec3.unit_x())
+    assert x_dir.near(expected_dir, 1.0e-12)
+    let xd = td.apply_dir(geom.Vec3.unit_x())
+    assert xd.near(geom.Vec3 { x: 0.0, y: 1.0, z: 0.0 }, 1.0e-12)
+}
+
+test "forward kinematics mimic chain and offset" {
+    let r = Robot.new("mimic_chain")
+        .add_link(Link.new("a"))
+        .add_link(Link.new("b"))
+        .add_link(Link.new("c"))
+        .add_joint(Joint.continuous("j1", "a", "b"))
+        .add_joint(
+            Joint.continuous("j2", "b", "c")
+                .with_origin(Origin.at_mm(100.0, 0.0, 0.0))
+                .with_mimic(JointMimic.new("j1", 2.0, 0.1))
+        )
+    let q = Map.new<str, f64>()
+    q.insert("j1", 0.5)
+    let poses = r.forward_kinematics(q)
+    let tc = poses.get_cloned("c") ?? geom.Transform.identity()
+    let total = 0.5 + (2.0 * 0.5 + 0.1)
+    let x_dir = tc.apply_dir(geom.Vec3.unit_x())
+    assert x_dir.near(geom.Vec3 { x: std.f64.cos(total), y: std.f64.sin(total), z: 0.0 }, 1.0e-12)
+    // Disconnected / unknown links still receive identity poses.
+    let r2 = Robot.new("orphan").add_link(Link.new("lonely"))
+    let p2 = r2.forward_kinematics(Map.new<str, f64>())
+    let tl = p2.get_cloned("lonely") ?? geom.Transform.from_translation(9.0, 9.0, 9.0)
+    assert tl.is_identity(1.0e-12)
+}
+
+test "mimic cycle does not hang forward kinematics" {
+    let r = Robot.new("loop")
+        .add_link(Link.new("a"))
+        .add_link(Link.new("b"))
+        .add_link(Link.new("c"))
+        .add_joint(Joint.continuous("j1", "a", "b").with_mimic(JointMimic.new("j2", 1.0, 0.0)))
+        .add_joint(Joint.continuous("j2", "b", "c").with_mimic(JointMimic.new("j1", 1.0, 0.0)))
+    let poses = r.forward_kinematics(Map.new<str, f64>())
+    assert poses.len() == 3
+}
+
+// ---------------------------------------------------------------------------------------------
+// Diagnostics
+
+test "diagnostics empty robot and clean robot" {
+    let empty = Robot.new("nothing")
+    let ds = empty.diagnostics()
+    assert ds.len() == 1
+    assert ds[0].message().contains("no links")
+    assert ds[0].severity().is_error()
+    assert empty.has_errors()
+    let clean = demo_arm_robot()
+    let cds = clean.diagnostics()
+    assert cds.is_empty()
+    assert !clean.has_errors()
+}
+
+test "diagnostics duplicate link and joint names" {
+    let r = Robot.new("dup")
+        .add_link(Link.new("a"))
+        .add_link(Link.new("a"))
+        .add_link(Link.new("b"))
+        .add_joint(Joint.fixed("j", "a", "b"))
+        .add_joint(Joint.fixed("j", "a", "b"))
+    let msgs = diag_messages(r)
+    assert has_message(msgs, "duplicate link name: a")
+    assert has_message(msgs, "duplicate joint name: j")
+    assert r.has_errors()
+}
+
+test "diagnostics missing links and self loop" {
+    let r = Robot.new("broken")
+        .add_link(Link.new("a"))
+        .add_joint(Joint.fixed("j_missing", "ghost", "a"))
+        .add_joint(Joint.fixed("j_self", "a", "a"))
+        .add_joint(Joint.revolute("j_child", "a", "phantom", JointLimit.rad(-1.0, 1.0, 1.0, 1.0)))
+    let msgs = diag_messages(r)
+    assert has_message(msgs, "missing parent link \"ghost\"")
+    assert has_message(msgs, "missing child link \"phantom\"")
+    assert has_message(msgs, "connects a link to itself")
+    assert r.has_errors()
+}
+
+test "diagnostics cycles multiple parents and disconnected links" {
+    let cyclic = Robot.new("cycle")
+        .add_link(Link.new("a"))
+        .add_link(Link.new("b"))
+        .add_joint(Joint.fixed("j1", "a", "b"))
+        .add_joint(Joint.fixed("j2", "b", "a"))
+    assert has_message(diag_messages(cyclic), "kinematic cycle")
+    assert cyclic.has_errors()
+    let multi = Robot.new("multi")
+        .add_link(Link.new("base"))
+        .add_link(Link.new("mid"))
+        .add_link(Link.new("other"))
+        .add_link(Link.new("leaf"))
+        .add_joint(Joint.fixed("j1", "base", "mid"))
+        .add_joint(Joint.fixed("j2", "base", "other"))
+        .add_joint(Joint.fixed("j3", "mid", "leaf"))
+        .add_joint(Joint.fixed("j4", "other", "leaf"))
+    let mmsgs = diag_messages(multi)
+    assert has_message(mmsgs, "more than one parent joint")
+    let disconnected = Robot.new("islands")
+        .add_link(Link.new("root"))
+        .add_link(Link.new("child"))
+        .add_link(Link.new("island"))
+        .add_joint(Joint.fixed("j", "root", "child"))
+    let dmsgs = diag_messages(disconnected)
+    assert has_message(dmsgs, "not reachable from the root link")
+    assert !has_message(dmsgs, "link \"child\"")
+}
+
+test "diagnostics joint axis limits and mimic" {
+    let r = Robot.new("joints")
+        .add_link(Link.new("a"))
+        .add_link(Link.new("b"))
+        .add_link(Link.new("c"))
+        .add_joint(Joint.new("j_no_limit", JointType.Revolute, "a", "b").with_axis(geom.Vec3.zero()))
+        .add_joint(Joint.revolute("j_bad_limit", "a", "b", JointLimit.rad(2.0, 1.0, 10.0, 1.0)))
+        .add_joint(Joint.revolute("j_neg_effort", "a", "b", JointLimit.rad(0.0, 1.0, -5.0, 1.0)))
+        .add_joint(Joint.continuous("j_bad_mimic", "a", "b").with_mimic(JointMimic.new("nope", 1.0, 0.0)))
+        .add_joint(Joint.continuous("j_c1", "a", "b").with_mimic(JointMimic.new("j_c2", 1.0, 0.0)))
+        .add_joint(Joint.continuous("j_c2", "a", "b").with_mimic(JointMimic.new("j_c1", 1.0, 0.0)))
+    let msgs = diag_messages(r)
+    assert has_message(msgs, "zero-length axis")
+    assert has_message(msgs, "requires a <limit> element")
+    let ds = r.diagnostics()
+    let invalid_limits: u64 = 0
+    for i in 0..ds.len() {
+        if ds[i].message().contains("invalid limit") {
+            invalid_limits = invalid_limits + 1
+        }
+    }
+    assert invalid_limits == 2
+    let invalid_mimics: u64 = 0
+    for i in 0..ds.len() {
+        if ds[i].message().contains("invalid mimic") {
+            invalid_mimics = invalid_mimics + 1
+        }
+    }
+    assert invalid_mimics == 3
+    assert r.has_errors()
+}
+
+test "diagnostics physical warnings are not errors" {
+    let bad_geom = Robot.new("geom")
+        .add_link(Link.new("l").add_visual(Visual.new(Geometry.box(-1.0, 1.0, 1.0))))
+        .add_link(Link.new("m").add_collision(Collision.new(Geometry.sphere(0.0))))
+    let gmsgs = diag_messages(bad_geom)
+    assert has_message(gmsgs, "invalid geometry")
+    assert bad_geom.has_errors()
+    let mass = Robot.new("mass")
+        .add_link(Link.new("l").with_inertial(Inertial.from_box(0.1, 0.1, 0.1, 0.0)))
+    assert has_message(diag_messages(mass), "non-positive mass")
+    assert !mass.has_errors()
+    let neg = Robot.new("neg")
+        .add_link(Link.new("l").with_inertial(Inertial.new(1.0, Inertia.diagonal(-1.0, 1.0, 1.0))))
+    assert has_message(diag_messages(neg), "non-physical inertia")
+    assert !neg.has_errors()
+    let not_pd = Robot.new("not_pd")
+        .add_link(Link.new("l").with_inertial(Inertial.new(1.0, Inertia.new(1.0, 2.0, 0.0, 1.0, 0.0, 1.0))))
+    assert has_message(diag_messages(not_pd), "non-physical inertia")
+    let triangle = Robot.new("triangle")
+        .add_link(Link.new("l").with_inertial(Inertial.new(1.0, Inertia.diagonal(1.0, 1.0, 3.0))))
+    assert has_message(diag_messages(triangle), "non-physical inertia")
+    assert !triangle.has_errors()
+    let ok = Robot.new("ok")
+        .add_link(Link.new("l").with_inertial(Inertial.from_box(0.1, 0.2, 0.3, 1.0)))
+    assert ok.diagnostics().is_empty()
+}
+
+test "diagnostic severity classification and messages" {
+    assert Severity.Error.is_error()
+    assert !Severity.Warning.is_error()
+    assert !Severity.Info.is_error()
+    assert Severity.Error.to_str() == "error"
+    assert Severity.Warning.to_str() == "warning"
+    assert Severity.Info.to_str() == "info"
+    let d = Diagnostic.MissingParentLink { joint: "j", link: "x" }
+    assert d.severity() == Severity.Error
+    assert d.message() == d.msg()
+    assert d.message().contains("j") && d.message().contains("x")
+    let w = Diagnostic.NonPositiveMass { link: "l" }
+    assert w.severity() == Severity.Warning
+}
+
+// ---------------------------------------------------------------------------------------------
+// URDF XML serialization
+
+test "urdf xml serializes full robot" {
+    let r = demo_arm_robot()
+    let xml = r.to_urdf_xml()
+    assert xml == r.to_string()
+    assert xml.starts_with("<?xml version=\"1.0\"?>\n<!-- Demo - - arm model -->\n<robot name=\"demo arm\" version=\"1.0\">\n")
+    assert xml.ends_with("</robot>\n")
+    assert xml.contains("<material name=\"alu\">\n    <color rgba=\"0.75 0.75 0.75 1\"/>\n  </material>\n")
+    assert xml.contains("<link name=\"base\">")
+    assert xml.contains("<inertial>\n      <mass value=\"1.5\"/>\n      <inertia ixx=\"0.00625\" ixy=\"0\" ixz=\"0\" iyy=\"0.00625\" iyz=\"0\" izz=\"0.0025\"/>")
+    assert xml.contains("<visual name=\"base_body\">\n      <geometry>\n        <box size=\"0.1 0.1 0.2\"/>\n      </geometry>\n    </visual>")
+    assert xml.contains("<collision name=\"base_body\">")
+    assert xml.contains("<cylinder radius=\"0.02\" length=\"0.1\"/>")
+    assert xml.contains("<joint name=\"shoulder\" type=\"revolute\">")
+    assert xml.contains("<origin xyz=\"0 0 0.1\" rpy=\"0 0 0\"/>")
+    assert xml.contains("<parent link=\"base\"/>")
+    assert xml.contains("<child link=\"arm\"/>")
+    assert xml.contains("<axis xyz=\"0 1 0\"/>")
+    assert xml.contains("<limit lower=\"-1.570796327\" upper=\"1.570796327\" effort=\"20\" velocity=\"2\"/>")
+    assert xml.contains("<dynamics damping=\"0.1\" friction=\"0\"/>")
+    assert xml.contains("<transmission name=\"t1\">")
+    assert xml.contains("<type>transmission_interface/SimpleTransmission</type>")
+    assert xml.contains("<joint name=\"shoulder\">\n      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>\n    </joint>")
+    assert xml.contains("<actuator name=\"motor1\">")
+    assert xml.contains("<mechanicalReduction>50</mechanicalReduction>")
+    assert xml.contains("<!-- loop_constraint: loop1 body1=base anchor1=\"0 0 0\" body2=arm anchor2=\"0.1 0 0\" -->")
+    // Identity origins are omitted: only the joint origin line appears.
+    let parts = xml.split("<origin")
+    assert parts.len() == 2
+}
+
+test "urdf xml escapes text and serializes optional elements" {
+    let r = Robot.new("a&b <robot>")
+        .with_documentation("x -- y --- z-")
+        .add_material(Material.new("plain").with_texture("tex\"1.png"))
+        .add_link(Link.new("empty"))
+        .add_link(
+            Link.new("mesh_link")
+                .add_visual(
+                    Visual.new(Geometry.mesh_mm("meshes/gear.stl"))
+                        .with_color("blue", geom.Rgba.blue())
+                )
+                .with_inertial(Inertial.from_sphere(0.05, 0.25))
+        )
+        .add_joint(
+            Joint.continuous("spin", "empty", "mesh_link")
+                .with_mimic(JointMimic.new("spin", 1.0, 0.0))
+                .with_dynamics(JointDynamics.new(0.01, 0.02))
+        )
+    let xml = r.to_urdf_xml()
+    assert xml.contains("<!-- x - - y - - - z-  -->")
+    assert xml.contains("<robot name=\"a&amp;b &lt;robot&gt;\">")
+    assert xml.contains("<link name=\"empty\"/>\n")
+    assert xml.contains("<material name=\"plain\">")
+    assert xml.contains("<texture filename=\"tex&quot;1.png\"/>")
+    assert xml.contains("<mesh filename=\"meshes/gear.stl\" scale=\"0.001 0.001 0.001\"/>")
+    assert xml.contains("<material name=\"blue\">\n        <color rgba=\"0.2 0.6 1 1\"/>\n      </material>")
+    assert xml.contains("<joint name=\"spin\" type=\"continuous\">")
+    assert xml.contains("<axis xyz=\"0 0 1\"/>")
+    assert xml.contains("<mimic joint=\"spin\" multiplier=\"1\" offset=\"0\"/>")
+    assert xml.contains("<origin") == false
+}
+
+test "urdf xml omits default-looking optional elements for fixed joints" {
+    let r = Robot.new("simple")
+        .add_link(Link.new("a"))
+        .add_link(Link.new("b"))
+        .add_joint(Joint.fixed("fix", "a", "b"))
+    let xml = r.to_urdf_xml()
+    assert xml.contains("<robot name=\"simple\">")
+    assert xml.contains("<joint name=\"fix\" type=\"fixed\">\n    <parent link=\"a\"/>\n    <child link=\"b\"/>\n  </joint>")
+    assert !xml.contains("<axis")
+    assert !xml.contains("<limit")
+    assert !xml.contains("<origin")
+    assert !xml.contains("<!--")
+}
+
+// ---------------------------------------------------------------------------------------------
+// MJCF serialization
+
+test "mjcf export includes bodies joints geoms inertial and actuators" {
+    let r = demo_arm_robot()
+    let mjcf = r.to_mjcf_string(true)
+    assert mjcf.starts_with("<mujoco model=\"demo arm\">\n")
+    assert mjcf.contains("<compiler angle=\"radian\"/>")
+    assert mjcf.contains("<option timestep=\"0.002\" gravity=\"0 0 -9.81\"/>")
+    assert mjcf.contains("<worldbody>")
+    assert mjcf.contains("<geom name=\"floor\" type=\"plane\" size=\"0 0 0.05\" rgba=\"0.9 0.9 0.9 1\"/>")
+    assert mjcf.contains("<body name=\"base\">\n      <freejoint/>\n")
+    assert mjcf.contains("<inertial pos=\"0 0 0\" mass=\"1.5\" diaginertia=\"0.00625 0.00625 0.0025\"/>")
+    assert mjcf.contains("<geom name=\"base_visual_0\" type=\"box\" size=\"0.05 0.05 0.1\" contype=\"0\" conaffinity=\"0\"/>")
+    assert mjcf.contains("<geom name=\"base_collision_0\" type=\"box\" size=\"0.05 0.05 0.1\" contype=\"1\" conaffinity=\"1\"/>")
+    assert mjcf.contains("<body name=\"arm\" pos=\"0 0 0.1\" quat=\"1 0 0 0\">")
+    assert mjcf.contains("<joint name=\"shoulder\" type=\"hinge\" axis=\"0 1 0\" range=\"-1.570796327 1.570796327\"/>")
+    assert mjcf.contains("<geom name=\"arm_visual_0\" type=\"cylinder\" size=\"0.02 0.05\"")
+    assert mjcf.contains("<motor name=\"motor1\" joint=\"shoulder\" gear=\"50\"/>")
+    assert mjcf.ends_with("</mujoco>\n")
+    let no_floor = r.to_mjcf_string(false)
+    assert !no_floor.contains("type=\"plane\"")
+}
+
+test "mjcf export handles meshes colors and non-diagonal inertia" {
+    let r = Robot.new("mesh_bot")
+        .add_link(
+            Link.new("body")
+                .with_inertial(Inertial.new(2.0, Inertia.new(1.0, 0.1, 0.2, 2.0, 0.3, 3.0)))
+                .add_visual(
+                    Visual.new(Geometry.mesh_mm("meshes/gear.stl"))
+                        .with_color("blue", geom.Rgba.new(0.2, 0.4, 0.6, 1.0))
+                        .with_origin(Origin.at_mm(10.0, 0.0, 0.0))
+                )
+        )
+    let mjcf = r.to_mjcf_string(false)
+    assert mjcf.contains("<asset>\n    <mesh name=\"gear\" file=\"meshes/gear.stl\" scale=\"0.001 0.001 0.001\"/>\n  </asset>")
+    assert mjcf.contains("<geom name=\"body_visual_0\" type=\"mesh\" mesh=\"gear\" pos=\"0.01 0 0\" quat=\"1 0 0 0\" contype=\"0\" conaffinity=\"0\" rgba=\"0.2 0.4 0.6 1\"/>")
+    assert mjcf.contains("<inertial pos=\"0 0 0\" mass=\"2\" fullinertia=\"1 2 3 -0.1 -0.2 -0.3\"/>")
+    assert !mjcf.contains("<actuator>")
+}
+
+test "mjcf export skips fixed joints and emits slide joints" {
+    let r = Robot.new("slider")
+        .add_link(Link.new("base"))
+        .add_link(Link.new("rail"))
+        .add_link(Link.new("carriage"))
+        .add_joint(Joint.fixed("mount", "base", "rail").with_origin(Origin.from_mm_deg(0.0, 0.0, 50.0, 0.0, 0.0, 90.0)))
+        .add_joint(
+            Joint.prismatic("slide", "rail", "carriage", JointLimit.rad(0.0, 0.2, 50.0, 0.5))
+                .with_axis(geom.Vec3.unit_x())
+        )
+    let mjcf = r.to_mjcf_string(false)
+    assert mjcf.contains("<body name=\"rail\" pos=\"0 0 0.05\" quat=\"0.707106781 0 0 0.707106781\">")
+    assert !mjcf.contains("<joint name=\"mount\"")
+    assert mjcf.contains("<joint name=\"slide\" type=\"slide\" axis=\"1 0 0\" range=\"0 0.2\"/>")
+}

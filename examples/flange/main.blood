@@ -1,0 +1,35 @@
+namespace flange
+
+/// An aluminium flange built as an intent-tree `Component` with purchasing metadata and
+/// mounting mates; run it with `--bom`, `--analyze`, `--inspect-json`, `--step` or `--png`.
+pub fn build() -> cad.Component {
+    cad.Component.new("flange")
+        .with_description("90 mm round flange with hub boss and spigot")
+        .with_param_f64("outer_diameter_mm", 90.0)
+        .with_param_f64("thickness_mm", 12.0)
+        .add_body(cad.BodyPart.round_plate_mm("flange_plate", 90.0, 12.0)
+            .with_color(geom.Rgb.blue())
+            .with_part(cad.PartMeta.new("FLANGE-90")
+                .with_description("90 mm aluminium 6061 flange")
+                .with_material("Aluminium 6061-T6")
+                .with_process("CNC")
+                .with_cost_usd(14.5)))
+        .add_body(cad.BodyPart.cylinder_mm("hub", 50.0, 18.0)
+            .with_color(geom.Rgb.orange())
+            .with_part(cad.PartMeta.new("HUB-50")
+                .with_description("50 mm hub boss")
+                .with_material("Aluminium 6061-T6")
+                .with_cost_usd(6.0))
+            .at(0.0, 0.0, 15.0))
+        .add_body(cad.BodyPart.tube_mm("spigot", 24.0, 16.0, 10.0)
+            .at(0.0, 0.0, 29.0))
+        .add_mate_mm_deg("mount", 0.0, 0.0, -6.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+        .add_mate_mm_deg("spigot_mate", 0.0, 0.0, 34.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { kernel.Solidcore } {
+        let args = std.os.args()
+        cadcli.run_component(build(), "flange", "90 mm round flange with hub boss", "flange", args)
+    }
+}

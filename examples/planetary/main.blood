@@ -1,0 +1,13 @@
+namespace planetary
+
+/// Default planetary gearbox (module 2, 12T sun, 4 x 20T planets, 52T ring, 5.33:1).
+pub fn build() -> cad.Component needs { kernel.Solidcore } {
+    components.planetary_gearbox(components.PlanetaryParams.new())
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { kernel.Solidcore } {
+        let args = std.os.args()
+        cadcli.run_component(build(), "planetary", "Planetary gearbox (ratio 5.33:1)", "planetary", args)
+    }
+}

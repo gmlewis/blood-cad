@@ -1,0 +1,88 @@
+namespace cad
+
+test "box body part mass and inertia" {
+    let b = BodyPart.box_mm("block", 40.0, 30.0, 20.0)
+    let expected = 0.04 * 0.03 * 0.02 * 2700.0
+    assert std.f64.abs(b.inertial.mass - expected) < 1.0e-12
+    assert std.f64.abs(b.inertial.inertia.ixx - expected * (0.03 * 0.03 + 0.02 * 0.02) / 12.0) < 1.0e-12
+    let moved = b.at(10.0, 0.0, 5.0)
+    assert std.f64.abs(moved.inertial.origin.xyz.x - 0.01) < 1.0e-12
+    assert std.f64.abs(moved.inertial.origin.xyz.z - 0.005) < 1.0e-12
+}
+
+test "cylinder and tube bodies" {
+    let c = BodyPart.cylinder_mm("boss", 20.0, 10.0)
+    let vol = std.f64.PI * 0.01 * 0.01 * 0.01
+    assert std.f64.abs(c.inertial.mass - vol * 2700.0) / c.inertial.mass < 1.0e-9
+    let t = BodyPart.tube_mm("tube", 20.0, 16.0, 10.0)
+    let vol2 = std.f64.PI * (0.01 * 0.01 - 0.008 * 0.008) * 0.01
+    assert std.f64.abs(t.inertial.mass - vol2 * 2700.0) / t.inertial.mass < 1.0e-9
+    let m0 = c.inertial.mass
+    let dense = c.with_density(geom.Density.steel_mild())
+    assert std.f64.abs(dense.inertial.mass / m0 - 7850.0 / 2700.0) < 1.0e-9
+}
+
+test "mate snapping aligns axes anti-parallel and offset along axis" {
+    let parent = MateConnector.from_mm_deg("mount", 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    let child = MateConnector.from_mm_deg("origin", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    let t = snap_mates(parent, child, 2.0, 90.0, true)
+    // flip_axis = true: child +Z stays aligned with parent +Z.
+    let z = t.apply_dir(geom.Vec3.unit_z())
+    assert std.f64.abs(z.z - 1.0) < 1.0e-9
+    assert std.f64.abs(t.trans.z - 12.0) < 1.0e-9
+    let t2 = snap_mates(parent, child, 0.0, 0.0, false)
+    let z2 = t2.apply_dir(geom.Vec3.unit_z())
+    assert std.f64.abs(z2.z + 1.0) < 1.0e-9
+}
+
+test "component compile builds links, joints and URDF" {
+    let base = Component.new("base")
+        .add_body(BodyPart.box_mm("plate", 60.0, 40.0, 6.0).with_part(PartMeta.new("PLATE-1").with_cost_usd(2.5)))
+        .add_mate_mm_deg("hinge", 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    let arm = Component.new("arm")
+        .add_body(BodyPart.box_mm("link", 8.0, 30.0, 4.0).at(0.0, 15.0, 2.0))
+        .add_mate_mm_deg("pivot", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    let comp = base.attach("shoulder", "hinge", arm, "pivot", JointSpec.revolute_deg(-90.0, 90.0, 5.0, 2.0))
+    let model = comp.compile()
+    assert model.links.len() == 2
+    assert model.joints.len() == 1
+    assert model.links[1].name == "arm"
+    let robot = model.to_robot()
+    let diags = robot.diagnostics()
+    assert diags.is_empty()
+    let xml = robot.to_urdf_xml()
+    assert xml.contains("<robot name=\"base\"")
+    assert xml.contains("<joint name=\"shoulder\" type=\"revolute\"")
+    assert xml.contains("<parent link=\"base\"/>")
+    assert xml.contains("<child link=\"arm\"/>")
+    // Arm world origin sits at the hinge point (z = 3 mm).
+    assert std.f64.abs(model.links[1].world.trans.z - 3.0) < 1.0e-9
+    let bom = comp.bom()
+    assert bom.lines.len() == 1
+    assert bom.unassigned == 1
+    assert std.f64.abs(bom.total_cost_usd - 2.5) < 1.0e-9
+    let json = comp.inspect_json()
+    assert json.contains("\"schema\": \"blood-cad/inspect@1\"")
+    assert json.contains("\"joints\"")
+    assert comp.total_mass_kg() > 0.0
+    let design = comp.to_design()
+    assert design.nodes.len() == 2
+    let exploded = comp.to_exploded_design(1.0)
+    assert exploded.nodes.len() == 2
+}
+
+test "component step export via kernel" {
+    provide { kernel.Solidcore } {
+        let comp = Component.new("part")
+            .add_body(BodyPart.box_mm("block", 30.0, 20.0, 10.0))
+            .add_body(BodyPart.cylinder_mm("boss", 12.0, 8.0).at(0.0, 0.0, 9.0))
+        let n = comp.write_step("/tmp/blood-cad-cad-test.step")?
+        assert n > 1000
+        let d = comp.to_design()
+        let m = d.tessellate(0.5)?
+        assert m.triangle_count() > 12
+        let rep = comp.analyze()
+        assert rep.total_mass_kg > 0.0
+        assert rep.text.contains("joints:")
+    }
+}

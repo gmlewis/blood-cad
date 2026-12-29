@@ -1,0 +1,93 @@
+namespace geom
+
+/// Length stored in millimeters. Construct with `.mm`, `.cm`, `.m`, or `.inches`.
+@derive(Copy, Show)
+pub struct Length {
+    pub mm: f64
+}
+
+/// Angle stored in degrees. Construct with `.deg` or `.rad`.
+@derive(Copy, Show)
+pub struct Angle {
+    pub deg: f64
+}
+
+/// Mass stored in kilograms. Construct with `.kg` or `.grams`.
+@derive(Copy, Show)
+pub struct Mass {
+    pub kg: f64
+}
+
+/// Density stored in kg/m^3, with material presets.
+@derive(Copy, Show)
+pub struct Density {
+    pub kg_per_m3: f64
+}
+
+pub fn Length.mm(v: f64) -> Length { Length { mm: v } }
+
+pub fn Length.cm(v: f64) -> Length { Length { mm: v * 10.0 } }
+
+pub fn Length.m(v: f64) -> Length { Length { mm: v * 1000.0 } }
+
+pub fn Length.inches(v: f64) -> Length { Length { mm: v * 25.4 } }
+
+pub fn Length.to_mm(l: Length) -> f64 { l.mm }
+
+pub fn Length.to_m(l: Length) -> f64 { l.mm / 1000.0 }
+
+pub fn Length.add(a: Length, b: Length) -> Length { Length { mm: a.mm + b.mm } }
+
+pub fn Length.sub(a: Length, b: Length) -> Length { Length { mm: a.mm - b.mm } }
+
+pub fn Length.scale(a: Length, s: f64) -> Length { Length { mm: a.mm * s } }
+
+pub fn Angle.deg(v: f64) -> Angle { Angle { deg: v } }
+
+pub fn Angle.rad(v: f64) -> Angle { Angle { deg: rad_to_deg(v) } }
+
+pub fn Angle.to_rad(a: Angle) -> f64 { deg_to_rad(a.deg) }
+
+pub fn Angle.to_deg(a: Angle) -> f64 { a.deg }
+
+pub fn Mass.kg(v: f64) -> Mass { Mass { kg: v } }
+
+pub fn Mass.grams(v: f64) -> Mass { Mass { kg: v / 1000.0 } }
+
+pub fn Mass.to_kg(m: Mass) -> f64 { m.kg }
+
+pub fn Mass.to_grams(m: Mass) -> f64 { m.kg * 1000.0 }
+
+pub fn Density.kg_per_m3(v: f64) -> Density { Density { kg_per_m3: v } }
+
+pub fn Density.g_per_cm3(v: f64) -> Density { Density { kg_per_m3: v * 1000.0 } }
+
+pub fn Density.pla() -> Density { Density { kg_per_m3: 1240.0 } }
+
+pub fn Density.petg() -> Density { Density { kg_per_m3: 1270.0 } }
+
+pub fn Density.abs() -> Density { Density { kg_per_m3: 1040.0 } }
+
+pub fn Density.tpu() -> Density { Density { kg_per_m3: 1210.0 } }
+
+pub fn Density.cf_nylon() -> Density { Density { kg_per_m3: 1250.0 } }
+
+pub fn Density.carbon_fiber() -> Density { Density { kg_per_m3: 1600.0 } }
+
+pub fn Density.delrin() -> Density { Density { kg_per_m3: 1410.0 } }
+
+pub fn Density.lipo_battery() -> Density { Density { kg_per_m3: 1850.0 } }
+
+pub fn Density.fr4_pcb() -> Density { Density { kg_per_m3: 1850.0 } }
+
+pub fn Density.aluminum_6061() -> Density { Density { kg_per_m3: 2700.0 } }
+
+pub fn Density.titanium() -> Density { Density { kg_per_m3: 4430.0 } }
+
+pub fn Density.steel_mild() -> Density { Density { kg_per_m3: 7850.0 } }
+
+pub fn Density.steel() -> Density { Density { kg_per_m3: 7850.0 } }
+
+pub fn Density.brass() -> Density { Density { kg_per_m3: 8500.0 } }
+
+pub fn Density.rubber() -> Density { Density { kg_per_m3: 1150.0 } }

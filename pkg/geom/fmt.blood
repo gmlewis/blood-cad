@@ -1,0 +1,97 @@
+namespace geom
+
+/// Deterministic decimal formatting shared by STEP/URDF/JSON writers: values within 1e-12 of
+/// zero print as `0`, values within 1e-9 of an integer print without a fraction, other values
+/// print with up to 9 decimal places and trailing zeros removed.
+pub fn fmt_num(x: f64) -> str {
+    if std.f64.is_nan(x) {
+        return "0"
+    }
+    if std.f64.abs(x) < 1.0e-12 {
+        return "0"
+    }
+    let r = std.f64.round(x)
+    if std.f64.abs(x - r) < 1.0e-9 && std.f64.abs(r) < 1.0e15 {
+        return "${r.to_i64()}"
+    }
+    let neg = x < 0.0
+    let s = fmt_fixed(std.f64.abs(x), 9)
+    // Strip trailing zeros after the decimal point.
+    let end = s.len()
+    let cut = loop (i: u64 = end) {
+        if i > 2 && s[i - 1..i] == "0" { continue(i - 1) }
+        if i > 1 && s[i - 1..i] == "." { break i - 1 }
+        break i
+    }
+    let trimmed = s[..cut].clone()
+    if neg { "-$trimmed" } else { trimmed }
+}
+
+/// Format with a fixed number of decimal places (used by generated code and reports).
+pub fn fmt_fixed(x: f64, decimals: u64) -> str {
+    if decimals == 0 {
+        return "${std.f64.round(x).to_i64()}"
+    }
+    let scale = loop (i: u64 = 0, acc: f64 = 1.0) {
+        if i >= decimals { break acc }
+        continue(i + 1, acc * 10.0)
+    }
+    let neg = x < 0.0
+    let scaled = std.f64.round(std.f64.abs(x) * scale)
+    let whole = std.f64.floor(scaled / scale)
+    let ip = whole.to_u64()
+    let frac = (scaled - whole * scale).to_u64()
+    let s = "${ip}."
+    let frac_text = "${frac}"
+    for _ in 0..(decimals - frac_text.len()) {
+        s.push("0")
+    }
+    s.push(frac_text)
+    if neg && scaled > 0.0 { "-$s" } else { s }
+}
+
+/// Quote and escape text for JSON output.
+pub fn json_escape(text: str) -> str {
+    let out = "\""
+    for c in text.chars() {
+        if c == '"' {
+            out.push("\\\"")
+        } else if c == '\\' {
+            out.push("\\\\")
+        } else if c == '\n' {
+            out.push("\\n")
+        } else if c == '\r' {
+            out.push("\\r")
+        } else if c == '\t' {
+            out.push("\\t")
+        } else if c < 32 {
+            let q: u32 = '?'
+            out.push_scalar(q)
+        } else {
+            out.push_scalar(c)
+        }
+    }
+    out.push("\"")
+    out
+}
+
+/// Escape text for XML character data and attributes.
+pub fn xml_escape(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        if c == '&' {
+            out.push("&amp;")
+        } else if c == '<' {
+            out.push("&lt;")
+        } else if c == '>' {
+            out.push("&gt;")
+        } else if c == '"' {
+            out.push("&quot;")
+        } else if c == '\'' {
+            out.push("&apos;")
+        } else {
+            out.push_scalar(c)
+        }
+    }
+    out
+}

@@ -1,0 +1,85 @@
+namespace cad
+
+/// The kinematic connection kind of an attachment.
+@derive(Copy)
+pub enum ConnectionKind {
+    /// Fuse child bodies into the parent link (no URDF joint).
+    MergeRigid
+    Fixed
+    Revolute { limit: urdf.JointLimit }
+    Continuous { limit: Option<urdf.JointLimit> }
+    Prismatic { limit: urdf.JointLimit }
+}
+
+/// Joint specification for an attachment: kind plus mating offsets and drive metadata.
+pub struct JointSpec {
+    pub kind: ConnectionKind
+    pub offset_mm: f64
+    pub angle_deg: f64
+    pub flip_axis: bool
+    pub dynamics: Option<urdf.JointDynamics>
+    pub mimic: Option<urdf.JointMimic>
+    pub transmission_reduction: Option<f64>
+}
+
+fn spec_of(kind: ConnectionKind) -> JointSpec {
+    JointSpec {
+        kind
+        offset_mm: 0.0
+        angle_deg: 0.0
+        flip_axis: false
+        dynamics: .None
+        mimic: .None
+        transmission_reduction: .None
+    }
+}
+
+pub fn JointSpec.merge_rigid() -> JointSpec { spec_of(ConnectionKind.MergeRigid) }
+
+pub fn JointSpec.fixed() -> JointSpec { spec_of(ConnectionKind.Fixed) }
+
+pub fn JointSpec.revolute(limit: urdf.JointLimit) -> JointSpec {
+    spec_of(ConnectionKind.Revolute { limit })
+}
+
+/// Revolute joint with limits given in degrees and effort (N*m), velocity (rad/s).
+pub fn JointSpec.revolute_deg(
+    lower_deg: f64, upper_deg: f64, effort: f64, velocity: f64,
+) -> JointSpec {
+    spec_of(ConnectionKind.Revolute { limit: urdf.JointLimit.deg(lower_deg, upper_deg, effort, velocity) })
+}
+
+pub fn JointSpec.continuous() -> JointSpec { spec_of(ConnectionKind.Continuous { limit: .None }) }
+
+pub fn JointSpec.continuous_limit(effort: f64, velocity: f64) -> JointSpec {
+    spec_of(ConnectionKind.Continuous { limit: .Some(urdf.JointLimit.limit(effort, velocity)) })
+}
+
+pub fn JointSpec.prismatic(limit: urdf.JointLimit) -> JointSpec {
+    spec_of(ConnectionKind.Prismatic { limit })
+}
+
+/// Prismatic joint with travel limits in millimeters, effort (N), velocity (m/s).
+pub fn JointSpec.prismatic_mm(lower_mm: f64, upper_mm: f64, effort: f64, velocity: f64) -> JointSpec {
+    spec_of(ConnectionKind.Prismatic { limit: urdf.JointLimit.rad(lower_mm / 1000.0, upper_mm / 1000.0, effort, velocity) })
+}
+
+pub fn JointSpec.with_offset(move j: JointSpec, offset_mm: f64, angle_deg: f64) -> JointSpec {
+    JointSpec { offset_mm, angle_deg, ..j }
+}
+
+pub fn JointSpec.with_flip_axis(move j: JointSpec) -> JointSpec {
+    JointSpec { flip_axis: true, ..j }
+}
+
+pub fn JointSpec.with_dynamics(move j: JointSpec, dynamics: urdf.JointDynamics) -> JointSpec {
+    JointSpec { dynamics: .Some(dynamics), ..j }
+}
+
+pub fn JointSpec.with_mimic(move j: JointSpec, move mimic: urdf.JointMimic) -> JointSpec {
+    JointSpec { mimic: .Some(mimic), ..j }
+}
+
+pub fn JointSpec.with_reduction(move j: JointSpec, reduction: f64) -> JointSpec {
+    JointSpec { transmission_reduction: .Some(reduction), ..j }
+}

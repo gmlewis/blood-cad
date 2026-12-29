@@ -1,0 +1,260 @@
+namespace geom
+
+/// Row-major 3x3 matrix used for rotations and inertia tensors.
+@derive(Copy, Show)
+pub struct Mat3 {
+    pub m00: f64
+    pub m01: f64
+    pub m02: f64
+    pub m10: f64
+    pub m11: f64
+    pub m12: f64
+    pub m20: f64
+    pub m21: f64
+    pub m22: f64
+}
+
+/// Rigid placement: rotate by `rot`, then translate by `trans` (all lengths in millimeters,
+/// angles in degrees at the builder boundary).
+///
+/// Rotations always compose as `Rz * Ry * Rx` (apply X first, then Y, then Z), then the
+/// translation — matching the URDF `rpy` convention and the sibling MoonBit libraries.
+@derive(Copy, Show)
+pub struct Transform {
+    pub rot: Mat3
+    pub trans: Vec3
+}
+
+pub fn Mat3.identity() -> Mat3 {
+    Mat3 {
+        m00: 1.0
+        m01: 0.0
+        m02: 0.0
+        m10: 0.0
+        m11: 1.0
+        m12: 0.0
+        m20: 0.0
+        m21: 0.0
+        m22: 1.0
+    }
+}
+
+pub fn Mat3.new(
+    m00: f64, m01: f64, m02: f64, m10: f64, m11: f64, m12: f64, m20: f64, m21: f64, m22: f64,
+) -> Mat3 {
+    Mat3 { m00, m01, m02, m10, m11, m12, m20, m21, m22 }
+}
+
+pub fn Mat3.row(m: Mat3, i: u64) -> Vec3 {
+    if i == 0 { Vec3 { x: m.m00, y: m.m01, z: m.m02 } } else if i == 1 {
+        Vec3 { x: m.m10, y: m.m11, z: m.m12 }
+    } else {
+        Vec3 { x: m.m20, y: m.m21, z: m.m22 }
+    }
+}
+
+/// Column `i` of the matrix.
+pub fn Mat3.column(m: Mat3, i: u64) -> Vec3 {
+    if i == 0 { Vec3 { x: m.m00, y: m.m10, z: m.m20 } } else if i == 1 {
+        Vec3 { x: m.m01, y: m.m11, z: m.m21 }
+    } else {
+        Vec3 { x: m.m02, y: m.m12, z: m.m22 }
+    }
+}
+
+pub fn Mat3.transpose(m: Mat3) -> Mat3 {
+    Mat3 {
+        m00: m.m00
+        m01: m.m10
+        m02: m.m20
+        m10: m.m01
+        m11: m.m11
+        m12: m.m21
+        m20: m.m02
+        m21: m.m12
+        m22: m.m22
+    }
+}
+
+/// Matrix-vector product `m * v`.
+pub fn Mat3.mul_vec(m: Mat3, v: Vec3) -> Vec3 {
+    Vec3 {
+        x: m.m00 * v.x + m.m01 * v.y + m.m02 * v.z
+        y: m.m10 * v.x + m.m11 * v.y + m.m12 * v.z
+        z: m.m20 * v.x + m.m21 * v.y + m.m22 * v.z
+    }
+}
+
+/// Matrix product `a * b` (apply `b` first, then `a`).
+pub fn Mat3.mul(a: Mat3, b: Mat3) -> Mat3 {
+    Mat3 {
+        m00: a.m00 * b.m00 + a.m01 * b.m10 + a.m02 * b.m20
+        m01: a.m00 * b.m01 + a.m01 * b.m11 + a.m02 * b.m21
+        m02: a.m00 * b.m02 + a.m01 * b.m12 + a.m02 * b.m22
+        m10: a.m10 * b.m00 + a.m11 * b.m10 + a.m12 * b.m20
+        m11: a.m10 * b.m01 + a.m11 * b.m11 + a.m12 * b.m21
+        m12: a.m10 * b.m02 + a.m11 * b.m12 + a.m12 * b.m22
+        m20: a.m20 * b.m00 + a.m21 * b.m10 + a.m22 * b.m20
+        m21: a.m20 * b.m01 + a.m21 * b.m11 + a.m22 * b.m21
+        m22: a.m20 * b.m02 + a.m21 * b.m12 + a.m22 * b.m22
+    }
+}
+
+/// Rotation about +X by `angle_deg` degrees (right-handed).
+pub fn Mat3.rotation_x_deg(angle_deg: f64) -> Mat3 {
+    let (s, c) = std.f64.sin_cos(deg_to_rad(angle_deg))
+    Mat3 {
+        m00: 1.0, m01: 0.0, m02: 0.0,
+        m10: 0.0, m11: c, m12: -s,
+        m20: 0.0, m21: s, m22: c
+    }
+}
+
+/// Rotation about +Y by `angle_deg` degrees (right-handed).
+pub fn Mat3.rotation_y_deg(angle_deg: f64) -> Mat3 {
+    let (s, c) = std.f64.sin_cos(deg_to_rad(angle_deg))
+    Mat3 {
+        m00: c, m01: 0.0, m02: s,
+        m10: 0.0, m11: 1.0, m12: 0.0,
+        m20: -s, m21: 0.0, m22: c
+    }
+}
+
+/// Rotation about +Z by `angle_deg` degrees (right-handed).
+pub fn Mat3.rotation_z_deg(angle_deg: f64) -> Mat3 {
+    let (s, c) = std.f64.sin_cos(deg_to_rad(angle_deg))
+    Mat3 {
+        m00: c, m01: -s, m02: 0.0,
+        m10: s, m11: c, m12: 0.0,
+        m20: 0.0, m21: 0.0, m22: 1.0
+    }
+}
+
+/// Euler XYZ (URDF `rpy`): `Rz(rz) * Ry(ry) * Rx(rx)`.
+pub fn Mat3.from_euler_deg(rx_deg: f64, ry_deg: f64, rz_deg: f64) -> Mat3 {
+    Mat3.rotation_z_deg(rz_deg).mul(Mat3.rotation_y_deg(ry_deg)).mul(Mat3.rotation_x_deg(rx_deg))
+}
+
+/// Rodrigues rotation by `angle_deg` degrees about `axis` (normalized internally).
+pub fn Mat3.from_axis_angle_deg(axis: Vec3, angle_deg: f64) -> Mat3 {
+    let a = axis.normalize()
+    if a.length() <= 0.0 {
+        return Mat3.identity()
+    }
+    let (s, c) = std.f64.sin_cos(deg_to_rad(angle_deg))
+    let t = 1.0 - c
+    Mat3 {
+        m00: t * a.x * a.x + c
+        m01: t * a.x * a.y - s * a.z
+        m02: t * a.x * a.z + s * a.y
+        m10: t * a.x * a.y + s * a.z
+        m11: t * a.y * a.y + c
+        m12: t * a.y * a.z - s * a.x
+        m20: t * a.x * a.z - s * a.y
+        m21: t * a.y * a.z + s * a.x
+        m22: t * a.z * a.z + c
+    }
+}
+
+/// Extract URDF `rpy` (rx, ry, rz) in degrees from a rotation matrix.
+pub fn Mat3.to_euler_deg(m: Mat3) -> Vec3 {
+    let sy = -m.m20
+    if sy > 1.0 || sy < -1.0 {
+        // Gimbal lock: roll = 0.
+        let ry = if sy > 0.0 { 90.0 } else { -90.0 }
+        let rx = rad_to_deg(std.f64.atan2(m.m12, m.m11))
+        return Vec3 { x: rx, y: ry, z: 0.0 }
+    }
+    let ry = std.f64.asin(sy)
+    let rx = std.f64.atan2(m.m21, m.m22)
+    let rz = std.f64.atan2(m.m10, m.m00)
+    Vec3 { x: rad_to_deg(rx), y: rad_to_deg(ry), z: rad_to_deg(rz) }
+}
+
+/// Rotation matrix `R` applied to a symmetric tensor: `R * I * R^T`.
+pub fn Mat3.rotate_tensor(r: Mat3, i: Mat3) -> Mat3 {
+    r.mul(i).mul(r.transpose())
+}
+
+pub fn Transform.identity() -> Transform {
+    Transform { rot: Mat3.identity(), trans: Vec3.zero() }
+}
+
+pub fn Transform.from_translation(x: f64, y: f64, z: f64) -> Transform {
+    Transform { rot: Mat3.identity(), trans: Vec3 { x, y, z } }
+}
+
+pub fn Transform.from_rotation_x_deg(angle_deg: f64) -> Transform {
+    Transform { rot: Mat3.rotation_x_deg(angle_deg), trans: Vec3.zero() }
+}
+
+pub fn Transform.from_rotation_y_deg(angle_deg: f64) -> Transform {
+    Transform { rot: Mat3.rotation_y_deg(angle_deg), trans: Vec3.zero() }
+}
+
+pub fn Transform.from_rotation_z_deg(angle_deg: f64) -> Transform {
+    Transform { rot: Mat3.rotation_z_deg(angle_deg), trans: Vec3.zero() }
+}
+
+/// Rotation from Euler angles `rx_deg, ry_deg, rz_deg` (applied X, then Y, then Z).
+pub fn Transform.from_euler_deg(rx_deg: f64, ry_deg: f64, rz_deg: f64) -> Transform {
+    Transform { rot: Mat3.from_euler_deg(rx_deg, ry_deg, rz_deg), trans: Vec3.zero() }
+}
+
+/// Rotation about an arbitrary axis through the origin, then translation.
+pub fn Transform.from_axis_angle_deg(axis: Vec3, angle_deg: f64) -> Transform {
+    Transform { rot: Mat3.from_axis_angle_deg(axis, angle_deg), trans: Vec3.zero() }
+}
+
+pub fn Transform.with_translation(t: Transform, x: f64, y: f64, z: f64) -> Transform {
+    Transform { rot: t.rot, trans: Vec3 { x, y, z } }
+}
+
+pub fn Transform.translate(t: Transform, dx: f64, dy: f64, dz: f64) -> Transform {
+    Transform { rot: t.rot, trans: t.trans.add(Vec3 { x: dx, y: dy, z: dz }) }
+}
+
+/// Compose two transforms: `a.compose(b)` applies `b` first, then `a`.
+pub fn Transform.compose(a: Transform, b: Transform) -> Transform {
+    Transform { rot: a.rot.mul(b.rot), trans: a.trans.add(a.rot.mul_vec(b.trans)) }
+}
+
+pub fn Transform.apply_point(t: Transform, p: Vec3) -> Vec3 {
+    t.rot.mul_vec(p).add(t.trans)
+}
+
+/// Transform a direction (no translation).
+pub fn Transform.apply_dir(t: Transform, d: Vec3) -> Vec3 { t.rot.mul_vec(d) }
+
+pub fn Transform.inverse(t: Transform) -> Transform {
+    let rt = t.rot.transpose()
+    Transform { rot: rt, trans: rt.mul_vec(t.trans).neg() }
+}
+
+/// Translation and Euler angles in degrees describing `t`.
+pub fn Transform.to_euler_deg(t: Transform) -> Vec3 { t.rot.to_euler_deg() }
+
+/// True when both rotation and translation are within `tol` of identity.
+pub fn Transform.is_identity(t: Transform, tol: f64) -> bool {
+    t.trans.length() <= tol && (t.rot.m00 - 1.0).abs() <= tol && t.rot.m01.abs() <= tol &&
+    t.rot.m02.abs() <= tol && t.rot.m10.abs() <= tol && (t.rot.m11 - 1.0).abs() <= tol &&
+    t.rot.m12.abs() <= tol && t.rot.m20.abs() <= tol && t.rot.m21.abs() <= tol &&
+    (t.rot.m22 - 1.0).abs() <= tol
+}
+
+/// Interpolate two rotations with spherical linear interpolation (`t` in 0..1).
+pub fn Mat3.slerp(a: Mat3, b: Mat3, t: f64) -> Mat3 {
+    let rel = a.transpose().mul(b)
+    // Axis-angle from the relative rotation.
+    let trace = rel.m00 + rel.m11 + rel.m22
+    let cos_theta = std.f64.clamp((trace - 1.0) / 2.0, -1.0, 1.0)
+    let theta = std.f64.acos(cos_theta)
+    if theta.abs() <= 1.0e-12 {
+        return a
+    }
+    let s = std.f64.sin(theta)
+    let ax = (rel.m21 - rel.m12) / (2.0 * s)
+    let ay = (rel.m02 - rel.m20) / (2.0 * s)
+    let az = (rel.m10 - rel.m01) / (2.0 * s)
+    a.mul(Mat3.from_axis_angle_deg(Vec3 { x: ax, y: ay, z: az }, rad_to_deg(theta * t)))
+}

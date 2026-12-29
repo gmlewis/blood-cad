@@ -1,0 +1,96 @@
+namespace components
+
+test "gearbox ratio formulas match defaults" {
+    let p = PlanetaryParams.new()
+    assert std.f64.abs(planetary_ratio(p) - (1.0 + 52.0 / 12.0)) < 1.0e-12
+    let s = SteppedParams.new()
+    let expected_s = 1.0 + (12.0 + 24.0 + 10.0) * 24.0 / (12.0 * 10.0)
+    assert std.f64.abs(stepped_ratio(s) - expected_s) < 1.0e-12
+    let w = WolfromParams.new()
+    assert std.f64.abs(wolfrom_ratio(w) - 85.0) < 1.0e-12
+    let c = CycloidalParams.new()
+    assert std.f64.abs(cycloidal_ratio(c) - 11.0) < 1.0e-12
+    let h = HarmonicParams.new()
+    assert std.f64.abs(harmonic_ratio(h) - 30.0) < 1.0e-12
+    let f = FlatHarmonicParams.new()
+    assert std.f64.abs(flat_harmonic_ratio(f) - 30.0) < 1.0e-12
+}
+
+test "derived cycloidal dimensions follow studio rules" {
+    let p = CycloidalParams.new()
+    assert std.f64.abs(cycloidal_output_pin_circle_radius(p) - 42.0 * 0.56) < 1.0e-12
+    assert std.f64.abs(cycloidal_output_pin_radius(p) - 42.0 * 0.072) < 1.0e-12
+    let er = cycloidal_eccentric_bearing_radius(p)
+    assert er >= 6.0 && er <= 42.0 * 0.56 - 42.0 * 0.072 - 1.5 - 2.0
+    assert std.f64.abs(cycloidal_input_bore_radius(p) - er * 0.45) < 1.0e-12
+}
+
+test "goal ratio parser accepts common formats" {
+    assert parse_goal_ratio("85") == .Some(85.0)
+    assert parse_goal_ratio("85:1") == .Some(85.0)
+    assert parse_goal_ratio("1:85") == .Some(85.0)
+    assert parse_goal_ratio("100.5 : 1") == .Some(100.5)
+    assert parse_goal_ratio("0.5") == .None
+    assert parse_goal_ratio("abc") == .None
+}
+
+test "recommendations find close exact ratios" {
+    let recs = recommend_default(85.0)
+    assert recs.len() > 0
+    let first = recs[0]
+    assert std.f64.abs(first.total_ratio - 85.0) / 85.0 < 0.05
+    let recs30 = recommend_default(30.0)
+    assert recs30.len() > 0
+    for r in recs30 {
+        assert std.f64.abs(r.total_ratio - 30.0) / 30.0 <= 0.1001
+    }
+    let recs2 = recommend_default(1.0)
+    assert recs2.is_empty()
+}
+
+test "motor presets and aliases" {
+    assert motor_preset("nema17").is_some()
+    assert motor_preset("NEMA17").is_some()
+    assert motor_preset("17").is_some()
+    assert motor_preset("a12").is_some()
+    assert motor_preset("a12_8318_100kv").is_some()
+    assert motor_preset("no-such-motor").is_none()
+    let m = motor_preset("5010_360kv") ?? a12_preset()
+    assert std.f64.abs(m.rated_torque_nm - (8.27 / 360.0) * 15.0) < 1.0e-12
+    assert motor_presets().len() == 14
+}
+
+test "stage specs validate and build all topologies" {
+    provide { kernel.Solidcore } {
+        for base in default_stage_specs() {
+            assert base.problems().is_empty()
+            assert base.ratio().abs() > 1.0
+        }
+        let p = planetary_gearbox(PlanetaryParams.new())
+        assert p.bodies.len() == 7
+        assert p.mates.contains("input")
+        let s = stepped_gearbox(SteppedParams.new())
+        assert s.bodies.len() == 9
+        let w = wolfrom_gearbox(WolfromParams.new())
+        assert w.bodies.len() == 9
+        let c = cycloidal_gearbox(CycloidalParams.new())
+        assert c.bodies.len() >= 5
+        let h = harmonic_gearbox(HarmonicParams.new())
+        assert h.bodies.len() == 4
+        let f = flat_harmonic_gearbox(FlatHarmonicParams.new())
+        assert f.bodies.len() == 3
+    }
+}
+
+test "actuator component compiles with joints and mates" {
+    provide { kernel.Solidcore } {
+        let spec = ActuatorSpec.new(StageSpec.Planetary(PlanetaryParams.new()), motor_preset("5010_360kv") ?? a12_preset())
+        let c = motorized_gearbox("actuator", spec)
+        let model = c.compile()
+        assert model.links.len() == 3
+        assert model.joints.len() == 2
+        let robot = model.to_robot()
+        assert robot.diagnostics().is_empty()
+        assert c.total_mass_kg() > 0.0
+    }
+}

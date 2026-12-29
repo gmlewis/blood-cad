@@ -1,0 +1,44 @@
+namespace robot_arm
+
+/// Two-link robot arm: base pedestal with a revolute shoulder (hinge about +Y) and a revolute
+/// elbow. Links extend along +X so gravity produces real static torques about the hinges.
+/// Exports a STEP assembly, URDF, BOM, inspection JSON and static torque analysis.
+pub fn build() -> cad.Component {
+    let base = cad.Component.new("base")
+        .add_body(cad.BodyPart.cylinder_mm("pedestal", 70.0, 12.0)
+            .with_part(cad.PartMeta.new("PED-70").with_material("PLA").with_cost_usd(4.0)))
+        .add_body(cad.BodyPart.box_mm("shoulder_block", 34.0, 34.0, 30.0)
+            .with_part(cad.PartMeta.new("SHOULDER-34").with_material("PLA").with_cost_usd(3.0))
+            .at(0.0, 0.0, 27.0))
+        .add_mate_mm_deg("shoulder", 0.0, 0.0, 42.0, 0.0, 0.0, 0.0, geom.Vec3.unit_y())
+    let upper_arm = cad.Component.new("upper_arm")
+        .add_body(cad.BodyPart.box_mm("link", 120.0, 10.0, 14.0)
+            .with_part(cad.PartMeta.new("ARM-120").with_material("PLA").with_cost_usd(5.0))
+            .at(60.0, 0.0, 7.0))
+        .add_body(cad.BodyPart.cylinder_mm("elbow_hub", 24.0, 18.0)
+            .with_part(cad.PartMeta.new("HUB-24").with_material("PLA").with_cost_usd(2.0))
+            .rotated(90.0, 0.0, 0.0)
+            .at(120.0, 0.0, 7.0))
+        .add_mate_mm_deg("shoulder_pivot", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_y())
+        .add_mate_mm_deg("elbow", 120.0, 0.0, 7.0, 0.0, 0.0, 0.0, geom.Vec3.unit_y())
+    let forearm = cad.Component.new("forearm")
+        .add_body(cad.BodyPart.box_mm("link", 90.0, 8.0, 10.0)
+            .with_part(cad.PartMeta.new("FOREARM-90").with_material("PLA").with_cost_usd(4.0))
+            .at(45.0, 0.0, 6.0))
+        .add_body(cad.BodyPart.cylinder_mm("wrist_flange", 30.0, 6.0)
+            .with_part(cad.PartMeta.new("WRIST-30").with_material("PLA").with_cost_usd(2.0))
+            .rotated(90.0, 0.0, 0.0)
+            .at(90.0, 0.0, 6.0))
+        .add_mate_mm_deg("elbow_pivot", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_y())
+    let arm = upper_arm.attach("elbow_joint", "elbow", forearm, "elbow_pivot",
+        cad.JointSpec.revolute_deg(-120.0, 120.0, 4.0, 3.0).with_flip_axis())
+    base.attach("shoulder_joint", "shoulder", arm, "shoulder_pivot",
+        cad.JointSpec.revolute_deg(-90.0, 90.0, 8.0, 2.0).with_flip_axis())
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { kernel.Solidcore } {
+        let args = std.os.args()
+        cadcli.run_component(build(), "robot_arm", "Two-link robot arm with revolute joints", "robot_arm", args)
+    }
+}

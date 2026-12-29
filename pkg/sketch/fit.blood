@@ -1,0 +1,73 @@
+namespace sketch
+
+/// Fit class for holes and shafts; the radial clearance per face in millimeters.
+@derive(Copy, Show)
+pub enum Fit {
+    /// Exact nominal size (0.00 mm per face).
+    Nominal
+    /// Close sliding fit (0.10 mm per face).
+    Close
+    /// Free clearance fit (0.25 mm per face).
+    Free
+    /// Press/interference fit (-0.05 mm per face).
+    Press
+}
+
+pub fn Fit.per_face_mm(f: Fit) -> f64 {
+    match f {
+        Fit.Nominal => 0.0
+        Fit.Close => 0.10
+        Fit.Free => 0.25
+        Fit.Press => -0.05
+    }
+}
+
+/// Diameter of a hole sized for `nominal_diam` with fit `f` (twice the per-face clearance added).
+pub fn Fit.hole_diam(f: Fit, nominal_diam: f64) -> f64 {
+    nominal_diam + 2.0 * f.per_face_mm()
+}
+
+pub fn Fit.name(f: Fit) -> str {
+    match f {
+        Fit.Nominal => "nominal"
+        Fit.Close => "close"
+        Fit.Free => "free"
+        Fit.Press => "press"
+    }
+}
+
+/// Reusable hole pattern metadata carried by mates and sketches.
+@derive(Copy)
+pub enum HolePattern {
+    /// Bolt circle: `count` holes of `hole_diam_mm` on a circle of diameter `bcd_mm`.
+    BoltCircle { count: u64, bcd_mm: f64, hole_diam_mm: f64, pilot_diam_mm: f64, start_deg: f64 }
+    /// Bearing seat: outer seat diameter plus a concentric bore.
+    BearingSeat { outer_diam_mm: f64, bore_diam_mm: f64 }
+    /// Single centered bore.
+    SingleBore { diam_mm: f64 }
+    /// No pattern.
+    None
+}
+
+pub fn HolePattern.bolt_circle(
+    count: u64, bcd_mm: f64, hole_diam_mm: f64, pilot_diam_mm: f64, start_deg: f64,
+) -> HolePattern {
+    HolePattern.BoltCircle { count, bcd_mm, hole_diam_mm, pilot_diam_mm, start_deg }
+}
+
+pub fn HolePattern.bearing_seat(outer_diam_mm: f64, bore_diam_mm: f64) -> HolePattern {
+    HolePattern.BearingSeat { outer_diam_mm, bore_diam_mm }
+}
+
+pub fn HolePattern.single_bore(diam_mm: f64) -> HolePattern {
+    HolePattern.SingleBore { diam_mm }
+}
+
+pub fn HolePattern.describe(p: HolePattern) -> str {
+    match p {
+        HolePattern.BoltCircle { count, bcd_mm, hole_diam_mm, .. } => "${count}x ${geom.fmt_num(hole_diam_mm)} mm holes on ${geom.fmt_num(bcd_mm)} mm BCD",
+        HolePattern.BearingSeat { outer_diam_mm, bore_diam_mm } => "bearing seat OD ${geom.fmt_num(outer_diam_mm)} mm / bore ${geom.fmt_num(bore_diam_mm)} mm",
+        HolePattern.SingleBore { diam_mm } => "bore ${geom.fmt_num(diam_mm)} mm",
+        HolePattern.None => "none",
+    }
+}

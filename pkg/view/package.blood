@@ -1,0 +1,13 @@
+/// `view`: dependency-free SVG previews of solid meshes (isometric, front, top, right, and a
+/// combined four-view sheet), shaded by face normal. Complements `solidcraft-cli snapshot`
+/// when a photoreal PNG is not needed or SolidCraft is unavailable.
+Package {
+    name: "view"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "geom" }
+        Dep { name: "brep", allow_ffi: true }
+        Dep { name: "kernel", allow_ffi: true }
+    ]
+}

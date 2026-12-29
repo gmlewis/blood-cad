@@ -1,0 +1,352 @@
+namespace urdf
+
+fn indent(level: u64) -> str {
+    let s = ""
+    for _ in 0..level {
+        s.push("  ")
+    }
+    s
+}
+
+fn attr(name: str, value: str) -> str {
+    let s = " "
+    s.push(name)
+    s.push("=\"")
+    s.push(value)
+    s.push("\"")
+    s
+}
+
+fn fmt_vec3(v: geom.Vec3) -> str {
+    let s = geom.fmt_num(v.x)
+    s.push(" ")
+    s.push(geom.fmt_num(v.y))
+    s.push(" ")
+    s.push(geom.fmt_num(v.z))
+    s
+}
+
+fn fmt_rgba(c: geom.Rgba) -> str {
+    let s = geom.fmt_num(c.r)
+    s.push(" ")
+    s.push(geom.fmt_num(c.g))
+    s.push(" ")
+    s.push(geom.fmt_num(c.b))
+    s.push(" ")
+    s.push(geom.fmt_num(c.a))
+    s
+}
+
+/// Escape XML text and replace `--` with `- -` so the result is safe inside an XML comment;
+/// a trailing `-` gets a space so the comment cannot end with `--->`.
+fn sanitize_comment(text: str) -> str {
+    let t = text.clone()
+    let guard: u64 = 0
+    while t.contains("--") && guard < 64 {
+        t = t.replace("--", "- -")
+        guard = guard + 1
+    }
+    if t.ends_with("-") {
+        t.push(" ")
+    }
+    t
+}
+
+/// `<origin xyz=".." rpy=".."/>` line, omitted when the origin is the identity.
+fn origin_line(level: u64, o: Origin) -> str {
+    if o.is_identity(1.0e-12) {
+        return ""
+    }
+    let s = indent(level)
+    s.push("<origin")
+    s.push(attr("xyz", fmt_vec3(o.xyz)))
+    s.push(attr("rpy", fmt_vec3(o.rpy)))
+    s.push("/>\n")
+    s
+}
+
+fn material_xml(level: u64, m: Material) -> str {
+    let s = indent(level)
+    s.push("<material")
+    s.push(attr("name", geom.xml_escape(m.name)))
+    let has_color = m.color.is_some()
+    let has_texture = m.texture.is_some()
+    if !has_color && !has_texture {
+        s.push("/>\n")
+        return s
+    }
+    s.push(">\n")
+    if m.color is Option.Some(color) {
+        s.push(indent(level + 1))
+        s.push("<color")
+        s.push(attr("rgba", fmt_rgba(color)))
+        s.push("/>\n")
+    }
+    if m.texture is Option.Some(texture) {
+        s.push(indent(level + 1))
+        s.push("<texture")
+        s.push(attr("filename", geom.xml_escape(texture)))
+        s.push("/>\n")
+    }
+    s.push(indent(level))
+    s.push("</material>\n")
+    s
+}
+
+fn geometry_xml(level: u64, g: Geometry) -> str {
+    let s = indent(level)
+    s.push("<geometry>\n")
+    let inner = level + 1
+    s.push(indent(inner))
+    match g {
+        Geometry.Box { sx, sy, sz } => {
+            s.push("<box")
+            s.push(attr("size", fmt_vec3(geom.Vec3 { x: sx, y: sy, z: sz })))
+            s.push("/>\n")
+        }
+        Geometry.Cylinder { radius, length } => {
+            s.push("<cylinder")
+            s.push(attr("radius", geom.fmt_num(radius)))
+            s.push(attr("length", geom.fmt_num(length)))
+            s.push("/>\n")
+        }
+        Geometry.Sphere { radius } => {
+            s.push("<sphere")
+            s.push(attr("radius", geom.fmt_num(radius)))
+            s.push("/>\n")
+        }
+        Geometry.Mesh { filename, scale } => {
+            s.push("<mesh")
+            s.push(attr("filename", geom.xml_escape(filename)))
+            s.push(attr("scale", fmt_vec3(scale)))
+            s.push("/>\n")
+        }
+    }
+    s.push(indent(level))
+    s.push("</geometry>\n")
+    s
+}
+
+fn inertial_xml(level: u64, i: Inertial) -> str {
+    let s = indent(level)
+    s.push("<inertial>\n")
+    s.push(origin_line(level + 1, i.origin))
+    s.push(indent(level + 1))
+    s.push("<mass")
+    s.push(attr("value", geom.fmt_num(i.mass)))
+    s.push("/>\n")
+    s.push(indent(level + 1))
+    s.push("<inertia")
+    s.push(attr("ixx", geom.fmt_num(i.inertia.ixx)))
+    s.push(attr("ixy", geom.fmt_num(i.inertia.ixy)))
+    s.push(attr("ixz", geom.fmt_num(i.inertia.ixz)))
+    s.push(attr("iyy", geom.fmt_num(i.inertia.iyy)))
+    s.push(attr("iyz", geom.fmt_num(i.inertia.iyz)))
+    s.push(attr("izz", geom.fmt_num(i.inertia.izz)))
+    s.push("/>\n")
+    s.push(indent(level))
+    s.push("</inertial>\n")
+    s
+}
+
+fn visual_xml(level: u64, v: Visual) -> str {
+    let s = indent(level)
+    s.push("<visual")
+    if v.name != "" {
+        s.push(attr("name", geom.xml_escape(v.name)))
+    }
+    s.push(">\n")
+    s.push(origin_line(level + 1, v.origin))
+    s.push(geometry_xml(level + 1, v.geometry))
+    if v.material is Option.Some(m) {
+        s.push(material_xml(level + 1, m))
+    }
+    s.push(indent(level))
+    s.push("</visual>\n")
+    s
+}
+
+fn collision_xml(level: u64, c: Collision) -> str {
+    let s = indent(level)
+    s.push("<collision")
+    if c.name != "" {
+        s.push(attr("name", geom.xml_escape(c.name)))
+    }
+    s.push(">\n")
+    s.push(origin_line(level + 1, c.origin))
+    s.push(geometry_xml(level + 1, c.geometry))
+    s.push(indent(level))
+    s.push("</collision>\n")
+    s
+}
+
+fn link_xml(level: u64, l: Link) -> str {
+    let s = indent(level)
+    s.push("<link")
+    s.push(attr("name", geom.xml_escape(l.name)))
+    let has_body = l.inertial.is_some() || !l.visuals.is_empty() || !l.collisions.is_empty()
+    if !has_body {
+        s.push("/>\n")
+        return s
+    }
+    s.push(">\n")
+    if l.inertial is Option.Some(inertial) {
+        s.push(inertial_xml(level + 1, inertial))
+    }
+    for i in 0..l.visuals.len() {
+        s.push(visual_xml(level + 1, l.visuals[i]))
+    }
+    for i in 0..l.collisions.len() {
+        s.push(collision_xml(level + 1, l.collisions[i]))
+    }
+    s.push(indent(level))
+    s.push("</link>\n")
+    s
+}
+
+fn joint_xml(level: u64, j: Joint) -> str {
+    let s = indent(level)
+    s.push("<joint")
+    s.push(attr("name", geom.xml_escape(j.name)))
+    s.push(attr("type", j.joint_type.to_urdf_str()))
+    s.push(">\n")
+    s.push(origin_line(level + 1, j.origin))
+    s.push(indent(level + 1))
+    s.push("<parent")
+    s.push(attr("link", geom.xml_escape(j.parent)))
+    s.push("/>\n")
+    s.push(indent(level + 1))
+    s.push("<child")
+    s.push(attr("link", geom.xml_escape(j.child)))
+    s.push("/>\n")
+    match j.joint_type {
+        JointType.Revolute | JointType.Continuous | JointType.Prismatic | JointType.Planar => {
+            s.push(indent(level + 1))
+            s.push("<axis")
+            s.push(attr("xyz", fmt_vec3(j.axis)))
+            s.push("/>\n")
+        }
+        _ => ()
+    }
+    if j.limit is Option.Some(limit) {
+        s.push(indent(level + 1))
+        s.push("<limit")
+        if limit.lower is Option.Some(lower) {
+            s.push(attr("lower", geom.fmt_num(lower)))
+        }
+        if limit.upper is Option.Some(upper) {
+            s.push(attr("upper", geom.fmt_num(upper)))
+        }
+        s.push(attr("effort", geom.fmt_num(limit.effort)))
+        s.push(attr("velocity", geom.fmt_num(limit.velocity)))
+        s.push("/>\n")
+    }
+    if j.dynamics is Option.Some(dyn) {
+        s.push(indent(level + 1))
+        s.push("<dynamics")
+        s.push(attr("damping", geom.fmt_num(dyn.damping)))
+        s.push(attr("friction", geom.fmt_num(dyn.friction)))
+        s.push("/>\n")
+    }
+    if j.mimic is Option.Some(mimic) {
+        s.push(indent(level + 1))
+        s.push("<mimic")
+        s.push(attr("joint", geom.xml_escape(mimic.joint)))
+        s.push(attr("multiplier", geom.fmt_num(mimic.multiplier)))
+        s.push(attr("offset", geom.fmt_num(mimic.offset)))
+        s.push("/>\n")
+    }
+    s.push(indent(level))
+    s.push("</joint>\n")
+    s
+}
+
+fn transmission_xml(level: u64, t: Transmission) -> str {
+    let s = indent(level)
+    s.push("<transmission")
+    s.push(attr("name", geom.xml_escape(t.name)))
+    s.push(">\n")
+    s.push(indent(level + 1))
+    s.push("<type>transmission_interface/SimpleTransmission</type>\n")
+    s.push(indent(level + 1))
+    s.push("<joint")
+    s.push(attr("name", geom.xml_escape(t.joint_name)))
+    s.push(">\n")
+    s.push(indent(level + 2))
+    s.push("<hardwareInterface>")
+    s.push(geom.xml_escape(t.hardware_interface))
+    s.push("</hardwareInterface>\n")
+    s.push(indent(level + 1))
+    s.push("</joint>\n")
+    s.push(indent(level + 1))
+    s.push("<actuator")
+    s.push(attr("name", geom.xml_escape(t.actuator_name)))
+    s.push(">\n")
+    s.push(indent(level + 2))
+    s.push("<hardwareInterface>")
+    s.push(geom.xml_escape(t.hardware_interface))
+    s.push("</hardwareInterface>\n")
+    s.push(indent(level + 2))
+    s.push("<mechanicalReduction>")
+    s.push(geom.fmt_num(t.reduction))
+    s.push("</mechanicalReduction>\n")
+    s.push(indent(level + 1))
+    s.push("</actuator>\n")
+    s.push(indent(level))
+    s.push("</transmission>\n")
+    s
+}
+
+fn loop_constraint_xml(level: u64, lc: LoopConstraint) -> str {
+    let s = indent(level)
+    s.push("<!-- loop_constraint: ")
+    s.push(sanitize_comment(lc.name))
+    s.push(" body1=")
+    s.push(sanitize_comment(lc.body1))
+    s.push(" anchor1=\"")
+    s.push(fmt_vec3(lc.anchor1))
+    s.push("\" body2=")
+    s.push(sanitize_comment(lc.body2))
+    s.push(" anchor2=\"")
+    s.push(fmt_vec3(lc.anchor2))
+    s.push("\" -->\n")
+    s
+}
+
+/// Serialize the robot to URDF XML. Numbers use `geom.fmt_num`; identity origins are omitted;
+/// documentation becomes a sanitized XML comment; loop constraints are emitted as XML
+/// comments `<!-- loop_constraint: name body1=... -->`.
+pub fn Robot.to_urdf_xml(r: Robot) -> str {
+    let s = "<?xml version=\"1.0\"?>\n"
+    if r.documentation != "" {
+        s.push("<!-- ")
+        s.push(sanitize_comment(r.documentation))
+        s.push(" -->\n")
+    }
+    s.push("<robot")
+    s.push(attr("name", geom.xml_escape(r.name)))
+    if r.version is Option.Some(v) {
+        s.push(attr("version", geom.xml_escape(v)))
+    }
+    s.push(">\n")
+    for i in 0..r.materials.len() {
+        s.push(material_xml(1, r.materials[i]))
+    }
+    for i in 0..r.links.len() {
+        s.push(link_xml(1, r.links[i]))
+    }
+    for i in 0..r.joints.len() {
+        s.push(joint_xml(1, r.joints[i]))
+    }
+    for i in 0..r.transmissions.len() {
+        s.push(transmission_xml(1, r.transmissions[i]))
+    }
+    for i in 0..r.loop_constraints.len() {
+        s.push(loop_constraint_xml(1, r.loop_constraints[i]))
+    }
+    s.push("</robot>\n")
+    s
+}
+
+/// Alias of `Robot.to_urdf_xml`.
+pub fn Robot.to_string(r: Robot) -> str { r.to_urdf_xml() }

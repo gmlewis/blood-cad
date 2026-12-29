@@ -1,0 +1,358 @@
+namespace components
+
+/// One gearbox stage type with its parameters.
+pub enum StageSpec {
+    Planetary(PlanetaryParams)
+    Stepped(SteppedParams)
+    Wolfrom(WolfromParams)
+    Cycloidal(CycloidalParams)
+    Harmonic(HarmonicParams)
+    FlatHarmonic(FlatHarmonicParams)
+}
+
+pub fn StageSpec.kind(s: StageSpec) -> str {
+    match s {
+        StageSpec.Planetary(_) => "planetary"
+        StageSpec.Stepped(_) => "stepped"
+        StageSpec.Wolfrom(_) => "wolfrom"
+        StageSpec.Cycloidal(_) => "cycloidal"
+        StageSpec.Harmonic(_) => "harmonic"
+        StageSpec.FlatHarmonic(_) => "flat-harmonic"
+    }
+}
+
+pub fn StageSpec.display_name(s: StageSpec) -> str {
+    match s {
+        StageSpec.Planetary(_) => "Planetary"
+        StageSpec.Stepped(_) => "Stepped"
+        StageSpec.Wolfrom(_) => "Wolfrom"
+        StageSpec.Cycloidal(_) => "Cycloidal"
+        StageSpec.Harmonic(_) => "Harmonic"
+        StageSpec.FlatHarmonic(_) => "Flat Harmonic"
+    }
+}
+
+/// Signed reduction ratio of one stage (cycloidal and harmonic stages are negative:
+/// output rotates opposite to input when the ring is fixed).
+pub fn StageSpec.ratio(s: StageSpec) -> f64 {
+    match s {
+        StageSpec.Planetary(p) => planetary_ratio(p)
+        StageSpec.Stepped(p) => stepped_ratio(p)
+        StageSpec.Wolfrom(p) => wolfrom_ratio(p)
+        StageSpec.Cycloidal(p) => -cycloidal_ratio(p)
+        StageSpec.Harmonic(p) => -harmonic_ratio(p)
+        StageSpec.FlatHarmonic(p) => -flat_harmonic_ratio(p)
+    }
+}
+
+pub fn StageSpec.efficiency(s: StageSpec) -> f64 {
+    match s {
+        StageSpec.Planetary(_) => 0.90
+        StageSpec.Stepped(_) => 0.85
+        StageSpec.Wolfrom(_) => 0.65
+        StageSpec.Cycloidal(_) => 0.85
+        StageSpec.Harmonic(_) => 0.80
+        StageSpec.FlatHarmonic(_) => 0.80
+    }
+}
+
+pub fn StageSpec.problems(s: StageSpec) -> Vec<str> {
+    match s {
+        StageSpec.Planetary(p) => planetary_problems(p)
+        StageSpec.Stepped(p) => stepped_problems(p)
+        StageSpec.Wolfrom(p) => wolfrom_problems(p)
+        StageSpec.Cycloidal(p) => cycloidal_problems(p)
+        StageSpec.Harmonic(p) => harmonic_problems(p)
+        StageSpec.FlatHarmonic(p) => flat_harmonic_problems(p)
+    }
+}
+
+/// Build the gearbox component for this stage.
+pub fn StageSpec.build(s: StageSpec) -> cad.Component needs { kernel.Solidcore } {
+    match s {
+        StageSpec.Planetary(p) => planetary_gearbox(p)
+        StageSpec.Stepped(p) => stepped_gearbox(p)
+        StageSpec.Wolfrom(p) => wolfrom_gearbox(p)
+        StageSpec.Cycloidal(p) => cycloidal_gearbox(p)
+        StageSpec.Harmonic(p) => harmonic_gearbox(p)
+        StageSpec.FlatHarmonic(p) => flat_harmonic_gearbox(p)
+    }
+}
+
+/// Default stage parameters for a topology name.
+pub fn default_stage_spec(kind: str) -> Option<StageSpec> {
+    let k = std.text.ascii_lower_str(kind.trim())
+    if k == "planetary" {
+        return .Some(StageSpec.Planetary(PlanetaryParams.new()))
+    }
+    if k == "stepped" || k == "stepped-planetary" || k == "stepped_planetary" {
+        return .Some(StageSpec.Stepped(SteppedParams.new()))
+    }
+    if k == "wolfrom" {
+        return .Some(StageSpec.Wolfrom(WolfromParams.new()))
+    }
+    if k == "cycloidal" {
+        return .Some(StageSpec.Cycloidal(CycloidalParams.new()))
+    }
+    if k == "harmonic" {
+        return .Some(StageSpec.Harmonic(HarmonicParams.new()))
+    }
+    if k == "flat-harmonic" || k == "flat_harmonic" || k == "flat" {
+        return .Some(StageSpec.FlatHarmonic(FlatHarmonicParams.new()))
+    }
+    .None
+}
+
+/// All six default stage specs.
+pub fn default_stage_specs() -> Vec<StageSpec> {
+    [
+        StageSpec.Planetary(PlanetaryParams.new()),
+        StageSpec.Stepped(SteppedParams.new()),
+        StageSpec.Wolfrom(WolfromParams.new()),
+        StageSpec.Cycloidal(CycloidalParams.new()),
+        StageSpec.Harmonic(HarmonicParams.new()),
+        StageSpec.FlatHarmonic(FlatHarmonicParams.new()),
+    ]
+}
+
+/// Parse a goal ratio string: `1000`, `1000:1`, `1:1000`, `100.5 : 1`. Returns the larger
+/// side of the ratio when it is > 1.
+pub fn parse_goal_ratio(text: str) -> Option<f64> {
+    let t = text.trim()
+    if t.is_empty() {
+        return .None
+    }
+    let parts = t.split(":")
+    if parts.len() == 1 {
+        let v = std.num.parse_f64(parts[0].trim()) ?? 0.0
+        if v > 1.0 { return .Some(v) }
+        return .None
+    }
+    if parts.len() != 2 {
+        return .None
+    }
+    let a = std.num.parse_f64(parts[0].trim()) ?? 0.0
+    let b = std.num.parse_f64(parts[1].trim()) ?? 0.0
+    if a <= 0.0 || b <= 0.0 {
+        return .None
+    }
+    let r = if a >= b { a / b } else { b / a }
+    if r > 1.0 { .Some(r) } else { .None }
+}
+
+/// A recommended stage configuration (one or two identical stages).
+pub struct StageRecommendation {
+    pub spec: StageSpec
+    pub stages: u64
+    pub ratio: f64
+    pub total_ratio: f64
+}
+
+pub fn StageRecommendation.label(r: StageRecommendation) -> str {
+    if r.stages > 1 {
+        "${r.spec.display_name()} ${geom.fmt_fixed(r.total_ratio, 1)} (2 stages)"
+    } else {
+        "${r.spec.display_name()} ${geom.fmt_fixed(r.ratio, 1)}"
+    }
+}
+
+fn bracket_to_u64(x: f64) -> u64 {
+    std.f64.round(x).to_u64()
+}
+
+struct Candidate {
+    kind: str
+    spec: StageSpec
+    stages: u64
+    ratio: f64
+    total: f64
+    closeness: f64
+    size: f64
+}
+
+fn candidate_less(a: Candidate, b: Candidate) -> bool {
+    if std.f64.abs(a.closeness - b.closeness) > 1.0e-12 {
+        a.closeness < b.closeness
+    } else if a.stages != b.stages {
+        a.stages < b.stages
+    } else {
+        a.size < b.size
+    }
+}
+
+fn consider(
+    mut cands: Vec<Candidate>, goal: f64, within: f64,
+    move spec: StageSpec, kind: str, stages: u64, size: f64,
+) {
+    let r = spec.ratio().abs()
+    let total = if stages == 1 { r } else { r * r }
+    if total < goal * (1.0 - within) || total > goal * (1.0 + within) {
+        return
+    }
+    let problems = spec.problems()
+    if !problems.is_empty() {
+        return
+    }
+    // Skip duplicate labels.
+    for c in cands {
+        if c.kind == kind && c.stages == stages && std.f64.abs(c.total - total) < 1.0e-6 {
+            return
+        }
+    }
+    cands.push(Candidate {
+        kind: kind.clone()
+        spec
+        stages
+        ratio: r
+        total
+        closeness: std.f64.abs(total - goal) / goal
+        size
+    })
+}
+
+/// Closed-form search across all six topologies for reductions within `within` (default 10%)
+/// of `goal`, considering one stage and two identical stages in a row.
+pub fn recommend_stages(goal: f64, bases: Vec<StageSpec>, within: f64) -> Vec<StageRecommendation> {
+    let cands: Vec<Candidate> = []
+    if goal <= 1.0 {
+        return []
+    }
+    for base in bases {
+        match base {
+            StageSpec.Planetary(p) => {
+                for stages in [1u64, 2u64] {
+                    let target = if stages == 1 { goal } else { std.f64.sqrt(goal) }
+                    for zs in 8..=60 {
+                        let zp_f = zs.to_f64() * (target - 1.0) * 0.5
+                        for dz in -1i64..=1i64 {
+                            let zp = imax(bracket_to_u64(std.f64.max(zp_f, 0.0)).to_i64() + dz, 6).to_u64()
+                            if zp < 8 || zp > 60 { continue }
+                            if (zs + zp) % p.planet_count != 0 { continue }
+                            let spec = StageSpec.Planetary(p.clone().with_sun_teeth(zs).with_planet_teeth(zp))
+                            consider(mut cands, goal, within, spec, "planetary", stages, (zs + zp * 2).to_f64())
+                        }
+                    }
+                }
+            }
+            StageSpec.Stepped(p) => {
+                let p2_options = [8u64, 10, 12, 14, 16, 20, 24, 30]
+                for stages in [1u64, 2u64] {
+                    let target = if stages == 1 { goal } else { std.f64.sqrt(goal) }
+                    for zs in 8..=48 {
+                        for zp2 in p2_options {
+                            let zsf = zs.to_f64()
+                            let z2f = zp2.to_f64()
+                            let disc = (zsf + z2f) * (zsf + z2f) + 4.0 * zsf * z2f * (target - 1.0)
+                            if disc < 0.0 { continue }
+                            let zp1_f = (-(zsf + z2f) + std.f64.sqrt(disc)) * 0.5
+                            for dz in -1i64..=1i64 {
+                                let zp1 = imax(bracket_to_u64(std.f64.max(zp1_f, 0.0)).to_i64() + dz, 6).to_u64()
+                                if zp1 < 10 || zp1 > 60 { continue }
+                                if (zs + zp1) % p.planet_count != 0 { continue }
+                                let spec = StageSpec.Stepped(p.clone().with_sun_teeth(zs).with_planet_sun_teeth(zp1).with_planet_ring_teeth(zp2))
+                                consider(mut cands, goal, within, spec, "stepped", stages, (zs + zp1 + zp2).to_f64())
+                            }
+                        }
+                    }
+                }
+            }
+            StageSpec.Wolfrom(p) => {
+                let n = p.planet_count.to_i64()
+                for stages in [1u64, 2u64] {
+                    let target = if stages == 1 { goal } else { std.f64.sqrt(goal) }
+                    for zs in 8..=60 {
+                        for k in [-3i64, -2, -1, 1, 2, 3] {
+                            let diff = k * n
+                            if diff == 0 { continue }
+                            let zsf = zs.to_f64()
+                            let df = diff.to_f64()
+                            // 4x^2 + (6zs+2d)x + 2zs(zs+d) - target*zs*d = 0 for x = zp
+                            let a = 4.0
+                            let b = 6.0 * zsf + 2.0 * df
+                            let c = 2.0 * zsf * (zsf + df) - target * zsf * df
+                            let disc = b * b - 4.0 * a * c
+                            if disc < 0.0 { continue }
+                            let x_f = (-b + std.f64.sqrt(disc)) / (2.0 * a)
+                            for dz in -1i64..=1i64 {
+                                let zp = imax(bracket_to_u64(std.f64.max(x_f, 0.0)).to_i64() + dz, 6).to_u64()
+                                if zp < 8 || zp > 48 { continue }
+                                let spec = StageSpec.Wolfrom(p.clone().with_sun_teeth(zs).with_planet_teeth(zp).with_ring_diff(diff))
+                                let r = spec.ratio().abs()
+                                let tot = if stages == 1 { r } else { r * r }
+                                if tot < target * 0.9 || tot > target * 1.1 { continue }
+                                consider(mut cands, goal, within, spec, "wolfrom", stages, (zs + zp).to_f64())
+                            }
+                        }
+                    }
+                }
+            }
+            StageSpec.Cycloidal(p) => {
+                for stages in [1u64, 2u64] {
+                    let target = if stages == 1 { goal } else { std.f64.sqrt(goal) }
+                    for dl in -1i64..=1i64 {
+                        let lobes_raw = imax(bracket_to_u64(std.f64.max(target, 1.0)).to_i64() + dl, 5)
+                        let lobes = if lobes_raw > 60 { 60u64 } else { lobes_raw.to_u64() }
+                        let ratio = lobes.to_f64()
+                        let total = if stages == 1 { ratio } else { ratio * ratio }
+                        if total < goal * (1.0 - within) || total > goal * (1.0 + within) { continue }
+                        let ecc = p.eccentricity_mm * (p.num_lobes.to_f64() + 1.0) / (ratio + 1.0)
+                        let spec = StageSpec.Cycloidal(p.clone().with_lobes(lobes).with_eccentricity(ecc))
+                        consider(mut cands, goal, within, spec, "cycloidal", stages, lobes.to_f64())
+                    }
+                }
+            }
+            StageSpec.Harmonic(p) => {
+                for stages in [1u64, 2u64] {
+                    let target = if stages == 1 { goal } else { std.f64.sqrt(goal) }
+                    for diff in [2u64, 4, 6, 8] {
+                        let raw = target * diff.to_f64()
+                        let flex = clamp_u64((std.f64.round(raw / 2.0) * 2.0).to_u64(), 30, 200)
+                        let ratio = flex.to_f64() / diff.to_f64()
+                        let total = if stages == 1 { ratio } else { ratio * ratio }
+                        if total < goal * (1.0 - within) || total > goal * (1.0 + within) { continue }
+                        let spec = StageSpec.Harmonic(p.clone().with_flex_teeth(flex).with_tooth_diff(diff))
+                        consider(mut cands, goal, within, spec, "harmonic", stages, flex.to_f64())
+                    }
+                }
+            }
+            StageSpec.FlatHarmonic(p) => {
+                for stages in [1u64, 2u64] {
+                    let target = if stages == 1 { goal } else { std.f64.sqrt(goal) }
+                    for diff in [2u64, 4, 6, 8] {
+                        let raw = target * diff.to_f64()
+                        let flex = clamp_u64((std.f64.round(raw / 2.0) * 2.0).to_u64(), 30, 200)
+                        let ratio = flex.to_f64() / diff.to_f64()
+                        let total = if stages == 1 { ratio } else { ratio * ratio }
+                        if total < goal * (1.0 - within) || total > goal * (1.0 + within) { continue }
+                        let spec = StageSpec.FlatHarmonic(p.clone().with_flex_teeth(flex).with_tooth_diff(diff))
+                        consider(mut cands, goal, within, spec, "flat-harmonic", stages, flex.to_f64())
+                    }
+                }
+            }
+        }
+    }
+    cands.sort_by { a, b =>
+        if candidate_less(a, b) { .Less } else if candidate_less(b, a) { .Greater } else { .Equal }
+    }
+    let out: Vec<StageRecommendation> = []
+    let counts = Map.new<str, u64>()
+    for c in cands {
+        let used = counts.lookup(c.kind.clone()) ?? 0
+        if used < 5 {
+            counts.insert(c.kind.clone(), used + 1)
+            out.push(StageRecommendation { spec: c.spec, stages: c.stages, ratio: c.ratio, total_ratio: c.total })
+        }
+    }
+    out
+}
+
+/// Recommend stages near `goal` using the default stage specs for all six topologies.
+pub fn recommend_default(goal: f64) -> Vec<StageRecommendation> {
+    recommend_stages(goal, default_stage_specs(), 0.10)
+}
+
+fn imax(a: i64, b: i64) -> i64 { if a > b { a } else { b } }
+
+fn clamp_u64(v: u64, lo: u64, hi: u64) -> u64 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}

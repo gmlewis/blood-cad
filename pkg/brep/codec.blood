@@ -1,0 +1,75 @@
+namespace brep
+
+/// Encoded profile loops ready for the kernel FFI.
+pub struct EncodedProfile {
+    pub types: Vec<u8>
+    pub data: Vec<f64>
+    pub roles: Vec<u8>
+    pub starts: Vec<u32>
+    pub counts: Vec<u32>
+}
+
+fn encode_loop(move enc: EncodedProfile, loop_segs: Vec<sketch.Seg2>, role: u8) -> EncodedProfile {
+    let types = enc.types
+    let data = enc.data
+    let roles = enc.roles
+    let starts = enc.starts
+    let counts = enc.counts
+    starts.push(types.len().to_u32())
+    counts.push(loop_segs.len().to_u32())
+    roles.push(role)
+    for s in loop_segs {
+        match s {
+            sketch.Seg2.Line { a, b } => {
+                types.push(0)
+                data.push(a.x)
+                data.push(a.y)
+                data.push(b.x)
+                data.push(b.y)
+            }
+            sketch.Seg2.Arc { center, radius, start_deg, sweep_deg } => {
+                types.push(1)
+                data.push(center.x)
+                data.push(center.y)
+                data.push(radius)
+                data.push(geom.deg_to_rad(start_deg))
+                data.push(geom.deg_to_rad(sweep_deg))
+            }
+        }
+    }
+    EncodedProfile { types, data, roles, starts, counts }
+}
+
+/// Encode a profile as one outer loop (role 0) followed by its holes (role 1).
+pub fn encode_profile(p: sketch.Profile2D) -> EncodedProfile {
+    let enc = EncodedProfile {
+        types: []
+        data: []
+        roles: []
+        starts: []
+        counts: []
+    }
+    let enc = encode_loop(enc, p.outer.segs.clone(), 0)
+    let n = p.holes.len()
+    for i in 0..n {
+        enc = encode_loop(enc, p.holes[i].segs.clone(), 1)
+    }
+    enc
+}
+
+/// Encode a sketch (converted to a normalized profile first).
+pub fn encode_sketch(move s: sketch.Sketch2D) -> EncodedProfile {
+    encode_profile(s.to_profile())
+}
+
+pub fn plane_origin(p: geom.Plane) -> Vec<f64> { [0.0, 0.0, 0.0] }
+
+pub fn plane_x_axis(p: geom.Plane) -> Vec<f64> {
+    let u = p.u_axis()
+    [u.x, u.y, u.z]
+}
+
+pub fn plane_y_axis(p: geom.Plane) -> Vec<f64> {
+    let v = p.v_axis()
+    [v.x, v.y, v.z]
+}

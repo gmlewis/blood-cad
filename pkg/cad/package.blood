@@ -1,0 +1,16 @@
+/// `cad`: intent-tree parametric CAD. A `Component` holds named `BodyPart`s, mating frames
+/// (`MateConnector`), and `attach`ed child components with joint specifications. It compiles to
+/// a world-posed `brep.Design` (STEP/STL), a `urdf.Robot` (XML, kinematics, inertia, MJCF),
+/// bills of materials, inspection JSON, and static analysis reports.
+Package {
+    name: "cad"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "geom" }
+        Dep { name: "sketch" }
+        Dep { name: "brep", allow_ffi: true }
+        Dep { name: "urdf" }
+        Dep { name: "kernel", allow_ffi: true }
+    ]
+}

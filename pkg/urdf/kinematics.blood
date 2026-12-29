@@ -1,0 +1,109 @@
+namespace urdf
+
+/// Resolve effective joint values (radians for revolute/continuous, meters for prismatic).
+/// Non-mimic joints read `joint_positions` (default 0.0). Mimic joints follow
+/// `q = multiplier * q_driver + offset`, resolved over repeated passes so chains of mimic
+/// joints settle.
+fn resolve_joint_positions(
+    r: Robot, joint_positions: Map<str, f64>,
+) -> Map<str, f64> {
+    let q = Map.new<str, f64>()
+    for i in 0..r.joints.len() {
+        let j = r.joints[i]
+        if j.mimic is Option.None {
+            let v = joint_positions.get_cloned(j.name.clone()) ?? 0.0
+            q.insert(j.name.clone(), v)
+        }
+    }
+    let passes = r.joints.len() + 1
+    for _ in 0..passes {
+        for i in 0..r.joints.len() {
+            let j = r.joints[i]
+            if j.mimic is Option.Some(mimic) {
+                if q.lookup(mimic.joint.clone()) is Option.Some(qd) {
+                    q.insert(j.name.clone(), mimic.multiplier * qd + mimic.offset)
+                }
+            }
+        }
+    }
+    q
+}
+
+/// World transform of every link for the given joint positions, in meters and radians.
+/// Root links (links that are not the child of any joint) get the identity transform. For each
+/// joint `T_child = T_parent * T_origin * T_motion`, where `T_origin` is the joint's URDF
+/// origin (meters, radians) and `T_motion` is the rotation about the normalized axis by the
+/// joint value for revolute/continuous joints, the translation along the normalized axis for
+/// prismatic joints, and identity otherwise. Mimic joints are resolved first; joints absent
+/// from `joint_positions` default to 0. Transforms are in meters (URDF model units).
+pub fn Robot.forward_kinematics(
+    r: Robot, joint_positions: Map<str, f64>,
+) -> Map<str, geom.Transform> {
+    let q = resolve_joint_positions(r, joint_positions)
+    let world = Map.new<str, geom.Transform>()
+    let queue = Vec.new<str>()
+    let root_count = r.links.len()
+    for i in 0..root_count {
+        let name = r.links[i].name.clone()
+        let is_child = false
+        for k in 0..r.joints.len() {
+            if r.joints[k].child == name {
+                is_child = true
+            }
+        }
+        if !is_child && !world.contains(name.clone()) {
+            world.insert(name.clone(), geom.Transform.identity())
+            queue.push(name)
+        }
+    }
+    let head = 0
+    while head < queue.len() {
+        let parent_name = queue[head].clone()
+        head = head + 1
+        let t_parent = world.get_cloned(parent_name.clone()) ?? geom.Transform.identity()
+        for k in 0..r.joints.len() {
+            let j = r.joints[k]
+            if j.parent == parent_name && !world.contains(j.child.clone()) {
+                let t_origin = Origin.to_transform(j.origin)
+                let qj = q.get_cloned(j.name.clone()) ?? 0.0
+                let axis = j.axis.normalize()
+                let motion = match j.joint_type {
+                    JointType.Revolute | JointType.Continuous => geom.Transform {
+                        rot: geom.Mat3.from_axis_angle_deg(axis, geom.rad_to_deg(qj))
+                        trans: geom.Vec3.zero()
+                    }
+                    JointType.Prismatic => geom.Transform {
+                        rot: geom.Mat3.identity()
+                        trans: axis.scale(qj)
+                    }
+                    _ => geom.Transform.identity()
+                }
+                let t_child = t_parent.compose(t_origin.compose(motion))
+                world.insert(j.child.clone(), t_child)
+                queue.push(j.child.clone())
+            }
+        }
+    }
+    // Links not reachable from any root (cycles, missing parents) default to identity.
+    for i in 0..r.links.len() {
+        let name = r.links[i].name.clone()
+        if !world.contains(name.clone()) {
+            world.insert(name, geom.Transform.identity())
+        }
+    }
+    world
+}
+
+/// World frame origin (meters and radians) of every link for the given joint positions.
+pub fn Robot.link_world_origins(
+    r: Robot, joint_positions: Map<str, f64>,
+) -> Map<str, Origin> {
+    let fk = r.forward_kinematics(joint_positions)
+    let out = Map.new<str, Origin>()
+    let names = fk.keys()
+    for i in 0..names.len() {
+        let t = fk.get_cloned(names[i].clone()) ?? geom.Transform.identity()
+        out.insert(names[i].clone(), Origin.from_transform(t))
+    }
+    out
+}

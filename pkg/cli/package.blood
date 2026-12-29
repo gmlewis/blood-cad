@@ -1,0 +1,16 @@
+/// `cadcli`: the command-line runner shared by generated designs and examples. Parses flags,
+/// exports STEP/STL/URDF/BOM/inspection/analysis output, and renders previews through
+/// `solidcraft-cli` when available.
+Package {
+    name: "cadcli"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "geom" }
+        Dep { name: "brep" }
+        Dep { name: "cad" }
+        Dep { name: "urdf" }
+        Dep { name: "view", allow_ffi: true }
+        Dep { name: "kernel", allow_ffi: true }
+    ]
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio]
+}

@@ -1,0 +1,200 @@
+namespace urdf
+
+/// A rigid-frame placement in URDF units: translation `xyz` in meters and Euler rotations
+/// `rpy` (roll about X, pitch about Y, yaw about Z, applied X then Y then Z) in radians.
+@derive(Copy, Show)
+pub struct Origin {
+    pub xyz: geom.Vec3
+    pub rpy: geom.Vec3
+}
+
+/// Identity origin: zero translation and zero rotation.
+pub fn Origin.identity() -> Origin {
+    Origin { xyz: geom.Vec3.zero(), rpy: geom.Vec3.zero() }
+}
+
+/// Origin from `xyz` in meters and `rpy` in radians.
+pub fn Origin.new(xyz: geom.Vec3, rpy: geom.Vec3) -> Origin { Origin { xyz, rpy } }
+
+/// Origin from millimeters and degrees (converted to meters and radians).
+pub fn Origin.from_mm_deg(
+    x_mm: f64, y_mm: f64, z_mm: f64, rx_deg: f64, ry_deg: f64, rz_deg: f64,
+) -> Origin {
+    Origin {
+        xyz: geom.Vec3 { x: x_mm * 0.001, y: y_mm * 0.001, z: z_mm * 0.001 }
+        rpy: geom.Vec3 {
+            x: geom.deg_to_rad(rx_deg)
+            y: geom.deg_to_rad(ry_deg)
+            z: geom.deg_to_rad(rz_deg)
+        }
+    }
+}
+
+/// Translation from millimeters, no rotation.
+pub fn Origin.at_mm(x_mm: f64, y_mm: f64, z_mm: f64) -> Origin {
+    Origin {
+        xyz: geom.Vec3 { x: x_mm * 0.001, y: y_mm * 0.001, z: z_mm * 0.001 }
+        rpy: geom.Vec3.zero()
+    }
+}
+
+/// Rotation from degrees, no translation.
+pub fn Origin.rpy_deg(rx_deg: f64, ry_deg: f64, rz_deg: f64) -> Origin {
+    Origin {
+        xyz: geom.Vec3.zero()
+        rpy: geom.Vec3 {
+            x: geom.deg_to_rad(rx_deg)
+            y: geom.deg_to_rad(ry_deg)
+            z: geom.deg_to_rad(rz_deg)
+        }
+    }
+}
+
+/// True when both translation length and rotation vector length are within `tol`.
+pub fn Origin.is_identity(o: Origin, tol: f64) -> bool {
+    o.xyz.length() <= tol && o.rpy.length() <= tol
+}
+
+/// Rigid transform of this origin (meters and radians; geom rotations compose as Rz Ry Rx).
+pub fn Origin.to_transform(o: Origin) -> geom.Transform {
+    let rot = geom.Mat3.from_euler_deg(
+        geom.rad_to_deg(o.rpy.x), geom.rad_to_deg(o.rpy.y), geom.rad_to_deg(o.rpy.z),
+    )
+    geom.Transform { rot, trans: o.xyz }
+}
+
+/// Origin from a rigid transform (translation kept as given, rotation converted to radians).
+pub fn Origin.from_transform(t: geom.Transform) -> Origin {
+    let e = t.rot.to_euler_deg()
+    Origin {
+        xyz: t.trans
+        rpy: geom.Vec3 {
+            x: geom.deg_to_rad(e.x)
+            y: geom.deg_to_rad(e.y)
+            z: geom.deg_to_rad(e.z)
+        }
+    }
+}
+
+/// Primitive shape of a visual or collision element, in meters.
+@derive(Show)
+pub enum Geometry {
+    Box { sx: f64, sy: f64, sz: f64 }
+    Cylinder { radius: f64, length: f64 }
+    Sphere { radius: f64 }
+    Mesh { filename: str, scale: geom.Vec3 }
+}
+
+/// Box with full side lengths in meters.
+pub fn Geometry.box(sx: f64, sy: f64, sz: f64) -> Geometry { Geometry.Box { sx, sy, sz } }
+
+/// Box with full side lengths in millimeters.
+pub fn Geometry.box_mm(sx_mm: f64, sy_mm: f64, sz_mm: f64) -> Geometry {
+    Geometry.Box { sx: sx_mm * 0.001, sy: sy_mm * 0.001, sz: sz_mm * 0.001 }
+}
+
+/// Cylinder along +Z centered on its origin, radius and length in meters.
+pub fn Geometry.cylinder(radius: f64, length: f64) -> Geometry {
+    Geometry.Cylinder { radius, length }
+}
+
+/// Cylinder along +Z centered on its origin, radius and length in millimeters.
+pub fn Geometry.cylinder_mm(radius_mm: f64, length_mm: f64) -> Geometry {
+    Geometry.Cylinder { radius: radius_mm * 0.001, length: length_mm * 0.001 }
+}
+
+/// Sphere centered on its origin, radius in meters.
+pub fn Geometry.sphere(radius: f64) -> Geometry { Geometry.Sphere { radius } }
+
+/// Sphere centered on its origin, radius in millimeters.
+pub fn Geometry.sphere_mm(radius_mm: f64) -> Geometry {
+    Geometry.Sphere { radius: radius_mm * 0.001 }
+}
+
+/// Triangle-mesh reference: `filename` (URI or path) and per-axis `scale` applied on load.
+pub fn Geometry.mesh(move filename: str, scale: geom.Vec3) -> Geometry {
+    Geometry.Mesh { filename, scale }
+}
+
+/// Mesh reference for a mesh authored in millimeters (scale 0.001 on every axis).
+pub fn Geometry.mesh_mm(move filename: str) -> Geometry {
+    Geometry.Mesh { filename, scale: geom.Vec3 { x: 0.001, y: 0.001, z: 0.001 } }
+}
+
+/// Surface material: a name plus an optional linear RGBA color and/or texture filename.
+pub struct Material {
+    pub name: str
+    pub color: Option<geom.Rgba>
+    pub texture: Option<str>
+}
+
+/// Named material with no color or texture yet.
+pub fn Material.new(move name: str) -> Material {
+    Material { name, color: Option.None, texture: Option.None }
+}
+
+/// Named material with an RGBA color.
+pub fn Material.color_only(move name: str, color: geom.Rgba) -> Material {
+    Material { name, color: Option.Some(color), texture: Option.None }
+}
+
+/// Attach an RGBA color to the material.
+pub fn Material.with_color(move m: Material, color: geom.Rgba) -> Material {
+    Material { color: Option.Some(color), ..m }
+}
+
+/// Attach a texture filename to the material.
+pub fn Material.with_texture(move m: Material, move texture: str) -> Material {
+    Material { texture: Option.Some(texture), ..m }
+}
+
+/// A display mesh of a link: geometry, placement in the link frame, optional material.
+pub struct Visual {
+    pub geometry: Geometry
+    pub name: str
+    pub origin: Origin
+    pub material: Option<Material>
+}
+
+/// Visual at the link origin with no name or material.
+pub fn Visual.new(move geometry: Geometry) -> Visual {
+    Visual { geometry, name: "", origin: Origin.identity(), material: Option.None }
+}
+
+/// Name this visual (written as the `<visual name="...">` attribute when non-empty).
+pub fn Visual.with_name(move v: Visual, move name: str) -> Visual { Visual { name, ..v } }
+
+/// Placement of the visual in the link frame.
+pub fn Visual.with_origin(move v: Visual, origin: Origin) -> Visual { Visual { origin, ..v } }
+
+/// Material of the visual.
+pub fn Visual.with_material(move v: Visual, move material: Material) -> Visual {
+    Visual { material: Option.Some(material), ..v }
+}
+
+/// Inline named colored material for the visual.
+pub fn Visual.with_color(move v: Visual, move name: str, color: geom.Rgba) -> Visual {
+    Visual { material: Option.Some(Material.color_only(name, color)), ..v }
+}
+
+/// A collision shape of a link: geometry and placement in the link frame.
+pub struct Collision {
+    pub geometry: Geometry
+    pub name: str
+    pub origin: Origin
+}
+
+/// Collision at the link origin with no name.
+pub fn Collision.new(move geometry: Geometry) -> Collision {
+    Collision { geometry, name: "", origin: Origin.identity() }
+}
+
+/// Name this collision (written as the `<collision name="...">` attribute when non-empty).
+pub fn Collision.with_name(move c: Collision, move name: str) -> Collision {
+    Collision { name, ..c }
+}
+
+/// Placement of the collision shape in the link frame.
+pub fn Collision.with_origin(move c: Collision, origin: Origin) -> Collision {
+    Collision { origin, ..c }
+}

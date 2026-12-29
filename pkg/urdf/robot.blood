@@ -1,0 +1,236 @@
+namespace urdf
+
+/// A rigid body of the robot: name, optional mass properties, visual meshes and collision
+/// shapes (all expressed in the link frame).
+pub struct Link {
+    pub name: str
+    pub inertial: Option<Inertial>
+    pub visuals: Vec<Visual>
+    pub collisions: Vec<Collision>
+}
+
+/// Empty link with no inertial, visuals or collisions.
+pub fn Link.new(move name: str) -> Link {
+    Link { name, inertial: Option.None, visuals: [], collisions: [] }
+}
+
+/// Attach mass properties.
+pub fn Link.with_inertial(move l: Link, inertial: Inertial) -> Link {
+    Link { inertial: Option.Some(inertial), ..l }
+}
+
+/// Append a visual mesh.
+pub fn Link.add_visual(move l: Link, move v: Visual) -> Link {
+    let visuals = l.visuals
+    visuals.push(v)
+    Link { visuals, ..l }
+}
+
+/// Append a collision shape.
+pub fn Link.add_collision(move l: Link, move c: Collision) -> Link {
+    let collisions = l.collisions
+    collisions.push(c)
+    Link { collisions, ..l }
+}
+
+/// Add a visual and a collision shape sharing the same `geometry` and `name`; the usual way
+/// to give a link a physical body.
+pub fn Link.with_body(move l: Link, geometry: Geometry, move name: str) -> Link {
+    let out = l.add_visual(Visual.new(geometry.clone()).with_name(name.clone()))
+    out.add_collision(Collision.new(geometry.clone()).with_name(name))
+}
+
+/// A complete URDF robot model: kinematic tree of links and joints plus materials,
+/// transmissions, loop constraints, version and documentation.
+pub struct Robot {
+    pub name: str
+    pub version: Option<str>
+    pub documentation: str
+    pub materials: Vec<Material>
+    pub links: Vec<Link>
+    pub joints: Vec<Joint>
+    pub transmissions: Vec<Transmission>
+    pub loop_constraints: Vec<LoopConstraint>
+}
+
+/// Empty robot with the given name.
+pub fn Robot.new(move name: str) -> Robot {
+    Robot {
+        name
+        version: Option.None
+        documentation: ""
+        materials: []
+        links: []
+        joints: []
+        transmissions: []
+        loop_constraints: []
+    }
+}
+
+/// Set the `<robot version="...">` attribute.
+pub fn Robot.with_version(move r: Robot, move version: str) -> Robot {
+    Robot { version: Option.Some(version), ..r }
+}
+
+/// Set the documentation comment emitted above `<robot>`.
+pub fn Robot.with_documentation(move r: Robot, move documentation: str) -> Robot {
+    Robot { documentation, ..r }
+}
+
+/// Register a top-level `<material>` definition.
+pub fn Robot.add_material(move r: Robot, move m: Material) -> Robot {
+    let materials = r.materials
+    materials.push(m)
+    Robot { materials, ..r }
+}
+
+/// Append a link.
+pub fn Robot.add_link(move r: Robot, move link: Link) -> Robot {
+    let links = r.links
+    links.push(link)
+    Robot { links, ..r }
+}
+
+/// Append several links in order.
+pub fn Robot.add_links(move r: Robot, links: Vec<Link>) -> Robot {
+    let out = r
+    for i in 0..links.len() {
+        out = out.add_link(links[i].clone())
+    }
+    out
+}
+
+/// Append a joint.
+pub fn Robot.add_joint(move r: Robot, move joint: Joint) -> Robot {
+    let joints = r.joints
+    joints.push(joint)
+    Robot { joints, ..r }
+}
+
+/// Append several joints in order.
+pub fn Robot.add_joints(move r: Robot, joints: Vec<Joint>) -> Robot {
+    let out = r
+    for i in 0..joints.len() {
+        out = out.add_joint(joints[i].clone())
+    }
+    out
+}
+
+/// Append a transmission.
+pub fn Robot.add_transmission(move r: Robot, move t: Transmission) -> Robot {
+    let transmissions = r.transmissions
+    transmissions.push(t)
+    Robot { transmissions, ..r }
+}
+
+/// Append a loop constraint.
+pub fn Robot.add_loop_constraint(move r: Robot, move lc: LoopConstraint) -> Robot {
+    let loop_constraints = r.loop_constraints
+    loop_constraints.push(lc)
+    Robot { loop_constraints, ..r }
+}
+
+/// Copy of the link named `name`, or `None`.
+pub fn Robot.get_link(r: Robot, name: str) -> Option<Link> {
+    for i in 0..r.links.len() {
+        if r.links[i].name == name {
+            return Option.Some(r.links[i].clone())
+        }
+    }
+    Option.None
+}
+
+/// Copy of the joint named `name`, or `None`.
+pub fn Robot.get_joint(r: Robot, name: str) -> Option<Joint> {
+    for i in 0..r.joints.len() {
+        if r.joints[i].name == name {
+            return Option.Some(r.joints[i].clone())
+        }
+    }
+    Option.None
+}
+
+/// Add `child` link and connect it to `parent` with a joint of `joint_type` at the default
+/// origin with axis +Z and no limit.
+pub fn Robot.attach_child(
+    move r: Robot, move parent: str, move joint_name: str, move child: Link,
+    joint_type: JointType,
+) -> Robot {
+    let child_name = child.name.clone()
+    let out = r.add_link(child)
+    out.add_joint(Joint.new(joint_name, joint_type, parent, child_name))
+}
+
+/// Add `child` link and connect it to `parent` with a fixed joint at `origin`.
+pub fn Robot.attach_fixed(
+    move r: Robot, move parent: str, move joint_name: str, move child: Link, origin: Origin,
+) -> Robot {
+    let child_name = child.name.clone()
+    let out = r.add_link(child)
+    out.add_joint(Joint.fixed(joint_name, parent, child_name).with_origin(origin))
+}
+
+/// Add `child` link and connect it to `parent` with a revolute joint (`limit`, `origin`,
+/// `axis`).
+pub fn Robot.attach_revolute(
+    move r: Robot, move parent: str, move joint_name: str, move child: Link, limit: JointLimit,
+    origin: Origin, axis: geom.Vec3,
+) -> Robot {
+    let child_name = child.name.clone()
+    let out = r.add_link(child)
+    out.add_joint(Joint.revolute(joint_name, parent, child_name, limit).with_origin(origin).with_axis(axis))
+}
+
+/// Add `child` link and connect it to `parent` with a continuous joint (`origin`, `axis`).
+pub fn Robot.attach_continuous(
+    move r: Robot, move parent: str, move joint_name: str, move child: Link, origin: Origin,
+    axis: geom.Vec3,
+) -> Robot {
+    let child_name = child.name.clone()
+    let out = r.add_link(child)
+    out.add_joint(Joint.continuous(joint_name, parent, child_name).with_origin(origin).with_axis(axis))
+}
+
+/// Add `child` link and connect it to `parent` with a prismatic joint (`limit`, `origin`,
+/// `axis`).
+pub fn Robot.attach_prismatic(
+    move r: Robot, move parent: str, move joint_name: str, move child: Link, limit: JointLimit,
+    origin: Origin, axis: geom.Vec3,
+) -> Robot {
+    let child_name = child.name.clone()
+    let out = r.add_link(child)
+    out.add_joint(Joint.prismatic(joint_name, parent, child_name, limit).with_origin(origin).with_axis(axis))
+}
+
+/// The unique link that is not the child of any joint, or `None` when there are zero or
+/// several such links.
+pub fn Robot.root_link(r: Robot) -> Option<str> {
+    let root: Option<str> = Option.None
+    let count: u64 = 0
+    for i in 0..r.links.len() {
+        let is_child = false
+        for k in 0..r.joints.len() {
+            if r.joints[k].child == r.links[i].name {
+                is_child = true
+            }
+        }
+        if !is_child {
+            count = count + 1
+            if count == 1 {
+                root = Option.Some(r.links[i].name.clone())
+            }
+        }
+    }
+    if count == 1 { root } else { Option.None }
+}
+
+/// Total mass of all links in kg.
+pub fn Robot.total_mass_kg(r: Robot) -> f64 {
+    let total = 0.0
+    for i in 0..r.links.len() {
+        if r.links[i].inertial is Option.Some(inertial) {
+            total = total + inertial.mass
+        }
+    }
+    total
+}

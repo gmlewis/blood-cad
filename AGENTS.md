@@ -1,0 +1,69 @@
+# AGENTS.md — working in blood-cad
+
+Read `skills/blood-cad/SKILL.md` first; the sibling skills cover modeling, visualizing,
+debugging, iterating and URDF in detail.
+
+## Commands
+
+```sh
+./scripts/build-kernel.sh                 # build Rust SolidCore bridge -> pkg/kernel/vendor/lib/*.a
+blood check                               # workspace typecheck
+blood test pkg/<name>                     # targeted tests (fast)
+./scripts/test-all.sh                     # build if needed, check, tests, studio smoke
+blood run <pkg>.main -- <flags>           # run an example, tool, or generated design
+blood lint                                # style advice (not gating)
+```
+
+## Rules
+
+- **Blood only, no Python.** Scripts are POSIX shell. The kernel bridge is Rust.
+- **Never run bare `go build`** (none here); **never run `git` commands that change history**
+  except `git add` and `git commit` in this repository when explicitly appropriate for your task.
+  Do not commit generated artifacts (`.step`, `.stl`, `.svg`, `.png`, `.3mf`, `designs/*`,
+  `kernel/target`, `pkg/kernel/vendor/lib/*.a`).
+- **No journaling, narrative, personal notes, or historical comments** in source or docs.
+  Comments and Markdown describe how to use the repo.
+- **Units:** mm and degrees at the CAD boundary; meters/radians internally in `urdf`.
+  Z up, +X forward, +Y left. Rotations compose `Rz * Ry * Rx` then translation.
+- **Kernel access:** helpers that call `brep` queries or `kernel.Solidcore` declare
+  `needs { kernel.Solidcore } fails { kernel.Error }`. Mains and tests wrap the body in
+  `provide { kernel.Solidcore } { ... }`. Every dep leading to `kernel` needs `allow_ffi: true`,
+  and packages with FFI deps must declare a non-empty `caps` set (the full host set used by
+  `cadcli` is `.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio, .Tty`).
+- **Fluent ownership:** builders take `move` receivers; read parameters cannot be moved into
+  results (`.clone()`). `for x in move xs` requires an owned `Vec`. No `let mut`, no `as`, no
+  `+` on `str`, no `use`.
+- **Generated code:** `tools/gearbox_studio` and `tools/actuator_studio` emit Blood packages into
+  `designs/<pkg>/`; the manifest `name` must equal the generated `namespace` and `entry`
+  (`<pkg>.main`). Run generated packages as `blood run <pkg>.main -- <flags>`.
+
+## Package map
+
+| Folder | Package | Purpose |
+| --- | --- | --- |
+| `pkg/geom` | `geom` | math, transforms, planes, AABBs, colors, units, deterministic formatting |
+| `pkg/sketch` | `sketch` | segment loops, profiles, Sketch2D fluent kit, patterns, fit/hole patterns |
+| `pkg/kernel` | `kernel` | C ABI bindings (`kernel.Solidcore`) and error helpers |
+| `pkg/brep` | `brep` | fluent solid tree, evaluator, STEP/STL, mass/bounds/tessellation |
+| `pkg/urdf` | `urdf` | robot model, inertia, FK, diagnostics, URDF XML, MJCF |
+| `pkg/cad` | `cad` | Component intent tree, mates, joints, compile, BOM, inspect, analysis |
+| `pkg/components` | `components` | gears, cycloidal disks, gearbox topologies, motors, actuators |
+| `pkg/view` | `view` | SVG renderer (shaded, four-view sheet) |
+| `pkg/cli` | `cadcli` | command-line runner for components and raw designs |
+| `tools/gearbox_studio` | `gearbox_studio` | CLI gearbox designer / Blood code generator |
+| `tools/actuator_studio` | `actuator_studio` | CLI actuator designer / Blood code generator |
+| `examples/*` | `bracket`, `flange`, `planetary`, `robot_arm` | runnable demos |
+| `kernel/` | Rust crate `bloodcad_kernel` | SolidCore bridge (`bc_*` C ABI) |
+
+## Geometry notes
+
+- `brep.Shape` primitives are centered on their local origin; extrusions start at the plane
+  origin and go `+thickness` (or use centered variants).
+- `sketch.Loop2.polygon` closes automatically; never repeat the first point.
+- Edge/face selection for fillet/chamfer/shell is geometric (`EdgeSelector` / `FaceSelector`),
+  with a default 0.01 mm plane tolerance.
+- `cad.BodyPart.from_node` computes mass/inertia by tessellating the solid; prefer it for
+  non-primitive parts. `from_node_best_effort` never fails and falls back to bounding boxes.
+- Component attachments snap child mates anti-parallel to parent mates by default; add
+  `.with_flip_axis()` to keep axes parallel (coaxial stacks, hinges). Attach children before
+  attaching their parent.

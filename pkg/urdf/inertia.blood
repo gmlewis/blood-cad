@@ -1,0 +1,373 @@
+namespace urdf
+
+/// Symmetric inertia tensor in kg*m^2 stored as the six independent components:
+/// diagonal moments `ixx`, `iyy`, `izz` and products of inertia
+/// `ixy = integral(x*y dm)`, `ixz = integral(x*z dm)`, `iyz = integral(y*z dm)`.
+/// The physical inertia matrix is `to_matrix()` = `[[ixx, -ixy, -ixz], [-ixy, iyy, -iyz],
+/// [-ixz, -iyz, izz]]`; `rotate`, `to_matrix` and the diagnostics all use that matrix.
+@derive(Copy, Show)
+pub struct Inertia {
+    pub ixx: f64
+    pub ixy: f64
+    pub ixz: f64
+    pub iyy: f64
+    pub iyz: f64
+    pub izz: f64
+}
+
+/// Zero tensor.
+pub fn Inertia.zero() -> Inertia {
+    Inertia { ixx: 0.0, ixy: 0.0, ixz: 0.0, iyy: 0.0, iyz: 0.0, izz: 0.0 }
+}
+
+/// Diagonal tensor with principal moments `ixx`, `iyy`, `izz`.
+pub fn Inertia.diagonal(ixx: f64, iyy: f64, izz: f64) -> Inertia {
+    Inertia { ixx, ixy: 0.0, ixz: 0.0, iyy, iyz: 0.0, izz }
+}
+
+/// Tensor from all six components (`ixy`, `ixz`, `iyz` are products of inertia).
+pub fn Inertia.new(
+    ixx: f64, ixy: f64, ixz: f64, iyy: f64, iyz: f64, izz: f64,
+) -> Inertia {
+    Inertia { ixx, ixy, ixz, iyy, iyz, izz }
+}
+
+/// Element-wise sum of two tensors expressed in the same frame.
+pub fn Inertia.add(a: Inertia, b: Inertia) -> Inertia {
+    Inertia {
+        ixx: a.ixx + b.ixx
+        ixy: a.ixy + b.ixy
+        ixz: a.ixz + b.ixz
+        iyy: a.iyy + b.iyy
+        iyz: a.iyz + b.iyz
+        izz: a.izz + b.izz
+    }
+}
+
+/// Scale every component by `f`.
+pub fn Inertia.scale(a: Inertia, f: f64) -> Inertia {
+    Inertia {
+        ixx: a.ixx * f
+        ixy: a.ixy * f
+        ixz: a.ixz * f
+        iyy: a.iyy * f
+        iyz: a.iyz * f
+        izz: a.izz * f
+    }
+}
+
+/// Physical 3x3 inertia matrix (off-diagonal matrix entries are the negated products).
+pub fn Inertia.to_matrix(a: Inertia) -> geom.Mat3 {
+    geom.Mat3.new(
+        a.ixx, -a.ixy, -a.ixz,
+        -a.ixy, a.iyy, -a.iyz,
+        -a.ixz, -a.iyz, a.izz,
+    )
+}
+
+/// Inertia expressed in a frame rotated by `r`: `R * I * R^T`.
+pub fn Inertia.rotate(a: Inertia, r: geom.Mat3) -> Inertia {
+    let m = geom.Mat3.rotate_tensor(r, a.to_matrix())
+    Inertia.new(m.m00, -m.m01, -m.m02, m.m11, -m.m12, m.m22)
+}
+
+/// Builds a tensor from a physical inertia matrix, symmetrizing the off-diagonals.
+pub fn Inertia.from_matrix(m: geom.Mat3) -> Inertia {
+    Inertia.new(
+        m.m00, -0.5 * (m.m01 + m.m10), -0.5 * (m.m02 + m.m20),
+        m.m11, -0.5 * (m.m12 + m.m21), m.m22,
+    )
+}
+
+/// Parallel-axis shift of a tensor from the center of mass: diagonal moments gain
+/// `m * (dy^2 + dz^2)` etc. and products change by `Ixy -= m dx dy`, `Ixz -= m dx dz`,
+/// `Iyz -= m dy dz` (MoonBit `Inertia::shift_by_offset` convention).
+pub fn Inertia.shift_by_offset(a: Inertia, mass: f64, dx: f64, dy: f64, dz: f64) -> Inertia {
+    Inertia {
+        ixx: a.ixx + mass * (dy * dy + dz * dz)
+        iyy: a.iyy + mass * (dx * dx + dz * dz)
+        izz: a.izz + mass * (dx * dx + dy * dy)
+        ixy: a.ixy - mass * dx * dy
+        ixz: a.ixz - mass * dx * dz
+        iyz: a.iyz - mass * dy * dz
+    }
+}
+
+/// Mass properties of a link: center of mass frame (`origin.xyz` in meters, `origin.rpy` in
+/// radians), `mass` in kg, and `inertia` in kg*m^2 expressed in that frame.
+@derive(Copy, Show)
+pub struct Inertial {
+    pub origin: Origin
+    pub mass: f64
+    pub inertia: Inertia
+}
+
+/// Inertial at the link origin (`origin` identity).
+pub fn Inertial.new(mass: f64, inertia: Inertia) -> Inertial {
+    Inertial { origin: Origin.identity(), mass, inertia }
+}
+
+/// Inertial with explicit center-of-mass origin.
+pub fn Inertial.at(origin: Origin, mass: f64, inertia: Inertia) -> Inertial {
+    Inertial { origin, mass, inertia }
+}
+
+/// Move the inertial frame to `origin` without changing mass or local tensor.
+pub fn Inertial.with_origin(move i: Inertial, origin: Origin) -> Inertial {
+    Inertial { origin, ..i }
+}
+
+/// Solid box `sx` x `sy` x `sz` (meters) with `mass` (kg), centered on the link origin.
+pub fn Inertial.from_box(sx: f64, sy: f64, sz: f64, mass: f64) -> Inertial {
+    Inertial.from_box_at(sx, sy, sz, mass, Origin.identity())
+}
+
+/// Box of size `sx` x `sy` x `sz` (meters) with center of mass at `origin`.
+pub fn Inertial.from_box_at(
+    sx: f64, sy: f64, sz: f64, mass: f64, origin: Origin,
+) -> Inertial {
+    let ixx = mass * (sy * sy + sz * sz) / 12.0
+    let iyy = mass * (sx * sx + sz * sz) / 12.0
+    let izz = mass * (sx * sx + sy * sy) / 12.0
+    Inertial { origin, mass, inertia: Inertia.diagonal(ixx, iyy, izz) }
+}
+
+/// Box of size `sx` x `sy` x `sz` (meters) whose mass comes from `density`.
+pub fn Inertial.from_box_density(
+    sx: f64, sy: f64, sz: f64, density: geom.Density,
+) -> Inertial {
+    let mass = sx * sy * sz * density.kg_per_m3
+    Inertial.from_box(sx, sy, sz, mass)
+}
+
+/// Box of size `sx` x `sy` x `sz` (meters) with density-derived mass and center at `origin`.
+pub fn Inertial.from_box_density_at(
+    sx: f64, sy: f64, sz: f64, density: geom.Density, origin: Origin,
+) -> Inertial {
+    let mass = sx * sy * sz * density.kg_per_m3
+    Inertial.from_box_at(sx, sy, sz, mass, origin)
+}
+
+/// Solid cylinder along +Z: `radius` and `length` in meters, `mass` in kg.
+pub fn Inertial.from_cylinder(radius: f64, length: f64, mass: f64) -> Inertial {
+    let ixx = mass * (3.0 * radius * radius + length * length) / 12.0
+    let izz = mass * radius * radius / 2.0
+    Inertial { origin: Origin.identity(), mass, inertia: Inertia.diagonal(ixx, ixx, izz) }
+}
+
+/// Solid cylinder (radius, length in meters) whose mass comes from `density`.
+pub fn Inertial.from_cylinder_density(
+    radius: f64, length: f64, density: geom.Density,
+) -> Inertial {
+    let mass = std.f64.PI * radius * radius * length * density.kg_per_m3
+    Inertial.from_cylinder(radius, length, mass)
+}
+
+/// Hollow cylinder (tube) along +Z with inner radius `inner_radius`, outer radius
+/// `outer_radius` and `length` (meters), `mass` in kg.
+pub fn Inertial.from_tube(
+    inner_radius: f64, outer_radius: f64, length: f64, mass: f64,
+) -> Inertial {
+    let r2 = outer_radius * outer_radius + inner_radius * inner_radius
+    let ixx = mass * (3.0 * r2 + length * length) / 12.0
+    let izz = mass * r2 / 2.0
+    Inertial { origin: Origin.identity(), mass, inertia: Inertia.diagonal(ixx, ixx, izz) }
+}
+
+/// Hollow cylinder (radii and length in meters) whose mass comes from `density`.
+pub fn Inertial.from_tube_density(
+    inner_radius: f64, outer_radius: f64, length: f64, density: geom.Density,
+) -> Inertial {
+    let area = outer_radius * outer_radius - inner_radius * inner_radius
+    let mass = std.f64.PI * area * length * density.kg_per_m3
+    Inertial.from_tube(inner_radius, outer_radius, length, mass)
+}
+
+/// Solid sphere of `radius` (meters), `mass` in kg.
+pub fn Inertial.from_sphere(radius: f64, mass: f64) -> Inertial {
+    let i = 2.0 * mass * radius * radius / 5.0
+    Inertial { origin: Origin.identity(), mass, inertia: Inertia.diagonal(i, i, i) }
+}
+
+/// Solid sphere of `radius` (meters) whose mass comes from `density`.
+pub fn Inertial.from_sphere_density(radius: f64, density: geom.Density) -> Inertial {
+    let mass = (4.0 / 3.0) * std.f64.PI * radius * radius * radius * density.kg_per_m3
+    Inertial.from_sphere(radius, mass)
+}
+
+/// Analytic inertial for a box, cylinder or sphere; `None` for a mesh (use
+/// `from_triangles_density` with the mesh triangles).
+pub fn Inertial.from_geometry_density(
+    g: Geometry, density: geom.Density,
+) -> Option<Inertial> {
+    match g {
+        Geometry.Box { sx, sy, sz } => Option.Some(Inertial.from_box_density(sx, sy, sz, density))
+        Geometry.Cylinder { radius, length } => Option.Some(
+            Inertial.from_cylinder_density(radius, length, density)
+        )
+        Geometry.Sphere { radius } => Option.Some(Inertial.from_sphere_density(radius, density))
+        _ => Option.None
+    }
+}
+
+fn tri_cov(vi: f64, aj: f64, ak: f64, bj: f64, bk: f64, cj: f64, ck: f64) -> f64 {
+    vi / 20.0 * (2.0 * aj * ak + 2.0 * bj * bk + 2.0 * cj * ck + aj * bk + bj * ak +
+        aj * ck + cj * ak + bj * ck + cj * bk)
+}
+
+/// Exact mass properties of a closed triangle mesh given in meters, using signed-tetrahedron
+/// integration; `origin.xyz` is the center of mass in meters and `inertia` is about that
+/// center of mass.
+pub fn Inertial.from_triangles_density(
+    triangles: Vec<(geom.Vec3, geom.Vec3, geom.Vec3)>, density: geom.Density,
+) -> Inertial {
+    Inertial.from_triangles_scaled(triangles, density, 1.0)
+}
+
+/// Like `from_triangles_density` but triangle vertices are in millimeters (scaled by 0.001).
+pub fn Inertial.from_triangles_mm_density(
+    triangles: Vec<(geom.Vec3, geom.Vec3, geom.Vec3)>, density: geom.Density,
+) -> Inertial {
+    Inertial.from_triangles_scaled(triangles, density, 0.001)
+}
+
+fn Inertial.from_triangles_scaled(
+    triangles: Vec<(geom.Vec3, geom.Vec3, geom.Vec3)>, density: geom.Density, scale: f64,
+) -> Inertial {
+    let volume = 0.0
+    let m1x = 0.0
+    let m1y = 0.0
+    let m1z = 0.0
+    let cxx = 0.0
+    let cxy = 0.0
+    let cxz = 0.0
+    let cyy = 0.0
+    let cyz = 0.0
+    let czz = 0.0
+    for i in 0..triangles.len() {
+        let (a0, b0, c0) = triangles[i]
+        let a = a0.scale(scale)
+        let b = b0.scale(scale)
+        let c = c0.scale(scale)
+        let vi = a.cross(b).dot(c) / 6.0
+        let gx = (a.x + b.x + c.x) / 4.0
+        let gy = (a.y + b.y + c.y) / 4.0
+        let gz = (a.z + b.z + c.z) / 4.0
+        volume = volume + vi
+        m1x = m1x + vi * gx
+        m1y = m1y + vi * gy
+        m1z = m1z + vi * gz
+        cxx = cxx + tri_cov(vi, a.x, a.x, b.x, b.x, c.x, c.x)
+        cxy = cxy + tri_cov(vi, a.x, a.y, b.x, b.y, c.x, c.y)
+        cxz = cxz + tri_cov(vi, a.x, a.z, b.x, b.z, c.x, c.z)
+        cyy = cyy + tri_cov(vi, a.y, a.y, b.y, b.y, c.y, c.y)
+        cyz = cyz + tri_cov(vi, a.y, a.z, b.y, b.z, c.y, c.z)
+        czz = czz + tri_cov(vi, a.z, a.z, b.z, b.z, c.z, c.z)
+    }
+    if std.f64.abs(volume) < 1.0e-18 {
+        return Inertial { origin: Origin.identity(), mass: 0.0, inertia: Inertia.zero() }
+    }
+    let sgn = if volume < 0.0 { -1.0 } else { 1.0 }
+    let vol = std.f64.abs(volume)
+    let p1x = m1x * sgn
+    let p1y = m1y * sgn
+    let p1z = m1z * sgn
+    let sxx = cxx * sgn
+    let sxy = cxy * sgn
+    let sxz = cxz * sgn
+    let syy = cyy * sgn
+    let syz = cyz * sgn
+    let szz = czz * sgn
+    let cx = p1x / vol
+    let cy = p1y / vol
+    let cz = p1z / vol
+    let rho = density.kg_per_m3
+    let dxx = sxx - vol * cx * cx
+    let dxy = sxy - vol * cx * cy
+    let dxz = sxz - vol * cx * cz
+    let dyy = syy - vol * cy * cy
+    let dyz = syz - vol * cy * cz
+    let dzz = szz - vol * cz * cz
+    let tr = dxx + dyy + dzz
+    let inertia = Inertia.new(
+        rho * (tr - dxx), rho * dxy, rho * dxz, rho * (tr - dyy), rho * dyz, rho * (tr - dzz),
+    )
+    Inertial {
+        origin: Origin.new(geom.Vec3 { x: cx, y: cy, z: cz }, geom.Vec3.zero())
+        mass: rho * vol
+        inertia
+    }
+}
+
+/// Combine rigid sub-parts, expressed in the same link frame, into one equivalent inertial:
+/// mass-weighted center of mass, each part's tensor rotated by its `origin.rpy` and shifted
+/// by the parallel-axis theorem to the combined center of mass, then summed.
+pub fn Inertial.combine(parts: Vec<Inertial>) -> Inertial {
+    let total_mass = 0.0
+    for i in 0..parts.len() {
+        total_mass = total_mass + parts[i].mass
+    }
+    if total_mass <= 1.0e-15 {
+        return Inertial { origin: Origin.identity(), mass: 0.0, inertia: Inertia.zero() }
+    }
+    let cx = 0.0
+    let cy = 0.0
+    let cz = 0.0
+    for i in 0..parts.len() {
+        let p = parts[i]
+        cx = cx + p.mass * p.origin.xyz.x
+        cy = cy + p.mass * p.origin.xyz.y
+        cz = cz + p.mass * p.origin.xyz.z
+    }
+    cx = cx / total_mass
+    cy = cy / total_mass
+    cz = cz / total_mass
+    let total = Inertia.zero()
+    for i in 0..parts.len() {
+        let p = parts[i]
+        let rot = Origin.to_transform(p.origin).rot
+        let rotated = p.inertia.rotate(rot)
+        let dx = p.origin.xyz.x - cx
+        let dy = p.origin.xyz.y - cy
+        let dz = p.origin.xyz.z - cz
+        total = total.add(rotated.shift_by_offset(p.mass, dx, dy, dz))
+    }
+    Inertial {
+        origin: Origin.new(geom.Vec3 { x: cx, y: cy, z: cz }, geom.Vec3.zero())
+        mass: total_mass
+        inertia: total
+    }
+}
+
+/// Map the inertial frame through a parent transform whose translation is in meters and whose
+/// rotation matrix is in `geom` orientation; the local tensor is unchanged.
+pub fn Inertial.transform_by(move i: Inertial, t: geom.Transform) -> Inertial {
+    let composed = t.compose(Origin.to_transform(i.origin))
+    Inertial { origin: Origin.from_transform(composed), ..i }
+}
+
+/// Map the inertial frame through a parent transform whose translation is in millimeters
+/// (converted to meters); rotation is taken as-is from `t.rot`.
+pub fn Inertial.transformed_by_mm(move i: Inertial, t: geom.Transform) -> Inertial {
+    let t_m = geom.Transform { rot: t.rot, trans: t.trans.scale(0.001) }
+    i.transform_by(t_m)
+}
+
+/// Map the inertial frame through a parent origin given in meters and radians.
+pub fn Inertial.transformed_m(
+    move i: Inertial, origin_xyz_m: geom.Vec3, rpy_rad: geom.Vec3,
+) -> Inertial {
+    i.transform_by(Origin.to_transform(Origin.new(origin_xyz_m, rpy_rad)))
+}
+
+/// Move the inertial frame origin by `(dx_mm, dy_mm, dz_mm)` in the link frame.
+pub fn Inertial.moved_mm(move i: Inertial, dx_mm: f64, dy_mm: f64, dz_mm: f64) -> Inertial {
+    let o = i.origin
+    Inertial {
+        origin: Origin {
+            xyz: o.xyz.add(geom.Vec3 { x: dx_mm * 0.001, y: dy_mm * 0.001, z: dz_mm * 0.001 })
+            rpy: o.rpy
+        }
+        ..i
+    }
+}

@@ -1,0 +1,486 @@
+namespace urdf
+
+/// Diagnostic severity: `Info`/`Warning` are advisory, `Error` marks an invalid model.
+@derive(Copy, Show, Eq)
+pub enum Severity {
+    Info
+    Warning
+    Error
+}
+
+/// True only for `Severity.Error`.
+pub fn Severity.is_error(s: Severity) -> bool {
+    match s {
+        Severity.Error => true
+        _ => false
+    }
+}
+
+/// Lower-case name of the severity (`"info"`, `"warning"`, `"error"`).
+pub fn Severity.to_str(s: Severity) -> str {
+    match s {
+        Severity.Info => "info"
+        Severity.Warning => "warning"
+        Severity.Error => "error"
+    }
+}
+
+/// One validation finding about a robot model. Structural problems are `Error`; mass and
+/// inertia problems are `Warning`.
+@derive(Show, Eq)
+pub enum Diagnostic {
+    EmptyRobot
+    DuplicateLinkName { name: str }
+    DuplicateJointName { name: str }
+    MissingParentLink { joint: str, link: str }
+    MissingChildLink { joint: str, link: str }
+    SelfLoopJoint { joint: str }
+    MultipleParentJoints { link: str }
+    KinematicCycle { link: str }
+    DisconnectedGraph { link: str }
+    ZeroJointAxis { joint: str }
+    MissingJointLimit { joint: str }
+    InvalidJointLimit { joint: str }
+    InvalidMimicJoint { joint: str }
+    InvalidGeometry { link: str }
+    NonPositiveMass { link: str }
+    NonPhysicalInertia { link: str }
+}
+
+/// Severity of a diagnostic: `NonPositiveMass` and `NonPhysicalInertia` are warnings, all
+/// structural findings are errors.
+pub fn Diagnostic.severity(d: Diagnostic) -> Severity {
+    match d {
+        Diagnostic.NonPositiveMass { .. } | Diagnostic.NonPhysicalInertia { .. } => Severity.Warning
+        _ => Severity.Error
+    }
+}
+
+/// Human-readable one-line description of the diagnostic.
+pub fn Diagnostic.message(d: Diagnostic) -> str {
+    match d {
+        Diagnostic.EmptyRobot => "robot has no links"
+        Diagnostic.DuplicateLinkName { name } => "duplicate link name: $name"
+        Diagnostic.DuplicateJointName { name } => "duplicate joint name: $name"
+        Diagnostic.MissingParentLink { joint, link } => {
+            let s = "joint \""
+            s.push(joint)
+            s.push("\" references missing parent link \"")
+            s.push(link)
+            s.push("\"")
+            s
+        }
+        Diagnostic.MissingChildLink { joint, link } => {
+            let s = "joint \""
+            s.push(joint)
+            s.push("\" references missing child link \"")
+            s.push(link)
+            s.push("\"")
+            s
+        }
+        Diagnostic.SelfLoopJoint { joint } => {
+            let s = "joint \""
+            s.push(joint)
+            s.push("\" connects a link to itself")
+            s
+        }
+        Diagnostic.MultipleParentJoints { link } => {
+            let s = "link \""
+            s.push(link)
+            s.push("\" has more than one parent joint")
+            s
+        }
+        Diagnostic.KinematicCycle { link } => {
+            let s = "kinematic cycle involving link \""
+            s.push(link)
+            s.push("\"")
+            s
+        }
+        Diagnostic.DisconnectedGraph { link } => {
+            let s = "link \""
+            s.push(link)
+            s.push("\" is not reachable from the root link")
+            s
+        }
+        Diagnostic.ZeroJointAxis { joint } => {
+            let s = "joint \""
+            s.push(joint)
+            s.push("\" has a zero-length axis")
+            s
+        }
+        Diagnostic.MissingJointLimit { joint } => {
+            let s = "joint \""
+            s.push(joint)
+            s.push("\" requires a <limit> element")
+            s
+        }
+        Diagnostic.InvalidJointLimit { joint } => {
+            let s = "joint \""
+            s.push(joint)
+            s.push("\" has an invalid limit")
+            s
+        }
+        Diagnostic.InvalidMimicJoint { joint } => {
+            let s = "joint \""
+            s.push(joint)
+            s.push("\" has an invalid mimic")
+            s
+        }
+        Diagnostic.InvalidGeometry { link } => {
+            let s = "link \""
+            s.push(link)
+            s.push("\" has invalid geometry")
+            s
+        }
+        Diagnostic.NonPositiveMass { link } => {
+            let s = "link \""
+            s.push(link)
+            s.push("\" has non-positive mass")
+            s
+        }
+        Diagnostic.NonPhysicalInertia { link } => {
+            let s = "link \""
+            s.push(link)
+            s.push("\" has non-physical inertia")
+            s
+        }
+    }
+}
+
+/// Alias of `Diagnostic.message`.
+pub fn Diagnostic.msg(d: Diagnostic) -> str { d.message() }
+
+fn finite(v: f64) -> bool { std.f64.is_finite(v) }
+
+fn link_exists(r: Robot, name: str) -> bool {
+    for i in 0..r.links.len() {
+        if r.links[i].name == name {
+            return true
+        }
+    }
+    false
+}
+
+fn joint_exists(r: Robot, name: str) -> bool {
+    for i in 0..r.joints.len() {
+        if r.joints[i].name == name {
+            return true
+        }
+    }
+    false
+}
+
+fn limit_invalid(limit: JointLimit, require_nonneg: bool) -> bool {
+    if !finite(limit.effort) || !finite(limit.velocity) {
+        return true
+    }
+    if require_nonneg && (limit.effort < 0.0 || limit.velocity < 0.0) {
+        return true
+    }
+    if limit.lower is Option.Some(lower) {
+        if !finite(lower) {
+            return true
+        }
+    }
+    if limit.upper is Option.Some(upper) {
+        if !finite(upper) {
+            return true
+        }
+    }
+    if limit.lower is Option.Some(lower) && limit.upper is Option.Some(upper) {
+        if lower > upper {
+            return true
+        }
+    }
+    false
+}
+
+fn mimic_chain_cycles(r: Robot, start_joint: str, target: str) -> bool {
+    let current = target.clone()
+    let limit = r.joints.len() + 1
+    for _ in 0..limit {
+        if current == start_joint {
+            return true
+        }
+        let next: Option<str> = Option.None
+        for i in 0..r.joints.len() {
+            if r.joints[i].name == current {
+                if r.joints[i].mimic is Option.Some(m) {
+                    next = Option.Some(m.joint.clone())
+                }
+            }
+        }
+        if next is Option.Some(name) {
+            current = name
+        } else {
+            return false
+        }
+    }
+    true
+}
+
+fn geometry_valid(g: Geometry) -> bool {
+    match g {
+        Geometry.Box { sx, sy, sz } => finite(sx) && finite(sy) && finite(sz) && sx > 0.0 &&
+            sy > 0.0 && sz > 0.0
+        Geometry.Cylinder { radius, length } => finite(radius) && finite(length) &&
+            radius > 0.0 && length > 0.0
+        Geometry.Sphere { radius } => finite(radius) && radius > 0.0
+        Geometry.Mesh { filename, scale } => filename != "" && finite(scale.x) &&
+            finite(scale.y) && finite(scale.z)
+    }
+}
+
+/// Positive definite (Sylvester's criterion) and principal triangle inequality (the matrix
+/// `(trace/2) I - J` is positive semidefinite).
+fn inertia_valid(i: Inertia) -> bool {
+    let ixx = i.ixx
+    let iyy = i.iyy
+    let izz = i.izz
+    let ixy = i.ixy
+    let ixz = i.ixz
+    let iyz = i.iyz
+    if !finite(ixx) || !finite(iyy) || !finite(izz) || !finite(ixy) || !finite(ixz) ||
+        !finite(iyz) {
+        return false
+    }
+    if ixx <= 0.0 || iyy <= 0.0 || izz <= 0.0 {
+        return false
+    }
+    let m2 = ixx * iyy - ixy * ixy
+    let det = ixx * (iyy * izz - iyz * iyz) - ixy * (ixy * izz - iyz * ixz) +
+        ixz * (ixy * iyz - iyy * ixz)
+    if m2 <= 0.0 || det <= 0.0 {
+        return false
+    }
+    let half_trace = 0.5 * (ixx + iyy + izz)
+    let mxx = half_trace - ixx
+    let myy = half_trace - iyy
+    let mzz = half_trace - izz
+    let tol = 1.0e-12
+    if mxx < -tol || myy < -tol || mzz < -tol {
+        return false
+    }
+    let m_xy = mxx * myy - ixy * ixy
+    let m_xz = mxx * mzz - ixz * ixz
+    let m_yz = myy * mzz - iyz * iyz
+    let m_det = mxx * (myy * mzz - iyz * iyz) - ixy * (ixy * mzz + iyz * ixz) -
+        ixz * (ixy * iyz + myy * ixz)
+    !(m_xy < -tol || m_xz < -tol || m_yz < -tol || m_det < -tol)
+}
+
+/// Run every structural and physical check on the robot. Checks: empty robot, duplicate link
+/// and joint names, missing parent/child links, self-loop joints, multiple parents, kinematic
+/// cycles, disconnected links, zero joint axes, missing/invalid limits on revolute and
+/// prismatic joints, unknown or cyclic mimic targets, invalid geometry dimensions,
+/// non-positive mass, and non-physical inertia (not finite/positive definite or violating the
+/// principal triangle inequality).
+pub fn Robot.diagnostics(r: Robot) -> Vec<Diagnostic> {
+    let out = Vec.new<Diagnostic>()
+    if r.links.is_empty() {
+        out.push(Diagnostic.EmptyRobot)
+    }
+    // Duplicate link names.
+    let reported_links = Map.new<str, bool>()
+    for i in 0..r.links.len() {
+        let name = r.links[i].name.clone()
+        if !reported_links.contains(name.clone()) {
+            let count: u64 = 0
+            for k in 0..r.links.len() {
+                if r.links[k].name == name {
+                    count = count + 1
+                }
+            }
+            if count > 1 {
+                reported_links.insert(name.clone(), true)
+                out.push(Diagnostic.DuplicateLinkName { name })
+            }
+        }
+    }
+    // Duplicate joint names.
+    let reported_joints = Map.new<str, bool>()
+    for i in 0..r.joints.len() {
+        let name = r.joints[i].name.clone()
+        if !reported_joints.contains(name.clone()) {
+            let count: u64 = 0
+            for k in 0..r.joints.len() {
+                if r.joints[k].name == name {
+                    count = count + 1
+                }
+            }
+            if count > 1 {
+                reported_joints.insert(name.clone(), true)
+                out.push(Diagnostic.DuplicateJointName { name })
+            }
+        }
+    }
+    // Per-joint reference, axis, limit and mimic checks.
+    for i in 0..r.joints.len() {
+        let j = r.joints[i]
+        if !link_exists(r, j.parent) {
+            out.push(Diagnostic.MissingParentLink { joint: j.name.clone(), link: j.parent.clone() })
+        }
+        if !link_exists(r, j.child) {
+            out.push(Diagnostic.MissingChildLink { joint: j.name.clone(), link: j.child.clone() })
+        }
+        if j.parent == j.child {
+            out.push(Diagnostic.SelfLoopJoint { joint: j.name.clone() })
+        }
+        match j.joint_type {
+            JointType.Revolute | JointType.Continuous | JointType.Prismatic | JointType.Planar => {
+                if !finite(j.axis.x) || !finite(j.axis.y) || !finite(j.axis.z) ||
+                    j.axis.length() < 1.0e-12 {
+                    out.push(Diagnostic.ZeroJointAxis { joint: j.name.clone() })
+                }
+            }
+            _ => ()
+        }
+        match j.joint_type {
+            JointType.Revolute | JointType.Prismatic => {
+                if j.limit is Option.Some(limit) {
+                    if limit_invalid(limit, true) {
+                        out.push(Diagnostic.InvalidJointLimit { joint: j.name.clone() })
+                    }
+                } else {
+                    out.push(Diagnostic.MissingJointLimit { joint: j.name.clone() })
+                }
+            }
+            _ => {
+                if j.limit is Option.Some(limit) {
+                    if limit_invalid(limit, false) {
+                        out.push(Diagnostic.InvalidJointLimit { joint: j.name.clone() })
+                    }
+                }
+            }
+        }
+        if j.mimic is Option.Some(mimic) {
+            let bad = !finite(mimic.multiplier) || !finite(mimic.offset) ||
+                !joint_exists(r, mimic.joint) ||
+                mimic_chain_cycles(r, j.name, mimic.joint)
+            if bad {
+                out.push(Diagnostic.InvalidMimicJoint { joint: j.name.clone() })
+            }
+        }
+    }
+    // Multiple parents.
+    for i in 0..r.links.len() {
+        let name = r.links[i].name.clone()
+        let count: u64 = 0
+        for k in 0..r.joints.len() {
+            if r.joints[k].child == name {
+                count = count + 1
+            }
+        }
+        if count > 1 {
+            out.push(Diagnostic.MultipleParentJoints { link: name })
+        }
+    }
+    // Kinematic cycles: walking parent pointers from a link must terminate.
+    let limit = r.joints.len() + 2
+    for i in 0..r.links.len() {
+        let start = r.links[i].name.clone()
+        let visited = Map.new<str, bool>()
+        let current = start.clone()
+        let done = false
+        let cycle = false
+        for _ in 0..limit {
+            if done || cycle {
+                // already resolved
+            } else if visited.contains(current.clone()) {
+                cycle = true
+            } else {
+                visited.insert(current.clone(), true)
+                let found: Option<str> = Option.None
+                for k in 0..r.joints.len() {
+                    if r.joints[k].child == current && found.is_none() {
+                        found = Option.Some(r.joints[k].parent.clone())
+                    }
+                }
+                if found is Option.Some(parent) {
+                    current = parent
+                } else {
+                    done = true
+                }
+            }
+        }
+        if cycle {
+            out.push(Diagnostic.KinematicCycle { link: start })
+        }
+    }
+    // Disconnected links: roots are links that are not the child of any joint.
+    let roots = Vec.new<str>()
+    for i in 0..r.links.len() {
+        let name = r.links[i].name.clone()
+        let is_child = false
+        for k in 0..r.joints.len() {
+            if r.joints[k].child == name {
+                is_child = true
+            }
+        }
+        if !is_child {
+            roots.push(name)
+        }
+    }
+    if roots.len() > 0 {
+        let reachable = Map.new<str, bool>()
+        let queue = Vec.new<str>()
+        reachable.insert(roots[0].clone(), true)
+        queue.push(roots[0].clone())
+        let head = 0
+        while head < queue.len() {
+            let current = queue[head].clone()
+            head = head + 1
+            for k in 0..r.joints.len() {
+                if r.joints[k].parent == current {
+                    let child = r.joints[k].child.clone()
+                    if !reachable.contains(child.clone()) {
+                        reachable.insert(child.clone(), true)
+                        queue.push(child)
+                    }
+                }
+            }
+        }
+        for i in 0..r.links.len() {
+            let name = r.links[i].name.clone()
+            if !reachable.contains(name.clone()) {
+                out.push(Diagnostic.DisconnectedGraph { link: name })
+            }
+        }
+    }
+    // Per-link geometry, mass and inertia checks.
+    for i in 0..r.links.len() {
+        let link = r.links[i]
+        let name = link.name.clone()
+        for k in 0..link.visuals.len() {
+            if !geometry_valid(link.visuals[k].geometry) {
+                out.push(Diagnostic.InvalidGeometry { link: name.clone() })
+            }
+        }
+        for k in 0..link.collisions.len() {
+            if !geometry_valid(link.collisions[k].geometry) {
+                out.push(Diagnostic.InvalidGeometry { link: name.clone() })
+            }
+        }
+        if link.inertial is Option.Some(inertial) {
+            if !finite(inertial.mass) || inertial.mass <= 0.0 {
+                out.push(Diagnostic.NonPositiveMass { link: name.clone() })
+            }
+            if !inertia_valid(inertial.inertia) {
+                out.push(Diagnostic.NonPhysicalInertia { link: name.clone() })
+            }
+        }
+    }
+    out
+}
+
+/// True when `diagnostics` reports at least one `Error`-severity problem.
+pub fn Robot.has_errors(r: Robot) -> bool {
+    let ds = r.diagnostics()
+    let found = false
+    for i in 0..ds.len() {
+        if ds[i].severity().is_error() {
+            found = true
+        }
+    }
+    found
+}

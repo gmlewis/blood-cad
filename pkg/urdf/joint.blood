@@ -1,0 +1,251 @@
+namespace urdf
+
+/// Kinematic joint type matching the URDF `type` attribute.
+@derive(Copy, Show, Eq)
+pub enum JointType {
+    Revolute
+    Continuous
+    Prismatic
+    Fixed
+    Floating
+    Planar
+}
+
+/// URDF string for the joint type (`"revolute"`, `"continuous"`, ...).
+pub fn JointType.to_urdf_str(t: JointType) -> str {
+    match t {
+        JointType.Revolute => "revolute"
+        JointType.Continuous => "continuous"
+        JointType.Prismatic => "prismatic"
+        JointType.Fixed => "fixed"
+        JointType.Floating => "floating"
+        JointType.Planar => "planar"
+    }
+}
+
+/// Parse a URDF joint type name; `None` for anything unknown.
+pub fn JointType.from_urdf_str(s: str) -> Option<JointType> {
+    if s == "revolute" {
+        Option.Some(JointType.Revolute)
+    } else if s == "continuous" {
+        Option.Some(JointType.Continuous)
+    } else if s == "prismatic" {
+        Option.Some(JointType.Prismatic)
+    } else if s == "fixed" {
+        Option.Some(JointType.Fixed)
+    } else if s == "floating" {
+        Option.Some(JointType.Floating)
+    } else if s == "planar" {
+        Option.Some(JointType.Planar)
+    } else {
+        Option.None
+    }
+}
+
+/// Joint motion limits. `lower`/`upper` are radians for revolute/continuous joints and meters
+/// for prismatic joints (both `None` for continuous joints with unbounded travel);
+/// `effort` is in N*m or N and `velocity` in rad/s or m/s.
+@derive(Copy, Show, Eq)
+pub struct JointLimit {
+    pub lower: Option<f64>
+    pub upper: Option<f64>
+    pub effort: f64
+    pub velocity: f64
+}
+
+/// Explicit limit with optional lower and upper bounds.
+pub fn JointLimit.new(
+    lower: Option<f64>, upper: Option<f64>, effort: f64, velocity: f64,
+) -> JointLimit {
+    JointLimit { lower, upper, effort, velocity }
+}
+
+/// Bounded limit with `lower` and `upper` already in radians (or meters for prismatic).
+pub fn JointLimit.rad(lower: f64, upper: f64, effort: f64, velocity: f64) -> JointLimit {
+    JointLimit { lower: Option.Some(lower), upper: Option.Some(upper), effort, velocity }
+}
+
+/// Bounded angular limit in degrees (converted to radians).
+pub fn JointLimit.deg(
+    lower_deg: f64, upper_deg: f64, effort: f64, velocity: f64,
+) -> JointLimit {
+    JointLimit.rad(
+        geom.deg_to_rad(lower_deg), geom.deg_to_rad(upper_deg), effort, velocity,
+    )
+}
+
+/// Unbounded limit (no `lower`/`upper` attributes), typically for continuous joints.
+pub fn JointLimit.limit(effort: f64, velocity: f64) -> JointLimit {
+    JointLimit { lower: Option.None, upper: Option.None, effort, velocity }
+}
+
+/// Joint friction model: viscous `damping` (N*m*s/rad or N*s/m) and Coulomb `friction`.
+@derive(Copy, Show, Eq)
+pub struct JointDynamics {
+    pub damping: f64
+    pub friction: f64
+}
+
+/// Dynamics with viscous damping and dry friction coefficients.
+pub fn JointDynamics.new(damping: f64, friction: f64) -> JointDynamics {
+    JointDynamics { damping, friction }
+}
+
+/// Mimic relationship: this joint follows `joint` as `q = multiplier * q_driver + offset`.
+@derive(Show)
+pub struct JointMimic {
+    pub joint: str
+    pub multiplier: f64
+    pub offset: f64
+}
+
+/// Mimic `joint` with `multiplier` and additive `offset`.
+pub fn JointMimic.new(move joint: str, multiplier: f64, offset: f64) -> JointMimic {
+    JointMimic { joint, multiplier, offset }
+}
+
+/// A URDF joint connecting `parent` and `child` links with a rigid `origin` (in the parent
+/// frame, meters/radians) and motion about/along `axis` (default +Z).
+pub struct Joint {
+    pub name: str
+    pub joint_type: JointType
+    pub origin: Origin
+    pub parent: str
+    pub child: str
+    pub axis: geom.Vec3
+    pub limit: Option<JointLimit>
+    pub dynamics: Option<JointDynamics>
+    pub mimic: Option<JointMimic>
+}
+
+/// Joint with identity origin, axis +Z and no limit, dynamics or mimic.
+pub fn Joint.new(
+    move name: str, joint_type: JointType, move parent: str, move child: str,
+) -> Joint {
+    Joint {
+        name
+        joint_type
+        origin: Origin.identity()
+        parent
+        child
+        axis: geom.Vec3.unit_z()
+        limit: Option.None
+        dynamics: Option.None
+        mimic: Option.None
+    }
+}
+
+/// Rigid (`fixed`) joint between `parent` and `child`.
+pub fn Joint.fixed(move name: str, move parent: str, move child: str) -> Joint {
+    Joint.new(name, JointType.Fixed, parent, child)
+}
+
+/// Revolute joint with the given limit, axis +Z.
+pub fn Joint.revolute(
+    move name: str, move parent: str, move child: str, limit: JointLimit,
+) -> Joint {
+    Joint.new(name, JointType.Revolute, parent, child).with_limit(limit)
+}
+
+/// Continuous (unbounded revolute) joint, axis +Z.
+pub fn Joint.continuous(move name: str, move parent: str, move child: str) -> Joint {
+    Joint.new(name, JointType.Continuous, parent, child)
+}
+
+/// Prismatic (sliding) joint with the given limit, axis +Z.
+pub fn Joint.prismatic(
+    move name: str, move parent: str, move child: str, limit: JointLimit,
+) -> Joint {
+    Joint.new(name, JointType.Prismatic, parent, child).with_limit(limit)
+}
+
+/// Placement of the child frame in the parent frame.
+pub fn Joint.with_origin(move j: Joint, origin: Origin) -> Joint { Joint { origin, ..j } }
+
+/// Joint axis in the child (joint) frame; normalized when used for kinematics.
+pub fn Joint.with_axis(move j: Joint, axis: geom.Vec3) -> Joint { Joint { axis, ..j } }
+
+/// Attach motion limits.
+pub fn Joint.with_limit(move j: Joint, limit: JointLimit) -> Joint {
+    Joint { limit: Option.Some(limit), ..j }
+}
+
+/// Attach friction/damping dynamics.
+pub fn Joint.with_dynamics(move j: Joint, dynamics: JointDynamics) -> Joint {
+    Joint { dynamics: Option.Some(dynamics), ..j }
+}
+
+/// Attach a mimic relationship.
+pub fn Joint.with_mimic(move j: Joint, move mimic: JointMimic) -> Joint {
+    Joint { mimic: Option.Some(mimic), ..j }
+}
+
+/// Mimic `driver_joint` through a gear reduction: `q_this = q_driver / reduction + offset`
+/// (a zero reduction is treated as 1).
+pub fn Joint.with_gear_reduction(
+    move j: Joint, move driver_joint: str, reduction: f64, offset: f64,
+) -> Joint {
+    let mult = if reduction == 0.0 { 1.0 } else { 1.0 / reduction }
+    j.with_mimic(JointMimic.new(driver_joint, mult, offset))
+}
+
+/// Single-joint transmission mapping `actuator_name` onto `joint_name` with `mechanicalReduction`.
+@derive(Show)
+pub struct Transmission {
+    pub name: str
+    pub joint_name: str
+    pub actuator_name: str
+    pub reduction: f64
+    pub hardware_interface: str
+}
+
+/// `transmission_interface/SimpleTransmission` with the default effort joint interface.
+pub fn Transmission.simple(
+    move name: str, move joint_name: str, move actuator_name: str, reduction: f64,
+) -> Transmission {
+    Transmission {
+        name
+        joint_name
+        actuator_name
+        reduction
+        hardware_interface: "hardware_interface/EffortJointInterface"
+    }
+}
+
+/// Override the hardware interface written for both the joint and the actuator.
+pub fn Transmission.with_hardware_interface(
+    move t: Transmission, move hardware_interface: str,
+) -> Transmission {
+    Transmission { hardware_interface, ..t }
+}
+
+/// Closed-loop constraint anchoring `anchor1` (meters, body1 frame) to `anchor2` (meters,
+/// body2 frame). Exported as a URDF comment for downstream tools.
+pub struct LoopConstraint {
+    pub name: str
+    pub body1: str
+    pub anchor1: geom.Vec3
+    pub body2: str
+    pub anchor2: geom.Vec3
+}
+
+/// Loop constraint with anchors in meters.
+pub fn LoopConstraint.connect(
+    move name: str, move body1: str, anchor1: geom.Vec3, move body2: str, anchor2: geom.Vec3,
+) -> LoopConstraint {
+    LoopConstraint { name, body1, anchor1, body2, anchor2 }
+}
+
+/// Loop constraint with anchors given in millimeters (converted to meters).
+pub fn LoopConstraint.connect_mm(
+    move name: str, move body1: str, x1_mm: f64, y1_mm: f64, z1_mm: f64,
+    move body2: str, x2_mm: f64, y2_mm: f64, z2_mm: f64,
+) -> LoopConstraint {
+    LoopConstraint {
+        name
+        body1
+        anchor1: geom.Vec3 { x: x1_mm * 0.001, y: y1_mm * 0.001, z: z1_mm * 0.001 }
+        body2
+        anchor2: geom.Vec3 { x: x2_mm * 0.001, y: y2_mm * 0.001, z: z2_mm * 0.001 }
+    }
+}

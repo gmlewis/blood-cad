@@ -1,0 +1,32 @@
+namespace bracket
+
+/// A rounded mounting bracket: filleted plate with a bolt circle, rectangular window and a
+/// cylindrical boss on top, built with the fluent `brep` solid tree.
+pub fn design() -> brep.Design {
+    let plate_sketch = sketch.Sketch2D.rounded_rect(80.0, 50.0, 8.0)
+        .with_bolt_circle(0.0, 0.0, 4, 56.0, 5.0, 45.0)
+        .with_rect_hole(0.0, 0.0, 30.0, 16.0)
+        .with_hole_circle(0.0, 0.0, 6.0)
+    let plate = brep.Shape.extruded_sketch_centered(plate_sketch, geom.Plane.XY, 6.0)
+        .with_name("plate")
+        .with_color(geom.Rgb.blue())
+        .fillet(1.0, brep.EdgeSelector.on_horizontal_plane(3.0))
+    let boss = brep.Shape.cylinder(18.0, 12.0)
+        .with_name("boss")
+        .with_color(geom.Rgb.orange())
+        .translate(0.0, 0.0, 9.0)
+    brep.Design.new("bracket")
+        .with_description("Rounded mounting bracket with boss")
+        .add(plate.union_with(boss))
+        .add(brep.Shape.box(8.0, 8.0, 10.0)
+            .with_name("pin")
+            .with_color(geom.Rgb.gray())
+            .translate(20.0, 12.0, 6.0))
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { kernel.Solidcore } {
+        let args = std.os.args()
+        cadcli.run_design(design(), "bracket", "Rounded mounting bracket with boss", "bracket", args)
+    }
+}

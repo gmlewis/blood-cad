@@ -1,0 +1,9 @@
+/// `sketch`: 2D profiles made of line and arc segments, fluent sketch builders (rectangles,
+/// rounded rectangles, circles, slots, polygons, holes, bolt circles), point patterns, hole
+/// patterns, and fit classes. Pure compute; feeds the kernel extruder and the component library.
+Package {
+    name: "sketch"
+    version: "0.1.0"
+    deps: [Dep { name: "geom" }]
+    caps: []
+}

@@ -1,0 +1,149 @@
+namespace sketch
+
+
+/// High-level 2D sketch: one outer loop plus hole loops, built by fluent calls and converted
+/// to a `Profile2D` for extrusion.
+pub struct Sketch2D {
+    pub outer: Loop2
+    pub holes: Vec<Loop2>
+}
+
+/// A width by height rectangle centered on the origin.
+pub fn Sketch2D.rect(width: f64, height: f64) -> Sketch2D {
+    Sketch2D { outer: Loop2.centered_rect(width, height), holes: [] }
+}
+
+/// A rectangle centered on the origin with its lower-left corner at `(-width/2, -height/2)`.
+pub fn Sketch2D.rect_corner(width: f64, height: f64) -> Sketch2D {
+    Sketch2D { outer: Loop2.rect(width, height), holes: [] }
+}
+
+/// A rectangle with quarter-circle fillets of `radius` at every corner, centered on the origin.
+pub fn Sketch2D.rounded_rect(width: f64, height: f64, radius: f64) -> Sketch2D {
+    Sketch2D { outer: Loop2.rounded_rect(width, height, radius), holes: [] }
+}
+
+/// A circle centered on the origin with `radius`.
+pub fn Sketch2D.circle(radius: f64) -> Sketch2D {
+    Sketch2D { outer: Loop2.circle(geom.Vec2.zero(), radius), holes: [] }
+}
+
+/// A parallel-sided slot of overall `length` and `width` along X, centered on the origin.
+pub fn Sketch2D.slot(length: f64, width: f64) -> Sketch2D {
+    Sketch2D { outer: Loop2.slot(length, width), holes: [] }
+}
+
+/// Any closed polygon given by its corner points (counter-clockwise or clockwise).
+pub fn Sketch2D.polygon(points: Vec<geom.Vec2>) -> Sketch2D {
+    Sketch2D { outer: Loop2.polygon(points), holes: [] }
+}
+
+/// A regular polygon with `sides` vertices on `radius`, starting at `start_deg`.
+pub fn Sketch2D.regular_polygon(sides: u64, radius: f64, start_deg: f64) -> Sketch2D {
+    Sketch2D { outer: Loop2.regular_polygon(sides, radius, start_deg), holes: [] }
+}
+
+/// A loop sketch from an arbitrary outer loop.
+pub fn Sketch2D.from_loop(move outer: Loop2) -> Sketch2D { Sketch2D { outer, holes: [] } }
+
+fn add_hole_loop(move s: Sketch2D, move ring: Loop2) -> Sketch2D {
+    let holes = s.holes.clone()
+    if ring.signed_area() > 0.0 {
+        holes.push(ring.reversed())
+    } else {
+        holes.push(ring.clone())
+    }
+    Sketch2D { outer: s.outer, holes }
+}
+
+/// Add a circular hole at `(x, y)` with diameter `diam`.
+pub fn Sketch2D.with_hole_circle(move s: Sketch2D, x: f64, y: f64, diam: f64) -> Sketch2D {
+    if diam <= 0.0 {
+        return s
+    }
+    add_hole_loop(s, Loop2.circle(geom.Vec2 { x, y }, diam * 0.5))
+}
+
+/// Add `count` circular holes on a bolt circle of diameter `bcd` centered at `(cx, cy)`.
+pub fn Sketch2D.with_bolt_circle(
+    move s: Sketch2D, cx: f64, cy: f64, count: u64, bcd: f64, hole_diam: f64, start_deg: f64,
+) -> Sketch2D {
+    let holes = s.holes.clone()
+    for i in 0..count {
+        let ang = start_deg + 360.0 * i.to_f64() / count.to_f64()
+        let c = geom.Vec2 { x: cx, y: cy }
+        let pt = c.add(geom.Vec2.polar(bcd * 0.5, ang))
+        holes.push(Loop2.circle(pt, hole_diam * 0.5).reversed())
+    }
+    Sketch2D { outer: s.outer, holes }
+}
+
+/// Add the same circular hole at each location in `pattern`.
+pub fn Sketch2D.with_pattern_holes(
+    move s: Sketch2D, pattern: PointPattern2D, diameter: f64,
+) -> Sketch2D {
+    let holes = s.holes.clone()
+    for pt in pattern.points {
+        holes.push(Loop2.circle(pt, diameter * 0.5).reversed())
+    }
+    Sketch2D { outer: s.outer, holes }
+}
+
+/// Add a rectangular hole centered at `(cx, cy)`.
+pub fn Sketch2D.with_rect_hole(
+    move s: Sketch2D, cx: f64, cy: f64, width: f64, height: f64,
+) -> Sketch2D {
+    add_hole_loop(s, Loop2.centered_rect(width, height).translate(cx, cy))
+}
+
+/// Add a slot hole of overall `length` and `width` along X centered at `(cx, cy)`, rotated
+/// by `angle_deg`.
+pub fn Sketch2D.with_slot_hole(
+    move s: Sketch2D, cx: f64, cy: f64, length: f64, width: f64, angle_deg: f64,
+) -> Sketch2D {
+    add_hole_loop(s, Loop2.slot(length, width).rotate_deg(angle_deg).translate(cx, cy))
+}
+
+/// Add a regular polygon hole centered at `(cx, cy)`.
+pub fn Sketch2D.with_polygon_hole(
+    move s: Sketch2D, cx: f64, cy: f64, sides: u64, radius: f64, start_deg: f64,
+) -> Sketch2D {
+    add_hole_loop(s, Loop2.regular_polygon(sides, radius, start_deg).translate(cx, cy))
+}
+
+/// Translate the whole sketch.
+pub fn Sketch2D.translate(move s: Sketch2D, dx: f64, dy: f64) -> Sketch2D {
+    let holes: Vec<Loop2> = []
+    for h in s.holes {
+        holes.push(h.translate(dx, dy))
+    }
+    Sketch2D { outer: s.outer.translate(dx, dy), holes }
+}
+
+/// Rotate the whole sketch about the origin.
+pub fn Sketch2D.rotate_deg(move s: Sketch2D, angle_deg: f64) -> Sketch2D {
+    let holes: Vec<Loop2> = []
+    for h in s.holes {
+        holes.push(h.rotate_deg(angle_deg))
+    }
+    Sketch2D { outer: s.outer.rotate_deg(angle_deg), holes }
+}
+
+/// Scale the whole sketch about the origin.
+pub fn Sketch2D.scale(move s: Sketch2D, factor: f64) -> Sketch2D {
+    let holes: Vec<Loop2> = []
+    for h in s.holes {
+        holes.push(h.scale(factor))
+    }
+    Sketch2D { outer: s.outer.scale(factor), holes }
+}
+
+/// Convert to a normalized `Profile2D` (outer counter-clockwise, holes clockwise).
+pub fn Sketch2D.to_profile(move s: Sketch2D) -> Profile2D {
+    Profile2D { outer: s.outer, holes: s.holes }.normalized()
+}
+
+pub fn Sketch2D.area(s: Sketch2D) -> f64 {
+    let p = Profile2D { outer: s.outer.clone(), holes: s.holes.clone() }.normalized()
+    p.area()
+}

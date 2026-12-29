@@ -1,0 +1,13 @@
+/// `brep`: fluent, immutable solid model tree (boxes, cylinders, cones, spheres, tori,
+/// extrusions, revolutions, booleans, fillets, chamfers, shells) evaluated by the native
+/// SolidCore B-rep kernel. Exports STEP, STL, glTF, mass properties, bounds and tessellation.
+Package {
+    name: "brep"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "geom" }
+        Dep { name: "sketch" }
+        Dep { name: "kernel", allow_ffi: true }
+    ]
+}
