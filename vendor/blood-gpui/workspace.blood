@@ -1,3 +1,0 @@
-Workspace {
-    members: [".", "examples/hello", "examples/demo", "native_tests"]
-}

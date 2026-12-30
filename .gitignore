@@ -12,3 +12,6 @@ designs/*
 *.stl
 *.3mf
 *.sc
+*.md
+!AGENTS.md
+!README.md

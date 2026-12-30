@@ -1,5 +1,0 @@
-_build/
-native/gpui_shim/target/
-*.md
-!README.md
-!ABI.md

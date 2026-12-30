@@ -7,7 +7,7 @@ debugging, iterating and URDF in detail.
 
 ```sh
 ./scripts/build-kernel.sh                 # build Rust SolidCore bridge -> pkg/kernel/vendor/lib/*.a
-./scripts/build-gpui.sh                   # build vendored GPUI shim -> vendor/blood-gpui/native/gpui_shim/target/release
+./scripts/build-gpui.sh                   # fetch/build public blood-gpui shim -> pkg/kernel/vendor/lib/libgpui_shim.a
 blood check                               # workspace typecheck
 blood test pkg/<name>                     # targeted tests (fast)
 ./scripts/test-all.sh                     # fast gate (< 5 s): check + core unit tests
@@ -35,9 +35,11 @@ blood lint                                # style advice (not gating)
   `gpui.run`/`run_with_options` in `provide { gpui.Shim } { ... }`. Every dep leading to
   `kernel` or `gpui` needs `allow_ffi: true`, and packages with FFI deps must declare a non-empty
   `caps` set (the full host set used by `cadcli` is `.Clock, .Env, .Fs, .Net, .Process,
-  .Random, .Stdio, .Tty`). Build `scripts/build-gpui.sh` once before linking GUI binaries; it
-  weakens the duplicate Rust `rust_eh_personality` symbol so kernel + GPUI static libraries link
-  in dev and release modes.
+  .Random, .Stdio, .Tty`). `gpui` comes from the public `gmlewis/blood-gpui` repo pinned in
+  `package.lock`. Build `scripts/build-gpui.sh` once before linking GUI binaries; it fetches the
+  package via Blood, builds its Rust shim into `kernel/target/gpui-shim`, installs
+  `pkg/kernel/vendor/lib/libgpui_shim.a`, and weakens the duplicate Rust `rust_eh_personality`
+  symbol so kernel + GPUI static libraries link in dev and release modes.
 - **Fluent ownership:** builders take `move` receivers; read parameters cannot be moved into
   results (`.clone()`). `for x in move xs` requires an owned `Vec`. No `let mut`, no `as`, no
   `+` on `str`, no `use`.
@@ -60,7 +62,7 @@ blood lint                                # style advice (not gating)
 | `pkg/cli` | `cadcli` | command-line runner for components and raw designs |
 | `tools/gearbox_studio` | `gearbox_studio` | native GPUI gearbox designer + CLI / Blood code generator |
 | `tools/actuator_studio` | `actuator_studio` | native GPUI actuator designer + CLI / Blood code generator |
-| `vendor/blood-gpui` | `gpui` | vendored Blood GPUI bindings + Rust shim (`gpui.Shim`) |
+| `package.lock` | — | pins the public `gmlewis/blood-gpui` (`gpui`) dependency |
 | `examples/*` | `bracket`, `flange`, `planetary`, `robot_arm` | runnable demos |
 | `kernel/` | Rust crate `bloodcad_kernel` | SolidCore bridge (`bc_*` C ABI) |
 

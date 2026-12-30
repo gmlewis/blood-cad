@@ -10,7 +10,7 @@ cd "$repo"
 if [ ! -f pkg/kernel/vendor/lib/libbloodcad_kernel.a ]; then
     ./scripts/build-kernel.sh
 fi
-if [ ! -f vendor/blood-gpui/native/gpui_shim/target/release/libgpui_shim.a ]; then
+if [ ! -f pkg/kernel/vendor/lib/libgpui_shim.a ]; then
     ./scripts/build-gpui.sh
 fi
 

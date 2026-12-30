@@ -1,0 +1,12 @@
+Lock {
+  deps: [
+    LockedDep {
+      name: "gpui"
+      url: "https://github.com/gmlewis/blood-gpui"
+      version: "0.1.0"
+      commit: "ad9334d3ea046c1a1839bd2559ed5c7d6ff4ea60"
+      hash: "blake3:bd007521224594f07ea01dcc8c619c9f9735452db875aa23f97eeea8b36ea312"
+      allow_ffi: true
+    }
+  ]
+}

@@ -16,6 +16,6 @@ Package {
         Dep { name: "components", allow_ffi: true }
         Dep { name: "cadcli", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio, .Tty], allow_ffi: true }
         Dep { name: "kernel", allow_ffi: true }
-        Dep { name: "gpui", source: .Path { path: "../../vendor/blood-gpui" }, allow_ffi: true }
+        Dep { name: "gpui", source: .Git { url: "https://github.com/gmlewis/blood-gpui", rev: "ad9334d3ea046c1a1839bd2559ed5c7d6ff4ea60" }, allow_ffi: true }
     ]
 }

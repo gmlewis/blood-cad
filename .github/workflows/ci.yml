@@ -55,8 +55,11 @@ jobs:
       - name: Cache GPUI shim Cargo build
         uses: actions/cache@v6
         with:
-          path: vendor/blood-gpui/native/gpui_shim/target
-          key: ${{ runner.os }}-gpui-shim-${{ hashFiles('vendor/blood-gpui/native/gpui_shim/Cargo.lock') }}
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            kernel/target/gpui-shim
+          key: ${{ runner.os }}-gpui-shim-${{ hashFiles('package.lock') }}
           restore-keys: |
             ${{ runner.os }}-gpui-shim-
 

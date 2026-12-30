@@ -76,13 +76,15 @@ Lambert shading on `brep.Mesh`; single view, four-view sheet, or file writers.
 
 ### `tools/*` — studios
 `gearbox_studio` and `actuator_studio` provide native GPUI desktop windows (`gui.blood`,
-`canvas.blood`, `state.blood`) backed by the vendored `gpui` package, with live animated 2D
+`canvas.blood`, `state.blood`) backed by the public `gpui` package
+(https://github.com/gmlewis/blood-gpui, pinned in `package.lock`), with live animated 2D
 topology canvases, parameter/motor controls, goal-ratio dialogs, telemetry and native export
 dialogs. They also keep a CLI `State` path that parses flags (including `--goal`/`--pick`
 recommendation search), exports STEP/STL/SVG/PNG, cartridges and exploded/gearbox STEP
 in-process through the kernel, and emits standalone Blood packages via `--export-blood`.
-`vendor/blood-gpui/` contains the vendored GPUI Blood package and Rust shim; `scripts/build-gpui.sh`
-builds the shim and weakens the duplicate `rust_eh_personality` symbol so it links alongside
+`scripts/build-gpui.sh` fetches the public package through Blood, builds its Rust shim into
+`kernel/target/gpui-shim`, installs `pkg/kernel/vendor/lib/libgpui_shim.a` beside the kernel
+library, and weakens the duplicate `rust_eh_personality` symbol so it links alongside
 `libbloodcad_kernel.a`.
 
 ### `kernel/` — SolidCore bridge

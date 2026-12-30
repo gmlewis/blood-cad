@@ -80,8 +80,8 @@ component has multiple links; `--assembly-step` always writes the multi-product 
    stage recommendations, motorized actuators.
 4. **Studios** — native GPUI desktop apps (no args or `--gui`) plus CLI generators for gearbox /
    actuator configurations; export STEP/STL/SVG/PNG, cartridges, or runnable Blood packages.
-   The GPUI app code uses `vendor/blood-gpui` (`gpui.Shim`); run `./scripts/build-gpui.sh` once
-   before building GUI binaries.
+   The GPUI app code uses the public `gmlewis/blood-gpui` dependency (`gpui.Shim`, pinned in
+   `package.lock`); run `./scripts/build-gpui.sh` once before building GUI binaries.
 
 ## Required wiring (copy this)
 
@@ -120,10 +120,10 @@ pub fn main() -> u8 needs { std.sys.Host } {
 In **tests**, provide the kernel directly: `test "…" { provide { kernel.Solidcore } { … } }`.
 Any helper that calls kernel-backed functions must declare `needs { kernel.Solidcore } fails { kernel.Error }`.
 
-GUI packages also depend on the vendored GPUI package and provide its service:
+GUI packages also depend on the public `gmlewis/blood-gpui` package and provide its service:
 
 ```blood
-// package.blood: Dep { name: "gpui", source: .Path { path: "../../vendor/blood-gpui" }, allow_ffi: true }
+// package.blood: Dep { name: "gpui", source: .Git { url: "https://github.com/gmlewis/blood-gpui", rev: "..." }, allow_ffi: true }
 pub fn main() -> u8 needs { std.sys.Host, gpui.Shim } {
     provide { gpui.Shim } {
         provide { kernel.Solidcore } {
@@ -137,10 +137,12 @@ pub fn main() -> u8 needs { std.sys.Host, gpui.Shim } {
 MoonBit gpui uses closure handlers; Blood GPUI nodes take data messages (`Msg` enum) delivered to
 `update(mut state, event, msg)`. Inputs use `gpui.input_with(value, placeholder,
 gpui.InputOptions { on_change: .Some(Msg...) })` and `event.value`. Build the GPUI shim once with
-`./scripts/build-gpui.sh`; it weakens the duplicate `rust_eh_personality` so kernel + GPUI Rust
-static libraries link in dev and release builds. On Linux GUI windows require Wayland (X11 is
-unavailable in gpui 0.3) plus `libxkbcommon`, `libwayland`, Vulkan, fontconfig and freetype;
-macOS Apple Silicon is supported.
+`./scripts/build-gpui.sh`; it fetches/builds the public dependency into
+`pkg/kernel/vendor/lib/libgpui_shim.a` and weakens the duplicate `rust_eh_personality` so
+kernel + GPUI Rust static libraries link in dev and release builds. On Linux GUI windows use
+Wayland or X11 (or run headless with neither display) and need `libxkbcommon`,
+`libxkbcommon-x11`, `libxcb`, `libwayland`, Vulkan, fontconfig and freetype; macOS Apple
+Silicon is supported.
 
 ## Units and axes
 

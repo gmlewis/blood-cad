@@ -1,5 +1,7 @@
 # blood-cad
 
+![blood cad mascot](assets/blood-cad-mascot.png)
+
 A STEP-focused CAD system written in the [Blood](https://github.com/anomalyco/blood)
 language. The Blood language *is* the DSL: parametric parts, sketched profiles, boolean features,
 gears, gearboxes, actuators and robot assemblies are authored as fluent Blood values and evaluated
@@ -7,7 +9,7 @@ by a native B-rep kernel bridge to [SolidCore](https://github.com/tangency-labs/
 (the CAD kernel from SolidCraft).
 
 - **Blood-native DSL, no notebooks or scripting glue.** Designs are Blood packages; the shell runs them, and the two studios also run as native GPU desktop apps.
-- **Native GPUI studio windows** for Gearbox Studio and Actuator Studio (vendored `blood-gpui` bindings): live animated 2D topology canvas, full parameter controls, goal-ratio dialog, telemetry, and native export dialogs, backed by the same SolidCore kernel.
+- **Native GPUI studio windows** for Gearbox Studio and Actuator Studio (public `gmlewis/blood-gpui` bindings pinned in `package.lock`): live animated 2D topology canvas, full parameter controls, goal-ratio dialog, telemetry, and native export dialogs, backed by the same SolidCore kernel.
 - **Exact B-rep geometry** through SolidCore: analytic primitives, planar/arc profile extrusion,
   revolution, multi-section lofting, booleans, fillets, chamfers, shells, STEP AP242 export/import
   with multi-product assembly structure, tessellation.
@@ -32,9 +34,9 @@ by a native B-rep kernel bridge to [SolidCore](https://github.com/tangency-labs/
 | --- | --- |
 | Blood ≥ 0.0.26 | `blood --version`; PATH setup per Blood docs |
 | Clang 16+ | Blood native build prerequisite |
-| Rust ≥ 1.88 (1.100.1 pinned by SolidCore) | builds the kernel bridge and the vendored GPUI shim (`vendor/blood-gpui`) |
+| Rust ≥ 1.88 (1.100.1 pinned by SolidCore) | builds the kernel bridge and the GPUI shim from the public `gmlewis/blood-gpui` dependency |
 | SolidCraft checkout | at `../storytold/solidcraft` relative to this repo (or set `SOLIDCORE_ROOT`), providing `solidcore/` |
-| Linux GUI packages (Linux only) | `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libxcb1-dev`, `libwayland-dev`, `libvulkan-dev` (or a GPU driver), `libfontconfig-dev`, `libfreetype-dev`; GUI windows use Wayland (X11 backend unavailable in gpui 0.3) |
+| Linux GUI packages (Linux only) | `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libxcb1-dev`, `libwayland-dev`, `libvulkan-dev` (or a GPU driver), `libfontconfig-dev`, `libfreetype-dev`; gpui uses Wayland when `WAYLAND_DISPLAY` is set, then X11 when `DISPLAY` is set, otherwise runs headless |
 | `solidcraft-cli` (optional) | GPU PNG snapshots (`--png`); SolidCraft MCP tools also work |
 | `rsvg-convert` (optional) | SVG → PNG conversion for the built-in SVG renderer |
 
@@ -45,7 +47,7 @@ No Python is used anywhere in this repository.
 ```sh
 # from the blood-cad repository root
 ./scripts/build-kernel.sh      # cargo build --release kernel/ + install pkg/kernel/vendor/lib/libbloodcad_kernel.a
-./scripts/build-gpui.sh        # cargo build --release vendor/blood-gpui/native/gpui_shim
+./scripts/build-gpui.sh        # fetch/build public gmlewis/blood-gpui shim -> pkg/kernel/vendor/lib/libgpui_shim.a
 blood check
 ./scripts/test-all.sh          # fast regression gate (< 5 s): check + core unit tests
 ```
@@ -54,11 +56,15 @@ blood check
 (`../../../storytold/solidcraft/solidcore/crates/*`). `scripts/build-kernel.sh` accepts
 `SOLIDCORE_ROOT=/path/to/solidcraft/solidcore` when your checkout lives elsewhere.
 
-`vendor/blood-gpui/` is the vendored Blood GPUI package and its Rust shim
-(`native/gpui_shim`). `scripts/build-gpui.sh` builds `libgpui_shim.a` and weakens the duplicate
-`rust_eh_personality` symbol so binaries can link both Rust static libraries in Blood dev and
-release builds on macOS and Linux. Studio GUI runs need both `scripts/build-kernel.sh` and
-`scripts/build-gpui.sh` to have been run once.
+`tools/gearbox_studio` and `tools/actuator_studio` depend on the public
+https://github.com/gmlewis/blood-gpui repository through `.Git { url, rev }` in their
+`package.blood` files; `package.lock` pins commit `ad9334d3...`. `scripts/build-gpui.sh` runs
+`blood pkg lock`, builds the fetched `native/gpui_shim` with Cargo into `kernel/target/gpui-shim`,
+installs `libgpui_shim.a` in `pkg/kernel/vendor/lib/` (alongside the kernel library), and weakens
+the duplicate `rust_eh_personality` symbol so binaries link both Rust static libraries in Blood
+dev and release builds on macOS and Linux. Studio GUI runs need both scripts to have been run
+once. The public GPUI package is fetched into Blood's package cache; the Cargo build output stays
+in `kernel/target/` and is not written into the hashed package cache.
 
 ## Quick start
 
@@ -122,7 +128,7 @@ pkg/view/                SVG renderer (iso/front/top/right, four-view sheet)
 pkg/cli/                 cadcli: run_component / run_design command-line runner
 tools/gearbox_studio/    native GPUI gearbox designer + CLI + Blood code generator
 tools/actuator_studio/   native GPUI motorized actuator designer + CLI + Blood code generator
-vendor/blood-gpui/       vendored GPUI Blood bindings + Rust shim
+package.lock             pins the public gmlewis/blood-gpui GPUI dependency
 examples/                bracket, flange, planetary, robot_arm
 designs/                 generated Blood design packages (git-ignored)
 skills/                  agent skills: blood-cad, modeling, visualizing, debugging, iterating, urdf
@@ -234,10 +240,12 @@ bindings and `pkg/brep/eval.blood` for the evaluator.
 
 Both studio packages launch a native GPUI window when run with no arguments or `--gui`, and keep
 the full CLI below for headless/scripted use. The GUI windows are supported on macOS (Apple
-Silicon) and Linux Wayland (needs the GUI packages in the requirements table; X11 is not
-available in gpui 0.3). The windows include an animated 2D topology canvas (with SVG export),
-parameter steppers/pills, goal-ratio dialog, telemetry, playback transport and native save
-dialogs. Exports run synchronously through the SolidCore kernel.
+Silicon) and Linux (Wayland or X11; gpui picks Wayland when `WAYLAND_DISPLAY` is set, then X11
+when `DISPLAY` is set, otherwise runs headless). Linux needs the GUI packages in the
+requirements table; file dialogs use `xdg-desktop-portal`. The windows include an animated 2D
+topology canvas (with SVG export), parameter steppers/pills, goal-ratio dialog, telemetry,
+playback transport and native save dialogs. Exports run synchronously through the SolidCore
+kernel.
 
 ### Gearbox Studio (`tools/gearbox_studio`)
 
