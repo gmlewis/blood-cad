@@ -1038,7 +1038,7 @@ fn run_gui() -> u8 needs { std.sys.Host, gpui.Shim, kernel.Solidcore } {
         update,
         gpui.RunOptions.new()
             .title("Gearbox Studio")
-            .size(1120, 820)
+            .size(1120, 920)
             .min_size(860, 620)
             .app_id("gmlewis.blood-cad.gearbox-studio"),
     )

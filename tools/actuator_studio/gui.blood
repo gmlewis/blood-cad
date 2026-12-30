@@ -1774,7 +1774,7 @@ priv fn gui_main() needs { std.sys.Host, gpui.Shim, kernel.Solidcore } {
         update,
         gpui.RunOptions.new()
             .title("Actuator & Gearbox Studio")
-            .size(1120, 980)
+            .size(1120, 1280)
             .min_size(900, 640)
             .app_id("gmlewis.blood-actuator-studio")
             .tag("main"),
