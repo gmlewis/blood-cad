@@ -8,12 +8,15 @@ by a native B-rep kernel bridge to [SolidCore](https://github.com/tangency-labs/
 
 - **No GUI, no notebooks, no scripting glue.** Designs are Blood packages; the shell runs them.
 - **Exact B-rep geometry** through SolidCore: analytic primitives, planar/arc profile extrusion,
-  revolution, booleans, fillets, chamfers, shells, STEP AP242 export/import, tessellation.
+  revolution, multi-section lofting, booleans, fillets, chamfers, shells, STEP AP242 export/import
+  with multi-product assembly structure, tessellation.
 - **Fluent, intent-tree API** modeled on the sibling MoonBit libraries (`gmlewis/step`,
   `gmlewis/urdf`, `gmlewis/cad`): `brep.Shape` (raw solids), `sketch.Sketch2D` (2D profiles),
   `cad.Component` / `cad.BodyPart` (assemblies, mates, joints, BOM), `urdf.Robot` (robotics).
-- **Parametric components:** involute spur and internal ring gears, cycloidal disks, six coaxial
-  gearbox topologies, BLDC/A12/NEMA motor presets, motorized actuator builder, goal-ratio search.
+- **Parametric components:** involute spur, helical and herringbone gears, internal ring gears,
+  cycloidal disks, six coaxial gearbox topologies (full planetary, stepped, Wolfrom, cycloidal,
+  cup harmonic and flat harmonic mechanisms), BLDC/A12/NEMA motor presets, motorized actuator
+  builder, two-piece snap cartridges, goal-ratio search.
 - **Command-line studios:** `gearbox_studio` and `actuator_studio` configure a design, export
   STEP/STL/PNG directly, and generate a runnable Blood package instead of MoonBit code.
 - **Visualization without a viewer UI:** built-in SVG renderer (`pkg/view`), STL output, and
@@ -40,7 +43,7 @@ No Python is used anywhere in this repository.
 # from the blood-cad repository root
 ./scripts/build-kernel.sh      # cargo build --release kernel/ + install pkg/kernel/vendor/lib/libbloodcad_kernel.a
 blood check
-./scripts/test-all.sh          # full check, tests, studio smoke tests
+./scripts/test-all.sh          # fast regression gate (< 5 s): check + core unit tests
 ```
 
 `kernel/` is a Rust `staticlib` crate that depends on the SolidCore crates via relative paths
@@ -75,7 +78,8 @@ Every CLI-backed design (`cadcli.run_component` / `cadcli.run_design`) accepts:
 | Flag | Result |
 | --- | --- |
 | `-o, --out <path>` | format by extension: `.step` `.stl` `.svg` `.json` `.urdf` `.csv` `.png` |
-| `--step <path>` | assembled STEP (ISO 10303-21, AP242) |
+| `--step <path>` | assembled STEP (ISO 10303-21, AP242); multi-link components export a product hierarchy |
+| `--assembly-step <path>` | explicit multi-product assembly STEP with `NEXT_ASSEMBLY_USAGE_OCCURRENCE` placements |
 | `--exploded <path>` | exploded STEP (scale 1.0) |
 | `--stl <path>` | tessellated ASCII STL |
 | `--svg <path>` / `--svg-sheet <path>` | built-in SVG preview / four-view sheet |
@@ -109,7 +113,7 @@ tools/actuator_studio/   CLI motorized actuator designer + Blood code generator
 examples/                bracket, flange, planetary, robot_arm
 designs/                 generated Blood design packages (git-ignored)
 skills/                  agent skills: blood-cad, modeling, visualizing, debugging, iterating, urdf
-scripts/                 build-kernel.sh, test-all.sh
+scripts/                 build-kernel.sh, test-all.sh (fast gate), test-full.sh (CI-only full suite)
 ```
 
 ## API tour
@@ -130,7 +134,9 @@ let vol = part.volume_mm3()?          // needs kernel.Solidcore
 ```
 
 Constructors: `box`, `cylinder`, `cone`, `sphere`, `torus`, `extruded`, `extruded_between`,
-`extruded_sketch`, `extruded_sketch_centered`, `revolved_z`, `revolved_about`, `imported_step`.
+`extruded_sketch`, `extruded_sketch_centered`, `revolved_z`, `revolved_about`, `lofted`,
+`imported_step`. `brep.LoftSection.new(profile, z)` (with `.rotated_deg(angle)`) defines each
+loft section; `lofted(sections, degree)` builds a ruled (`1`) or smooth (`3`) solid through them.
 Node features: `translate`, `rotate_x/y/z`, `rotate_axis`, `transform`, `union_with`, `cut_with`,
 `intersect_with`, `fillet`, `chamfer`, `shell`, `drill`; queries: `mass_properties`,
 `volume_mm3`, `bounds`, `tessellate`, `to_step_text`, `write_step`, `write_stl`.
@@ -171,7 +177,14 @@ let report = comp.analyze()
 - `PlanetaryParams`, `SteppedParams`, `WolfromParams`, `CycloidalParams`, `HarmonicParams`,
   `FlatHarmonicParams` with `.new()` defaults and fluent `.with_*` setters.
 - Builders `planetary_gearbox`, `stepped_gearbox`, `wolfrom_gearbox`, `cycloidal_gearbox`,
-  `harmonic_gearbox`, `flat_harmonic_gearbox` return `cad.Component`.
+  `harmonic_gearbox`, `flat_harmonic_gearbox` return `cad.Component`. Planetary, stepped and
+  Wolfrom params accept `.with_num_elbows(n)` plus `.with_helix_deg(deg)` for zig-zag herringbone
+  gears (straight spur when `num_elbows = 0`). Cycloidal builds full ring/pin/disk/cam/output-pin/
+  plate stages; harmonic and flat-harmonic build stub-tooth flexspline, circular-spline and wave
+  generator stages.
+- `components.stepped_snap_cartridge(p)`, `wolfrom_snap_cartridge(p)` and
+  `snap_cartridge(stage_spec)` return a `SnapCartridge` with bottom-print, top-print, assembled
+  and exploded designs (two-piece socket/pin snap cartridge).
 - Ratios: `planetary_ratio`, `stepped_ratio`, `wolfrom_ratio`, `cycloidal_ratio`,
   `harmonic_ratio`, `flat_harmonic_ratio`; validation: `*_problems(p)`.
 - `StageSpec` unifies the six topologies (`kind`, `display_name`, `ratio`, `efficiency`,
@@ -190,10 +203,14 @@ let report = comp.analyze()
 
 - primitives (`bc_box`, `bc_cylinder`, `bc_cone`, `bc_sphere`, `bc_torus`),
 - profile extrusion with exact line/arc loops and holes (`bc_extrude`), revolution (`bc_revolve`),
+  multi-section loft (`bc_loft`),
 - booleans union/subtract/intersect (`bc_boolean`), rigid transforms (`bc_transform`),
 - edge round/chamfer by geometric selector (`bc_blend_edges`), shell (`bc_shell`),
 - mass properties and bounds (`bc_mass`, `bc_bounds`), triangulation (`bc_tessellate`),
 - STEP export with per-body names and colours (`bc_step_session_*`, `bc_step_write`, `bc_step_render`),
+- multi-product assembly STEP export with child placements and occurrence names
+  (`bc_asm_*`; Blood API `brep.AssemblySpec`, `cad.Component.to_assembly_step` /
+  `write_assembly_step`),
 - STEP import of all solids (`bc_step_import`, `bc_import_*`).
 
 Bodies are opaque `u64` handles in a process-wide registry; boolean operations and STEP export
@@ -207,25 +224,31 @@ bindings and `pkg/brep/eval.blood` for the evaluator.
 ```
 gearbox_studio [--kind planetary|stepped|wolfrom|cycloidal|harmonic|flat-harmonic]
   --goal <ratio> --pick <n> --list
-  planetary: --module --sun --planet --planet-count --gear-length --num-elbows --sun-bore --planet-bore --pressure-angle
-  stepped:   --module --sun --p1 --p2 --planet-count --num-elbows
-  wolfrom:   --module --sun --planet --ring-diff --planet-count --num-elbows
+  planetary: --module --sun --planet --planet-count --gear-length --num-elbows --helix-deg --sun-bore --planet-bore --pressure-angle
+  stepped:   --module --sun --p1 --p2 --planet-count --num-elbows --helix-deg
+  wolfrom:   --module --sun --planet --ring-diff --planet-count --num-elbows --helix-deg
   cycloidal: --lobes --pin-circle --ring-pin --ecc --disks --disk-thickness --output-pin-count --output-pin-circle --output-pin-radius
   harmonic:  --module --flex-teeth --tooth-diff --gear-length --cup-length --wall
   flat harm: --module --flex-teeth --tooth-diff --ring-length --wall
   --info --export-blood <dir|file.blood> --export-step <file> --export-stl <file> --export-png <file>
 ```
 
+`--num-elbows > 0` selects herringbone gears; `--helix-deg` sets the helix angle (default 30°).
+
 ### Actuator Studio (`tools/actuator_studio`)
 
 Same topology flags plus:
 
 ```
-  --motor <bldc|a12|nema preset> --stages <1|2> --list-motors
+  --helix-deg <deg> --motor <bldc|a12|nema preset> --stages <1|2> --list-motors
   --output-hub on|off --hub-thickness <mm> --free-length <mm> --heat-set-inserts on|off
   --moteus-shroud on|off --motor-enclosure on|off --flush on|off
-  --export-step --export-exploded --export-gearbox --export-stl --export-png --export-blood
+  --export-step --export-exploded --export-gearbox --export-cartridge <dir>
+  --export-stl --export-png --export-blood
 ```
+
+`--export-cartridge <dir>` writes `bottom-print.step`, `top-print.step`, `assembled.step` and
+`exploded.step` for stepped or Wolfrom stages.
 
 Generated Blood programs use the standard library packages directly (no embedded runtime
 template): the output package calls `components` builders and `cadcli.run_component`.
@@ -233,15 +256,19 @@ template): the output package calls `components` builders and `cadcli.run_compon
 ## Testing
 
 ```sh
-./scripts/test-all.sh     # kernel build if missing, blood check, workspace tests, studio smoke tests
+./scripts/test-all.sh     # fast gate (< 5 s): blood check + core unit tests (geom, sketch, urdf, view, brep, cad)
+./scripts/test-full.sh    # full suite (CI-only): all package tests, examples, studios, generated designs
 blood test pkg/geom pkg/sketch pkg/urdf pkg/brep pkg/cad pkg/components pkg/view
+blood test pkg/components  # long gear/gearbox/actuator tests (run in scripts/test-full.sh)
 blood check pkg/brep      # or any package
 ```
 
 Tests cover vector/transform math, deterministic formatting, sketch areas, involute and
 cycloidal outlines, URDF inertia/FK/XML/diagnostics (40 tests), kernel volumes/bounds/
-tessellation/booleans/fillet/chamfer/shell/revolve/STEP round trip, component compilation,
-mates, BOM, analysis, all six gearbox builders, actuator assembly and goal-ratio search.
+tessellation/booleans/fillet/chamfer/shell/revolve/loft/STEP round trip and multi-product
+assembly export, component compilation, mates, BOM, analysis, all six gearbox builders
+(including herringbone and full cycloidal/harmonic mechanisms), snap cartridges, actuator
+assembly and goal-ratio search.
 
 ## Agent skills
 

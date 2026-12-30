@@ -95,6 +95,8 @@ measure exact distances and volumes on the exported STEP.
 
 - Generated design packages go in `designs/<name>/` (ignored by git); do not commit `.step`,
   `.stl`, `.svg`, `.png`, `.urdf` artifacts.
-- Stage only source changes; run `./scripts/test-all.sh` before handing off (it builds the kernel
-  bridge if needed, runs `blood check`, `blood lint`, workspace tests, and studio smoke tests).
+- Stage only source changes; run `./scripts/test-all.sh` before handing off (fast gate: kernel
+  bridge presence check, `blood check`, and the core unit tests). Run `./scripts/test-full.sh` when
+  changing gears, gearboxes, actuators, studios, examples or generated designs; it runs the long
+  component tests, examples and studio smoke tests (also run on Linux GitHub Actions CI).
 - Keep new public items documented with `///`; avoid journaling or historical comments.

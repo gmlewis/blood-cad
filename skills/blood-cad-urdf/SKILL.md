@@ -94,7 +94,8 @@ Key rules (see `blood-cad-debugging` when something lands at the origin):
 | URDF XML | `comp.to_urdf_xml()`; CLI `--urdf out.urdf` |
 | Robot model | `comp.to_robot()` |
 | Validate structure | `comp.to_robot().diagnostics()` |
-| STEP assembly | `comp.write_step(path)`; CLI `--step` |
+| STEP assembly | `comp.write_step(path)` (multi-link components export AP242 product hierarchy); CLI `--step` |
+| Multi-product STEP | `comp.write_assembly_step(path)` / `comp.to_assembly_step()`; CLI `--assembly-step` |
 | Exploded STEP | `comp.write_step_exploded(path, scale)`; CLI `--exploded` |
 | Posed STEP | `comp.write_step_posed(path, positions)` |
 | Per-link STEP | CLI `--print-parts dir` |

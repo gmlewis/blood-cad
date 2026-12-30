@@ -1,0 +1,85 @@
+name: ci
+
+on:
+  push:
+    branches:
+      - master
+      - main
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+# Linux-only by design: no OS matrix. The fast regression gate runs first; the longer
+# package, example, studio and generated-design tests run only here on Linux CI.
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout blood-cad
+        uses: actions/checkout@v7
+        with:
+          path: blood-cad
+
+      - name: Checkout SolidCraft (SolidCore kernel crates)
+        uses: actions/checkout@v7
+        with:
+          repository: tangency-labs/solidcraft
+          ref: main
+          path: storytold/solidcraft
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.1"
+
+      - name: Cache kernel Cargo build
+        uses: actions/cache@v6
+        with:
+          path: blood-cad/kernel/target
+          key: ${{ runner.os }}-kernel-cargo-${{ hashFiles('blood-cad/kernel/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-kernel-cargo-
+
+      - name: Install clang
+        run: |
+          if ! command -v clang >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends clang
+          fi
+          clang --version
+
+      - name: Set up latest Blood compiler
+        id: blood
+        uses: ./blood-cad/.github/actions/setup-blood
+
+      - name: Cache Blood build cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/blood
+          key: blood-cache-linux-x86_64-${{ steps.blood.outputs.version }}-${{ github.sha }}
+          restore-keys: |
+            blood-cache-linux-x86_64-${{ steps.blood.outputs.version }}-
+
+      - name: Build SolidCore kernel bridge
+        working-directory: blood-cad
+        run: ./scripts/build-kernel.sh
+
+      - name: Fast regression gate
+        working-directory: blood-cad
+        run: time ./scripts/test-all.sh
+
+      - name: Full test suite
+        working-directory: blood-cad
+        run: ./scripts/test-full.sh
+
+      - name: Prune Blood build cache
+        if: always()
+        run: blood cache prune --max-gb 2 || true

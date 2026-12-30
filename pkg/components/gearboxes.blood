@@ -5,9 +5,44 @@ fn gear_node(move name: str, move profile: sketch.Profile2D, width_mm: f64) -> b
     shape.with_name(name)
 }
 
+/// Build a `BodyPart` from a kernel scene node using an analytic cylinder/tube inertial
+/// estimate instead of tessellating the solid. Volumes and mass properties remain exact
+/// whenever the node is evaluated by the kernel (STEP export, `to_design`, analysis);
+/// this only avoids the tessellation round-trip while assembling components.
+fn analytic_body(
+    move name: str, move node: brep.SceneNode, density: geom.Density, radius_mm: f64, length_mm: f64,
+) -> cad.BodyPart {
+    let inertial = urdf.Inertial.from_cylinder_density(
+        std.f64.max(radius_mm, 0.5) / 1000.0, std.f64.max(length_mm, 0.5) / 1000.0, density,
+    )
+    cad.BodyPart { name, body: node, density, inertial, part: .None, part_group: .None }
+}
+
+fn analytic_tube_body(
+    move name: str, move node: brep.SceneNode, density: geom.Density, inner_radius_mm: f64,
+    outer_radius_mm: f64, length_mm: f64,
+) -> cad.BodyPart {
+    let inertial = urdf.Inertial.from_tube_density(
+        std.f64.max(std.f64.min(inner_radius_mm, outer_radius_mm - 0.5), 0.0) / 1000.0,
+        std.f64.max(outer_radius_mm, 0.5) / 1000.0,
+        std.f64.max(length_mm, 0.5) / 1000.0,
+        density,
+    )
+    cad.BodyPart { name, body: node, density, inertial, part: .None, part_group: .None }
+}
+
+fn profile_outer_radius(profile: sketch.Profile2D) -> f64 {
+    let (x0, y0, x1, y1) = profile.outer.bounds(8)
+    std.f64.max(
+        std.f64.max(std.f64.abs(x0), std.f64.abs(x1)),
+        std.f64.max(std.f64.abs(y0), std.f64.abs(y1)),
+    )
+}
+
 fn gear_body(move name: str, move profile: sketch.Profile2D, width_mm: f64, density: geom.Density) -> cad.BodyPart needs { kernel.Solidcore } {
+    let r = profile_outer_radius(profile)
     let node = gear_node(name.clone(), profile, width_mm)
-    cad.BodyPart.from_node_best_effort(name, node, density)
+    analytic_body(name, node, density, r, width_mm)
 }
 
 fn place_gear(
@@ -16,6 +51,74 @@ fn place_gear(
 ) -> cad.BodyPart needs { kernel.Solidcore } {
     gear_body(name, profile, width_mm, density).rotated(0.0, 0.0, rot_deg).at(x_mm, y_mm, z_mm)
 }
+
+/// Build a twisted (herringbone) gear solid by lofting its outline through zig-zag rotated
+/// sections. `max_rotation_rad` is the half-sweep angle at the gear ends; `direction` is +1
+/// or -1 (sun +1, planets/ring -1). A nonzero `bore_diam_mm` is cut straight through.
+fn herringbone_node(
+    move name: str, move profile: sketch.Profile2D, width_mm: f64, num_elbows: u64,
+    max_rotation_rad: f64, direction: f64, bore_diam_mm: f64,
+) -> brep.SceneNode needs { kernel.Solidcore } {
+    if num_elbows == 0 || std.f64.abs(max_rotation_rad) < 1.0e-9 {
+        let prof = if bore_diam_mm > 0.0 { profile.with_hole_circle(0.0, 0.0, bore_diam_mm) } else { profile }
+        return brep.Shape.extruded_between(prof, geom.Plane.XY, -width_mm * 0.5, width_mm * 0.5).with_name(name)
+    }
+    let chunks = num_elbows + 1
+    let steps = herringbone_steps_per_chunk(std.f64.abs(max_rotation_rad), 12.0)
+    let total = chunks * steps
+    let sections: Vec<brep.LoftSection> = []
+    for i in 0..(total + 1) {
+        let z = -width_mm * 0.5 + width_mm * i.to_f64() / total.to_f64()
+        let chunk = if i == total { chunks - 1 } else { i / steps }
+        let within = if i == total { 1.0 } else { (i % steps).to_f64() / steps.to_f64() }
+        let start_rot = if chunk % 2 == 0 { 0.0 } else { 1.0 }
+        let end_rot = if chunk % 2 == 0 { 1.0 } else { 0.0 }
+        let local = start_rot + (end_rot - start_rot) * within
+        let angle_deg = -direction * geom.rad_to_deg(std.f64.abs(max_rotation_rad) * local)
+        sections.push(brep.LoftSection.new(profile.clone(), z).rotated_deg(angle_deg))
+    }
+    let node = brep.Shape.lofted(sections, 1).with_name(name)
+    if bore_diam_mm > 0.0 {
+        node.cut_with(brep.Shape.cylinder(bore_diam_mm, width_mm * 1.6).with_name("bore"))
+    } else {
+        node
+    }
+}
+
+fn herringbone_body(
+    move name: str, move profile: sketch.Profile2D, width_mm: f64, num_elbows: u64,
+    max_rotation_rad: f64, direction: f64, bore_diam_mm: f64, density: geom.Density,
+) -> cad.BodyPart needs { kernel.Solidcore } {
+    let r = profile_outer_radius(profile)
+    let node = herringbone_node(name.clone(), profile, width_mm, num_elbows, max_rotation_rad, direction, bore_diam_mm)
+    analytic_body(name, node, density, r, width_mm)
+}
+
+fn place_herringbone(
+    move name: str, profile: sketch.Profile2D, width_mm: f64, x_mm: f64, y_mm: f64, z_mm: f64,
+    rot_deg: f64, num_elbows: u64, max_rotation_rad: f64, direction: f64, bore_diam_mm: f64,
+    density: geom.Density,
+) -> cad.BodyPart needs { kernel.Solidcore } {
+    herringbone_body(name, profile.clone(), width_mm, num_elbows, max_rotation_rad, direction, bore_diam_mm, density)
+        .rotated(0.0, 0.0, rot_deg).at(x_mm, y_mm, z_mm)
+}
+
+/// Internal herringbone ring gear: a straight outer cylinder minus a twisted cavity lofted
+/// from the internal tooth boundary.
+fn herringbone_ring_body(
+    move name: str, module_mm: f64, ring_teeth: u64, pa: f64, bl: f64, outer_radius: f64,
+    width_mm: f64, num_elbows: u64, max_rotation_rad: f64, direction: f64, phase_deg: f64,
+    density: geom.Density,
+) -> cad.BodyPart needs { kernel.Solidcore } {
+    let outer = brep.Shape.cylinder(outer_radius * 2.0, width_mm).with_name(name.clone())
+    let cavity_profile = sketch.Profile2D.new(internal_gear_loop_res(module_mm, ring_teeth, pa, bl, 3)).rotate_deg(phase_deg)
+    let cavity = herringbone_node("cavity", cavity_profile, width_mm, num_elbows, max_rotation_rad, direction, 0.0)
+    let node = outer.cut_with(cavity)
+    let inner_r = gear_pitch_radius(module_mm, ring_teeth) - module_mm
+    analytic_tube_body(name, node, density, inner_r, outer_radius, width_mm)
+}
+
+fn frac01(x: f64) -> f64 { x - std.f64.floor(x) }
 
 // ---------------------------------------------------------------------------------------------
 // Planetary
@@ -31,6 +134,7 @@ pub struct PlanetaryParams {
     pub num_elbows: u64
     pub pressure_angle_deg: f64
     pub backlash_mm: f64
+    pub helix_deg: f64
     pub sun_bore_radius_mm: f64
     pub planet_bore_radius_mm: f64
 }
@@ -45,6 +149,7 @@ pub fn PlanetaryParams.new() -> PlanetaryParams {
         num_elbows: 4
         pressure_angle_deg: 20.0
         backlash_mm: 0.08
+        helix_deg: 30.0
         sun_bore_radius_mm: 0.0
         planet_bore_radius_mm: 0.0
     }
@@ -72,6 +177,10 @@ pub fn PlanetaryParams.with_gear_length(move p: PlanetaryParams, gear_length_mm:
 
 pub fn PlanetaryParams.with_num_elbows(move p: PlanetaryParams, num_elbows: u64) -> PlanetaryParams {
     PlanetaryParams { num_elbows, ..p }
+}
+
+pub fn PlanetaryParams.with_helix_deg(move p: PlanetaryParams, helix_deg: f64) -> PlanetaryParams {
+    PlanetaryParams { helix_deg, ..p }
 }
 
 pub fn PlanetaryParams.with_pressure_angle(move p: PlanetaryParams, pressure_angle_deg: f64) -> PlanetaryParams {
@@ -138,26 +247,50 @@ pub fn planetary_gearbox(p: PlanetaryParams) -> cad.Component needs { kernel.Sol
         .with_param_f64("gear_length_mm", l)
         .with_param_f64("ratio", planetary_ratio(p))
     // Sun gear.
-    let sun_profile = spur_gear_profile(m, zs, pa, bl, sun_bore_r * 2.0)
-    let sun = place_gear("sun_gear", sun_profile, l, 0.0, 0.0, 0.0, 0.0, steel)
-    comp = comp.add_body(sun)
-    // Planets.
     let cd = planetary_center_distance(p)
-    let planet_profile = spur_gear_profile(m, zp, pa, bl, pl_bore_r * 2.0)
-    for i in 0..n {
-        let ang = 360.0 * i.to_f64() / n.to_f64()
-        let pt = geom.Vec2.polar(cd, ang)
-        let phase = 180.0 / zp.to_f64()
-        let planet = place_gear("planet_${i + 1}", planet_profile.clone(), l, pt.x, pt.y, 0.0, ang + phase, steel)
-        comp = comp.add_body(planet)
-    }
-    // Ring gear.
     let ring_root = gear_pitch_radius(m, zr) + 1.25 * m
     let ring_wall = std.f64.max(2.6 * m, 4.0)
     let ring_outer = ring_root + ring_wall
-    let ring_profile = ring_gear_profile(m, zr, pa, bl, ring_outer)
-    let ring = place_gear("ring_gear", ring_profile, l + 2.0, 0.0, 0.0, 0.0, 0.0, pla)
-    comp = comp.add_body(ring)
+    if p.num_elbows > 0 {
+        let helix = p.helix_deg
+        let sun_outer = gear_tip_radius(m, zs)
+        let planet_outer = gear_tip_radius(m, zp)
+        let sun_rot = herringbone_half_sweep_rad(sun_helix_deg(helix, zs, zp), l * 0.5, sun_outer)
+        let planet_rot = herringbone_half_sweep_rad(helix, l * 0.5, planet_outer)
+        let ring_rot = (zp.to_f64() / zr.to_f64()) * planet_rot
+        let sun_profile = spur_gear_profile_res(m, zs, pa, bl, 0.0, 3)
+        let planet_profile = spur_gear_profile_res(m, zp, pa, bl, 0.0, 3)
+        let sun = place_herringbone("sun_gear", sun_profile, l, 0.0, 0.0, 0.0, 0.0, p.num_elbows, sun_rot, 1.0, sun_bore_r * 2.0, steel)
+        comp = comp.add_body(sun)
+        let phi0 = std.f64.PI - 2.0 * std.f64.PI / zp.to_f64() * 0.5
+        for i in 0..n {
+            let theta = 2.0 * std.f64.PI * i.to_f64() / n.to_f64()
+            let s = frac01(zs.to_f64() * theta / (2.0 * std.f64.PI))
+            let phi = theta + std.f64.PI - (2.0 * std.f64.PI / zp.to_f64()) * (0.5 - s)
+            let pt = geom.Vec2.polar(cd, geom.rad_to_deg(theta))
+            let rot_deg = -geom.rad_to_deg(phi)
+            let planet = place_herringbone("planet_${i + 1}", planet_profile, l, pt.x, pt.y, 0.0, rot_deg, p.num_elbows, planet_rot, -1.0, pl_bore_r * 2.0, steel)
+            comp = comp.add_body(planet)
+        }
+        let ring_phase = (2.0 * std.f64.PI / zr.to_f64()) * frac01(phi0 / (2.0 * std.f64.PI / zp.to_f64()))
+        let ring = herringbone_ring_body("ring_gear", m, zr, pa, bl, ring_outer, l, p.num_elbows, ring_rot, -1.0, geom.rad_to_deg(ring_phase), pla)
+        comp = comp.add_body(ring)
+    } else {
+        let sun_profile = spur_gear_profile(m, zs, pa, bl, sun_bore_r * 2.0)
+        let sun = place_gear("sun_gear", sun_profile, l, 0.0, 0.0, 0.0, 0.0, steel)
+        comp = comp.add_body(sun)
+        let planet_profile = spur_gear_profile(m, zp, pa, bl, pl_bore_r * 2.0)
+        for i in 0..n {
+            let ang = 360.0 * i.to_f64() / n.to_f64()
+            let pt = geom.Vec2.polar(cd, ang)
+            let phase = 180.0 / zp.to_f64()
+            let planet = place_gear("planet_${i + 1}", planet_profile.clone(), l, pt.x, pt.y, 0.0, ang + phase, steel)
+            comp = comp.add_body(planet)
+        }
+        let ring_profile = ring_gear_profile(m, zr, pa, bl, ring_outer)
+        let ring = place_gear("ring_gear", ring_profile, l + 2.0, 0.0, 0.0, 0.0, 0.0, pla)
+        comp = comp.add_body(ring)
+    }
     // Output carrier spider: hub + planet pins with lightening windows between planets.
     let carrier_r = cd + gear_tip_radius(m, zp) * 0.55
     let carrier_h = 3.0
@@ -197,6 +330,7 @@ pub struct SteppedParams {
     pub num_elbows: u64
     pub pressure_angle_deg: f64
     pub backlash_mm: f64
+    pub helix_deg: f64
 }
 
 pub fn SteppedParams.new() -> SteppedParams {
@@ -212,6 +346,7 @@ pub fn SteppedParams.new() -> SteppedParams {
         num_elbows: 4
         pressure_angle_deg: 20.0
         backlash_mm: 0.08
+        helix_deg: 30.0
     }
 }
 
@@ -221,8 +356,9 @@ pub fn SteppedParams.with_planet_sun_teeth(move p: SteppedParams, v: u64) -> Ste
 pub fn SteppedParams.with_planet_ring_teeth(move p: SteppedParams, v: u64) -> SteppedParams { SteppedParams { planet_ring_teeth: v, ..p } }
 pub fn SteppedParams.with_planet_count(move p: SteppedParams, v: u64) -> SteppedParams { SteppedParams { planet_count: v, ..p } }
 pub fn SteppedParams.with_num_elbows(move p: SteppedParams, v: u64) -> SteppedParams { SteppedParams { num_elbows: v, ..p } }
+pub fn SteppedParams.with_helix_deg(move p: SteppedParams, v: f64) -> SteppedParams { SteppedParams { helix_deg: v, ..p } }
 
-pub fn stepped_fixed_ring_teeth(p: SteppedParams) -> u64 { p.sun_teeth + 2 * p.planet_sun_teeth }
+pub fn stepped_fixed_ring_teeth(p: SteppedParams) -> u64 { p.sun_teeth + p.planet_sun_teeth + p.planet_ring_teeth }
 
 pub fn stepped_output_ring_teeth(p: SteppedParams) -> u64 { p.sun_teeth + p.planet_sun_teeth + p.planet_ring_teeth }
 
@@ -255,43 +391,79 @@ pub fn stepped_gearbox(p: SteppedParams) -> cad.Component needs { kernel.Solidco
     let l1 = p.tier1_length_mm
     let l2 = p.tier2_length_mm
     let gap = p.gap_mm
-    let z1 = (l1 + gap) * 0.5
-    let z2 = -(l2 + gap) * 0.5
+    let total = l1 + gap + l2
+    let c1 = -(gap + l2) * 0.5
+    let c2 = (l1 + gap) * 0.5
     let steel = geom.Density.steel_mild()
     let pla = geom.Density.pla()
-    let zr1 = stepped_fixed_ring_teeth(p)
-    let zr2 = stepped_output_ring_teeth(p)
+    let zr = stepped_output_ring_teeth(p)
+    let cd = m * (zs + zp1).to_f64() * 0.5
+    let p1_outer = gear_tip_radius(m, zp1)
+    let p2_outer = gear_tip_radius(m, zp2)
+    let ring_root = gear_pitch_radius(m, zr) + 1.25 * m
+    let tier1_sweep = cd + p1_outer + 1.0
+    let casing_inner = std.f64.max(tier1_sweep, ring_root)
+    let ring_outer = casing_inner + 6.0
+    let sun_bore_r = safe_bore_radius(m, zs)
+    let zmin = if zp1 < zp2 { zp1 } else { zp2 }
+    let pl_bore_r = std.f64.max(safe_bore_radius(m, zmin) * 0.55, 2.0)
+    let mesh0 = std.f64.PI + std.f64.PI / zp1.to_f64()
     let comp = cad.Component.new("stepped_planetary")
-        .with_description("Stepped planetary gearbox: sun ${zs}T, planets ${zp1}T/${zp2}T, ${n}x, ring ${zr1}T/${zr2}T")
+        .with_description("Stepped planetary gearbox: sun ${zs}T, planets ${zp1}T/${zp2}T, ${n}x, ring ${zr}T")
         .with_param_f64("module_mm", m)
         .with_param_f64("sun_teeth", zs.to_f64())
         .with_param_f64("planet_sun_teeth", zp1.to_f64())
         .with_param_f64("planet_ring_teeth", zp2.to_f64())
         .with_param_f64("planet_count", n.to_f64())
+        .with_param_f64("ring_teeth", zr.to_f64())
         .with_param_f64("ratio", stepped_ratio(p))
-    let sun_bore_r = safe_bore_radius(m, zs)
-    let _pl_bore_r: f64 = 2.0
-    let sun_profile = spur_gear_profile(m, zs, pa, bl, sun_bore_r * 2.0)
-    comp = comp.add_body(place_gear("sun_gear", sun_profile, l1, 0.0, 0.0, z1, 0.0, steel))
-    let cd = m * (zs + zp1).to_f64() * 0.5
-    let p1_profile = spur_gear_profile(m, zp1, pa, bl, 4.0)
-    let p2_profile = spur_gear_profile(m, zp2, pa, bl, 4.0)
-    for i in 0..n {
-        let ang = 360.0 * i.to_f64() / n.to_f64()
-        let pt = geom.Vec2.polar(cd, ang)
-        comp = comp.add_body(place_gear("planet_${i + 1}_tier1", p1_profile.clone(), l1, pt.x, pt.y, z1, ang + 180.0 / zp1.to_f64(), steel))
-        comp = comp.add_body(place_gear("planet_${i + 1}_tier2", p2_profile.clone(), l2, pt.x, pt.y, z2, ang + 180.0 / zp2.to_f64(), steel))
+    if p.num_elbows > 0 {
+        let h = p.helix_deg
+        let sun_rot = herringbone_half_sweep_rad(sun_helix_deg(h, zs, zp1), l1 * 0.5, gear_tip_radius(m, zs))
+        let p1_rot = herringbone_half_sweep_rad(h, l1 * 0.5, p1_outer)
+        let p2_rot = herringbone_half_sweep_rad(h, l2 * 0.5, p2_outer)
+        let ring_rot = (zp2.to_f64() / zr.to_f64()) * p2_rot
+        let sun_prof = spur_gear_profile_res(m, zs, pa, bl, 0.0, 3)
+        comp = comp.add_body(place_herringbone("sun_gear", sun_prof, l1, 0.0, 0.0, c1, 0.0, p.num_elbows, sun_rot, 1.0, sun_bore_r * 2.0, steel))
+        let p1_prof = spur_gear_profile_res(m, zp1, pa, bl, 0.0, 3)
+        let p2_prof = spur_gear_profile_res(m, zp2, pa, bl, 0.0, 3)
+        for i in 0..n {
+            let theta = 2.0 * std.f64.PI * i.to_f64() / n.to_f64()
+            let pt = geom.Vec2.polar(cd, geom.rad_to_deg(theta))
+            let mesh = theta * (1.0 + zs.to_f64() / zp1.to_f64()) + std.f64.PI + std.f64.PI / zp1.to_f64()
+            let rot_deg = -geom.rad_to_deg(mesh)
+            comp = comp.add_body(place_herringbone("planet_${i + 1}_tier1", p1_prof, l1, pt.x, pt.y, c1, rot_deg, p.num_elbows, p1_rot, -1.0, pl_bore_r * 2.0, steel))
+            comp = comp.add_body(place_herringbone("planet_${i + 1}_tier2", p2_prof, l2, pt.x, pt.y, c2, rot_deg, p.num_elbows, p2_rot, -1.0, pl_bore_r * 2.0, steel))
+        }
+        let ring_phase = (2.0 * std.f64.PI / zr.to_f64()) * frac01(mesh0 / (2.0 * std.f64.PI / zp2.to_f64()))
+        let ring = herringbone_ring_body("ring_gear", m, zr, pa, bl, ring_outer, l2, p.num_elbows, ring_rot, -1.0, geom.rad_to_deg(ring_phase), pla).at(0.0, 0.0, c2)
+        comp = comp.add_body(ring)
+    } else {
+        let sun_prof = spur_gear_profile(m, zs, pa, bl, sun_bore_r * 2.0)
+        comp = comp.add_body(place_gear("sun_gear", sun_prof, l1, 0.0, 0.0, c1, 0.0, steel))
+        let p1_prof = spur_gear_profile(m, zp1, pa, bl, pl_bore_r * 2.0)
+        let p2_prof = spur_gear_profile(m, zp2, pa, bl, pl_bore_r * 2.0)
+        for i in 0..n {
+            let theta = 2.0 * std.f64.PI * i.to_f64() / n.to_f64()
+            let pt = geom.Vec2.polar(cd, geom.rad_to_deg(theta))
+            let mesh = theta * (1.0 + zs.to_f64() / zp1.to_f64()) + std.f64.PI + std.f64.PI / zp1.to_f64()
+            let rot_deg = -geom.rad_to_deg(mesh)
+            comp = comp.add_body(place_gear("planet_${i + 1}_tier1", p1_prof.clone(), l1, pt.x, pt.y, c1, rot_deg, steel))
+            comp = comp.add_body(place_gear("planet_${i + 1}_tier2", p2_prof.clone(), l2, pt.x, pt.y, c2, rot_deg, steel))
+        }
+        let ring_phase = (2.0 * std.f64.PI / zr.to_f64()) * (frac01(mesh0 / (2.0 * std.f64.PI / zp2.to_f64())) + 0.5)
+        let ring_prof = ring_gear_profile(m, zr, pa, bl, ring_outer).rotate_deg(geom.rad_to_deg(ring_phase))
+        comp = comp.add_body(place_gear("ring_gear", ring_prof, l2, 0.0, 0.0, c2, 0.0, pla))
     }
-    let outer1 = gear_pitch_radius(m, zr1) + 1.25 * m + std.f64.max(2.6 * m, 4.0)
-    let outer2 = gear_pitch_radius(m, zr2) + 1.25 * m + std.f64.max(2.0 * m, 3.0)
-    comp = comp.add_body(place_gear("fixed_ring", ring_gear_profile(m, zr1, pa, bl, outer1), l1 + 1.0, 0.0, 0.0, z1, 0.0, pla))
-    comp = comp.add_body(place_gear("output_ring", ring_gear_profile(m, zr2, pa, bl, outer2), l2 + 1.0, 0.0, 0.0, z2, 0.0, pla))
+    // Fixed ring sleeve (casing tube carrying the internal ring below the gear mesh).
+    let sleeve = cad.BodyPart.tube_mm("ring_sleeve", ring_outer * 2.0, casing_inner * 2.0, l1 + gap)
+        .at(0.0, 0.0, -l2 * 0.5)
+    comp = comp.add_body(sleeve.with_color(geom.Rgb.blue()))
     comp = comp.add_mate_mm_deg("input", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
         .add_mate_mm_deg("mount", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
-        .add_mate_mm_deg("output", 0.0, 0.0, z2 - l2 * 0.5, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+        .add_mate_mm_deg("output", 0.0, 0.0, total * 0.5, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
     comp
 }
-
 // ---------------------------------------------------------------------------------------------
 // Wolfrom (3K) differential
 
@@ -309,6 +481,7 @@ pub struct WolfromParams {
     pub num_elbows: u64
     pub pressure_angle_deg: f64
     pub backlash_mm: f64
+    pub helix_deg: f64
 }
 
 pub fn WolfromParams.new() -> WolfromParams {
@@ -324,6 +497,7 @@ pub fn WolfromParams.new() -> WolfromParams {
         num_elbows: 4
         pressure_angle_deg: 20.0
         backlash_mm: 0.08
+        helix_deg: 30.0
     }
 }
 
@@ -333,6 +507,7 @@ pub fn WolfromParams.with_planet_teeth(move p: WolfromParams, v: u64) -> Wolfrom
 pub fn WolfromParams.with_ring_diff(move p: WolfromParams, v: i64) -> WolfromParams { WolfromParams { ring_diff: v, ..p } }
 pub fn WolfromParams.with_planet_count(move p: WolfromParams, v: u64) -> WolfromParams { WolfromParams { planet_count: v, ..p } }
 pub fn WolfromParams.with_num_elbows(move p: WolfromParams, v: u64) -> WolfromParams { WolfromParams { num_elbows: v, ..p } }
+pub fn WolfromParams.with_helix_deg(move p: WolfromParams, v: f64) -> WolfromParams { WolfromParams { helix_deg: v, ..p } }
 
 pub fn wolfrom_ring1_teeth(p: WolfromParams) -> u64 { p.sun_teeth + 2 * p.planet_teeth }
 
@@ -385,13 +560,28 @@ pub fn wolfrom_gearbox(p: WolfromParams) -> cad.Component needs { kernel.Solidco
     let l1 = p.fixed_length_mm
     let l2 = p.output_length_mm
     let gap = p.gap_mm
-    let z1 = (l1 + gap) * 0.5
-    let z2 = -(l2 + gap) * 0.5
+    let total = l1 + gap + l2
+    let c1 = -(gap + l2) * 0.5
+    let c2 = (l1 + gap) * 0.5
+    let cneck = (l1 - l2) * 0.5
+    let denom = zr2.to_f64() - zp.to_f64()
+    let m2 = if denom > 1.0 { m * (zr1.to_f64() - zp.to_f64()) / denom } else { m }
     let steel = geom.Density.steel_mild()
     let pla = geom.Density.pla()
+    let cd = m * (zs + zp).to_f64() * 0.5
+    let fixed_root = m * (zr1.to_f64() * 0.5 + 1.25)
+    let out_root = m2 * (zr2.to_f64() * 0.5 + 1.25)
+    let outer2 = out_root + 4.0
+    let outer1 = std.f64.max(fixed_root, outer2 + 1.0) + 6.0
+    let sun_bore_r = safe_bore_radius(m, zs)
+    let pl_bore_r = std.f64.max(safe_bore_radius(m, zp) * 0.55, 2.0)
+    let p1_outer = gear_tip_radius(m, zp)
+    let p2_outer = gear_tip_radius(m2, zp2)
+    let mesh0 = std.f64.PI + std.f64.PI / zp.to_f64()
     let comp = cad.Component.new("wolfrom")
         .with_description("Wolfrom 3K gearbox: sun ${zs}T, planets ${zp}T/${zp2}T, rings ${zr1}T/${zr2}T, ${n}x")
         .with_param_f64("module_mm", m)
+        .with_param_f64("output_module_mm", m2)
         .with_param_f64("sun_teeth", zs.to_f64())
         .with_param_f64("planet_teeth", zp.to_f64())
         .with_param_f64("ring_diff", p.ring_diff.to_f64())
@@ -399,27 +589,70 @@ pub fn wolfrom_gearbox(p: WolfromParams) -> cad.Component needs { kernel.Solidco
         .with_param_f64("ring2_teeth", zr2.to_f64())
         .with_param_f64("planet_count", n.to_f64())
         .with_param_f64("ratio", wolfrom_ratio(p))
-    let sun_bore_r = safe_bore_radius(m, zs)
-    comp = comp.add_body(place_gear("sun_gear", spur_gear_profile(m, zs, pa, bl, sun_bore_r * 2.0), l1, 0.0, 0.0, z1, 0.0, steel))
-    let cd = m * (zs + zp).to_f64() * 0.5
-    let p1 = spur_gear_profile(m, zp, pa, bl, 4.0)
-    let p2 = spur_gear_profile(m, zp2, pa, bl, 4.0)
-    for i in 0..n {
-        let ang = 360.0 * i.to_f64() / n.to_f64()
-        let pt = geom.Vec2.polar(cd, ang)
-        comp = comp.add_body(place_gear("planet_${i + 1}_fixed", p1.clone(), l1, pt.x, pt.y, z1, ang + 180.0 / zp.to_f64(), steel))
-        comp = comp.add_body(place_gear("planet_${i + 1}_output", p2.clone(), l2, pt.x, pt.y, z2, ang + 180.0 / zp2.to_f64(), steel))
+    if p.num_elbows > 0 {
+        let h = p.helix_deg
+        let sun_rot = herringbone_half_sweep_rad(sun_helix_deg(h, zs, zp), l1 * 0.5, gear_tip_radius(m, zs))
+        let p1_rot = herringbone_half_sweep_rad(h, l1 * 0.5, p1_outer)
+        let p2_rot = herringbone_half_sweep_rad(h, l2 * 0.5, p2_outer)
+        let r1_rot = (zp.to_f64() / zr1.to_f64()) * p1_rot
+        let r2_rot = (zp.to_f64() / zr2.to_f64()) * p2_rot
+        let sun_prof = spur_gear_profile_res(m, zs, pa, bl, 0.0, 3)
+        comp = comp.add_body(place_herringbone("sun_gear", sun_prof, l1, 0.0, 0.0, c1, 0.0, p.num_elbows, sun_rot, 1.0, sun_bore_r * 2.0, steel))
+        let p1_prof = spur_gear_profile_res(m, zp, pa, bl, 0.0, 3)
+        let p2_prof = spur_gear_profile_res(m2, zp2, pa, bl, 0.0, 3)
+        for i in 0..n {
+            let theta = 2.0 * std.f64.PI * i.to_f64() / n.to_f64()
+            let pt = geom.Vec2.polar(cd, geom.rad_to_deg(theta))
+            let mesh = theta * (1.0 + zs.to_f64() / zp.to_f64()) + std.f64.PI + std.f64.PI / zp.to_f64()
+            let rot_deg = -geom.rad_to_deg(mesh)
+            comp = comp.add_body(place_herringbone("planet_${i + 1}_fixed", p1_prof, l1, pt.x, pt.y, c1, rot_deg, p.num_elbows, p1_rot, -1.0, pl_bore_r * 2.0, steel))
+            comp = comp.add_body(place_herringbone("planet_${i + 1}_output", p2_prof, l2, pt.x, pt.y, c2, rot_deg, p.num_elbows, p2_rot, -1.0, pl_bore_r * 2.0, steel))
+        }
+        let r1_phase = (2.0 * std.f64.PI / zr1.to_f64()) * frac01(mesh0 / (2.0 * std.f64.PI / zp.to_f64()))
+        let r2_phase = (2.0 * std.f64.PI / zr2.to_f64()) * frac01(mesh0 / (2.0 * std.f64.PI / zp2.to_f64()))
+        let ring1 = herringbone_ring_body("fixed_ring", m, zr1, pa, bl, outer1, l1, p.num_elbows, r1_rot, -1.0, geom.rad_to_deg(r1_phase), pla).at(0.0, 0.0, c1)
+        let ring2 = herringbone_ring_body("output_ring", m2, zr2, pa, bl, outer2, l2, p.num_elbows, r2_rot, -1.0, geom.rad_to_deg(r2_phase), pla).at(0.0, 0.0, c2)
+        comp = comp.add_body(ring1)
+        comp = comp.add_body(ring2)
+    } else {
+        let sun_prof = spur_gear_profile(m, zs, pa, bl, sun_bore_r * 2.0)
+        comp = comp.add_body(place_gear("sun_gear", sun_prof, l1, 0.0, 0.0, c1, 0.0, steel))
+        let p1_prof = spur_gear_profile(m, zp, pa, bl, pl_bore_r * 2.0)
+        let p2_prof = spur_gear_profile(m2, zp2, pa, bl, pl_bore_r * 2.0)
+        for i in 0..n {
+            let theta = 2.0 * std.f64.PI * i.to_f64() / n.to_f64()
+            let pt = geom.Vec2.polar(cd, geom.rad_to_deg(theta))
+            let mesh = theta * (1.0 + zs.to_f64() / zp.to_f64()) + std.f64.PI + std.f64.PI / zp.to_f64()
+            let rot_deg = -geom.rad_to_deg(mesh)
+            comp = comp.add_body(place_gear("planet_${i + 1}_fixed", p1_prof.clone(), l1, pt.x, pt.y, c1, rot_deg, steel))
+            comp = comp.add_body(place_gear("planet_${i + 1}_output", p2_prof.clone(), l2, pt.x, pt.y, c2, rot_deg, steel))
+        }
+        let r1_phase = (2.0 * std.f64.PI / zr1.to_f64()) * (frac01(mesh0 / (2.0 * std.f64.PI / zp.to_f64())) + 0.5)
+        let r2_phase = (2.0 * std.f64.PI / zr2.to_f64()) * (frac01(mesh0 / (2.0 * std.f64.PI / zp2.to_f64())) + 0.5)
+        let ring1_prof = ring_gear_profile(m, zr1, pa, bl, outer1).rotate_deg(geom.rad_to_deg(r1_phase))
+        let ring2_prof = ring_gear_profile(m2, zr2, pa, bl, outer2).rotate_deg(geom.rad_to_deg(r2_phase))
+        comp = comp.add_body(place_gear("fixed_ring", ring1_prof, l1, 0.0, 0.0, c1, 0.0, pla))
+        comp = comp.add_body(place_gear("output_ring", ring2_prof, l2, 0.0, 0.0, c2, 0.0, pla))
     }
-    let outer1 = gear_pitch_radius(m, zr1) + 1.25 * m + std.f64.max(2.6 * m, 4.0)
-    let outer2 = gear_pitch_radius(m, zr2) + 1.25 * m + std.f64.max(2.0 * m, 3.0)
-    comp = comp.add_body(place_gear("fixed_ring", ring_gear_profile(m, zr1, pa, bl, outer1), l1 + 1.0, 0.0, 0.0, z1, 0.0, pla))
-    comp = comp.add_body(place_gear("output_ring", ring_gear_profile(m, zr2, pa, bl, outer2), l2 + 1.0, 0.0, 0.0, z2, 0.0, pla))
+    // Neck spacers between fixed and output planet tiers.
+    if gap > 0.0 {
+        let neck_r = std.f64.max(std.f64.min(m, m2) * (zp.to_f64() * 0.5 - 1.25) - 0.05, 1.0)
+        let inner_r = std.f64.max(neck_r - 1.5, 0.0)
+        for i in 0..n {
+            let pt = geom.Vec2.polar(cd, 360.0 * i.to_f64() / n.to_f64())
+            let neck = if inner_r > 0.5 {
+                cad.BodyPart.tube_mm("planet_${i + 1}_neck", neck_r * 2.0, inner_r * 2.0, gap)
+            } else {
+                cad.BodyPart.cylinder_mm("planet_${i + 1}_neck", neck_r * 2.0, gap)
+            }
+            comp = comp.add_body(neck.at(pt.x, pt.y, cneck))
+        }
+    }
     comp = comp.add_mate_mm_deg("input", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
         .add_mate_mm_deg("mount", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
-        .add_mate_mm_deg("output", 0.0, 0.0, z2 - l2 * 0.5, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+        .add_mate_mm_deg("output", 0.0, 0.0, total * 0.5, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
     comp
 }
-
 // ---------------------------------------------------------------------------------------------
 // Cycloidal drive
 
@@ -466,6 +699,9 @@ pub fn CycloidalParams.with_disk_thickness(move p: CycloidalParams, v: f64) -> C
 pub fn CycloidalParams.with_output_pin_count(move p: CycloidalParams, v: u64) -> CycloidalParams { CycloidalParams { output_pin_count: v, ..p } }
 pub fn CycloidalParams.with_output_pin_circle_radius(move p: CycloidalParams, v: f64) -> CycloidalParams { CycloidalParams { output_pin_circle_radius_mm: v, ..p } }
 pub fn CycloidalParams.with_output_pin_radius(move p: CycloidalParams, v: f64) -> CycloidalParams { CycloidalParams { output_pin_radius_mm: v, ..p } }
+pub fn CycloidalParams.with_disk_gap(move p: CycloidalParams, v: f64) -> CycloidalParams { CycloidalParams { gap_mm: v, ..p } }
+pub fn CycloidalParams.with_eccentric_bearing_radius(move p: CycloidalParams, v: f64) -> CycloidalParams { CycloidalParams { eccentric_bearing_outer_radius_mm: v, ..p } }
+pub fn CycloidalParams.with_input_bore_radius(move p: CycloidalParams, v: f64) -> CycloidalParams { CycloidalParams { input_bore_radius_mm: v, ..p } }
 
 pub fn cycloidal_ratio(p: CycloidalParams) -> f64 { p.num_lobes.to_f64() }
 
@@ -525,52 +761,79 @@ pub fn cycloidal_gearbox(p: CycloidalParams) -> cad.Component needs { kernel.Sol
         .with_param_f64("eccentricity_mm", ecc)
         .with_param_f64("num_disks", disks.to_f64())
         .with_param_f64("ratio", n.to_f64())
-    // Cycloidal disks.
-    let disk_profile = cycloidal_disk_profile(n, r, rp, ecc, ecc_r + 0.35, out_pc, out_pr + 0.35, out_pins)
-    for i in 0..disks {
-        let z = if disks == 1 { 0.0 } else if i == 0 { -(t + gap) * 0.5 } else { (t + gap) * 0.5 }
-        let ang = if i == 0 { 0.0 } else { 180.0 }
-        let disk = place_gear("disk_${i + 1}", disk_profile.clone(), t, ecc * geom.deg_to_rad(ang).cos(), ecc * geom.deg_to_rad(ang).sin(), z, ang, steel)
-        comp = comp.add_body(disk)
-    }
-    // Ring housing with N+1 pins on the pin circle.
-    let housing_h = stack + 4.0
-    let outer_r = r + rp + 6.0
-    let ring = brep.Shape.cylinder(outer_r * 2.0, housing_h).with_name("ring_housing")
-        .cut_with(brep.Shape.cylinder((r + rp) * 2.0, housing_h * 1.3).with_name("bore"))
-    let pins: Vec<brep.SceneNode> = []
+    let tol = 0.1
+    let ring_inner = r + 0.25 * rp
+    let ring_outer = r + rp + std.f64.max(6.0, 2.0 * rp)
+    let disk_hole_r = out_pr + ecc + tol
+    // Fixed outer ring housing (tube) + N+1 full-stack ring pins on the pin circle.
+    let ring = cad.BodyPart.tube_mm("ring", ring_outer * 2.0, ring_inner * 2.0, stack)
+        .with_density(pla).with_color(geom.Rgb.gray())
+    comp = comp.add_body(ring)
     for k in 0..(n + 1) {
         let ang = 360.0 * k.to_f64() / (n + 1).to_f64()
         let pt = geom.Vec2.polar(r, ang)
-        pins.push(brep.Shape.cylinder(rp * 2.0, housing_h).with_name("pin_${k + 1}").translate(pt.x, pt.y, 0.0))
+        let pin = cad.BodyPart.cylinder_mm("ring_pin_${k + 1}", rp * 2.0, stack)
+            .at(pt.x, pt.y, 0.0).with_density(steel)
+        comp = comp.add_body(pin)
     }
-    let housing = ring.union_with(brep.union_all(pins, ""))
-    comp = comp.add_body(cad.BodyPart.from_node_best_effort("ring_housing", housing, pla))
-    // Output plate with pins.
-    let out_plate_r = out_pc + out_pr + 4.0
-    let plate_t = 5.0
-    let plate_z = -(stack * 0.5 + plate_t * 0.5 + 1.0)
-    let plate_sketch = sketch.Sketch2D.circle(out_plate_r)
-        .with_hole_circle(0.0, 0.0, geometry_safe_bore(out_plate_r) * 2.0)
-    let plate = cad.BodyPart.extruded_sketch_centered_mm("output_plate", plate_sketch, geom.Plane.XY, plate_t)
-        .at(0.0, 0.0, plate_z)
-    comp = comp.add_body(plate)
-    if out_pins > 0 {
-        let pin_len = stack + 1.0
-        for k in 0..out_pins {
-            let ang = 360.0 * k.to_f64() / out_pins.to_f64()
+    // Phased cycloidal disks (centers offset by e along each disk's phase angle) and
+    // their eccentric cams (bored on the input shaft axis so each cam is genuinely eccentric).
+    let disk_outline_base = cycloidal_disk_loop(n, r, rp + tol, ecc, 24)
+    let cam_outer_r = ecc_r * 0.65
+    let cam_outer = if cam_outer_r > in_bore + ecc + 0.8 { cam_outer_r } else { ecc_r - 0.5 }
+    for d in 0..disks {
+        let phase_deg = 360.0 * d.to_f64() / disks.to_f64()
+        let phase = geom.deg_to_rad(phase_deg)
+        let cx = ecc * phase.cos()
+        let cy = ecc * phase.sin()
+        let z_center = d.to_f64() * (t + gap) - stack * 0.5 + t * 0.5
+        let lobe_phase_deg = -phase_deg / n.to_f64()
+        let outline = disk_outline_base.rotate_deg(lobe_phase_deg)
+        let disk_prof = sketch.Profile2D.new(outline)
+            .with_hole_circle(0.0, 0.0, (ecc_r + 0.2) * 2.0)
+        for j in 0..out_pins {
+            let ang = 360.0 * j.to_f64() / out_pins.to_f64()
             let pt = geom.Vec2.polar(out_pc, ang)
-            let pin = brep.Shape.cylinder(out_pr * 2.0, pin_len).with_name("output_pin_${k + 1}")
-            let body = cad.BodyPart.from_node_best_effort("output_pin_${k + 1}", pin, steel)
-                .at(pt.x, pt.y, plate_z + plate_t * 0.5 + pin_len * 0.5)
-            comp = comp.add_body(body)
+            disk_prof = disk_prof.with_hole_circle(pt.x, pt.y, disk_hole_r * 2.0)
         }
+        let disk = extruded_profile_body(
+            "disk_${d + 1}", disk_prof, z_center - t * 0.5, z_center + t * 0.5, steel,
+            r + ecc, ecc_r + 0.2,
+        ).at(cx, cy, 0.0)
+        comp = comp.add_body(disk)
+        let bx = -ecc * phase.cos()
+        let by = -ecc * phase.sin()
+        let cam_prof = sketch.Profile2D.new(sketch.Loop2.circle(geom.Vec2.zero(), cam_outer))
+            .with_hole_circle(bx, by, in_bore * 2.0)
+        let cam = extruded_profile_body(
+            "eccentric_cam_${d + 1}", cam_prof, z_center - t * 0.5, z_center + t * 0.5, steel,
+            cam_outer, 0.0,
+        ).at(cx, cy, 0.0)
+        comp = comp.add_body(cam)
     }
-    // Input eccentric cam.
-    let cam_len = stack + 2.0
-    let cam = cad.BodyPart.cylinder_mm("input_cam", ecc_r * 2.0, cam_len).at(ecc, 0.0, 0.0)
-    let _ = in_bore
-    comp = comp.add_body(cam)
+    // Output carrier drive pins spanning the full stack at output phase 0.
+    for j in 0..out_pins {
+        let ang = 360.0 * j.to_f64() / out_pins.to_f64()
+        let pt = geom.Vec2.polar(out_pc, ang)
+        let pin = cad.BodyPart.cylinder_mm("output_pin_${j + 1}", out_pr * 2.0, stack)
+            .at(pt.x, pt.y, 0.0).with_density(steel)
+        comp = comp.add_body(pin)
+    }
+    // Output carrier plate below the disk stack (center bore + output-pin holes).
+    let plate_t = 5.0
+    let plate_gap = 0.0
+    let plate_z = -stack * 0.5 - plate_gap - plate_t * 0.5
+    let plate_r = out_pc + out_pr + 4.0
+    let bore_r = std.f64.max(in_bore * 1.4, geometry_safe_bore(plate_r))
+    let plate_sketch = sketch.Sketch2D.circle(plate_r).with_hole_circle(0.0, 0.0, bore_r * 2.0)
+    for j in 0..out_pins {
+        let ang = 360.0 * j.to_f64() / out_pins.to_f64()
+        let pt = geom.Vec2.polar(out_pc, ang)
+        plate_sketch = plate_sketch.with_hole_circle(pt.x, pt.y, (out_pr + 0.05) * 2.0)
+    }
+    let plate = cad.BodyPart.extruded_sketch_centered_mm("output_plate", plate_sketch, geom.Plane.XY, plate_t)
+        .at(0.0, 0.0, plate_z).with_density(steel)
+    comp = comp.add_body(plate)
     comp = comp.add_mate_mm_deg("input", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
         .add_mate_mm_deg("mount", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
         .add_mate_mm_deg("output", 0.0, 0.0, plate_z - plate_t * 0.5, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
@@ -584,6 +847,18 @@ fn geometry_safe_bore(outer_r: f64) -> f64 {
 // ---------------------------------------------------------------------------------------------
 // Harmonic drives
 
+fn extruded_profile_body(
+    move name: str, move profile: sketch.Profile2D, lo: f64, hi: f64, density: geom.Density,
+    outer_r: f64, inner_r: f64,
+) -> cad.BodyPart {
+    let node = brep.Shape.extruded_between(profile, geom.Plane.XY, lo, hi).with_name(name.clone())
+    if inner_r > 0.5 {
+        analytic_tube_body(name, node, density, inner_r, outer_r, hi - lo)
+    } else {
+        analytic_body(name, node, density, outer_r, hi - lo)
+    }
+}
+
 /// Parameters for a cup (strain-wave) harmonic drive.
 @derive(Copy)
 pub struct HarmonicParams {
@@ -595,6 +870,8 @@ pub struct HarmonicParams {
     pub flex_wall_mm: f64
     pub pressure_angle_deg: f64
     pub backlash_mm: f64
+    pub outer_wall_mm: f64
+    pub input_bore_radius_mm: f64
 }
 
 pub fn HarmonicParams.new() -> HarmonicParams {
@@ -607,6 +884,8 @@ pub fn HarmonicParams.new() -> HarmonicParams {
         flex_wall_mm: 1.2
         pressure_angle_deg: 20.0
         backlash_mm: 0.06
+        outer_wall_mm: 6.0
+        input_bore_radius_mm: 4.1
     }
 }
 
@@ -616,6 +895,10 @@ pub fn HarmonicParams.with_tooth_diff(move p: HarmonicParams, v: u64) -> Harmoni
 pub fn HarmonicParams.with_gear_length(move p: HarmonicParams, v: f64) -> HarmonicParams { HarmonicParams { gear_length_mm: v, ..p } }
 pub fn HarmonicParams.with_cup_length(move p: HarmonicParams, v: f64) -> HarmonicParams { HarmonicParams { cup_length_mm: v, ..p } }
 pub fn HarmonicParams.with_flex_wall(move p: HarmonicParams, v: f64) -> HarmonicParams { HarmonicParams { flex_wall_mm: v, ..p } }
+pub fn HarmonicParams.with_pressure_angle(move p: HarmonicParams, v: f64) -> HarmonicParams { HarmonicParams { pressure_angle_deg: v, ..p } }
+pub fn HarmonicParams.with_backlash(move p: HarmonicParams, v: f64) -> HarmonicParams { HarmonicParams { backlash_mm: v, ..p } }
+pub fn HarmonicParams.with_outer_wall(move p: HarmonicParams, v: f64) -> HarmonicParams { HarmonicParams { outer_wall_mm: v, ..p } }
+pub fn HarmonicParams.with_input_bore_radius(move p: HarmonicParams, v: f64) -> HarmonicParams { HarmonicParams { input_bore_radius_mm: v, ..p } }
 
 pub fn harmonic_ratio(p: HarmonicParams) -> f64 {
     let d = if p.tooth_diff < 1 { 1 } else { p.tooth_diff }
@@ -631,58 +914,80 @@ pub fn harmonic_problems(p: HarmonicParams) -> Vec<str> {
     out
 }
 
-fn harmonic_parts(
-    name: str, module_mm: f64, flex_teeth: u64, tooth_diff: u64, gear_len: f64, wall: f64,
-    pa: f64, bl: f64, extra_len: f64,
-) -> cad.Component needs { kernel.Solidcore } {
-    let zf = flex_teeth
-    let diff = if tooth_diff < 1 { 1 } else { tooth_diff }
+pub fn harmonic_gearbox(p: HarmonicParams) -> cad.Component needs { kernel.Solidcore } {
+    let m = p.module_mm
+    let zf = p.flex_teeth
+    let diff = if p.tooth_diff < 1 { 1 } else { p.tooth_diff }
     let zc = zf + diff
-    let rf_pitch = gear_pitch_radius(module_mm, zf)
-    let flex_root = gear_root_radius(module_mm, zf)
-    let flex_inner_r = std.f64.max(flex_root - wall, 2.0)
+    let gear_len = std.f64.max(p.gear_length_mm, 1.0)
+    let wall = p.flex_wall_mm
+    let pa = p.pressure_angle_deg
+    let tol = p.backlash_mm
+    let outer_wall = std.f64.max(p.outer_wall_mm, 1.0)
+    let input_bore = std.f64.max(p.input_bore_radius_mm, 1.0)
+    let deformed = true
+    let flex_pitch = m * zf.to_f64() * 0.5
+    let flex_root = flex_pitch - m
+    let flex_inner = std.f64.max(flex_root - wall, 2.0)
+    let circ_pitch = m * zc.to_f64() * 0.5
+    let circ_root = circ_pitch + m
+    let circ_outer = circ_root + outer_wall
+    let total = std.f64.max(p.cup_length_mm, gear_len)
+    let z_bottom = -total * 0.5
+    let teeth_z = z_bottom + gear_len * 0.5
+    let wg_rad = 0.0
     let steel = geom.Density.steel_mild()
     let pla = geom.Density.pla()
-    let comp = cad.Component.new(name.clone())
+    let comp = cad.Component.new("harmonic")
         .with_description("Harmonic drive: flexspline ${zf}T, circular spline ${zc}T, ratio ${zf / diff}")
-        .with_param_f64("module_mm", module_mm)
+        .with_param_f64("module_mm", m)
         .with_param_f64("flex_teeth", zf.to_f64())
         .with_param_f64("tooth_diff", diff.to_f64())
         .with_param_f64("ratio", zf.to_f64() / diff.to_f64())
-    // Flexspline: thin-walled external gear on a cup/pancake body.
-    let flex_profile = spur_gear_profile(module_mm, zf, pa, bl, flex_inner_r * 2.0)
-    comp = comp.add_body(place_gear("flexspline", flex_profile, gear_len, 0.0, 0.0, 0.0, 0.0, steel))
-    if extra_len > 0.0 {
-        let cup_wall = wall
-        let cup = brep.Shape.cylinder(flex_inner_r * 2.0 + 2.0 * cup_wall, extra_len).with_name("flex_cup")
-            .cut_with(brep.Shape.cylinder((flex_inner_r - cup_wall) * 2.0, extra_len * 1.3).with_name("cup_bore"))
-        comp = comp.add_body(cad.BodyPart.from_node_best_effort("flex_cup", cup, steel).at(0.0, 0.0, -gear_len * 0.5 - extra_len * 0.5))
+    // Flexspline toothed band (deformed onto the elliptical wave generator).
+    let flex_outer = harmonic_flexspline_loop(m, zf, diff, pa, tol, deformed, wg_rad)
+    let flex_inner_loop = harmonic_flex_inner_loop(flex_inner, m, diff, deformed, wg_rad, 72)
+    let flex_profile = sketch.Profile2D.new(flex_outer).add_hole(flex_inner_loop)
+    let teeth_lo = teeth_z - gear_len * 0.5
+    let teeth_hi = teeth_z + gear_len * 0.5
+    comp = comp.add_body(extruded_profile_body(
+        "flexspline_teeth", flex_profile, teeth_lo, teeth_hi, steel, flex_root + 0.75 * m, flex_inner,
+    ))
+    // Thin-walled flexspline cup sleeve and bottom diaphragm above the tooth band.
+    let cup_extra = std.f64.max(total - gear_len, 0.0)
+    if cup_extra > 0.05 {
+        let diaphragm_t = std.f64.min(3.0, cup_extra)
+        let sleeve_h = cup_extra - diaphragm_t
+        if sleeve_h > 0.05 {
+            let sleeve_prof = sketch.Profile2D.new(sketch.Loop2.circle(geom.Vec2.zero(), flex_root))
+                .with_hole_circle(0.0, 0.0, flex_inner * 2.0)
+            let sleeve_lo = teeth_hi
+            comp = comp.add_body(extruded_profile_body(
+                "flexspline_cup", sleeve_prof, sleeve_lo, sleeve_lo + sleeve_h, steel, flex_root, flex_inner,
+            ))
+        }
+        let dia_lo = teeth_hi + sleeve_h
+        let diaphragm = cad.BodyPart.cylinder_mm("flexspline_diaphragm", flex_root * 2.0, diaphragm_t)
+            .at(0.0, 0.0, dia_lo + diaphragm_t * 0.5)
+            .with_density(steel)
+        comp = comp.add_body(diaphragm)
     }
-    // Circular spline: internal ring gear on the flexspline.
-    let cs_root = gear_pitch_radius(module_mm, zc) + 1.25 * module_mm
-    let cs_outer = cs_root + std.f64.max(2.5 * module_mm, 3.0)
-    comp = comp.add_body(place_gear("circular_spline", ring_gear_profile(module_mm, zc, pa, bl, cs_outer), gear_len, 0.0, 0.0, 0.0, 0.0, pla))
-    // Wave generator: elliptical cam inside the flexspline.
-    let major = std.f64.max(flex_inner_r - 0.4, 2.0)
-    let delta = std.f64.max(gear_pitch_radius(module_mm, zc) - rf_pitch, 0.3)
-    let minor = std.f64.max(major - 2.0 * delta - 0.2, 1.5)
-    let pts: Vec<geom.Vec2> = []
-    for i in 0..64 {
-        let a = 2.0 * std.f64.PI * i.to_f64() / 64.0
-        pts.push(geom.Vec2 { x: major * a.cos(), y: minor * a.sin() })
-    }
-    let cam_prof = sketch.Profile2D.new(sketch.Loop2.polygon(pts))
-    let cam_profile = cam_prof.with_hole_circle(0.0, 0.0, std.f64.max(minor * 0.5, 2.0) * 2.0)
-    comp = comp.add_body(place_gear("wave_generator", cam_profile, gear_len - 1.0, 0.0, 0.0, 0.0, 0.0, pla))
+    // Circular spline: internal stub-tooth ring spanning the tooth band.
+    let cs_inner = harmonic_circular_spline_loop(m, zc, diff, pa, tol)
+    let cs_profile = sketch.Profile2D.new(sketch.Loop2.circle(geom.Vec2.zero(), circ_outer)).add_hole(cs_inner)
+    comp = comp.add_body(extruded_profile_body(
+        "circular_spline", cs_profile, teeth_lo, teeth_hi, pla, circ_outer, circ_root,
+    ))
+    // Elliptical wave generator with input shaft bore.
+    let wg_outline = harmonic_wave_generator_loop(flex_inner, m, diff, tol, wg_rad, 72)
+    let wg_profile = sketch.Profile2D.new(wg_outline).with_hole_circle(0.0, 0.0, input_bore * 2.0)
+    comp = comp.add_body(extruded_profile_body(
+        "wave_generator", wg_profile, teeth_lo, teeth_hi, pla, flex_inner + m * diff.to_f64() * 0.5, input_bore,
+    ))
     comp = comp.add_mate_mm_deg("input", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
         .add_mate_mm_deg("mount", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
-        .add_mate_mm_deg("output", 0.0, 0.0, gear_len * 0.5, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+        .add_mate_mm_deg("output", 0.0, 0.0, total * 0.5, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
     comp
-}
-
-pub fn harmonic_gearbox(p: HarmonicParams) -> cad.Component needs { kernel.Solidcore } {
-    let cup_len = std.f64.max(p.cup_length_mm - p.gear_length_mm, 0.0)
-    harmonic_parts("harmonic", p.module_mm, p.flex_teeth, p.tooth_diff, p.gear_length_mm, p.flex_wall_mm, p.pressure_angle_deg, p.backlash_mm, cup_len)
 }
 
 /// Parameters for a flat (pancake) harmonic drive.
@@ -692,9 +997,12 @@ pub struct FlatHarmonicParams {
     pub flex_teeth: u64
     pub tooth_diff: u64
     pub ring_length_mm: f64
+    pub ring_gap_mm: f64
     pub flex_wall_mm: f64
     pub pressure_angle_deg: f64
     pub backlash_mm: f64
+    pub outer_wall_mm: f64
+    pub input_bore_radius_mm: f64
 }
 
 pub fn FlatHarmonicParams.new() -> FlatHarmonicParams {
@@ -703,9 +1011,12 @@ pub fn FlatHarmonicParams.new() -> FlatHarmonicParams {
         flex_teeth: 60
         tooth_diff: 2
         ring_length_mm: 10.0
+        ring_gap_mm: 1.0
         flex_wall_mm: 1.2
         pressure_angle_deg: 20.0
         backlash_mm: 0.06
+        outer_wall_mm: 6.0
+        input_bore_radius_mm: 4.1
     }
 }
 
@@ -713,7 +1024,12 @@ pub fn FlatHarmonicParams.with_module(move p: FlatHarmonicParams, v: f64) -> Fla
 pub fn FlatHarmonicParams.with_flex_teeth(move p: FlatHarmonicParams, v: u64) -> FlatHarmonicParams { FlatHarmonicParams { flex_teeth: v, ..p } }
 pub fn FlatHarmonicParams.with_tooth_diff(move p: FlatHarmonicParams, v: u64) -> FlatHarmonicParams { FlatHarmonicParams { tooth_diff: v, ..p } }
 pub fn FlatHarmonicParams.with_ring_length(move p: FlatHarmonicParams, v: f64) -> FlatHarmonicParams { FlatHarmonicParams { ring_length_mm: v, ..p } }
+pub fn FlatHarmonicParams.with_ring_gap(move p: FlatHarmonicParams, v: f64) -> FlatHarmonicParams { FlatHarmonicParams { ring_gap_mm: v, ..p } }
 pub fn FlatHarmonicParams.with_flex_wall(move p: FlatHarmonicParams, v: f64) -> FlatHarmonicParams { FlatHarmonicParams { flex_wall_mm: v, ..p } }
+pub fn FlatHarmonicParams.with_pressure_angle(move p: FlatHarmonicParams, v: f64) -> FlatHarmonicParams { FlatHarmonicParams { pressure_angle_deg: v, ..p } }
+pub fn FlatHarmonicParams.with_backlash(move p: FlatHarmonicParams, v: f64) -> FlatHarmonicParams { FlatHarmonicParams { backlash_mm: v, ..p } }
+pub fn FlatHarmonicParams.with_outer_wall(move p: FlatHarmonicParams, v: f64) -> FlatHarmonicParams { FlatHarmonicParams { outer_wall_mm: v, ..p } }
+pub fn FlatHarmonicParams.with_input_bore_radius(move p: FlatHarmonicParams, v: f64) -> FlatHarmonicParams { FlatHarmonicParams { input_bore_radius_mm: v, ..p } }
 
 pub fn flat_harmonic_ratio(p: FlatHarmonicParams) -> f64 {
     let d = if p.tooth_diff < 1 { 1 } else { p.tooth_diff }
@@ -729,5 +1045,67 @@ pub fn flat_harmonic_problems(p: FlatHarmonicParams) -> Vec<str> {
 }
 
 pub fn flat_harmonic_gearbox(p: FlatHarmonicParams) -> cad.Component needs { kernel.Solidcore } {
-    harmonic_parts("flat_harmonic", p.module_mm, p.flex_teeth, p.tooth_diff, p.ring_length_mm, p.flex_wall_mm, p.pressure_angle_deg, p.backlash_mm, 0.0)
+    let m = p.module_mm
+    let zf = p.flex_teeth
+    let diff = if p.tooth_diff < 1 { 1 } else { p.tooth_diff }
+    let zc = zf + diff
+    let ring_len = std.f64.max(p.ring_length_mm, 1.0)
+    let gap = std.f64.max(p.ring_gap_mm, 0.0)
+    let wall = p.flex_wall_mm
+    let pa = p.pressure_angle_deg
+    let tol = p.backlash_mm
+    let outer_wall = std.f64.max(p.outer_wall_mm, 1.0)
+    let input_bore = std.f64.max(p.input_bore_radius_mm, 1.0)
+    let deformed = true
+    let flex_pitch = m * zf.to_f64() * 0.5
+    let flex_root = flex_pitch - m
+    let flex_inner = std.f64.max(flex_root - wall, 2.0)
+    let circ_pitch = m * zc.to_f64() * 0.5
+    let circ_root = circ_pitch + m
+    let circ_outer = circ_root + outer_wall
+    let total = 2.0 * ring_len + gap
+    let z_bottom = -total * 0.5
+    let fixed_lo = z_bottom
+    let fixed_hi = fixed_lo + ring_len
+    let out_lo = total * 0.5 - ring_len
+    let out_hi = total * 0.5
+    let wg_rad = 0.0
+    let pla = geom.Density.pla()
+    let steel = geom.Density.steel_mild()
+    let comp = cad.Component.new("flat_harmonic")
+        .with_description("Flat harmonic drive: flexspline ${zf}T, circular spline ${zc}T, ratio ${zf / diff}")
+        .with_param_f64("module_mm", m)
+        .with_param_f64("flex_teeth", zf.to_f64())
+        .with_param_f64("tooth_diff", diff.to_f64())
+        .with_param_f64("ratio", zf.to_f64() / diff.to_f64())
+    // Fixed circular spline (Zc = Zf + diff).
+    let fixed_inner = harmonic_circular_spline_loop(m, zc, diff, pa, tol)
+    let fixed_prof = sketch.Profile2D.new(sketch.Loop2.circle(geom.Vec2.zero(), circ_outer)).add_hole(fixed_inner)
+    comp = comp.add_body(extruded_profile_body(
+        "ring_fixed", fixed_prof, fixed_lo, fixed_hi, pla, circ_outer, circ_root,
+    ))
+    // Rotating output dynamic spline (Z = Zf) with its own effective module.
+    let dyn_inner = harmonic_dynamic_spline_loop(m, zf, diff, pa, tol)
+    let dyn_outer = circ_root + 3.5
+    let dyn_prof = sketch.Profile2D.new(sketch.Loop2.circle(geom.Vec2.zero(), dyn_outer)).add_hole(dyn_inner)
+    comp = comp.add_body(extruded_profile_body(
+        "ring_output", dyn_prof, out_lo, out_hi, pla, dyn_outer, flex_pitch + m * diff.to_f64() * 0.5,
+    ))
+    // Floating flexspline ring spanning both splines.
+    let flex_outer = harmonic_flexspline_loop(m, zf, diff, pa, tol, deformed, wg_rad)
+    let flex_inner_loop = harmonic_flex_inner_loop(flex_inner, m, diff, deformed, wg_rad, 72)
+    let flex_prof = sketch.Profile2D.new(flex_outer).add_hole(flex_inner_loop)
+    comp = comp.add_body(extruded_profile_body(
+        "flexspline_ring", flex_prof, z_bottom, total * 0.5, steel, flex_root + 0.75 * m, flex_inner,
+    ))
+    // Elliptical wave generator spanning the full pancake width.
+    let wg_outline = harmonic_wave_generator_loop(flex_inner, m, diff, tol, wg_rad, 72)
+    let wg_prof = sketch.Profile2D.new(wg_outline).with_hole_circle(0.0, 0.0, input_bore * 2.0)
+    comp = comp.add_body(extruded_profile_body(
+        "wave_generator", wg_prof, z_bottom, total * 0.5, pla, flex_inner + m * diff.to_f64() * 0.5, input_bore,
+    ))
+    comp = comp.add_mate_mm_deg("input", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+        .add_mate_mm_deg("mount", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+        .add_mate_mm_deg("output", 0.0, 0.0, total * 0.5, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    comp
 }

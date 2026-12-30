@@ -42,6 +42,7 @@ Shape constructors (all centered unless noted):
 | `brep.Shape.extruded_sketch(s, plane, thickness)` / `extruded_sketch_centered` | `sketch.Sketch2D` |
 | `brep.Shape.revolved_z(profile, angle_deg)` | profile in XZ (x=radius, y=height) revolved about Z |
 | `brep.Shape.revolved_about(profile, plane, axis_point, axis_dir, angle_deg)` | general revolution |
+| `brep.Shape.lofted(sections, degree)` | loft through `Vec<LoftSection>`; `LoftSection.new(profile, z)` and `.rotated_deg(deg)` define sections, `degree` 1 = ruled and 3 = smooth |
 | `brep.Shape.imported_step(text)` | solid parsed/imported from STEP text |
 
 `brep.SceneNode` methods: `.with_name`, `.with_color(geom.Rgb)`, `.translate(x,y,z)`,
@@ -145,7 +146,8 @@ let comp = cad.Component.new("base_link")
 `.combined_inertial()`, `.compile()`, `.compile_exploded(scale)`, `.to_robot()`,
 `.to_design()`, `.to_exploded_design(scale)`, `.to_design_posed(joint_positions)`,
 `.write_step(path)`, `.write_step_exploded(path, scale)`, `.write_step_posed(path, positions)`,
-`.write_link_step(link, path)`, `.bom()`, `.inspect_json()`, `.analyze()`, `.summary_text()`,
+`.to_assembly_step()`, `.write_assembly_step(path)`, `.write_link_step(link, path)`, `.bom()`,
+`.inspect_json()`, `.analyze()`, `.summary_text()`,
 `.assembly_plan_text()`, `.to_urdf_xml()`.
 
 Mates: `cad.MateConnector.new(name).at(x,y,z).with_axis(v).with_kind(MateKind.CylindricalBore)
@@ -191,6 +193,13 @@ Six topologies (all builders need `kernel.Solidcore` and are validated by `*_pro
 | Flat harmonic | `FlatHarmonicParams` m=1, flex 60, diff 2, ring L=10, wall 1.2 | `flex/diff` | `flat_harmonic_gearbox(p)` |
 
 Every params type has fluent `.with_*` setters and `…_ratio(p)` / `…_problems(p)` helpers.
+Planetary, stepped and Wolfrom accept `.with_num_elbows(n)` and `.with_helix_deg(deg)`
+(herringbone zig-zag loft when `n > 0`, straight spur when `n = 0`). Cycloidal, harmonic and
+flat-harmonic builders generate their full ring/disk/cam/plate and stub-tooth flexspline,
+circular-spline and wave-generator body sets. Printable two-piece snap cartridges for stepped
+and Wolfrom stages come from `stepped_snap_cartridge(p)`, `wolfrom_snap_cartridge(p)` and
+`snap_cartridge(stage_spec) -> Option[SnapCartridge]` (`bottom_print`, `top_print`, `assembled`,
+`exploded` designs).
 `StageSpec` wraps any of the six: `.kind()`, `.display_name()`, `.ratio()`, `.efficiency()`,
 `.problems()`, `.build()`. `parse_goal_ratio("85:1")`, `recommend_default(goal)`,
 `recommend_stages(goal, bases, within)` return `StageRecommendation { spec, stages, ratio,

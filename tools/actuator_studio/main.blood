@@ -44,17 +44,17 @@ fn default_state() -> State {
 
 fn state_spec(s: State) -> components.StageSpec {
     if s.kind == "planetary" {
-        components.StageSpec.Planetary(s.planetary.clone())
+        components.StageSpec.Planetary(s.planetary)
     } else if s.kind == "stepped" {
-        components.StageSpec.Stepped(s.stepped.clone())
+        components.StageSpec.Stepped(s.stepped)
     } else if s.kind == "wolfrom" {
-        components.StageSpec.Wolfrom(s.wolfrom.clone())
+        components.StageSpec.Wolfrom(s.wolfrom)
     } else if s.kind == "cycloidal" {
-        components.StageSpec.Cycloidal(s.cycloidal.clone())
+        components.StageSpec.Cycloidal(s.cycloidal)
     } else if s.kind == "harmonic" {
-        components.StageSpec.Harmonic(s.harmonic.clone())
+        components.StageSpec.Harmonic(s.harmonic)
     } else {
-        components.StageSpec.FlatHarmonic(s.flat_harmonic.clone())
+        components.StageSpec.FlatHarmonic(s.flat_harmonic)
     }
 }
 
@@ -117,6 +117,7 @@ fn help_text() -> str {
     s.push("  --goal <ratio>         search all topologies for a reduction (e.g. 1000, 1000:1)\n")
     s.push("  --pick <n>             apply recommendation n from --goal\n\n")
     s.push("Stage parameters: --module --sun --planet --p1 --p2 --ring-diff --planet-count --gear-length\n")
+    s.push("  --helix-deg <deg>      helix angle for planetary/stepped/wolfrom (default 30)\n")
     s.push("  --num-elbows --lobes --pin-circle --ring-pin --ecc --disks --disk-thickness\n")
     s.push("  --output-pin-count --output-pin-circle --output-pin-radius --flex-teeth --tooth-diff\n")
     s.push("  --wall --cup-length --ring-length\n\n")
@@ -135,6 +136,7 @@ fn help_text() -> str {
     s.push("  --export-exploded <file> write exploded STEP\n")
     s.push("  --export-gearbox <file>  write gear-train-only STEP\n")
     s.push("  --export-stl <file>    write tessellated ASCII STL\n")
+    s.push("  --export-cartridge <dir>  write printable two-piece snap cartridge STEPs (stepped/wolfrom)\n")
     s.push("  --export-png <file>    render an isometric PNG via solidcraft-cli\n")
     s.push("  -h, --help             show this help\n")
     s
@@ -143,13 +145,13 @@ fn help_text() -> str {
 fn code_for_stage(s: State) -> str {
     if s.kind == "planetary" {
         let p = s.planetary
-        "        let stage = components.StageSpec.Planetary(components.PlanetaryParams.new()\n            .with_module(${geom.fmt_fixed(p.module_mm, 2)})\n            .with_sun_teeth(${p.sun_teeth})\n            .with_planet_teeth(${p.planet_teeth})\n            .with_planet_count(${p.planet_count})\n            .with_gear_length(${geom.fmt_fixed(p.gear_length_mm, 1)})\n            .with_num_elbows(${p.num_elbows})\n            .with_sun_bore_radius(${geom.fmt_fixed(p.sun_bore_radius_mm, 3)})\n            .with_planet_bore_radius(${geom.fmt_fixed(p.planet_bore_radius_mm, 3)}))\n"
+        "        let stage = components.StageSpec.Planetary(components.PlanetaryParams.new()\n            .with_module(${geom.fmt_fixed(p.module_mm, 2)})\n            .with_sun_teeth(${p.sun_teeth})\n            .with_planet_teeth(${p.planet_teeth})\n            .with_planet_count(${p.planet_count})\n            .with_gear_length(${geom.fmt_fixed(p.gear_length_mm, 1)})\n            .with_num_elbows(${p.num_elbows})\n            .with_helix_deg(${geom.fmt_fixed(p.helix_deg, 1)})\n            .with_sun_bore_radius(${geom.fmt_fixed(p.sun_bore_radius_mm, 3)})\n            .with_planet_bore_radius(${geom.fmt_fixed(p.planet_bore_radius_mm, 3)}))\n"
     } else if s.kind == "stepped" {
         let p = s.stepped
-        "        let stage = components.StageSpec.Stepped(components.SteppedParams.new()\n            .with_module(${geom.fmt_fixed(p.module_mm, 2)})\n            .with_sun_teeth(${p.sun_teeth})\n            .with_planet_sun_teeth(${p.planet_sun_teeth})\n            .with_planet_ring_teeth(${p.planet_ring_teeth})\n            .with_planet_count(${p.planet_count})\n            .with_num_elbows(${p.num_elbows}))\n"
+        "        let stage = components.StageSpec.Stepped(components.SteppedParams.new()\n            .with_module(${geom.fmt_fixed(p.module_mm, 2)})\n            .with_sun_teeth(${p.sun_teeth})\n            .with_planet_sun_teeth(${p.planet_sun_teeth})\n            .with_planet_ring_teeth(${p.planet_ring_teeth})\n            .with_planet_count(${p.planet_count})\n            .with_num_elbows(${p.num_elbows})\n            .with_helix_deg(${geom.fmt_fixed(p.helix_deg, 1)}))\n"
     } else if s.kind == "wolfrom" {
         let p = s.wolfrom
-        "        let stage = components.StageSpec.Wolfrom(components.WolfromParams.new()\n            .with_module(${geom.fmt_fixed(p.module_mm, 2)})\n            .with_sun_teeth(${p.sun_teeth})\n            .with_planet_teeth(${p.planet_teeth})\n            .with_ring_diff(${p.ring_diff})\n            .with_planet_count(${p.planet_count})\n            .with_num_elbows(${p.num_elbows}))\n"
+        "        let stage = components.StageSpec.Wolfrom(components.WolfromParams.new()\n            .with_module(${geom.fmt_fixed(p.module_mm, 2)})\n            .with_sun_teeth(${p.sun_teeth})\n            .with_planet_teeth(${p.planet_teeth})\n            .with_ring_diff(${p.ring_diff})\n            .with_planet_count(${p.planet_count})\n            .with_num_elbows(${p.num_elbows})\n            .with_helix_deg(${geom.fmt_fixed(p.helix_deg, 1)}))\n"
     } else if s.kind == "cycloidal" {
         let p = s.cycloidal
         "        let stage = components.StageSpec.Cycloidal(components.CycloidalParams.new()\n            .with_lobes(${p.num_lobes})\n            .with_pin_circle_radius(${geom.fmt_fixed(p.pin_circle_radius_mm, 2)})\n            .with_ring_pin_radius(${geom.fmt_fixed(p.ring_pin_radius_mm, 2)})\n            .with_eccentricity(${geom.fmt_fixed(p.eccentricity_mm, 2)})\n            .with_num_disks(${p.num_disks})\n            .with_disk_thickness(${geom.fmt_fixed(p.disk_thickness_mm, 1)})\n            .with_output_pin_count(${p.output_pin_count}))\n"
@@ -236,7 +238,7 @@ fn export_blood(s: State, path: str, mut err: Vec<str>) -> () needs { std.sys.Fs
         let trimmed_dir = path.trim()
         let dir = if trimmed_dir.ends_with("/") && trimmed_dir.len() > 1 { trimmed_dir[..trimmed_dir.len() - 1].clone() } else { trimmed_dir.clone() }
         let pkg = sanitize_pkg_name(dir)
-        let program = generated_program(s, pkg.clone())
+        let program = generated_program(s, pkg)
         try {
             std.sys.Fs.make_dir_all(dir)?
             std.sys.Fs.write(std.path.join(dir, "package.blood"), std.bytes.of_str(package_manifest(pkg)))?
@@ -269,6 +271,43 @@ fn write_step_file(s: State, path: str, exploded: bool, mut err: Vec<str>) -> ()
         }
     }
     let _ = res
+}
+
+fn write_design_step(d: brep.Design, path: str, mut err: Vec<str>) -> () needs { std.sys.Host, kernel.Solidcore } {
+    let res: Option<i32> = try {
+        Option.Some(d.write_step(path)?)
+    } catch {
+        kernel.Error { message } => {
+            err.push(message)
+            Option.None
+        }
+    }
+    let _ = res
+}
+
+fn write_cartridge_dir(s: State, dir_path: str, mut err: Vec<str>) -> () needs { std.sys.Host, kernel.Solidcore } {
+    let spec = state_spec(s)
+    match components.snap_cartridge(spec) {
+        .Some(cart) => {
+            let d0 = dir_path.trim()
+            let dir = if d0.ends_with("/") && d0.len() > 1 { d0[..d0.len() - 1].clone() } else { d0.clone() }
+            let ok = try {
+                std.sys.Fs.make_dir_all(dir)?
+                true
+            } catch {
+                std.sys.IoError { .. } => false
+            }
+            if !ok {
+                err.push("could not create cartridge directory $dir")
+                return
+            }
+            write_design_step(cart.bottom_print, std.path.join(dir, "bottom-print.step"), mut err)
+            write_design_step(cart.top_print, std.path.join(dir, "top-print.step"), mut err)
+            write_design_step(cart.assembled, std.path.join(dir, "assembled.step"), mut err)
+            write_design_step(cart.exploded, std.path.join(dir, "exploded.step"), mut err)
+        }
+        .None => err.push("--export-cartridge supports only stepped and wolfrom stages (kind '${spec.kind()}' is not supported)")
+    }
 }
 
 fn write_gearbox_step(s: State, path: str, mut err: Vec<str>) -> () needs { std.sys.Host, kernel.Solidcore } {
@@ -372,6 +411,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         let export_step_path = ""
         let export_exploded_path = ""
         let export_gearbox_path = ""
+        let export_cartridge_path = ""
         let export_stl_path = ""
         let export_png_path = ""
         let want_info = false
@@ -445,150 +485,160 @@ pub fn main() -> u8 needs { std.sys.Host } {
             } else if a == "--module" && has_next {
                 let v = std.num.parse_f64(args[i + 1]) ?? 0.0
                 st = if st.kind == "planetary" {
-                    State { planetary: st.planetary.clone().with_module(v), ..st }
+                    State { planetary: st.planetary.with_module(v), ..st }
                 } else if st.kind == "stepped" {
-                    State { stepped: st.stepped.clone().with_module(v), ..st }
+                    State { stepped: st.stepped.with_module(v), ..st }
                 } else if st.kind == "wolfrom" {
-                    State { wolfrom: st.wolfrom.clone().with_module(v), ..st }
+                    State { wolfrom: st.wolfrom.with_module(v), ..st }
                 } else if st.kind == "harmonic" {
-                    State { harmonic: st.harmonic.clone().with_module(v), ..st }
+                    State { harmonic: st.harmonic.with_module(v), ..st }
                 } else if st.kind == "flat-harmonic" {
-                    State { flat_harmonic: st.flat_harmonic.clone().with_module(v), ..st }
+                    State { flat_harmonic: st.flat_harmonic.with_module(v), ..st }
                 } else { st }
                 i += 2
             } else if (a == "--sun" || a == "--sun-teeth") && has_next {
                 let v = std.num.parse_u64(args[i + 1]) ?? 0
                 st = if st.kind == "planetary" {
-                    State { planetary: st.planetary.clone().with_sun_teeth(v), ..st }
+                    State { planetary: st.planetary.with_sun_teeth(v), ..st }
                 } else if st.kind == "stepped" {
-                    State { stepped: st.stepped.clone().with_sun_teeth(v), ..st }
+                    State { stepped: st.stepped.with_sun_teeth(v), ..st }
                 } else if st.kind == "wolfrom" {
-                    State { wolfrom: st.wolfrom.clone().with_sun_teeth(v), ..st }
+                    State { wolfrom: st.wolfrom.with_sun_teeth(v), ..st }
                 } else { st }
                 i += 2
             } else if a == "--planet" && has_next {
                 let v = std.num.parse_u64(args[i + 1]) ?? 0
                 st = if st.kind == "planetary" {
-                    State { planetary: st.planetary.clone().with_planet_teeth(v), ..st }
+                    State { planetary: st.planetary.with_planet_teeth(v), ..st }
                 } else if st.kind == "wolfrom" {
-                    State { wolfrom: st.wolfrom.clone().with_planet_teeth(v), ..st }
+                    State { wolfrom: st.wolfrom.with_planet_teeth(v), ..st }
                 } else { st }
                 i += 2
             } else if a == "--p1" && has_next {
                 let v = std.num.parse_u64(args[i + 1]) ?? 0
-                st = State { stepped: st.stepped.clone().with_planet_sun_teeth(v), ..st }
+                st = State { stepped: st.stepped.with_planet_sun_teeth(v), ..st }
                 i += 2
             } else if a == "--p2" && has_next {
                 let v = std.num.parse_u64(args[i + 1]) ?? 0
-                st = State { stepped: st.stepped.clone().with_planet_ring_teeth(v), ..st }
+                st = State { stepped: st.stepped.with_planet_ring_teeth(v), ..st }
                 i += 2
             } else if a == "--ring-diff" && has_next {
                 let v = std.num.parse_i64(args[i + 1]) ?? 0
-                st = State { wolfrom: st.wolfrom.clone().with_ring_diff(v), ..st }
+                st = State { wolfrom: st.wolfrom.with_ring_diff(v), ..st }
                 i += 2
             } else if a == "--planet-count" && has_next {
                 let v = std.num.parse_u64(args[i + 1]) ?? 1
                 st = if st.kind == "planetary" {
-                    State { planetary: st.planetary.clone().with_planet_count(v), ..st }
+                    State { planetary: st.planetary.with_planet_count(v), ..st }
                 } else if st.kind == "stepped" {
-                    State { stepped: st.stepped.clone().with_planet_count(v), ..st }
+                    State { stepped: st.stepped.with_planet_count(v), ..st }
                 } else if st.kind == "wolfrom" {
-                    State { wolfrom: st.wolfrom.clone().with_planet_count(v), ..st }
+                    State { wolfrom: st.wolfrom.with_planet_count(v), ..st }
                 } else { st }
                 i += 2
             } else if a == "--gear-length" && has_next {
                 let v = std.num.parse_f64(args[i + 1]) ?? 0.0
                 st = if st.kind == "planetary" {
-                    State { planetary: st.planetary.clone().with_gear_length(v), ..st }
+                    State { planetary: st.planetary.with_gear_length(v), ..st }
                 } else if st.kind == "harmonic" {
-                    State { harmonic: st.harmonic.clone().with_gear_length(v), ..st }
+                    State { harmonic: st.harmonic.with_gear_length(v), ..st }
                 } else { st }
                 i += 2
             } else if a == "--num-elbows" && has_next {
                 let v = std.num.parse_u64(args[i + 1]) ?? 0
                 st = if st.kind == "planetary" {
-                    State { planetary: st.planetary.clone().with_num_elbows(v), ..st }
+                    State { planetary: st.planetary.with_num_elbows(v), ..st }
                 } else if st.kind == "stepped" {
-                    State { stepped: st.stepped.clone().with_num_elbows(v), ..st }
+                    State { stepped: st.stepped.with_num_elbows(v), ..st }
                 } else if st.kind == "wolfrom" {
-                    State { wolfrom: st.wolfrom.clone().with_num_elbows(v), ..st }
+                    State { wolfrom: st.wolfrom.with_num_elbows(v), ..st }
+                } else { st }
+                i += 2
+            } else if a == "--helix-deg" && has_next {
+                let v = std.num.parse_f64(args[i + 1]) ?? 30.0
+                st = if st.kind == "planetary" {
+                    State { planetary: st.planetary.with_helix_deg(v), ..st }
+                } else if st.kind == "stepped" {
+                    State { stepped: st.stepped.with_helix_deg(v), ..st }
+                } else if st.kind == "wolfrom" {
+                    State { wolfrom: st.wolfrom.with_helix_deg(v), ..st }
                 } else { st }
                 i += 2
             } else if a == "--sun-bore" && has_next {
                 let v = std.num.parse_f64(args[i + 1]) ?? 0.0
-                st = State { planetary: st.planetary.clone().with_sun_bore_radius(v), ..st }
+                st = State { planetary: st.planetary.with_sun_bore_radius(v), ..st }
                 i += 2
             } else if a == "--planet-bore" && has_next {
                 let v = std.num.parse_f64(args[i + 1]) ?? 0.0
-                st = State { planetary: st.planetary.clone().with_planet_bore_radius(v), ..st }
+                st = State { planetary: st.planetary.with_planet_bore_radius(v), ..st }
                 i += 2
             } else if a == "--lobes" && has_next {
                 let v = std.num.parse_u64(args[i + 1]) ?? 11
-                st = State { cycloidal: st.cycloidal.clone().with_lobes(v), ..st }
+                st = State { cycloidal: st.cycloidal.with_lobes(v), ..st }
                 i += 2
             } else if a == "--pin-circle" && has_next {
                 let v = std.num.parse_f64(args[i + 1]) ?? 42.0
-                st = State { cycloidal: st.cycloidal.clone().with_pin_circle_radius(v), ..st }
+                st = State { cycloidal: st.cycloidal.with_pin_circle_radius(v), ..st }
                 i += 2
             } else if a == "--ring-pin" && has_next {
                 let v = std.num.parse_f64(args[i + 1]) ?? 3.0
-                st = State { cycloidal: st.cycloidal.clone().with_ring_pin_radius(v), ..st }
+                st = State { cycloidal: st.cycloidal.with_ring_pin_radius(v), ..st }
                 i += 2
             } else if a == "--ecc" && has_next {
                 let v = std.num.parse_f64(args[i + 1]) ?? 1.5
-                st = State { cycloidal: st.cycloidal.clone().with_eccentricity(v), ..st }
+                st = State { cycloidal: st.cycloidal.with_eccentricity(v), ..st }
                 i += 2
             } else if a == "--disks" && has_next {
                 let v = std.num.parse_u64(args[i + 1]) ?? 2
-                st = State { cycloidal: st.cycloidal.clone().with_num_disks(v), ..st }
+                st = State { cycloidal: st.cycloidal.with_num_disks(v), ..st }
                 i += 2
             } else if a == "--disk-thickness" && has_next {
                 let v = std.num.parse_f64(args[i + 1]) ?? 8.0
-                st = State { cycloidal: st.cycloidal.clone().with_disk_thickness(v), ..st }
+                st = State { cycloidal: st.cycloidal.with_disk_thickness(v), ..st }
                 i += 2
             } else if a == "--output-pin-count" && has_next {
                 let v = std.num.parse_u64(args[i + 1]) ?? 6
-                st = State { cycloidal: st.cycloidal.clone().with_output_pin_count(v), ..st }
+                st = State { cycloidal: st.cycloidal.with_output_pin_count(v), ..st }
                 i += 2
             } else if a == "--output-pin-circle" && has_next {
                 let v = std.num.parse_f64(args[i + 1]) ?? 0.0
-                st = State { cycloidal: st.cycloidal.clone().with_output_pin_circle_radius(v), ..st }
+                st = State { cycloidal: st.cycloidal.with_output_pin_circle_radius(v), ..st }
                 i += 2
             } else if a == "--output-pin-radius" && has_next {
                 let v = std.num.parse_f64(args[i + 1]) ?? 0.0
-                st = State { cycloidal: st.cycloidal.clone().with_output_pin_radius(v), ..st }
+                st = State { cycloidal: st.cycloidal.with_output_pin_radius(v), ..st }
                 i += 2
             } else if a == "--flex-teeth" && has_next {
                 let v = std.num.parse_u64(args[i + 1]) ?? 60
                 st = if st.kind == "harmonic" {
-                    State { harmonic: st.harmonic.clone().with_flex_teeth(v), ..st }
+                    State { harmonic: st.harmonic.with_flex_teeth(v), ..st }
                 } else {
-                    State { flat_harmonic: st.flat_harmonic.clone().with_flex_teeth(v), ..st }
+                    State { flat_harmonic: st.flat_harmonic.with_flex_teeth(v), ..st }
                 }
                 i += 2
             } else if a == "--tooth-diff" && has_next {
                 let v = std.num.parse_u64(args[i + 1]) ?? 2
                 st = if st.kind == "harmonic" {
-                    State { harmonic: st.harmonic.clone().with_tooth_diff(v), ..st }
+                    State { harmonic: st.harmonic.with_tooth_diff(v), ..st }
                 } else {
-                    State { flat_harmonic: st.flat_harmonic.clone().with_tooth_diff(v), ..st }
+                    State { flat_harmonic: st.flat_harmonic.with_tooth_diff(v), ..st }
                 }
                 i += 2
             } else if a == "--wall" && has_next {
                 let v = std.num.parse_f64(args[i + 1]) ?? 1.2
                 st = if st.kind == "harmonic" {
-                    State { harmonic: st.harmonic.clone().with_flex_wall(v), ..st }
+                    State { harmonic: st.harmonic.with_flex_wall(v), ..st }
                 } else {
-                    State { flat_harmonic: st.flat_harmonic.clone().with_flex_wall(v), ..st }
+                    State { flat_harmonic: st.flat_harmonic.with_flex_wall(v), ..st }
                 }
                 i += 2
             } else if a == "--cup-length" && has_next {
                 let v = std.num.parse_f64(args[i + 1]) ?? 24.0
-                st = State { harmonic: st.harmonic.clone().with_cup_length(v), ..st }
+                st = State { harmonic: st.harmonic.with_cup_length(v), ..st }
                 i += 2
             } else if a == "--ring-length" && has_next {
                 let v = std.num.parse_f64(args[i + 1]) ?? 10.0
-                st = State { flat_harmonic: st.flat_harmonic.clone().with_ring_length(v), ..st }
+                st = State { flat_harmonic: st.flat_harmonic.with_ring_length(v), ..st }
                 i += 2
             } else if a == "--export-blood" && has_next {
                 export_blood_path = args[i + 1]
@@ -601,6 +651,9 @@ pub fn main() -> u8 needs { std.sys.Host } {
                 i += 2
             } else if a == "--export-gearbox" && has_next {
                 export_gearbox_path = args[i + 1]
+                i += 2
+            } else if a == "--export-cartridge" && has_next {
+                export_cartridge_path = args[i + 1]
                 i += 2
             } else if a == "--export-stl" && has_next {
                 export_stl_path = args[i + 1]
@@ -615,7 +668,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         }
         if want_motors {
             say(motors_text())
-            if !want_info && goal_text == "" && export_blood_path == "" && export_step_path == "" && export_stl_path == "" && export_png_path == "" && export_exploded_path == "" && export_gearbox_path == "" {
+            if !want_info && goal_text == "" && export_blood_path == "" && export_step_path == "" && export_stl_path == "" && export_png_path == "" && export_exploded_path == "" && export_gearbox_path == "" && export_cartridge_path == "" {
                 return 0
             }
         }
@@ -676,6 +729,12 @@ pub fn main() -> u8 needs { std.sys.Host } {
                 say("wrote $export_gearbox_path\n")
             }
         }
+        if export_cartridge_path != "" {
+            write_cartridge_dir(st, export_cartridge_path, mut errors)
+            if errors.len() == 0 {
+                say("wrote cartridge STEP files to $export_cartridge_path (bottom-print.step, top-print.step, assembled.step, exploded.step)\n")
+            }
+        }
         if export_stl_path != "" {
             write_stl_file(st, export_stl_path, mut errors)
             if errors.len() == 0 {
@@ -688,7 +747,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
                 say("wrote $export_png_path\n")
             }
         }
-        let silent = goal_text != "" || want_list || want_motors || want_info || export_blood_path != "" || export_step_path != "" || export_exploded_path != "" || export_gearbox_path != "" || export_stl_path != "" || export_png_path != ""
+        let silent = goal_text != "" || want_list || want_motors || want_info || export_blood_path != "" || export_step_path != "" || export_exploded_path != "" || export_gearbox_path != "" || export_cartridge_path != "" || export_stl_path != "" || export_png_path != ""
         if errors.len() > 0 {
             for e in errors {
                 err_say("error: $e")

@@ -69,16 +69,39 @@ pub fn ActuatorSpec.total_ratio(a: ActuatorSpec) -> f64 {
     if n == 1 { r } else { r * r }
 }
 
+/// How far the stage geometry extends below its origin (input mate) along Z.
+fn stage_bottom_offset(s: StageSpec) -> f64 {
+    match s {
+        StageSpec.Planetary(p) => p.gear_length_mm * 0.5,
+        StageSpec.Stepped(p) => (p.tier1_length_mm + p.tier2_length_mm + p.gap_mm) * 0.5,
+        StageSpec.Wolfrom(p) => (p.fixed_length_mm + p.output_length_mm + p.gap_mm) * 0.5,
+        StageSpec.Cycloidal(p) => {
+            let stack = p.num_disks.to_f64() * p.disk_thickness_mm + (p.num_disks.to_f64() - 1.0) * p.gap_mm
+            stack * 0.5 + 5.5
+        }
+        StageSpec.Harmonic(p) => std.f64.max(p.cup_length_mm, p.gear_length_mm) * 0.5,
+        StageSpec.FlatHarmonic(p) => (2.0 * p.ring_length_mm + p.ring_gap_mm) * 0.5,
+    }
+}
+
+/// How far the stage output/top face extends above its origin along Z.
+fn stage_top_offset(s: StageSpec) -> f64 {
+    match s {
+        StageSpec.Planetary(p) => p.gear_length_mm * 0.5 + 3.5,
+        StageSpec.Stepped(p) => (p.tier1_length_mm + p.tier2_length_mm + p.gap_mm) * 0.5,
+        StageSpec.Wolfrom(p) => (p.fixed_length_mm + p.output_length_mm + p.gap_mm) * 0.5,
+        StageSpec.Cycloidal(p) => {
+            let stack = p.num_disks.to_f64() * p.disk_thickness_mm + (p.num_disks.to_f64() - 1.0) * p.gap_mm
+            stack * 0.5
+        }
+        StageSpec.Harmonic(p) => std.f64.max(p.cup_length_mm, p.gear_length_mm) * 0.5,
+        StageSpec.FlatHarmonic(p) => (2.0 * p.ring_length_mm + p.ring_gap_mm) * 0.5,
+    }
+}
+
 /// Estimated axial height (mm) of one stage along Z.
 pub fn stage_height_estimate(s: StageSpec) -> f64 {
-    match s {
-        StageSpec.Planetary(p) => p.gear_length_mm + 8.0,
-        StageSpec.Stepped(p) => p.tier1_length_mm + p.tier2_length_mm + p.gap_mm + 2.0,
-        StageSpec.Wolfrom(p) => p.fixed_length_mm + p.output_length_mm + p.gap_mm + 2.0,
-        StageSpec.Cycloidal(p) => p.num_disks.to_f64() * p.disk_thickness_mm + (p.num_disks.to_f64() - 1.0) * p.gap_mm + 9.0,
-        StageSpec.Harmonic(p) => std.f64.max(p.cup_length_mm, p.gear_length_mm),
-        StageSpec.FlatHarmonic(p) => p.ring_length_mm + 2.0,
-    }
+    stage_bottom_offset(s) + stage_top_offset(s)
 }
 
 fn stage_outer_radius_estimate(s: StageSpec) -> f64 {
@@ -86,9 +109,9 @@ fn stage_outer_radius_estimate(s: StageSpec) -> f64 {
         StageSpec.Planetary(p) => gear_pitch_radius(p.module_mm, planetary_ring_teeth(p)) + 1.25 * p.module_mm + std.f64.max(2.6 * p.module_mm, 4.0),
         StageSpec.Stepped(p) => gear_pitch_radius(p.module_mm, umax(stepped_fixed_ring_teeth(p), stepped_output_ring_teeth(p))) + 1.25 * p.module_mm + std.f64.max(2.6 * p.module_mm, 4.0),
         StageSpec.Wolfrom(p) => gear_pitch_radius(p.module_mm, umax(wolfrom_ring1_teeth(p), wolfrom_ring2_teeth(p))) + 1.25 * p.module_mm + std.f64.max(2.6 * p.module_mm, 4.0),
-        StageSpec.Cycloidal(p) => p.pin_circle_radius_mm + p.ring_pin_radius_mm + 6.0,
-        StageSpec.Harmonic(p) => gear_pitch_radius(p.module_mm, p.flex_teeth + p.tooth_diff) + 1.25 * p.module_mm + std.f64.max(2.5 * p.module_mm, 3.0),
-        StageSpec.FlatHarmonic(p) => gear_pitch_radius(p.module_mm, p.flex_teeth + p.tooth_diff) + 1.25 * p.module_mm + std.f64.max(2.5 * p.module_mm, 3.0),
+        StageSpec.Cycloidal(p) => p.pin_circle_radius_mm + p.ring_pin_radius_mm + std.f64.max(6.0, 2.0 * p.ring_pin_radius_mm),
+        StageSpec.Harmonic(p) => gear_pitch_radius(p.module_mm, p.flex_teeth + p.tooth_diff) + p.module_mm + p.outer_wall_mm,
+        StageSpec.FlatHarmonic(p) => gear_pitch_radius(p.module_mm, p.flex_teeth + p.tooth_diff) + p.module_mm + std.f64.max(p.outer_wall_mm, 3.5),
     }
 }
 
@@ -96,25 +119,86 @@ fn motor_radius_estimate(m: MotorPreset) -> f64 {
     if m.kind is MotorKind.Nema { m.face_mm * 0.5 } else { m.diameter_mm * 0.5 }
 }
 
-/// Build the full motorized gearbox actuator component: motor, motor cap/housing, one or two
-/// gearbox stages, and an output hub, joined by mates and joints.
+fn nema_mount_points(motor: MotorPreset) -> Vec<geom.Vec2> {
+    let hs = motor.bolt_spacing_mm * 0.5
+    [
+        geom.Vec2 { x: hs, y: hs },
+        geom.Vec2 { x: -hs, y: hs },
+        geom.Vec2 { x: -hs, y: -hs },
+        geom.Vec2 { x: hs, y: -hs },
+    ]
+}
+
+fn bldc_bolt_circle(motor: MotorPreset) -> f64 {
+    if motor.bolt_circle_mm > 0.0 { motor.bolt_circle_mm } else { motor.diameter_mm * 0.75 }
+}
+
+/// Build the A12 8318 motor envelope: vented bell with face mount holes, hub boss,
+/// stator tube, and 4-bolt 29 mm prop adapter.
+fn add_a12_motor(move comp: cad.Component, motor_top_z: f64, cap_t: f64) -> cad.Component needs { kernel.Solidcore } {
+    let body_len = 32.0
+    let bottom = motor_top_z - cap_t - body_len
+    let pla = geom.Density.pla()
+    let steel = geom.Density.steel_mild()
+    let aluminum = geom.Density.aluminum_6061()
+    // Bell: OD 91 skirt ~22 + 3 mm face; cavity ID 83; hub boss OD 47 x 4.
+    let bell = brep.Shape.cylinder(91.0, 25.0).with_name("bell").translate(0.0, 0.0, bottom + 12.5)
+    let cavity = brep.Shape.cylinder(83.0, 23.0).with_name("cavity").translate(0.0, 0.0, bottom + 11.0)
+    let bell_shell = bell.cut_with(cavity)
+    let boss = brep.Shape.cylinder(47.0, 4.0).with_name("boss").translate(0.0, 0.0, bottom + 27.0)
+    let blank = bell_shell.union_with(boss)
+    let cuts: Vec<brep.SceneNode> = []
+    // M4 mount 4x Ø4.5 on 32 mm BCD at 22.5 deg + 90k.
+    for i in 0..4 {
+        let pt = geom.Vec2.polar(16.0, 22.5 + 90.0 * i.to_f64())
+        cuts.push(brep.Shape.cylinder(4.5, 9.0).with_name("a12_m4_${i}").translate(pt.x, pt.y, bottom + 24.0))
+    }
+    // M3 mount 4x Ø3.4 on 30 mm BCD.
+    for i in 0..4 {
+        let pt = geom.Vec2.polar(15.0, 90.0 * i.to_f64())
+        cuts.push(brep.Shape.cylinder(3.4, 9.0).with_name("a12_m3_${i}").translate(pt.x, pt.y, bottom + 24.0))
+    }
+    // Six vent holes around the bell face.
+    for i in 0..6 {
+        let pt = geom.Vec2.polar(36.0, 60.0 * i.to_f64())
+        cuts.push(brep.Shape.cylinder(5.0, 9.0).with_name("a12_vent_${i}").translate(pt.x, pt.y, bottom + 24.0))
+    }
+    let node = brep.difference(blank, cuts, "motor")
+    let bell_body = cad.BodyPart.from_node_best_effort("motor", node, pla).with_color(geom.Rgb.dark_gray())
+    let with_bell = comp.add_body(bell_body)
+    let stator = cad.BodyPart.tube_mm("a12_stator", 83.0, 66.0, 18.0)
+        .at(0.0, 0.0, bottom + 11.0).with_density(steel).with_color(geom.Rgb.gray())
+    let with_stator = with_bell.add_body(stator)
+    let prop_sketch = sketch.Sketch2D.circle(14.5).with_bolt_circle(0.0, 0.0, 4, 23.0, 4.0, 45.0)
+    let adapter = cad.BodyPart.extruded_sketch_centered_mm("a12_prop_adapter", prop_sketch, geom.Plane.XY, 3.5)
+        .at(0.0, 0.0, bottom + 30.25).with_density(aluminum).with_color(geom.Rgb.orange())
+    with_stator.add_body(adapter)
+}
+
+/// Build the full motorized gearbox actuator component: motor (NEMA box/pilot/shaft, BLDC
+/// can, or A12 outrunner), holed motor cap, optional enclosure barrel or moteus shroud, one
+/// or two gearbox stages, output hub with bolt circle/inserts/collar/extension, and cap screws.
 pub fn motorized_gearbox(name: str, spec: ActuatorSpec) -> cad.Component needs { kernel.Solidcore } {
     let motor = spec.motor
     let n_stages = if spec.stages < 1 { 1 } else if spec.stages > 2 { 2 } else { spec.stages }
     let h = stage_height_estimate(spec.stage)
+    let bottom_off = stage_bottom_offset(spec.stage)
+    let top_off = stage_top_offset(spec.stage)
     let gap = 1.0
     let rm = motor_radius_estimate(motor)
     let cap_t = 5.0
     let stage_r = stage_outer_radius_estimate(spec.stage)
-    let body_r = std.f64.max(rm, stage_r * 0.55)
     let body_len = motor.body_length_mm
-    // Axial layout: stage 1 centered on z = 0, stage 2 above it, motor below z = -h/2.
-    let motor_top_z = -h * 0.5 - 1.0
-    let cap_z = motor_top_z - cap_t * 0.5
-    let motor_z = motor_top_z - cap_t - body_len * 0.5
-    let top_z = if n_stages == 1 { h * 0.5 } else { h * 0.5 + gap + h }
     let pla = geom.Density.pla()
+    let steel = geom.Density.steel_mild()
     let aluminum = geom.Density.aluminum_6061()
+    let cf = geom.Density.carbon_fiber()
+    // Axial layout: stage 1 centered on z = 0, stage 2 above it, motor below z = -h/2.
+    let motor_top_z = -bottom_off - 1.0
+    let motor_face_z = motor_top_z - cap_t
+    let cap_z = motor_top_z - cap_t * 0.5
+    let motor_z = motor_face_z - body_len * 0.5
+    let top_z = if n_stages == 1 { top_off } else { h + gap + top_off }
     let comp = cad.Component.new(name.clone())
         .with_description("Motorized ${spec.stage.display_name()} actuator (${motor.name}, ${n_stages} stage)")
         .with_param("motor", motor.name.clone())
@@ -122,38 +206,97 @@ pub fn motorized_gearbox(name: str, spec: ActuatorSpec) -> cad.Component needs {
         .with_param_f64("stages", n_stages.to_f64())
         .with_param_f64("ratio", spec.total_ratio())
     // Motor body.
-    let motor_body = if motor.kind is MotorKind.Nema {
-        cad.BodyPart.box_mm("motor", motor.face_mm, motor.face_mm, body_len).at(0.0, 0.0, motor_z)
+    if motor.kind is MotorKind.A12 {
+        comp = add_a12_motor(move comp, motor_top_z, cap_t)
+    } else if motor.kind is MotorKind.Nema {
+        let body = cad.BodyPart.box_mm("motor", motor.face_mm, motor.face_mm, body_len)
+            .at(0.0, 0.0, motor_z).with_color(geom.Rgb.dark_gray())
+        comp = comp.add_body(body)
+        if motor.pilot_diameter_mm > 0.0 {
+            let pilot_len = std.f64.max(motor.pilot_length_mm, 0.5)
+            let pilot = cad.BodyPart.cylinder_mm("motor_pilot", motor.pilot_diameter_mm, pilot_len)
+                .at(0.0, 0.0, motor_face_z + pilot_len * 0.5).with_density(aluminum).with_color(geom.Rgb.gray())
+            comp = comp.add_body(pilot)
+        }
     } else {
-        cad.BodyPart.cylinder_mm("motor", motor.diameter_mm, body_len).at(0.0, 0.0, motor_z)
+        let body = cad.BodyPart.cylinder_mm("motor", motor.diameter_mm, body_len)
+            .at(0.0, 0.0, motor_z).with_color(geom.Rgb.dark_gray())
+        comp = comp.add_body(body)
     }
-    comp = comp.add_body(motor_body.with_color(geom.Rgb.dark_gray()))
     // Motor shaft.
     let shaft_len = motor.shaft_length_mm
     if shaft_len > 0.0 && motor.shaft_diameter_mm > 0.0 {
         let shaft = cad.BodyPart.cylinder_mm("motor_shaft", motor.shaft_diameter_mm, shaft_len)
-            .at(0.0, 0.0, motor_top_z - cap_t + shaft_len * 0.5)
-        comp = comp.add_body(shaft.with_color(geom.Rgb.white()))
+            .at(0.0, 0.0, motor_face_z + shaft_len * 0.5).with_density(steel).with_color(geom.Rgb.white())
+        comp = comp.add_body(shaft)
     }
-    // Motor cap plate.
-    let cap = if motor.kind is MotorKind.Nema {
-        cad.BodyPart.box_mm("motor_cap", motor.face_mm + 8.0, motor.face_mm + 8.0, cap_t).at(0.0, 0.0, cap_z)
-    } else {
-        cad.BodyPart.cylinder_mm("motor_cap", motor.diameter_mm + 8.0, cap_t).at(0.0, 0.0, cap_z)
+    // Motor cap plate with pilot/shaft clearance and mounting hole pattern.
+    let cap_sketch: sketch.Sketch2D = match motor.kind {
+        MotorKind.Nema => {
+            let s = sketch.Sketch2D.rect(motor.face_mm + 8.0, motor.face_mm + 8.0)
+                .with_hole_circle(0.0, 0.0, std.f64.max(motor.pilot_diameter_mm + 0.4, 2.0))
+            let hs = motor.bolt_spacing_mm * 0.5
+            let s1 = s.with_hole_circle(hs, hs, motor.mount_hole_mm)
+                .with_hole_circle(-hs, hs, motor.mount_hole_mm)
+                .with_hole_circle(-hs, -hs, motor.mount_hole_mm)
+            s1.with_hole_circle(hs, -hs, motor.mount_hole_mm)
+        }
+        MotorKind.A12 => {
+            let center_d = std.f64.max(motor.shaft_diameter_mm + 1.0, 4.0)
+            let s = sketch.Sketch2D.circle((motor.diameter_mm + 8.0) * 0.5)
+                .with_hole_circle(0.0, 0.0, center_d)
+                .with_bolt_circle(0.0, 0.0, 4, 32.0, 4.5, 22.5)
+                .with_bolt_circle(0.0, 0.0, 4, 30.0, 3.4, 0.0)
+            s
+        }
+        MotorKind.Bldc => {
+            let bcd = bldc_bolt_circle(motor)
+            let center_d = if motor.shaft_diameter_mm > 0.0 { motor.shaft_diameter_mm + 1.0 } else { 5.0 }
+            sketch.Sketch2D.circle((motor.diameter_mm + 8.0) * 0.5)
+                .with_hole_circle(0.0, 0.0, center_d)
+                .with_bolt_circle(0.0, 0.0, 4, bcd, std.f64.max(motor.mount_hole_mm, 2.0), 45.0)
+        }
     }
-    comp = comp.add_body(cap.with_color(geom.Rgb.blue()))
-    // Motor enclosure barrel.
+    let cap = cad.BodyPart.extruded_sketch_centered_mm("motor_cap", cap_sketch, geom.Plane.XY, cap_t)
+        .at(0.0, 0.0, cap_z).with_density(pla).with_color(geom.Rgb.blue())
+    comp = comp.add_body(cap)
+    // Motor enclosure barrel with cap/flange bolt holes.
     if spec.motor_enclosure && !(motor.kind is MotorKind.Nema) {
+        let enc_od = motor.diameter_mm + 10.0
+        let enc_id = motor.diameter_mm + 1.2
         let enc_h = body_len + 4.0
-        let enc = cad.BodyPart.tube_mm("motor_enclosure", motor.diameter_mm + 6.0, motor.diameter_mm + 1.2, enc_h)
-            .at(0.0, 0.0, motor_z)
-        comp = comp.add_body(enc.with_color(geom.Rgb.gray()))
+        let enc_sketch = sketch.Sketch2D.circle(enc_od * 0.5)
+            .with_hole_circle(0.0, 0.0, enc_id)
+            .with_bolt_circle(0.0, 0.0, 4, motor.diameter_mm + 5.6, 3.2, 45.0)
+        let enc = cad.BodyPart.extruded_sketch_centered_mm("motor_enclosure", enc_sketch, geom.Plane.XY, enc_h)
+            .at(0.0, 0.0, motor_z).with_density(pla).with_color(geom.Rgb.gray())
+        comp = comp.add_body(enc)
     }
-    // Moteus rear shroud.
+    // Moteus rear shroud: cap with 4x Ø3.4 holes on a ~35 mm circle and two cable arches.
     if spec.moteus_shroud {
-        let shroud = cad.BodyPart.tube_mm("moteus_shroud", motor.diameter_mm + 4.0, motor.diameter_mm - 2.0, 10.0)
-            .at(0.0, 0.0, motor_z - body_len * 0.5 - 5.0)
-        comp = comp.add_body(shroud.with_color(geom.Rgb.dark_gray()))
+        let shroud_od = motor.diameter_mm + 4.0
+        let shroud_z = motor_z - body_len * 0.5 - 5.0
+        let disk = brep.Shape.cylinder(shroud_od, 10.0).with_name("moteus_shroud")
+            .translate(0.0, 0.0, shroud_z)
+        let cuts: Vec<brep.SceneNode> = []
+        let bcd_r = std.f64.max(std.f64.min(35.0, shroud_od * 0.5 - 4.0), 5.0)
+        for i in 0..4 {
+            let pt = geom.Vec2.polar(bcd_r, 90.0 * i.to_f64())
+            cuts.push(brep.Shape.cylinder(3.4, 14.0).with_name("shroud_bolt_${i}")
+                .translate(pt.x, pt.y, shroud_z))
+        }
+        for k in 0..2 {
+            let ang = 45.0 + 225.0 * k.to_f64()
+            let rad = geom.deg_to_rad(ang)
+            let px = (shroud_od * 0.5 - 1.0) * rad.cos()
+            let py = (shroud_od * 0.5 - 1.0) * rad.sin()
+            cuts.push(brep.Shape.box(10.0, 16.0, 12.0).with_name("shroud_arch_${k}")
+                .rotate_z(ang).translate(px, py, shroud_z))
+        }
+        let node = brep.difference(disk, cuts, "moteus_shroud")
+        let shroud = cad.BodyPart.from_node_best_effort("moteus_shroud", node, pla)
+            .with_color(geom.Rgb.dark_gray())
+        comp = comp.add_body(shroud)
     }
     // Stage attachment mates.
     comp = comp.add_mate_mm_deg("gearbox_mount", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
@@ -161,29 +304,98 @@ pub fn motorized_gearbox(name: str, spec: ActuatorSpec) -> cad.Component needs {
     // Stage 1.
     let stage1 = spec.stage.build()
     comp = comp.attach_exploded("stage1_input", "gearbox_mount", stage1, "input", cad.JointSpec.fixed().with_flip_axis(), cad.ExplodeSpec.along_mate(25.0, 1))
-    // For clarity the stage gearbox is held fixed to the actuator body in the simplified model.
     if n_stages >= 2 {
         comp = comp.add_mate_mm_deg("stage2_mount", 0.0, 0.0, h + gap, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
         let stage2 = spec.stage.build()
         comp = comp.attach_exploded("stage2_input", "stage2_mount", stage2, "input", cad.JointSpec.fixed().with_flip_axis(), cad.ExplodeSpec.along_mate(25.0, 2))
     }
+    // Cap screws on the motor mounting pattern (included in the BOM as M3x8 / M4x10).
+    let is_a12 = motor.kind is MotorKind.A12
+    let screw_part = if is_a12 {
+        cad.PartMeta.new("M4x10").with_description("M4 x 10 mm socket head cap screw")
+            .with_material("steel").with_process("purchased").with_bom_quantity(1)
+    } else {
+        cad.PartMeta.new("M3x8").with_description("M3 x 8 mm socket head cap screw")
+            .with_material("steel").with_process("purchased").with_bom_quantity(1)
+    }
+    let screw_d = if is_a12 { 4.0 } else { 3.0 }
+    let screw_len = if is_a12 { 10.0 } else { 8.0 }
+    let screw_pts: Vec<geom.Vec2> = match motor.kind {
+        MotorKind.Nema => nema_mount_points(motor)
+        MotorKind.A12 => {
+            let pts: Vec<geom.Vec2> = []
+            for i in 0..4 {
+                pts.push(geom.Vec2.polar(16.0, 22.5 + 90.0 * i.to_f64()))
+            }
+            pts
+        }
+        MotorKind.Bldc => {
+            let pts: Vec<geom.Vec2> = []
+            for i in 0..4 {
+                pts.push(geom.Vec2.polar(bldc_bolt_circle(motor) * 0.5, 45.0 + 90.0 * i.to_f64()))
+            }
+            pts
+        }
+    }
+    for i in 0..screw_pts.len() {
+        let pt = screw_pts[i]
+        let scr = cad.BodyPart.cylinder_mm("cap_screw_${i + 1}", screw_d, screw_len)
+            .at(pt.x, pt.y, cap_z).with_density(steel).with_part(screw_part.clone())
+        comp = comp.add_body(scr)
+    }
     // Output hub attached at the top of the last stage.
     if spec.output_hub {
         let hub_t = spec.output_hub_thickness_mm
-        let hub_r = std.f64.max(stage_r * 0.72, std.f64.max(sun_r_estimate(spec.stage), rm * 0.8))
-        let hub = cad.Component.new("output_hub")
+        let hub_r = std.f64.max(
+            std.f64.max(stage_r * 0.72, std.f64.max(sun_r_estimate(spec.stage), rm * 0.8)), 34.0,
+        )
+        let hub_bore_d = std.f64.max(12.7, motor.shaft_diameter_mm)
+        let hub_part = cad.PartMeta.new("MG-OUTPUT-HUB")
+            .with_description("Output flange hub: 4x Ø4.5 on 40 mm BCD, ${hub_bore_d} mm center bore")
+            .with_material("carbon fiber nylon").with_process("3D print").with_bom_quantity(1)
+        let hub_sketch = sketch.Sketch2D.circle(hub_r)
+            .with_hole_circle(0.0, 0.0, hub_bore_d)
+            .with_bolt_circle(0.0, 0.0, 4, 40.0, 4.5, 45.0)
+        let hub_sketch = if spec.heat_set_inserts {
+            hub_sketch.with_bolt_circle(0.0, 0.0, 4, 40.0, 4.0, 0.0)
+        } else {
+            hub_sketch
+        }
+        let hub_sketch = if spec.tire_mount_flush {
+            let tire_bcd = std.f64.min(52.0, 2.0 * std.f64.max(hub_r - 5.0, 10.0))
+            hub_sketch.with_bolt_circle(0.0, 0.0, 3, tire_bcd, 6.0, 30.0)
+        } else {
+            hub_sketch
+        }
+        let hub_plate = cad.BodyPart.extruded_sketch_centered_mm("output_hub", hub_sketch, geom.Plane.XY, hub_t)
+            .at(0.0, 0.0, hub_t * 0.5).with_density(cf).with_color(geom.Rgb.orange())
+        let mut_hub = cad.Component.new("output_hub")
             .with_description("Output hub plate (${hub_t} mm thick)")
-        let plate = cad.BodyPart.cylinder_mm("output_hub", hub_r * 2.0, hub_t).at(0.0, 0.0, hub_t * 0.5)
-        let bore_d = if spec.heat_set_inserts { 4.2 } else { 5.2 }
-        let mut_hub = hub
-        let hub_node = plate.body
-            .cut_with(brep.Shape.cylinder(bore_d, hub_t * 1.4).with_name("bore").translate(0.0, 0.0, hub_t * 0.5))
-        let hub_body = cad.BodyPart.from_node_best_effort("output_hub", hub_node, aluminum)
-        mut_hub = mut_hub.add_body(hub_body.with_color(geom.Rgb.orange()))
+            .with_part(hub_part)
+        let mut_hub = mut_hub.add_body(hub_plate)
+        // Output collar tube: flush inside the hub when tire_mount_flush, else protruding.
+        let collar_od = 25.4
+        let collar_id = std.f64.min(hub_bore_d + 0.4, collar_od - 2.0)
+        let collar_w = 11.1
+        let collar_len = if spec.tire_mount_flush { std.f64.min(collar_w, hub_t) } else { collar_w }
+        let collar_z = if spec.tire_mount_flush { collar_len * 0.5 } else { hub_t + collar_w * 0.5 }
+        let collar = cad.BodyPart.tube_mm("output_collar", collar_od, collar_id, collar_len)
+            .at(0.0, 0.0, collar_z).with_density(cf).with_color(geom.Rgb.gray())
+        let mut_hub = mut_hub.add_body(collar)
+        // Optional free-length hub extension above the hub face.
+        let mut_hub = if spec.output_free_length_mm > 0.0 {
+            let ext_len = spec.output_free_length_mm
+            let ext_od = std.f64.max(25.4, hub_bore_d + 6.0)
+            let base_z = if spec.tire_mount_flush { hub_t } else { hub_t + collar_w }
+            let ext = cad.BodyPart.tube_mm("output_hub_extension", ext_od, hub_bore_d + 0.4, ext_len)
+                .at(0.0, 0.0, base_z + ext_len * 0.5).with_density(cf).with_color(geom.Rgb.orange())
+            mut_hub.add_body(ext)
+        } else {
+            mut_hub
+        }
         comp = comp.add_mate_mm_deg("output_mount", 0.0, 0.0, top_z, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
         comp = comp.attach_exploded("output", "output_mount", mut_hub, "origin", cad.JointSpec.fixed().with_flip_axis(), cad.ExplodeSpec.along_mate(12.0, 3))
     }
-    let _ = (pla, body_r)
     comp
 }
 

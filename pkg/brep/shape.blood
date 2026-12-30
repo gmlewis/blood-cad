@@ -1,6 +1,7 @@
 namespace brep
 
 /// Which edges a fillet or chamfer applies to.
+@derive(Copy)
 pub enum EdgeSelector {
     All
     /// Edges lying on the plane through `point` with normal `normal` (within `tol` mm).
@@ -14,6 +15,7 @@ pub enum EdgeSelector {
 }
 
 /// Which faces a shell leaves open.
+@derive(Copy)
 pub enum FaceSelector {
     /// No opening: closed hollow shell.
     None
@@ -90,6 +92,9 @@ pub enum Shape {
         axis_dir: geom.Vec3
         angle_deg: f64
     }
+    /// A 2D profile lofted through a sequence of sections at different Z heights (the outer
+    /// loop of each profile; subtract a bore afterwards for gears with holes).
+    Loft { sections: Vec<LoftSection>, degree: u64 }
     /// A STEP file imported as a brep.
     ImportedStep { text: str }
     /// Union of placed nodes (all at their own placements).
@@ -180,6 +185,28 @@ pub fn Shape.revolved_z(move profile: sketch.Profile2D, angle_deg: f64) -> Shape
         axis_dir: geom.Vec3.unit_z()
         angle_deg
     }
+}
+
+/// One loft cross-section: a 2D profile in the XY plane at height `z`.
+pub struct LoftSection {
+    pub profile: sketch.Profile2D
+    pub z: f64
+}
+
+pub fn LoftSection.new(move profile: sketch.Profile2D, z: f64) -> LoftSection {
+    LoftSection { profile, z }
+}
+
+/// Rotate the section's profile about the Z axis by `angle_deg` degrees.
+pub fn LoftSection.rotated_deg(move s: LoftSection, angle_deg: f64) -> LoftSection {
+    let profile = s.profile.rotate_deg(angle_deg)
+    LoftSection { profile, z: s.z }
+}
+
+/// Loft through planar sections (at least two, ordered by increasing or decreasing Z).
+/// `degree` 0 or 1 gives a ruled loft between consecutive sections; 2/3 give smoother walls.
+pub fn Shape.lofted(move sections: Vec<LoftSection>, degree: u64) -> Shape {
+    Shape.Loft { sections, degree }
 }
 
 /// A STEP file imported as a solid (text of the ISO 10303-21 exchange file).

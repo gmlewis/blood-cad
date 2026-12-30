@@ -59,24 +59,24 @@ fn origin_from_transform_mm(t: geom.Transform) -> urdf.Origin {
 }
 
 fn unique_link_name(st: CompileState, preferred: str) -> str {
-    let used = false
-    for l in st.links {
+    let used = for l in st.links {
         if l.name == preferred {
-            used = true
-            break
+            break true
         }
+    } else {
+        false
     }
     if !used {
         return preferred.clone()
     }
     loop (i: u64 = 2) {
         let c = "${preferred}_$i"
-        let taken = false
-        for l in st.links {
+        let taken = for l in st.links {
             if l.name == c {
-                taken = true
-                break
+                break true
             }
+        } else {
+            false
         }
         if !taken {
             break c
@@ -124,7 +124,7 @@ fn flatten(
         let parent_mate_in_link = parent_mate_local.transformed(frame_in_link)
         let child_mate = mate_of(a.child, a.child_mate)
         // Child component frame in the current link frame.
-        let t_child_in_link = snap_mates(parent_mate_in_link.clone(), child_mate, a.spec.offset_mm, a.spec.angle_deg, a.spec.flip_axis)
+        let t_child_in_link = snap_mates(parent_mate_in_link, child_mate, a.spec.offset_mm, a.spec.angle_deg, a.spec.flip_axis)
         // Explosion displacement for this attachment, in world coordinates.
         let explode_parent_local = match a.explode {
             .Some(ExplodeSpec.AlongMate { distance_mm, .. }) => {
@@ -149,7 +149,7 @@ fn flatten(
                 flatten(a.child, composed, parent_world, link_index, explode_world, explode_scale, mut st)
             }
             _ => {
-                let link_name = unique_link_name(st, a.child.name.clone())
+                let link_name = unique_link_name(st, a.child.name)
                 let child_world = geom.Transform {
                     rot: parent_world.rot.mul(t_child_in_link.rot)
                     trans: parent_world.apply_point(t_child_in_link.trans)
@@ -327,6 +327,26 @@ fn shape_local_aabb(shape: brep.Shape) -> Ext {
         brep.Shape.Chamfer { base, .. } => node_ext(base.get().clone()),
         brep.Shape.Shell { base, .. } => node_ext(base.get().clone()),
         brep.Shape.Revolved { .. } => ext_none(),
+        brep.Shape.Loft { sections, .. } => {
+            let have = false
+            let min_x = 1.0e300
+            let min_y = 1.0e300
+            let max_x = -1.0e300
+            let max_y = -1.0e300
+            let min_z = 1.0e300
+            let max_z = -1.0e300
+            for sec in sections {
+                let (x0, y0, x1, y1) = sec.profile.outer.bounds(8)
+                have = true
+                if x0 < min_x { min_x = x0 }
+                if y0 < min_y { min_y = y0 }
+                if x1 > max_x { max_x = x1 }
+                if y1 > max_y { max_y = y1 }
+                if sec.z < min_z { min_z = sec.z }
+                if sec.z > max_z { max_z = sec.z }
+            }
+            if have { ext_some(geom.Vec3 { x: min_x, y: min_y, z: min_z }, geom.Vec3 { x: max_x, y: max_y, z: max_z }) } else { ext_none() }
+        }
         brep.Shape.ImportedStep { .. } => ext_none(),
     }
 }
@@ -396,7 +416,7 @@ fn build_urdf_link(draft: LinkDraft) -> urdf.Link {
     } else {
         let list: Vec<urdf.Inertial> = []
         for b in draft.bodies {
-            list.push(b.inertial.clone())
+            list.push(b.inertial)
         }
         urdf.Inertial.combine(list)
     }
@@ -404,8 +424,8 @@ fn build_urdf_link(draft: LinkDraft) -> urdf.Link {
     let n = draft.bodies.len()
     for i in 0..n {
         let b = draft.bodies[i].clone()
-        let g = body_urdf_geometry(b.clone())
-        let origin = body_origin(b.clone())
+        let g = body_urdf_geometry(b)
+        let origin = body_origin(b)
         let name = if b.name.is_empty() { "${draft.name}_body_$i" } else { b.name.clone() }
         mut_link = mut_link.add_visual(urdf.Visual.new(g.clone()).with_name(name.clone()).with_origin(origin))
         mut_link = mut_link.add_collision(urdf.Collision.new(g).with_name(name).with_origin(origin))
@@ -433,7 +453,7 @@ pub fn Component.compile(c: Component) -> CompiledModel {
     flatten(c, geom.Transform.identity(), geom.Transform.identity(), 0, geom.Vec3.zero(), 1.0, mut st)
     let links: Vec<CompiledLink> = []
     for d in move st.links {
-        let urdf_link = build_urdf_link(d.clone())
+        let urdf_link = build_urdf_link(d)
         links.push(CompiledLink {
             name: d.name
             component_name: d.component_name
@@ -473,7 +493,7 @@ pub fn Component.compile_exploded(c: Component, scale: f64) -> CompiledModel {
     flatten(c, geom.Transform.identity(), geom.Transform.identity(), 0, geom.Vec3.zero(), scale, mut st)
     let links: Vec<CompiledLink> = []
     for d in move st.links {
-        let urdf_link = build_urdf_link(d.clone())
+        let urdf_link = build_urdf_link(d)
         links.push(CompiledLink {
             name: d.name
             component_name: d.component_name

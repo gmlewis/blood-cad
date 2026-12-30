@@ -44,7 +44,7 @@ pub fn Component.to_design_posed(c: Component, joint_positions: Map<str, f64>) -
                 rot: t.rot
                 trans: geom.Vec3 { x: t.trans.x * 1000.0, y: t.trans.y * 1000.0, z: t.trans.z * 1000.0 }
             }
-            .None => link.world.clone()
+            .None => link.world
         }
         for b in link.bodies {
             let name = if b.name.is_empty() { "${link.name}_body" } else { "${link.name}_${b.name}" }
@@ -58,7 +58,12 @@ pub fn Component.to_design_posed(c: Component, joint_positions: Map<str, f64>) -
 
 /// Write the assembled component as a STEP file (needs the native kernel).
 pub fn Component.write_step(c: Component, path: str) -> i32 needs { kernel.Solidcore } fails { kernel.Error } {
-    c.to_design().write_step(path)?
+    let model = c.compile()
+    if model.links.len() > 1 {
+        model.to_assembly_spec().write_step(path)?
+    } else {
+        c.to_design().write_step(path)?
+    }
 }
 
 /// Write the exploded component as a STEP file (needs the native kernel).
@@ -344,7 +349,7 @@ pub fn Component.analyze(c: Component) -> AnalysisReport {
     let fk = robot.forward_kinematics(Map.new<str, f64>())
     let comb = model.combined_inertial()
     let gravity = 9.81
-    let parents = parent_map(model.joints.clone())
+    let parents = parent_map(model.joints)
     let warnings: Vec<str> = []
     let text = "Static analysis (zero pose, gravity 9.81 m/s^2)\n"
     text.push("  total mass: ${geom.fmt_fixed(comb.mass * 1000.0, 1)} g (${geom.fmt_fixed(comb.mass, 4)} kg)\n")
@@ -357,14 +362,14 @@ pub fn Component.analyze(c: Component) -> AnalysisReport {
         }
         match j.joint_type {
             urdf.JointType.Revolute | urdf.JointType.Continuous => {
-                let world = link_world_m(model.clone(), fk.clone(), j.child.clone())
+                let world = link_world_m(model, fk, j.child)
                 let origin_w = world.trans
                 let axis_w = world.rot.mul_vec(j.axis)
                 let mut_arm = geom.Vec3.zero()
                 let mut_mass = 0.0
                 for l in model.links {
-                    if l.name == j.child || is_descendant_of(parents.clone(), l.name.clone(), j.child.clone()) {
-                        let lw = link_world_m(model.clone(), fk.clone(), l.name.clone())
+                    if l.name == j.child || is_descendant_of(parents, l.name, j.child) {
+                        let lw = link_world_m(model, fk, l.name)
                         for b in l.bodies {
                             let m = b.inertial.mass
                             let com_l = b.inertial.origin.xyz
@@ -445,4 +450,40 @@ fn assembly_steps(c: Component, depth: u64) -> str {
 /// URDF XML text for the component.
 pub fn Component.to_urdf_xml(c: Component) -> str {
     c.to_robot().to_urdf_xml()
+}
+
+// ---------------------------------------------------------------------------------------------
+// STEP assembly product structure
+
+/// Build a multi-product STEP assembly spec from a compiled model: product 0 is the top-level
+/// assembly, each link becomes a child product placed by its world transform.
+pub fn CompiledModel.to_assembly_spec(m: CompiledModel) -> brep.AssemblySpec {
+    let root_name = if m.name.is_empty() { "assembly" } else { m.name.clone() }
+    let root = brep.AssemblyProduct.new(root_name.clone())
+    let products: Vec<brep.AssemblyProduct> = [root]
+    let idx = 1
+    for link in m.links {
+        let prod = brep.AssemblyProduct.new(link.name.clone()).with_part_number(link.component_name.clone())
+        for b in link.bodies.clone() {
+            let name = if b.name.is_empty() { "${link.name}_body" } else { b.name.clone() }
+            let old = b.body.placement
+            let node = b.body.clone().with_name(name).with_placement(old)
+            prod = prod.add_body(node)
+        }
+        products.push(prod)
+        let occ = "${link.name}_occurrence"
+        products[0] = products[0].clone().add_child(idx, occ, link.world)
+        idx += 1
+    }
+    brep.AssemblySpec.new(root_name, products).with_description(m.description.clone())
+}
+
+/// Render the component as an AP242 STEP assembly with one child product per link.
+pub fn Component.to_assembly_step(c: Component) -> str needs { kernel.Solidcore } fails { kernel.Error } {
+    c.compile().to_assembly_spec().to_step_text()?
+}
+
+/// Write the component as an AP242 STEP assembly with one child product per link.
+pub fn Component.write_assembly_step(c: Component, path: str) -> i32 needs { kernel.Solidcore } fails { kernel.Error } {
+    c.compile().to_assembly_spec().write_step(path)?
 }

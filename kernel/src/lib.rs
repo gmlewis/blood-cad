@@ -38,11 +38,24 @@ struct MeshData {
     indices: Vec<u32>,
 }
 
+struct AsmProduct {
+    name: String,
+    part_number: String,
+    bodies: Vec<StepBodyItem>,
+    children: Vec<(usize, [[f64; 4]; 4], String)>,
+}
+
+struct AsmSession {
+    products: Vec<AsmProduct>,
+    root: usize,
+}
+
 struct State {
     bodies: HashMap<u64, solidcore_ops::Body>,
     meshes: HashMap<u64, MeshData>,
     imports: HashMap<u64, Vec<solidcore_ops::Body>>,
     steps: HashMap<u64, StepSession>,
+    asms: HashMap<u64, AsmSession>,
     next_id: u64,
     last_error: String,
 }
@@ -55,6 +68,7 @@ fn state() -> &'static Mutex<State> {
             meshes: HashMap::new(),
             imports: HashMap::new(),
             steps: HashMap::new(),
+            asms: HashMap::new(),
             next_id: 2,
             last_error: String::new(),
         })
@@ -1213,3 +1227,292 @@ pub extern "C" fn bc_import_free(imp: u64) -> i32 {
 // Keep the unused import warning-free when the boundary helper is compiled out.
 #[allow(dead_code)]
 fn _unused(_: BoundaryLoop, _: InputBoundary) {}
+
+// ---------------------------------------------------------------------------------------------
+// Loft through rotated / translated planar sections (herringbone and helical gears)
+
+/// Loft through `n` closed 2D loops lying in planes `z = z[k]` (XY orientation).
+/// `types[i]` 0 = line (x0,y0,x1,y1), 1 = arc (cx,cy,r,start_rad,sweep_rad);
+/// section `k` uses segments `starts[k] .. starts[k] + counts[k]`.
+#[no_mangle]
+pub unsafe extern "C" fn bc_loft(
+    types: *const u8, types_len: usize,
+    data: *const f64, data_len: usize,
+    starts: *const u32, starts_len: usize,
+    counts: *const u32, counts_len: usize,
+    zs: *const f64, zs_len: usize,
+    degree: u32,
+    cap: u32,
+) -> u64 {
+    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+    let types = slice(types, types_len);
+    let data = slice(data, data_len);
+    let starts = slice(starts, starts_len);
+    let counts = slice(counts, counts_len);
+    let zs = slice(zs, zs_len);
+    if starts.len() != counts.len() || starts.len() != zs.len() || starts.len() < 2 {
+        return fail(&mut st, "loft expects at least two sections with matching arrays".to_string());
+    }
+    let mut sections: Vec<Vec<SweepCurve>> = Vec::new();
+    let mut cursor = 0usize;
+    for k in 0..starts.len() {
+        let start = starts[k] as usize;
+        let count = counts[k] as usize;
+        let plane = Plane {
+            origin: solidcore_record::Vec3::new(0.0, 0.0, zs[k]),
+            x: solidcore_record::Vec3::new(1.0, 0.0, 0.0),
+            y: solidcore_record::Vec3::new(0.0, 1.0, 0.0),
+        };
+        let mut segs: Vec<Seg2> = Vec::with_capacity(count);
+        for i in start..start + count {
+            let ty = match types.get(i) {
+                Some(t) => *t,
+                None => return fail(&mut st, "loft segment index out of range".to_string()),
+            };
+            let seg = if ty == 0 {
+                if cursor + 4 > data.len() {
+                    return fail(&mut st, "loft line data out of range".to_string());
+                }
+                let a = RVec2::new(data[cursor], data[cursor + 1]);
+                let b = RVec2::new(data[cursor + 2], data[cursor + 3]);
+                cursor += 4;
+                Seg2::Line { a, b }
+            } else {
+                if cursor + 5 > data.len() {
+                    return fail(&mut st, "loft arc data out of range".to_string());
+                }
+                let center = RVec2::new(data[cursor], data[cursor + 1]);
+                let radius = data[cursor + 2];
+                let start = data[cursor + 3];
+                let sweep = data[cursor + 4];
+                cursor += 5;
+                Seg2::Arc { center, radius, start, sweep }
+            };
+            segs.push(seg);
+        }
+        let mut curves: Vec<SweepCurve> = Vec::with_capacity(segs.len());
+        for seg in &segs {
+            match SweepCurve::from_seg2(seg, &plane) {
+                Some(c) => curves.push(c),
+                None => return fail(&mut st, "loft: invalid profile segment".to_string()),
+            }
+        }
+        sections.push(curves);
+    }
+    let deg = if degree == 0 { 1 } else { degree };
+    match solidcore_ops::sweep::loft(&sections, deg, cap != 0) {
+        Ok(b) => {
+            set_ok(&mut st);
+            st.put_body(b)
+        }
+        Err(e) => fail(&mut st, format!("loft: {e}")),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// STEP assembly export (AP242 product structure with placed child products)
+
+fn asm_render(st: &State, sess: u64) -> Result<String, String> {
+    let session = st.asms.get(&sess).ok_or_else(|| format!("invalid assembly session {sess}"))?;
+    if session.products.is_empty() {
+        return Err("assembly session has no products".to_string());
+    }
+    let mut header = solidcore_step::write::product::Header::default();
+    header.file_name = "assembly.step".to_string();
+    header.description = "blood-cad assembly".to_string();
+    header.originating_system = "blood-cad".to_string();
+    header.preprocessor_version = "blood-cad".to_string();
+    let products: Vec<solidcore_step::write::product::ExportProduct> = session
+        .products
+        .iter()
+        .map(|p| solidcore_step::write::product::ExportProduct {
+            part_number: p.part_number.clone(),
+            revision: String::new(),
+            name: p.name.clone(),
+            bodies: p
+                .bodies
+                .iter()
+                .map(|item| solidcore_step::write::product::ExportBody {
+                    name: item.name.clone(),
+                    record: &item.record,
+                    color: item.color.map(|(rgb, opacity)| solidcore_step::write::product::Colour {
+                        rgb,
+                        opacity,
+                        name: String::new(),
+                    }),
+                    faces: Vec::new(),
+                    layer: String::new(),
+                    material: None,
+                })
+                .collect(),
+            children: p.children.clone(),
+        })
+        .collect();
+    let root = session.root.min(products.len() - 1);
+    solidcore_step::write::product::products(&products, root, &header)
+        .map_err(|e| format!("assembly step write: {e}"))
+}
+
+#[no_mangle]
+pub extern "C" fn bc_asm_new() -> u64 {
+    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+    let id = st.new_id();
+    st.asms.insert(id, AsmSession { products: Vec::new(), root: 0 });
+    set_ok(&mut st);
+    id
+}
+
+/// Add a product; returns its index (0xFFFFFFFF on error).
+#[no_mangle]
+pub unsafe extern "C" fn bc_asm_add_product(
+    sess: u64,
+    name: *const u8, name_len: usize,
+    part_number: *const u8, part_number_len: usize,
+) -> u32 {
+    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+    let name = str_arg(name, name_len);
+    let part_number = str_arg(part_number, part_number_len);
+    let Some(session) = st.asms.get_mut(&sess) else {
+        st.last_error = format!("invalid assembly session {sess}");
+        return u32::MAX;
+    };
+    let idx = session.products.len();
+    session.products.push(AsmProduct {
+        name: if name.is_empty() { format!("Product{}", idx + 1) } else { name },
+        part_number,
+        bodies: Vec::new(),
+        children: Vec::new(),
+    });
+    set_ok(&mut st);
+    idx as u32
+}
+
+#[no_mangle]
+pub extern "C" fn bc_asm_set_root(sess: u64, product_idx: u32) -> i32 {
+    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+    let Some(session) = st.asms.get_mut(&sess) else {
+        return err0(&mut st, format!("invalid assembly session {sess}"));
+    };
+    if product_idx as usize >= session.products.len() {
+        return err0(&mut st, format!("invalid product index {product_idx}"));
+    }
+    session.root = product_idx as usize;
+    set_ok(&mut st);
+    1
+}
+
+/// Add a body (consuming its handle) to product `product_idx`.
+#[no_mangle]
+pub unsafe extern "C" fn bc_asm_add_body(
+    sess: u64,
+    product_idx: u32,
+    h: u64,
+    name: *const u8, name_len: usize,
+    r: f32, g: f32, b: f32, opacity: f32,
+    has_color: u32,
+) -> i32 {
+    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+    let valid = st.asms.get(&sess).map_or(false, |s| (product_idx as usize) < s.products.len());
+    if !valid {
+        return err0(&mut st, format!("invalid assembly session or product {product_idx}"));
+    }
+    let body = match st.take_body(h) {
+        Ok(body) => body,
+        Err(e) => return err0(&mut st, e),
+    };
+    let (record, _order) = match body.to_record() {
+        Ok(r) => r,
+        Err(e) => return err0(&mut st, format!("step record: {e}")),
+    };
+    let name = {
+        let s = str_arg(name, name_len);
+        if s.is_empty() { "Body".to_string() } else { s }
+    };
+    let color = if has_color != 0 { Some(([r, g, b], opacity)) } else { None };
+    if let Some(session) = st.asms.get_mut(&sess) {
+        session.products[product_idx as usize].bodies.push(StepBodyItem { name, record, color });
+    }
+    set_ok(&mut st);
+    1
+}
+
+/// Place child product `child_idx` in `parent_idx`; `m` is a column-major 4x4 rigid matrix
+/// (columns 0..2 are the rotated x/y/z axes with 0 last, column 3 the origin with 1 last).
+#[no_mangle]
+pub unsafe extern "C" fn bc_asm_add_child(
+    sess: u64,
+    parent_idx: u32,
+    child_idx: u32,
+    occ_name: *const u8, occ_name_len: usize,
+    m: *const f64, m_len: usize,
+) -> i32 {
+    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+    let vals = slice(m, m_len);
+    if vals.len() < 16 {
+        return err0(&mut st, "assembly placement expects 16 f64 values".to_string());
+    }
+    let mut mat = [[0.0f64; 4]; 4];
+    for col in 0..4 {
+        for row in 0..4 {
+            mat[col][row] = vals[col * 4 + row];
+        }
+    }
+    let occ = str_arg(occ_name, occ_name_len);
+    let Some(session) = st.asms.get_mut(&sess) else {
+        return err0(&mut st, format!("invalid assembly session {sess}"));
+    };
+    if parent_idx as usize >= session.products.len() || child_idx as usize >= session.products.len() {
+        { let n = session.products.len(); return err0(&mut st, format!("invalid parent or child product index parent={parent_idx} child={child_idx} len={n}")); }
+    }
+    session.products[parent_idx as usize].children.push((child_idx as usize, mat, occ));
+    set_ok(&mut st);
+    1
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bc_asm_write(
+    sess: u64,
+    path: *const u8, path_len: usize,
+    file_name: *const u8, file_name_len: usize,
+    description: *const u8, description_len: usize,
+) -> i64 {
+    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+    let text = match asm_render(&st, sess) {
+        Ok(t) => t,
+        Err(e) => return err0(&mut st, e) as i64,
+    };
+    let path = str_arg(path, path_len);
+    match std::fs::write(&path, text.as_bytes()) {
+        Ok(()) => {
+            set_ok(&mut st);
+            text.len() as i64
+        }
+        Err(e) => err0(&mut st, format!("write {path}: {e}")) as i64,
+    }
+}
+
+/// Render assembly STEP into a buffer (`out_len == 0` returns required length).
+#[no_mangle]
+pub unsafe extern "C" fn bc_asm_render(sess: u64, out: *mut u8, out_len: usize) -> u64 {
+    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+    let text = match asm_render(&st, sess) {
+        Ok(t) => t,
+        Err(e) => {
+            st.last_error = e;
+            return 0;
+        }
+    };
+    let bytes = text.as_bytes();
+    let n = bytes.len().min(out_len);
+    if !out.is_null() && n > 0 {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, n);
+    }
+    set_ok(&mut st);
+    bytes.len() as u64
+}
+
+#[no_mangle]
+pub extern "C" fn bc_asm_free(sess: u64) -> i32 {
+    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+    if st.asms.remove(&sess).is_some() { 1 } else { 0 }
+}

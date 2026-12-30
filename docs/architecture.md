@@ -38,11 +38,12 @@ Declares `pub extern service Solidcore` with the `bc_*` C symbols and links
 
 ### `brep` — solid tree + evaluator
 Immutable `brep.Shape` tree (`Box`, `Cylinder`, `Cone`, `Sphere`, `Torus`, `Extruded`,
-`Revolved`, `ImportedStep`, `Union`, `Difference`, `Intersect`, `Fillet`, `Chamfer`, `Shell`)
-with `SceneNode { shape, name, color, placement }`. `brep/eval.blood` walks the tree, encodes
-profiles, and calls kernel operations into a body-handle arena; queries free their handles.
-Public queries (`mass_properties`, `bounds`, `tessellate`, `to_step_text`, `write_step`,
-`write_stl`) are offered on `SceneNode` and `Design`.
+`Revolved`, `Loft`, `ImportedStep`, `Union`, `Difference`, `Intersect`, `Fillet`, `Chamfer`,
+`Shell`) with `SceneNode { shape, name, color, placement }`. `brep/eval.blood` walks the tree,
+encodes profiles, and calls kernel operations into a body-handle arena; queries free their
+handles. Public queries (`mass_properties`, `bounds`, `tessellate`, `to_step_text`, `write_step`,
+`write_stl`) are offered on `SceneNode` and `Design`. `brep.AssemblySpec` /
+`AssemblyProduct` export multi-product AP242 assemblies with child placements.
 
 ### `urdf` — robot model
 `Robot`/`Link`/`Joint`/`Inertial` etc. in SI units, analytic and triangle-mesh inertia,
@@ -55,12 +56,14 @@ URDF XML, and MuJoCo MJCF export.
 `compile.blood` flattens the tree into `CompiledLink`s (world transforms in mm/degrees),
 merges `MergeRigid` children, creates URDF links/joints/transmissions, and estimates shape
 bounds for URDF collision geometry. `outputs.blood` produces world-posed `brep.Design`s
-(assembled, exploded, posed, per-link), BOM CSV, inspection JSON, static torque analysis, and
-summary/assembly-plan text.
+(assembled, exploded, posed, per-link) and multi-product `brep.AssemblySpec`s, BOM CSV,
+inspection JSON, static torque analysis, and summary/assembly-plan text.
 
 ### `components` — mechanical library
-Involute gear and cycloidal disk outline generators (`gears.blood`), the six coaxial gearbox
-builders (`gearboxes.blood`), motor presets (`motors.blood`), `StageSpec` + recommendation
+Involute gear and cycloidal disk outline generators (`gears.blood`), stub-tooth harmonic
+geometry (`harmonic_geometry.blood`), the six coaxial gearbox builders (`gearboxes.blood`,
+including herringbone lofted gears and full cycloidal/harmonic mechanisms), two-piece snap
+cartridges (`cartridge.blood`), motor presets (`motors.blood`), `StageSpec` + recommendation
 search (`stages.blood`), and the motorized actuator assembler (`actuator.blood`).
 
 ### `view` — SVG renderer
@@ -78,15 +81,17 @@ and emit standalone Blood packages via `--export-blood`.
 
 ### `kernel/` — SolidCore bridge
 `State` holds a mutex-guarded registry of `solidcore_ops::Body` handles, tessellation meshes,
-import sessions, and STEP export sessions. Booleans consume both operands; STEP export
-sessions take ownership and convert bodies to records via `to_record`. Extrusion builds
-record `Region2` loops with exact line/arc segments and calls
+import sessions, STEP export sessions, and multi-product assembly sessions. Booleans consume
+both operands; STEP export sessions take ownership and convert bodies to records via
+`to_record`. Extrusion builds record `Region2` loops with exact line/arc segments and calls
 `solidcore_ops::prism::extrude_planar_regions`; revolutions use
-`solidcore_ops::sweep::revolve`; fillet/chamfer select record edges geometrically and call
+`solidcore_ops::sweep::revolve`; loft joins line/arc sections with `solidcore_ops::sweep::loft`;
+fillet/chamfer select record edges geometrically and call
 `solidcore_ops::blend::blend_ordered`; shell selects planar faces and calls
 `solidcore_ops::offset::shell`; tessellation uses `solidcore_tess::plan`; STEP export uses
-`solidcore_step::write::product::bodies`; STEP import parses with `solidcore_step::p21` and
-`solidcore_step::topology::read_solids`.
+`solidcore_step::write::product::bodies` (single body) and
+`solidcore_step::write::product::products` (assembly hierarchy); STEP import parses with
+`solidcore_step::p21` and `solidcore_step::topology::read_solids`.
 
 ## Units and coordinates
 

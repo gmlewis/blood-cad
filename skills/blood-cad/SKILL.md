@@ -50,15 +50,17 @@ blood check                             # whole workspace
 ```
 
 Every CLI-backed design (`cadcli.run_component` / `cadcli.run_design`) accepts a common set of
-flags: `-o/--out <path>`, `--step`, `--stl`, `--svg`, `--svg-sheet`, `--png`, `--urdf`,
-`--bom <path|- >`, `--inspect-json`, `--analyze`, `--mass`, `--info`, `--print-parts <dir>`,
-`--exploded`, `--chord <mm>`, `--view <iso|front|top|...>`, `--help`.
+flags: `-o/--out <path>`, `--step`, `--assembly-step`, `--stl`, `--svg`, `--svg-sheet`, `--png`,
+`--urdf`, `--bom <path|- >`, `--inspect-json`, `--analyze`, `--mass`, `--info`,
+`--print-parts <dir>`, `--exploded`, `--chord <mm>`, `--view <iso|front|top|...>`, `--help`.
+`--step` writes a flat STEP for single-link designs and an AP242 product hierarchy when the
+component has multiple links; `--assembly-step` always writes the multi-product assembly.
 
 ## Choose your layer
 
 1. **Raw solids** — `brep.Shape` / `brep.SceneNode`: fastest for one part. Fluent tree, kernel
-   evaluates on demand: box/cylinder/cone/sphere/torus, extrusions, revolutions, union/subtract/
-   intersect, fillet, chamfer, shell.
+   evaluates on demand: box/cylinder/cone/sphere/torus, extrusions, revolutions, multi-section
+   lofts, union/subtract/intersect, fillet, chamfer, shell.
    ```blood
    let part = brep.Shape.box(60.0, 40.0, 8.0).with_name("plate")
        .fillet(1.5, brep.EdgeSelector.on_horizontal_plane(4.0))
@@ -73,8 +75,9 @@ flags: `-o/--out <path>`, `--step`, `--stl`, `--svg`, `--svg-sheet`, `--png`, `-
        .add_mate_mm_deg("hinge", 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, geom.Vec3.unit_y())
        .attach("joint", "hinge", child, "origin", cad.JointSpec.revolute_deg(-90.0, 90.0, 5.0, 2.0))
    ```
-3. **Components library** — `components`: involute spur/ring gears, cycloidal disks, six gearbox
-   topologies, BLDC/A12/NEMA motor presets, stage recommendations, motorized actuators.
+3. **Components library** — `components`: involute spur/helical/herringbone and ring gears,
+   cycloidal disks, six full gearbox topologies, snap cartridges, BLDC/A12/NEMA motor presets,
+   stage recommendations, motorized actuators.
 4. **Studios** — CLI generators for gearbox / actuator configurations that emit runnable Blood
    packages or export STEP/STL/PNG directly.
 

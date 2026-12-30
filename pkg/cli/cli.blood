@@ -6,7 +6,8 @@ pub fn help_text(prog: str, description: str, default_name: str) -> str {
     s.push("Options:\n")
     s.push("  -o, --out <path>       Write output (format by extension: .step .stl .json .urdf .csv .png)\n")
     s.push("  --step <path>          Write assembled STEP (ISO 10303-21, AP242)\n")
-    s.push("  --exploded <path>      Write exploded STEP (scale 1.0)\n")
+    s.push("  --exploded <path>      Write exploded STEP (scale 1.0)
+  --assembly-step <path> Write STEP with AP242 product structure (one product per link)\n")
     s.push("  --stl <path>           Write tessellated ASCII STL\n")
     s.push("  --urdf <path>          Write URDF XML\n")
     s.push("  --bom <path>           Write bill of materials CSV ('-' for stdout)\n")
@@ -128,6 +129,7 @@ fn run_inner(
     let out_path = ""
     let step_path = ""
     let exploded_path = ""
+    let assembly_step_path = ""
     let stl_path = ""
     let urdf_path = ""
     let bom_path = ""
@@ -172,6 +174,10 @@ fn run_inner(
         } else if a == "--step" {
             if !has_value(args, i) { fail IoFail.Usage { message: "--step expects a path" } }
             step_path = args[i + 1]
+            i += 2
+        } else if a == "--assembly-step" {
+            if !has_value(args, i) { fail IoFail.Usage { message: "--assembly-step expects a path" } }
+            assembly_step_path = args[i + 1]
             i += 2
         } else if a == "--exploded" {
             if !has_value(args, i) { fail IoFail.Usage { message: "--exploded expects a path" } }
@@ -228,7 +234,11 @@ fn run_inner(
     let errors: Vec<str> = []
     let wrote = false
     if step_path != "" {
-        let _ = comp.to_design().write_step(step_path)?
+        let _ = comp.write_step(step_path)?
+        wrote = true
+    }
+    if assembly_step_path != "" {
+        let _ = comp.write_assembly_step(assembly_step_path)?
         wrote = true
     }
     if exploded_path != "" {
@@ -395,24 +405,24 @@ fn run_design_inner(
     }
     let wrote = false
     if step_path != "" {
-        let _ = d.clone().write_step(step_path)?
+        let _ = d.write_step(step_path)?
         wrote = true
     }
     if stl_path != "" {
-        let _ = d.clone().write_stl(stl_path, chord)?
+        let _ = d.write_stl(stl_path, chord)?
         wrote = true
     }
     if svg_path != "" {
-        view.write_design_svg(d.clone(), svg_path, view.ViewConfig.iso(), chord)?
+        view.write_design_svg(d, svg_path, view.ViewConfig.iso(), chord)?
         wrote = true
     }
     if sheet_path != "" {
-        view.write_design_sheet_svg(d.clone(), sheet_path, chord)?
+        view.write_design_sheet_svg(d, sheet_path, chord)?
         wrote = true
     }
     if png_path != "" {
         let tmp = "/tmp/blood-cad-${default_name}.step"
-        let _ = d.clone().write_step(tmp)?
+        let _ = d.write_step(tmp)?
         let cmd = std.sys.argv_command([
             "solidcraft-cli", "snapshot", "--in", tmp, "--out", png_path.clone(), "--view", "iso",
             "--no-grid", "--width", "800", "--height", "800",
@@ -433,7 +443,7 @@ fn run_design_inner(
     }
     if !wrote && !info {
         let p = "${default_name}.step"
-        let _ = d.clone().write_step(p)?
+        let _ = d.write_step(p)?
         eprint_line("wrote $p")
     }
     0

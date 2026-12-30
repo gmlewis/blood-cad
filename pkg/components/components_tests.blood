@@ -1,5 +1,35 @@
 namespace components
 
+fn has_body_name(c: cad.Component, name: str) -> bool {
+    for b in c.bodies {
+        if b.name == name {
+            return true
+        }
+    }
+    false
+}
+
+fn has_body_recursive(c: cad.Component, name: str) -> bool {
+    if has_body_name(c, name) {
+        return true
+    }
+    for a in c.attachments {
+        if has_body_recursive(a.child, name) {
+            return true
+        }
+    }
+    false
+}
+
+fn design_has_node(d: brep.Design, name: str) -> bool {
+    for n in d.nodes {
+        if n.name == name {
+            return true
+        }
+    }
+    false
+}
+
 test "gearbox ratio formulas match defaults" {
     let p = PlanetaryParams.new()
     assert std.f64.abs(planetary_ratio(p) - (1.0 + 52.0 / 12.0)) < 1.0e-12
@@ -58,6 +88,15 @@ test "motor presets and aliases" {
     let m = motor_preset("5010_360kv") ?? a12_preset()
     assert std.f64.abs(m.rated_torque_nm - (8.27 / 360.0) * 15.0) < 1.0e-12
     assert motor_presets().len() == 14
+    let n17 = motor_preset("nema17") ?? a12_preset()
+    assert std.f64.abs(n17.face_mm - 42.3) < 1.0e-9
+    assert std.f64.abs(n17.bolt_spacing_mm - 31.0) < 1.0e-9
+    assert std.f64.abs(n17.pilot_diameter_mm - 22.0) < 1.0e-9
+    assert std.f64.abs(n17.shaft_diameter_mm - 5.0) < 1.0e-9
+    let n42 = motor_preset("nema42") ?? a12_preset()
+    assert std.f64.abs(n42.face_mm - 110.0) < 1.0e-9
+    assert std.f64.abs(n42.pilot_diameter_mm - 95.0) < 1.0e-9
+    assert std.f64.abs(n42.shaft_diameter_mm - 19.05) < 1.0e-9
 }
 
 test "stage specs validate and build all topologies" {
@@ -72,19 +111,55 @@ test "stage specs validate and build all topologies" {
         let s = stepped_gearbox(SteppedParams.new())
         assert s.bodies.len() == 9
         let w = wolfrom_gearbox(WolfromParams.new())
-        assert w.bodies.len() == 9
+        assert w.bodies.len() == 12
         let c = cycloidal_gearbox(CycloidalParams.new())
-        assert c.bodies.len() >= 5
+        assert c.bodies.len() == 24
+        assert c.mates.contains("input") && c.mates.contains("output") && c.mates.contains("mount")
+        for name in ["ring", "ring_pin_1", "disk_1", "disk_2", "eccentric_cam_1", "output_pin_1", "output_plate"] {
+            assert has_body_name(c, name)
+        }
         let h = harmonic_gearbox(HarmonicParams.new())
-        assert h.bodies.len() == 4
+        assert h.bodies.len() == 5
+        assert h.mates.contains("output") && h.mates.contains("input")
+        for name in ["flexspline_teeth", "flexspline_cup", "flexspline_diaphragm", "circular_spline", "wave_generator"] {
+            assert has_body_name(h, name)
+        }
         let f = flat_harmonic_gearbox(FlatHarmonicParams.new())
-        assert f.bodies.len() == 3
+        assert f.bodies.len() == 4
+        assert f.mates.contains("output") && f.mates.contains("input")
+        for name in ["ring_fixed", "ring_output", "flexspline_ring", "wave_generator"] {
+            assert has_body_name(f, name)
+        }
     }
 }
 
-test "actuator component compiles with joints and mates" {
+test "herringbone topologies have bodies and nonzero volumes" {
     provide { kernel.Solidcore } {
-        let spec = ActuatorSpec.new(StageSpec.Planetary(PlanetaryParams.new()), motor_preset("5010_360kv") ?? a12_preset())
+        let pp = PlanetaryParams.new().with_module(1.0).with_sun_teeth(8).with_planet_teeth(8)
+            .with_planet_count(2).with_gear_length(2.0).with_num_elbows(4)
+        let p = planetary_gearbox(pp)
+        assert p.bodies.len() == 5
+        let pv = p.to_design().total_volume_mm3() catch { kernel.Error { .. } => 0.0 }
+        assert pv > 1000.0
+        let sp = SteppedParams.new().with_module(1.0).with_sun_teeth(8).with_planet_sun_teeth(8)
+            .with_planet_ring_teeth(6).with_planet_count(2).with_num_elbows(4)
+        let s = stepped_gearbox(sp)
+        assert s.bodies.len() == 7
+        let sv = s.to_design().total_volume_mm3() catch { kernel.Error { .. } => 0.0 }
+        assert sv > 1000.0
+        let wp = WolfromParams.new().with_module(1.0).with_sun_teeth(8).with_planet_teeth(8)
+            .with_ring_diff(2).with_planet_count(2).with_num_elbows(4)
+        let w = wolfrom_gearbox(wp)
+        assert w.bodies.len() == 9
+        let wv = w.to_design().total_volume_mm3() catch { kernel.Error { .. } => 0.0 }
+        assert wv > 1000.0
+    }
+}
+
+test "motorized actuator covers hubs, motors, fasteners and diagnostics" {
+    provide { kernel.Solidcore } {
+        let motor = motor_preset("5010_360kv") ?? a12_preset()
+        let spec = ActuatorSpec.new(StageSpec.Planetary(PlanetaryParams.new()), motor)
         let c = motorized_gearbox("actuator", spec)
         let model = c.compile()
         assert model.links.len() == 3
@@ -92,5 +167,70 @@ test "actuator component compiles with joints and mates" {
         let robot = model.to_robot()
         assert robot.diagnostics().is_empty()
         assert c.total_mass_kg() > 0.0
+        assert c.bodies.len() == 8
+        assert c.body_count() == 17
+        for name in ["motor", "motor_shaft", "motor_cap", "motor_enclosure", "cap_screw_1", "cap_screw_4"] {
+            assert has_body_name(c, name)
+        }
+        assert has_body_recursive(c, "output_hub")
+        assert has_body_recursive(c, "output_collar")
+        assert c.bom().lines.len() >= 2
+        // NEMA stepper adds the front pilot boss.
+        let nspec = ActuatorSpec.new(StageSpec.Cycloidal(CycloidalParams.new()), motor_preset("nema17") ?? a12_preset())
+        let nc = motorized_gearbox("nema_act", nspec)
+        assert has_body_name(nc, "motor_pilot")
+        assert nc.compile().to_robot().diagnostics().is_empty()
+        // A12 outrunner adds bell/stator/prop adapter; shroud and hub extension are optional.
+        let aspec = ActuatorSpec.new(StageSpec.Harmonic(HarmonicParams.new()), a12_preset())
+            .with_moteus_shroud(true).with_free_length(8.0)
+        let ac = motorized_gearbox("a12_act", aspec)
+        for name in ["motor", "a12_stator", "a12_prop_adapter", "moteus_shroud"] {
+            assert has_body_name(ac, name)
+        }
+        assert has_body_recursive(ac, "output_hub_extension")
+        assert ac.compile().to_robot().diagnostics().is_empty()
+        // Two identical stages add a fourth link and third joint.
+        let dspec = ActuatorSpec.new(StageSpec.Planetary(PlanetaryParams.new()), motor).with_stages(2)
+        let dc = motorized_gearbox("two_stage", dspec)
+        let dm = dc.compile()
+        assert dm.links.len() == 4 && dm.joints.len() == 3
+        assert dm.to_robot().diagnostics().is_empty()
+    }
+}
+
+test "snap cartridge covers stepped and wolfrom stages" {
+    provide { kernel.Solidcore } {
+        let s = snap_cartridge(StageSpec.Stepped(SteppedParams.new()))
+        assert s.is_some()
+        match s {
+            .Some(cart) => {
+                assert cart.kind == "stepped"
+                assert cart.snap_count == 6
+                assert cart.bottom_print.nodes.len() == 5
+                assert cart.top_print.nodes.len() == 10
+                assert cart.assembled.nodes.len() == 15
+                assert cart.exploded.nodes.len() == 15
+                assert cart.z_split_mm > 0.0 && cart.total_length_mm > cart.z_split_mm
+                for name in ["snap_pin_1", "snap_pin_6", "ring_sleeve", "ring_gear", "sun_gear"] {
+                    assert design_has_node(cart.assembled, name)
+                }
+            }
+            .None => assert false
+        }
+        let w = snap_cartridge(StageSpec.Wolfrom(WolfromParams.new()))
+        assert w.is_some()
+        match w {
+            .Some(cart) => {
+                assert cart.kind == "wolfrom"
+                assert cart.snap_count == 6
+                assert cart.bottom_print.nodes.len() == 8
+                assert cart.top_print.nodes.len() == 11
+                for name in ["snap_pin_1", "snap_pin_6", "casing_upper", "fixed_ring", "output_ring"] {
+                    assert design_has_node(cart.assembled, name)
+                }
+            }
+            .None => assert false
+        }
+        assert snap_cartridge(StageSpec.Planetary(PlanetaryParams.new())).is_none()
     }
 }

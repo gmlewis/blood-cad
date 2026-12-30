@@ -189,7 +189,7 @@ pub fn render_design_sheet_svg(d: brep.Design, chord_mm: f64) -> str needs { ker
     ]
     for i in 0..4 {
         let p = panels[i]
-        let inner = render_mesh_svg(mesh.clone(), p.1)
+        let inner = render_mesh_svg(mesh, p.1)
         let x = if i % 2 == 0 { 0 } else { w }
         let y = if i < 2 { 0 } else { h }
         // Strip the outer <svg> wrapper and place the contents in a translated group.

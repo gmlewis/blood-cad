@@ -49,7 +49,7 @@ pub fn encode_profile(p: sketch.Profile2D) -> EncodedProfile {
         starts: []
         counts: []
     }
-    let enc = encode_loop(enc, p.outer.segs.clone(), 0)
+    let enc = encode_loop(enc, p.outer.segs, 0)
     let n = p.holes.len()
     for i in 0..n {
         enc = encode_loop(enc, p.holes[i].segs.clone(), 1)
@@ -72,4 +72,47 @@ pub fn plane_x_axis(p: geom.Plane) -> Vec<f64> {
 pub fn plane_y_axis(p: geom.Plane) -> Vec<f64> {
     let v = p.v_axis()
     [v.x, v.y, v.z]
+}
+
+/// Encoded loft sections for `kernel.Solidcore.bc_loft`.
+pub struct EncodedLoft {
+    pub types: Vec<u8>
+    pub data: Vec<f64>
+    pub starts: Vec<u32>
+    pub counts: Vec<u32>
+    pub zs: Vec<f64>
+}
+
+/// Encode each section's outer loop (holes are ignored by loft; subtract bores afterwards).
+pub fn encode_loft_sections(sections: Vec<LoftSection>) -> EncodedLoft {
+    let types: Vec<u8> = []
+    let data: Vec<f64> = []
+    let starts: Vec<u32> = []
+    let counts: Vec<u32> = []
+    let zs: Vec<f64> = []
+    for sec in sections {
+        starts.push(types.len().to_u32())
+        counts.push(sec.profile.outer.segs.len().to_u32())
+        zs.push(sec.z)
+        for s in sec.profile.outer.segs {
+            match s {
+                sketch.Seg2.Line { a, b } => {
+                    types.push(0)
+                    data.push(a.x)
+                    data.push(a.y)
+                    data.push(b.x)
+                    data.push(b.y)
+                }
+                sketch.Seg2.Arc { center, radius, start_deg, sweep_deg } => {
+                    types.push(1)
+                    data.push(center.x)
+                    data.push(center.y)
+                    data.push(radius)
+                    data.push(geom.deg_to_rad(start_deg))
+                    data.push(geom.deg_to_rad(sweep_deg))
+                }
+            }
+        }
+    }
+    EncodedLoft { types, data, starts, counts, zs }
 }

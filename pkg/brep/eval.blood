@@ -26,6 +26,7 @@ pub struct MassProperties {
     pub inertia: geom.Mat3
 }
 
+@derive(Copy)
 pub struct Bounds {
     pub min: geom.Vec3
     pub max: geom.Vec3
@@ -151,6 +152,16 @@ fn eval_shape(move shape: Shape) -> u64 needs { kernel.Solidcore } fails { kerne
                     angle_deg, 1,
                 ),
                 "revolve",
+            )?
+        }
+        Shape.Loft { sections, degree } => {
+            let enc = encode_loft_sections(sections)
+            kernel.require_handle(
+                kernel.Solidcore.bc_loft(
+                    enc.types, enc.data, enc.starts, enc.counts, enc.zs,
+                    degree.to_u32(), 1,
+                ),
+                "loft",
             )?
         }
         Shape.ImportedStep { text } => {
@@ -441,6 +452,158 @@ pub fn SceneNode.write_stl(node: SceneNode, path: str, chord_mm: f64) -> i32 nee
 
 pub fn Design.write_stl(d: Design, path: str, chord_mm: f64) -> i32 needs { kernel.Solidcore, std.sys.Fs } fails { kernel.Error, std.sys.IoError } {
     let m = d.tessellate(chord_mm)?
-    std.sys.Fs.write(path, std.bytes.of_str(m.to_stl_ascii(d.name.clone())))?
+    std.sys.Fs.write(path, std.bytes.of_str(m.to_stl_ascii(d.name)))?
     0
+}
+
+// ---------------------------------------------------------------------------------------------
+// STEP assembly export (AP242 products with placed child products)
+
+/// One product (part or sub-assembly) in an `AssemblySpec`.
+pub struct AssemblyProduct {
+    pub name: str
+    pub part_number: str
+    pub bodies: Vec<SceneNode>
+    pub children: Vec<AssemblyChild>
+}
+
+/// A placed child product reference: `child_index` into `AssemblySpec.products`.
+pub struct AssemblyChild {
+    pub child_index: u64
+    pub occurrence: str
+    pub placement: geom.Transform
+}
+
+/// A multi-product STEP assembly; `products[0]` is the top-level assembly.
+pub struct AssemblySpec {
+    pub name: str
+    pub description: str
+    pub products: Vec<AssemblyProduct>
+}
+
+pub fn AssemblyProduct.new(move name: str) -> AssemblyProduct {
+    AssemblyProduct { name: name.clone(), part_number: name, bodies: [], children: [] }
+}
+
+pub fn AssemblyProduct.with_part_number(move p: AssemblyProduct, move part_number: str) -> AssemblyProduct {
+    AssemblyProduct { part_number, ..p }
+}
+
+pub fn AssemblyProduct.add_body(move p: AssemblyProduct, move node: SceneNode) -> AssemblyProduct {
+    let bodies = p.bodies
+    bodies.push(node)
+    AssemblyProduct { bodies, ..p }
+}
+
+pub fn AssemblyProduct.add_child(
+    move p: AssemblyProduct, child_index: u64, move occurrence: str, placement: geom.Transform,
+) -> AssemblyProduct {
+    let children = p.children
+    children.push(AssemblyChild { child_index, occurrence, placement })
+    AssemblyProduct { children, ..p }
+}
+
+pub fn AssemblySpec.new(move name: str, move products: Vec<AssemblyProduct>) -> AssemblySpec {
+    AssemblySpec { name, description: "", products }
+}
+
+pub fn AssemblySpec.with_description(move a: AssemblySpec, move description: str) -> AssemblySpec {
+    AssemblySpec { description, ..a }
+}
+
+fn placement_matrix(t: geom.Transform) -> Vec<f64> {
+    let r = t.rot
+    [
+        r.m00, r.m10, r.m20, 0.0,
+        r.m01, r.m11, r.m21, 0.0,
+        r.m02, r.m12, r.m22, 0.0,
+        t.trans.x, t.trans.y, t.trans.z, 1.0,
+    ]
+}
+
+fn build_asm_session(spec: AssemblySpec) -> u64 needs { kernel.Solidcore } fails { kernel.Error } {
+    let sess = kernel.require_handle(kernel.Solidcore.bc_asm_new(), "assembly session")?
+    let n = spec.products.len()
+    if n == 0 {
+        fail kernel.Error.new("assembly has no products")
+    }
+    // Register all products first so child indices resolve.
+    for i in 0..n {
+        let p = spec.products[i].clone()
+        let idx = kernel.Solidcore.bc_asm_add_product(
+            sess, std.bytes.of_str(p.name), std.bytes.of_str(p.part_number),
+        )
+        if idx == 4294967295 {
+            fail kernel.Error.new("assembly add product: ${kernel.last_error()}")
+        }
+    }
+    for i in 0..n {
+        let p = spec.products[i].clone()
+        let idx = i.to_u32()
+        let nb = p.bodies.len()
+        for j in 0..nb {
+            let node = p.bodies[j].clone()
+            let name = if node.name.is_empty() { "body-${j + 1}" } else { node.name.clone() }
+            let color = node.color
+            let h = eval_node(node)?
+            let _ = kernel.require_ok(
+                kernel.Solidcore.bc_asm_add_body(
+                    sess, idx, h, std.bytes.of_str(name),
+                    color.r.to_f32(), color.g.to_f32(), color.b.to_f32(), 1.0, 1,
+                ),
+                "assembly add body",
+            )?
+        }
+    }
+    for i in 0..n {
+        let p = spec.products[i].clone()
+        let idx = i.to_u32()
+        let nc = p.children.len()
+        for k in 0..nc {
+            let c = p.children[k].clone()
+            let m = placement_matrix(c.placement)
+            let _ = kernel.require_ok(
+                kernel.Solidcore.bc_asm_add_child(sess, idx, c.child_index.to_u32(), std.bytes.of_str(c.occurrence), m),
+                "assembly add child",
+            )?
+        }
+    }
+    let _ = kernel.require_ok(kernel.Solidcore.bc_asm_set_root(sess, 0), "assembly root")?
+    sess
+}
+
+/// Render an assembly as AP242 STEP text with a product structure.
+pub fn AssemblySpec.to_step_text(spec: AssemblySpec) -> str needs { kernel.Solidcore } fails { kernel.Error } {
+    let sess = build_asm_session(spec)?
+    defer kernel.Solidcore.bc_asm_free(sess)
+    let empty: Vec<u8> = []
+    let required = kernel.Solidcore.bc_asm_render(sess, mut empty)
+    if required == 0 {
+        fail kernel.Error.new("assembly render: ${kernel.last_error()}")
+    }
+    let buf: Vec<u8> = Vec.filled(required, 0)
+    let _ = kernel.Solidcore.bc_asm_render(sess, mut buf)
+    let text = std.text.from_utf8_slice(buf) ?? ""
+    if text.is_empty() {
+        fail kernel.Error.new("assembly render produced non-UTF-8 text")
+    }
+    text
+}
+
+/// Write an assembly as AP242 STEP text with a product structure.
+pub fn AssemblySpec.write_step(spec: AssemblySpec, path: str) -> i32 needs { kernel.Solidcore } fails { kernel.Error } {
+    let file_name = "${spec.name}.step"
+    let description = spec.description.clone()
+    let sess = build_asm_session(spec)?
+    defer kernel.Solidcore.bc_asm_free(sess)
+    let n = kernel.Solidcore.bc_asm_write(
+        sess,
+        std.bytes.of_str(path),
+        std.bytes.of_str(file_name),
+        std.bytes.of_str(description),
+    )
+    if n < 0 {
+        fail kernel.Error.new("assembly write: ${kernel.last_error()}")
+    }
+    n.to_i32()
 }

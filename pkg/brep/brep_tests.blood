@@ -43,8 +43,8 @@ test "extruded rounded rect with hole" {
 test "step export and re-import round trip" {
     provide { kernel.Solidcore } {
         let n = Shape.box(20.0, 10.0, 5.0).with_name("block")
-        let v1 = n.clone().volume_mm3()?
-        let text = n.clone().to_step_text()?
+        let v1 = n.volume_mm3()?
+        let text = n.to_step_text()?
         assert text.contains("ISO-10303-21")
         assert text.contains("MANIFOLD_SOLID_BREP")
         let back = Shape.imported_step(text).with_name("reimported")
@@ -109,5 +109,47 @@ test "design writes multi-body step file" {
         assert text.contains("base") && text.contains("post")
         let b = d.bounds()?
         assert std.f64.abs(b.max.z - 11.0) < 1.0e-9
+    }
+}
+
+test "loft through two squares forms a frustum" {
+    provide { kernel.Solidcore } {
+        let bottom = brep.LoftSection.new(sketch.Profile2D.new(sketch.Loop2.centered_rect(10.0, 10.0)), 0.0)
+        let top = brep.LoftSection.new(sketch.Profile2D.new(sketch.Loop2.centered_rect(20.0, 20.0)), 10.0)
+        let n = brep.Shape.lofted([bottom, top], 1).with_name("frustum")
+        let v = n.volume_mm3()?
+        assert std.f64.abs(v - 7000.0 / 3.0) / (7000.0 / 3.0) < 1.0e-4
+        let b = n.bounds()?
+        assert std.f64.abs(b.max.z - 10.0) < 1.0e-9
+    }
+}
+
+test "loft through twisted sections keeps volume" {
+    provide { kernel.Solidcore } {
+        let p = sketch.Profile2D.new(sketch.Loop2.centered_rect(10.0, 10.0))
+        let s0 = brep.LoftSection.new(p.clone(), -5.0)
+        let s1 = brep.LoftSection.new(p.clone(), 0.0).rotated_deg(15.0)
+        let s2 = brep.LoftSection.new(p, 5.0)
+        let n = brep.Shape.lofted([s0, s1, s2], 1).with_name("twist")
+        let v = n.volume_mm3()?
+        assert std.f64.abs(v - 1000.0) / 1000.0 < 2.0e-2
+    }
+}
+
+test "assembly step export has product structure" {
+    provide { kernel.Solidcore } {
+        let child = brep.AssemblyProduct.new("child")
+            .add_body(brep.Shape.box(4.0, 4.0, 4.0).with_name("block"))
+        let root = brep.AssemblyProduct.new("asm")
+            .add_child(1, "child_occurrence", geom.Transform.from_translation(10.0, 0.0, 0.0))
+        let spec = brep.AssemblySpec.new("asm", [root, child]).with_description("two product assembly")
+        let text = spec.to_step_text()?
+        assert text.contains("NEXT_ASSEMBLY_USAGE_OCCURRENCE")
+        assert text.contains("PRODUCT(")
+        let path = "/tmp/blood-cad-assembly-test.step"
+        let _ = spec.write_step(path)?
+        let back = brep.Shape.imported_step(text).with_name("reimport")
+        let v = back.volume_mm3()?
+        assert std.f64.abs(v - 64.0) < 1.0e-6
     }
 }

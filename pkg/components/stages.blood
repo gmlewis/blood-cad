@@ -228,7 +228,7 @@ pub fn recommend_stages(goal: f64, bases: Vec<StageSpec>, within: f64) -> Vec<St
                             let zp = imax(bracket_to_u64(std.f64.max(zp_f, 0.0)).to_i64() + dz, 6).to_u64()
                             if zp < 8 || zp > 60 { continue }
                             if (zs + zp) % p.planet_count != 0 { continue }
-                            let spec = StageSpec.Planetary(p.clone().with_sun_teeth(zs).with_planet_teeth(zp))
+                            let spec = StageSpec.Planetary(p.with_sun_teeth(zs).with_planet_teeth(zp))
                             consider(mut cands, goal, within, spec, "planetary", stages, (zs + zp * 2).to_f64())
                         }
                     }
@@ -249,7 +249,7 @@ pub fn recommend_stages(goal: f64, bases: Vec<StageSpec>, within: f64) -> Vec<St
                                 let zp1 = imax(bracket_to_u64(std.f64.max(zp1_f, 0.0)).to_i64() + dz, 6).to_u64()
                                 if zp1 < 10 || zp1 > 60 { continue }
                                 if (zs + zp1) % p.planet_count != 0 { continue }
-                                let spec = StageSpec.Stepped(p.clone().with_sun_teeth(zs).with_planet_sun_teeth(zp1).with_planet_ring_teeth(zp2))
+                                let spec = StageSpec.Stepped(p.with_sun_teeth(zs).with_planet_sun_teeth(zp1).with_planet_ring_teeth(zp2))
                                 consider(mut cands, goal, within, spec, "stepped", stages, (zs + zp1 + zp2).to_f64())
                             }
                         }
@@ -276,7 +276,7 @@ pub fn recommend_stages(goal: f64, bases: Vec<StageSpec>, within: f64) -> Vec<St
                             for dz in -1i64..=1i64 {
                                 let zp = imax(bracket_to_u64(std.f64.max(x_f, 0.0)).to_i64() + dz, 6).to_u64()
                                 if zp < 8 || zp > 48 { continue }
-                                let spec = StageSpec.Wolfrom(p.clone().with_sun_teeth(zs).with_planet_teeth(zp).with_ring_diff(diff))
+                                let spec = StageSpec.Wolfrom(p.with_sun_teeth(zs).with_planet_teeth(zp).with_ring_diff(diff))
                                 let r = spec.ratio().abs()
                                 let tot = if stages == 1 { r } else { r * r }
                                 if tot < target * 0.9 || tot > target * 1.1 { continue }
@@ -296,7 +296,7 @@ pub fn recommend_stages(goal: f64, bases: Vec<StageSpec>, within: f64) -> Vec<St
                         let total = if stages == 1 { ratio } else { ratio * ratio }
                         if total < goal * (1.0 - within) || total > goal * (1.0 + within) { continue }
                         let ecc = p.eccentricity_mm * (p.num_lobes.to_f64() + 1.0) / (ratio + 1.0)
-                        let spec = StageSpec.Cycloidal(p.clone().with_lobes(lobes).with_eccentricity(ecc))
+                        let spec = StageSpec.Cycloidal(p.with_lobes(lobes).with_eccentricity(ecc))
                         consider(mut cands, goal, within, spec, "cycloidal", stages, lobes.to_f64())
                     }
                 }
@@ -310,7 +310,7 @@ pub fn recommend_stages(goal: f64, bases: Vec<StageSpec>, within: f64) -> Vec<St
                         let ratio = flex.to_f64() / diff.to_f64()
                         let total = if stages == 1 { ratio } else { ratio * ratio }
                         if total < goal * (1.0 - within) || total > goal * (1.0 + within) { continue }
-                        let spec = StageSpec.Harmonic(p.clone().with_flex_teeth(flex).with_tooth_diff(diff))
+                        let spec = StageSpec.Harmonic(p.with_flex_teeth(flex).with_tooth_diff(diff))
                         consider(mut cands, goal, within, spec, "harmonic", stages, flex.to_f64())
                     }
                 }
@@ -324,7 +324,7 @@ pub fn recommend_stages(goal: f64, bases: Vec<StageSpec>, within: f64) -> Vec<St
                         let ratio = flex.to_f64() / diff.to_f64()
                         let total = if stages == 1 { ratio } else { ratio * ratio }
                         if total < goal * (1.0 - within) || total > goal * (1.0 + within) { continue }
-                        let spec = StageSpec.FlatHarmonic(p.clone().with_flex_teeth(flex).with_tooth_diff(diff))
+                        let spec = StageSpec.FlatHarmonic(p.with_flex_teeth(flex).with_tooth_diff(diff))
                         consider(mut cands, goal, within, spec, "flat-harmonic", stages, flex.to_f64())
                     }
                 }

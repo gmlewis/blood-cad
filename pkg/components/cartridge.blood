@@ -1,0 +1,295 @@
+namespace components
+
+/// Complete printable and assembled views of a two-piece snap-together gearbox cartridge.
+/// Stepped planetary and Wolfrom (3K) stages split along the inter-tier plane into a
+/// bottom half with female snap sockets and a top half with male snap pins.
+pub struct SnapCartridge {
+    pub name: str
+    pub kind: str
+    pub bottom_print: brep.Design
+    pub top_print: brep.Design
+    pub assembled: brep.Design
+    pub exploded: brep.Design
+    pub z_split_mm: f64
+    pub total_length_mm: f64
+    pub snap_count: u64
+}
+
+fn cart_find_node(comp: cad.Component, body_name: str) -> Option<brep.SceneNode> {
+    for b in comp.bodies {
+        if b.name == body_name {
+            return .Some(b.body.clone())
+        }
+    }
+    .None
+}
+
+fn cart_push_named(mut nodes: Vec<brep.SceneNode>, comp: cad.Component, body_name: str) {
+    match cart_find_node(comp, body_name) {
+        .Some(n) => nodes.push(n)
+        .None => ()
+    }
+}
+
+fn cart_snap_angles() -> Vec<f64> {
+    [0.0, 55.0, 120.0, 180.0, 240.0, 300.0]
+}
+
+/// Revolved stepped snap pin profile extending downward (-Z) from the mating face at z = 0.
+/// `base_extra_mm` lengthens the straight base stem (used to bridge a tier gap).
+fn cart_pin_profile(rb: f64, rn: f64, rt: f64, base_extra_mm: f64) -> sketch.Profile2D {
+    let stem = 0.9 + base_extra_mm
+    let y1 = -stem
+    let y2 = y1 - 0.4
+    let y3 = y2 - 0.6
+    let y4 = y3 - 0.4
+    let y5 = y4 - 0.8
+    let y6 = y5 - 0.8
+    let pts: Vec<geom.Vec2> = [
+        geom.Vec2 { x: 0.0, y: 0.0 },
+        geom.Vec2 { x: rb, y: 0.0 },
+        geom.Vec2 { x: rb, y: y1 },
+        geom.Vec2 { x: rn, y: y2 },
+        geom.Vec2 { x: rn, y: y3 },
+        geom.Vec2 { x: rb, y: y4 },
+        geom.Vec2 { x: rb, y: y5 },
+        geom.Vec2 { x: rt, y: y6 },
+        geom.Vec2 { x: 0.0, y: y6 },
+    ]
+    sketch.Profile2D.new(sketch.Loop2.polygon(pts)).normalized()
+}
+
+fn cart_socket_profile(rb: f64, rn: f64, rt: f64, clearance_mm: f64) -> sketch.Profile2D {
+    let sb = rb + clearance_mm
+    let sn = rn + clearance_mm
+    let st = rt + clearance_mm
+    let pts: Vec<geom.Vec2> = [
+        geom.Vec2 { x: 0.0, y: 0.0 },
+        geom.Vec2 { x: sb, y: 0.0 },
+        geom.Vec2 { x: sb, y: -0.9 },
+        geom.Vec2 { x: sn, y: -1.3 },
+        geom.Vec2 { x: sn, y: -1.9 },
+        geom.Vec2 { x: sb, y: -2.3 },
+        geom.Vec2 { x: sb, y: -3.3 },
+        geom.Vec2 { x: st, y: -4.2 },
+        geom.Vec2 { x: 0.0, y: -4.2 },
+    ]
+    sketch.Profile2D.new(sketch.Loop2.polygon(pts)).normalized()
+}
+
+fn cart_pin_node(
+    name: str, x: f64, y: f64, z_face: f64, base_extra_mm: f64,
+) -> brep.SceneNode {
+    let prof = cart_pin_profile(1.8, 1.35, 1.0, base_extra_mm)
+    brep.Shape.revolved_z(prof, 360.0).with_name(name.clone()).translate(x, y, z_face)
+}
+
+fn cart_socket_cutter(
+    name: str, x: f64, y: f64, z_face: f64,
+) -> brep.SceneNode {
+    let prof = cart_socket_profile(1.8, 1.35, 1.0, 0.2)
+    brep.Shape.revolved_z(prof, 360.0).with_name(name.clone()).translate(x, y, z_face)
+}
+
+fn cart_translate_z(move nodes: Vec<brep.SceneNode>, dz: f64) -> Vec<brep.SceneNode> {
+    let out: Vec<brep.SceneNode> = []
+    for n in move nodes {
+        out.push(n.translate(0.0, 0.0, dz))
+    }
+    out
+}
+
+fn cart_transform_nodes(move nodes: Vec<brep.SceneNode>, t: geom.Transform) -> Vec<brep.SceneNode> {
+    let out: Vec<brep.SceneNode> = []
+    for n in move nodes {
+        out.push(n.transform(t))
+    }
+    out
+}
+
+fn cart_build_pair(
+    move name: str, move kind: str, bottom_nodes: Vec<brep.SceneNode>,
+    top_nodes: Vec<brep.SceneNode>, z_split_centered_mm: f64, total_mm: f64,
+    explode_gap_mm: f64, snap_count: u64,
+) -> SnapCartridge {
+    // Print-bed coordinates: bottom half sits on z = 0 in +Z orientation.
+    let bottom_bed = cart_translate_z(bottom_nodes.clone(), total_mm * 0.5)
+    let top_bed = cart_translate_z(top_nodes.clone(), total_mm * 0.5)
+    let top_print_nodes = cart_transform_nodes(
+        top_nodes.clone(),
+        geom.Transform {
+            rot: geom.Mat3.rotation_x_deg(180.0)
+            trans: geom.Vec3 { x: 0.0, y: 0.0, z: total_mm * 0.5 }
+        },
+    )
+    let top_exploded = cart_translate_z(top_nodes.clone(), total_mm * 0.5 + explode_gap_mm)
+    let bottom_for_assembled = bottom_bed.clone()
+    let bottom_for_exploded = bottom_bed.clone()
+    let assembled_nodes: Vec<brep.SceneNode> = []
+    for n in move bottom_for_assembled {
+        assembled_nodes.push(n)
+    }
+    for n in move top_bed {
+        assembled_nodes.push(n)
+    }
+    let exploded_nodes: Vec<brep.SceneNode> = []
+    for n in move bottom_for_exploded {
+        exploded_nodes.push(n)
+    }
+    for n in move top_exploded {
+        exploded_nodes.push(n)
+    }
+    let bottom_print = brep.Design.new("${name}-bottom-print")
+        .with_description("${kind} cartridge bottom half (print flat on z=0, +Z up) with female snap sockets")
+        .add_all(bottom_bed)
+    let top_print = brep.Design.new("${name}-top-print")
+        .with_description("${kind} cartridge top half (print flipped Z-down flat on z=0) with male snap pins")
+        .add_all(top_print_nodes)
+    let assembled = brep.Design.new("${name}-assembled")
+        .with_description("${kind} two-piece snap-together cartridge in assembled pose")
+        .add_all(assembled_nodes)
+    let exploded = brep.Design.new("${name}-exploded")
+        .with_description("${kind} two-piece snap-together cartridge in exploded view")
+        .add_all(exploded_nodes)
+    SnapCartridge {
+        name
+        kind
+        bottom_print
+        top_print
+        assembled
+        exploded
+        z_split_mm: z_split_centered_mm + total_mm * 0.5
+        total_length_mm: total_mm
+        snap_count
+    }
+}
+
+/// Build a two-piece snap-together print-in-place cartridge for a Stepped Planetary stage.
+pub fn stepped_snap_cartridge(p: SteppedParams) -> SnapCartridge needs { kernel.Solidcore } {
+    let m = p.module_mm
+    let zs = p.sun_teeth
+    let zp1 = p.planet_sun_teeth
+    let zp2 = p.planet_ring_teeth
+    let n = if p.planet_count < 1 { 1 } else { p.planet_count }
+    let l1 = p.tier1_length_mm
+    let l2 = p.tier2_length_mm
+    let gap = p.gap_mm
+    let total = l1 + gap + l2
+    let z_split = (l1 + gap - l2) * 0.5
+    let zr = stepped_output_ring_teeth(p)
+    let cd = m * (zs + zp1).to_f64() * 0.5
+    let p1_outer = gear_tip_radius(m, zp1)
+    let ring_root = gear_pitch_radius(m, zr) + 1.25 * m
+    let casing_inner = std.f64.max(cd + p1_outer + 1.0, ring_root)
+    let ring_outer = casing_inner + 6.0
+    let snap_r = casing_inner + 3.0
+    let stage = stepped_gearbox(p)
+    let bottom: Vec<brep.SceneNode> = []
+    let top: Vec<brep.SceneNode> = []
+    // Bottom: sun, tier-1 planets, and ring sleeve (lower casing with female sockets).
+    cart_push_named(mut bottom, stage, "sun_gear")
+    for i in 0..n {
+        cart_push_named(mut bottom, stage, "planet_${i + 1}_tier1")
+    }
+    match cart_find_node(stage, "ring_sleeve") {
+        .Some(sleeve_node) => {
+            let cutters: Vec<brep.SceneNode> = []
+            for k in 0..cart_snap_angles().len() {
+                let ang = cart_snap_angles()[k]
+                let pt = geom.Vec2.polar(snap_r, ang)
+                cutters.push(cart_socket_cutter("snap_socket_${k + 1}", pt.x, pt.y, z_split))
+            }
+            let cut = brep.difference(sleeve_node, cutters, "ring_sleeve").with_color(geom.Rgb.gray())
+            bottom.push(cut)
+        }
+        .None => ()
+    }
+    // Top: tier-2 ring and planets plus male snap pins.
+    cart_push_named(mut top, stage, "ring_gear")
+    for i in 0..n {
+        cart_push_named(mut top, stage, "planet_${i + 1}_tier2")
+    }
+    for k in 0..cart_snap_angles().len() {
+        let ang = cart_snap_angles()[k]
+        let pt = geom.Vec2.polar(snap_r, ang)
+        top.push(cart_pin_node("snap_pin_${k + 1}", pt.x, pt.y, z_split, 0.0))
+    }
+    let _ = ring_outer
+    let name = "stepped-snap-z${zs}-${zp1}-${zp2}-${n}p"
+    cart_build_pair(name, "stepped", bottom, top, z_split, total, 24.0, cart_snap_angles().len())
+}
+
+/// Build a two-piece snap-together print-in-place cartridge for a Wolfrom (3K) stage.
+pub fn wolfrom_snap_cartridge(p: WolfromParams) -> SnapCartridge needs { kernel.Solidcore } {
+    let m = p.module_mm
+    let zs = p.sun_teeth
+    let zp = p.planet_teeth
+    let n = if p.planet_count < 1 { 1 } else { p.planet_count }
+    let zr1 = wolfrom_ring1_teeth(p)
+    let zr2 = wolfrom_ring2_teeth(p)
+    let l1 = p.fixed_length_mm
+    let l2 = p.output_length_mm
+    let gap = p.gap_mm
+    let total = l1 + gap + l2
+    let z_split = (l1 + gap - l2) * 0.5
+    let denom = zr2.to_f64() - zp.to_f64()
+    let m2 = if denom > 1.0 { m * (zr1.to_f64() - zp.to_f64()) / denom } else { m }
+    let fixed_root = m * (zr1.to_f64() * 0.5 + 1.25)
+    let out_root = m2 * (zr2.to_f64() * 0.5 + 1.25)
+    let outer2 = out_root + 4.0
+    let outer1 = std.f64.max(fixed_root, outer2 + 1.0) + 6.0
+    let snap_r = outer1 - 3.0
+    let stage = wolfrom_gearbox(p)
+    let bottom: Vec<brep.SceneNode> = []
+    let top: Vec<brep.SceneNode> = []
+    // Bottom: fixed ring (cut with female sockets), sun, fixed planets and necks.
+    match cart_find_node(stage, "fixed_ring") {
+        .Some(ring_node) => {
+            let top_face = z_split - gap
+            let cutters: Vec<brep.SceneNode> = []
+            for k in 0..cart_snap_angles().len() {
+                let ang = cart_snap_angles()[k]
+                let pt = geom.Vec2.polar(snap_r, ang)
+                cutters.push(cart_socket_cutter("snap_socket_${k + 1}", pt.x, pt.y, top_face))
+            }
+            let cut = brep.difference(ring_node, cutters, "fixed_ring").with_color(geom.Rgb.gray())
+            bottom.push(cut)
+        }
+        .None => ()
+    }
+    cart_push_named(mut bottom, stage, "sun_gear")
+    for i in 0..n {
+        cart_push_named(mut bottom, stage, "planet_${i + 1}_fixed")
+        cart_push_named(mut bottom, stage, "planet_${i + 1}_neck")
+    }
+    // Top: rotating output ring, output planets, simple upper casing sleeve, and male pins.
+    cart_push_named(mut top, stage, "output_ring")
+    for i in 0..n {
+        cart_push_named(mut top, stage, "planet_${i + 1}_output")
+    }
+    let casing_outer = outer1
+    let casing_inner = outer1 - 6.0
+    let upper = brep.Shape.cylinder(casing_outer * 2.0, l2).with_name("upper")
+        .cut_with(brep.Shape.cylinder(casing_inner * 2.0, l2 * 1.3).with_name("upper_bore"))
+        .with_name("casing_upper")
+        .with_color(geom.Rgb.new(0.25, 0.30, 0.36))
+        .translate(0.0, 0.0, z_split + l2 * 0.5)
+    top.push(upper)
+    for k in 0..cart_snap_angles().len() {
+        let ang = cart_snap_angles()[k]
+        let pt = geom.Vec2.polar(snap_r, ang)
+        top.push(cart_pin_node("snap_pin_${k + 1}", pt.x, pt.y, z_split, gap))
+    }
+    let name = "wolfrom-snap-z${zs}-${zp}-d${p.ring_diff}-${n}p"
+    cart_build_pair(name, "wolfrom", bottom, top, z_split, total, 24.0, cart_snap_angles().len())
+}
+
+/// Build a snap cartridge for any stage that supports it (Stepped or Wolfrom); other
+/// topologies return `None`.
+pub fn snap_cartridge(spec: StageSpec) -> Option<SnapCartridge> needs { kernel.Solidcore } {
+    match spec {
+        StageSpec.Stepped(p) => .Some(stepped_snap_cartridge(p))
+        StageSpec.Wolfrom(p) => .Some(wolfrom_snap_cartridge(p))
+        _ => .None
+    }
+}

@@ -1,0 +1,177 @@
+namespace components
+
+// Stub-tooth outline helpers for cup and flat (strain-wave) harmonic drives.
+// Tooth thicknesses are angular half-widths derived from a 20-degree pressure angle;
+// the flexspline outline is optionally mapped onto the elliptical strain-wave deformation
+// `r + w0*cos(diff*(psi-wg))` with the first-order inextensible tangential shift
+// `psi - w0/(diff*flex_pitch)*sin(diff*(psi-wg))`.
+
+fn hg_push_polar(mut pts: Vec<geom.Vec2>, r: f64, psi: f64) {
+    pts.push(geom.Vec2 { x: r * psi.cos(), y: r * psi.sin() })
+}
+
+/// Closed CCW flexspline external tooth outline (4 points per tooth).
+pub fn harmonic_flexspline_loop(
+    module_mm: f64, flex_teeth: u64, tooth_diff: u64, pressure_angle_deg: f64,
+    tolerance_mm: f64, deformed: bool, wave_gen_rad: f64,
+) -> sketch.Loop2 {
+    let zf = std.f64.max(flex_teeth.to_f64(), 6.0)
+    let diff = std.f64.max(tooth_diff.to_f64(), 1.0)
+    let flex_pitch = module_mm * zf * 0.5
+    let addendum = 0.75 * module_mm
+    let dedendum = 1.0 * module_mm
+    let pitch_ang = 2.0 * std.f64.PI / zf
+    let tan_a = std.f64.tan(geom.deg_to_rad(pressure_angle_deg))
+    let half_pitch = pitch_ang * 0.24
+    let d_tip = addendum * tan_a / flex_pitch
+    let d_root = dedendum * tan_a / flex_pitch
+    let tip_floor = pitch_ang * 0.06
+    let root_ceil = pitch_ang * 0.44
+    let half_tip = if half_pitch - d_tip > tip_floor { half_pitch - d_tip } else { tip_floor }
+    let half_root = if half_pitch + d_root < root_ceil { half_pitch + d_root } else { root_ceil }
+    let r_root = flex_pitch - dedendum
+    let r_tip = flex_pitch + addendum - tolerance_mm
+    let w0 = module_mm * diff * 0.5
+    let pts: Vec<geom.Vec2> = []
+    for i in 0..flex_teeth {
+        let center = pitch_ang * i.to_f64()
+        let samples = [
+            (r_root, center - half_root),
+            (r_tip, center - half_tip),
+            (r_tip, center + half_tip),
+            (r_root, center + half_root),
+        ]
+        for s in samples {
+            let (r, psi) = s
+            if deformed {
+                let rel = psi - wave_gen_rad
+                let r_def = r + w0 * (diff * rel).cos()
+                let psi_def = psi - w0 / (diff * flex_pitch) * (diff * rel).sin()
+                hg_push_polar(mut pts, r_def, psi_def)
+            } else {
+                hg_push_polar(mut pts, r, psi)
+            }
+        }
+    }
+    sketch.Loop2.polygon(pts)
+}
+
+/// Closed CCW internal tooth-space outline of a circular/dynamic spline. Use as the hole
+/// loop of a ring profile. Spaces are centered at angle 0 so a flexspline tooth at angle 0
+/// meshes at the major axis.
+pub fn harmonic_spline_space_loop(
+    teeth: u64, pitch_radius_mm: f64, tip_radius_mm: f64, root_radius_mm: f64,
+    addendum_mm: f64, dedendum_mm: f64, pressure_angle_deg: f64,
+) -> sketch.Loop2 {
+    let z = std.f64.max(teeth.to_f64(), 6.0)
+    let pitch_ang = 2.0 * std.f64.PI / z
+    let tan_a = std.f64.tan(geom.deg_to_rad(pressure_angle_deg))
+    let half_space_pitch = pitch_ang * 0.26
+    let d_tip = addendum_mm * tan_a / std.f64.max(pitch_radius_mm, 1.0e-9)
+    let d_root = dedendum_mm * tan_a / std.f64.max(pitch_radius_mm, 1.0e-9)
+    let root_floor = pitch_ang * 0.08
+    let tip_ceil = pitch_ang * 0.44
+    let half_space_root = if half_space_pitch - d_root > root_floor {
+        half_space_pitch - d_root
+    } else {
+        root_floor
+    }
+    let half_space_tip = if half_space_pitch + d_tip < tip_ceil {
+        half_space_pitch + d_tip
+    } else {
+        tip_ceil
+    }
+    let pts: Vec<geom.Vec2> = []
+    for i in 0..teeth {
+        let center = pitch_ang * i.to_f64()
+        let samples = [
+            (tip_radius_mm, center - half_space_tip),
+            (root_radius_mm, center - half_space_root),
+            (root_radius_mm, center + half_space_root),
+            (tip_radius_mm, center + half_space_tip),
+        ]
+        for s in samples {
+            let (r, psi) = s
+            hg_push_polar(mut pts, r, psi)
+        }
+    }
+    sketch.Loop2.polygon(pts)
+}
+
+/// Closed CCW circular-spline / dynamic-spline inner loop computed from the module,
+/// tooth count and derived root/tip radii shared with the cup harmonic layout.
+pub fn harmonic_circular_spline_loop(
+    module_mm: f64, spline_teeth: u64, tooth_diff: u64, pressure_angle_deg: f64,
+    tolerance_mm: f64,
+) -> sketch.Loop2 {
+    let z = std.f64.max(spline_teeth.to_f64(), 6.0)
+    let pitch_r = module_mm * z * 0.5
+    let addendum = 0.75 * module_mm
+    let dedendum = 1.0 * module_mm
+    let tip_r = pitch_r - addendum + tolerance_mm
+    let root_r = pitch_r + dedendum
+    let _ = tooth_diff
+    harmonic_spline_space_loop(spline_teeth, pitch_r, tip_r, root_r, addendum, dedendum, pressure_angle_deg)
+}
+
+/// Elliptical (when deformed) or circular inner bore loop of the flexspline at the wave
+/// generator major/minor axes. Sampled at `num_points` points.
+pub fn harmonic_flex_inner_loop(
+    flex_inner_radius_mm: f64, module_mm: f64, tooth_diff: u64, deformed: bool,
+    wave_gen_rad: f64, num_points: u64,
+) -> sketch.Loop2 {
+    let n = if num_points < 24 { 24 } else { num_points }
+    let diff = std.f64.max(tooth_diff.to_f64(), 1.0)
+    let w0 = module_mm * diff * 0.5
+    let pts: Vec<geom.Vec2> = []
+    for i in 0..n {
+        let psi = 2.0 * std.f64.PI * i.to_f64() / n.to_f64()
+        let r = if deformed {
+            flex_inner_radius_mm + w0 * (diff * (psi - wave_gen_rad)).cos()
+        } else {
+            flex_inner_radius_mm
+        }
+        hg_push_polar(mut pts, r, psi)
+    }
+    sketch.Loop2.polygon(pts)
+}
+
+/// Elliptical wave-generator cam outline (72-point default) with mean radius
+/// `flex_inner - tolerance` and deflection `w0 = m*diff/2`.
+pub fn harmonic_wave_generator_loop(
+    flex_inner_radius_mm: f64, module_mm: f64, tooth_diff: u64, tolerance_mm: f64,
+    wave_gen_rad: f64, num_points: u64,
+) -> sketch.Loop2 {
+    let n = if num_points < 24 { 24 } else { num_points }
+    let diff = std.f64.max(tooth_diff.to_f64(), 1.0)
+    let w0 = module_mm * diff * 0.5
+    let r_mean = flex_inner_radius_mm - tolerance_mm
+    let pts: Vec<geom.Vec2> = []
+    for i in 0..n {
+        let psi = 2.0 * std.f64.PI * i.to_f64() / n.to_f64()
+        let r = r_mean + w0 * (diff * (psi - wave_gen_rad)).cos()
+        hg_push_polar(mut pts, r, psi)
+    }
+    sketch.Loop2.polygon(pts)
+}
+
+/// Dynamic output spline (flat harmonic) tooth-space loop: Zf teeth on the deformed
+/// flexspline pitch radius with its own effective module, addendum and dedendum.
+pub fn harmonic_dynamic_spline_loop(
+    module_mm: f64, flex_teeth: u64, tooth_diff: u64, pressure_angle_deg: f64,
+    tolerance_mm: f64,
+) -> sketch.Loop2 {
+    let zf = std.f64.max(flex_teeth.to_f64(), 6.0)
+    let diff = std.f64.max(tooth_diff.to_f64(), 1.0)
+    let flex_pitch = module_mm * zf * 0.5
+    let w0 = module_mm * diff * 0.5
+    let dyn_pitch = flex_pitch + w0
+    let dyn_module = 2.0 * dyn_pitch / zf
+    let dyn_addendum = 0.75 * dyn_module
+    let dyn_dedendum = 1.0 * dyn_module
+    let dyn_tip = dyn_pitch - dyn_addendum + tolerance_mm
+    let dyn_root = dyn_pitch + dyn_dedendum
+    harmonic_spline_space_loop(
+        flex_teeth, dyn_pitch, dyn_tip, dyn_root, dyn_addendum, dyn_dedendum, pressure_angle_deg,
+    )
+}

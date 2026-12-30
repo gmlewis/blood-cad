@@ -9,7 +9,8 @@ debugging, iterating and URDF in detail.
 ./scripts/build-kernel.sh                 # build Rust SolidCore bridge -> pkg/kernel/vendor/lib/*.a
 blood check                               # workspace typecheck
 blood test pkg/<name>                     # targeted tests (fast)
-./scripts/test-all.sh                     # build if needed, check, tests, studio smoke
+./scripts/test-all.sh                     # fast gate (< 5 s): check + core unit tests
+./scripts/test-full.sh                    # full suite (CI-only): all tests, examples, studios
 blood run <pkg>.main -- <flags>           # run an example, tool, or generated design
 blood lint                                # style advice (not gating)
 ```

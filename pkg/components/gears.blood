@@ -86,6 +86,92 @@ pub fn external_gear_loop(
     sketch.Loop2.polygon(pts)
 }
 
+/// Like `external_gear_loop`, with a caller-chosen number of flank sample steps per tooth.
+/// Fewer steps (e.g. 3) cut the point count used by lofted/herringbone gears while keeping
+/// the same root, pitch and tip radii. Tip and root arcs are straight chords in this variant.
+pub fn external_gear_loop_res(
+    module_mm: f64, teeth: u64, pressure_angle_deg: f64, backlash_mm: f64, flank_steps: u64,
+) -> sketch.Loop2 {
+    let z = std.f64.max(teeth.to_f64(), 6.0)
+    let rp = module_mm * z * 0.5
+    let pa = geom.deg_to_rad(pressure_angle_deg)
+    let rb = rp * pa.cos()
+    let ra = rp + module_mm
+    let rf = std.f64.max(rp - 1.25 * module_mm, module_mm * 0.25)
+    let inv_p = involute_inv(pa)
+    let half_pitch = std.f64.PI / (2.0 * z) - backlash_mm / (2.0 * rp)
+    let r_start = std.f64.max(rf, rb * 1.000001)
+    let steps = std.f64.max(flank_steps.to_f64(), 2.0)
+    let pts: Vec<geom.Vec2> = []
+    let pitch_step = 2.0 * std.f64.PI / z
+    let h_root = half_tooth_angle(rf, rb, half_pitch, inv_p, true)
+    for k in 0..teeth {
+        let center = k.to_f64() * pitch_step
+        if rf < rb {
+            push_pt(mut pts, rf, center - h_root)
+        }
+        for i in 0..(flank_steps + 1) {
+            let t = i.to_f64() / steps
+            let r = r_start + (ra - r_start) * t
+            push_pt(mut pts, r, center - half_tooth_angle(r, rb, half_pitch, inv_p, true))
+        }
+        for i in 0..(flank_steps + 1) {
+            let t = i.to_f64() / steps
+            let r = ra - (ra - r_start) * t
+            push_pt(mut pts, r, center + half_tooth_angle(r, rb, half_pitch, inv_p, true))
+        }
+        if rf < rb {
+            push_pt(mut pts, rf, center + h_root)
+        }
+    }
+    sketch.Loop2.polygon(pts)
+}
+
+/// Like `external_gear_loop_res`, returning a full spur gear profile with an optional bore.
+pub fn spur_gear_profile_res(
+    module_mm: f64, teeth: u64, pressure_angle_deg: f64, backlash_mm: f64, bore_diam_mm: f64,
+    flank_steps: u64,
+) -> sketch.Profile2D {
+    let outer = external_gear_loop_res(module_mm, teeth, pressure_angle_deg, backlash_mm, flank_steps)
+    let prof = sketch.Profile2D.new(outer)
+    if bore_diam_mm > 0.0 {
+        prof.with_hole_circle(0.0, 0.0, bore_diam_mm)
+    } else {
+        prof
+    }
+}
+
+/// Reduced-resolution internal gear loop for lofted/herringbone ring cavities.
+pub fn internal_gear_loop_res(
+    module_mm: f64, teeth: u64, pressure_angle_deg: f64, backlash_mm: f64, flank_steps: u64,
+) -> sketch.Loop2 {
+    let z = std.f64.max(teeth.to_f64(), 12.0)
+    let rp = module_mm * z * 0.5
+    let pa = geom.deg_to_rad(pressure_angle_deg)
+    let rb = rp * pa.cos()
+    let r_tip = std.f64.max(rp - module_mm, rb * 1.05)
+    let r_root = rp + 1.25 * module_mm
+    let inv_p = involute_inv(pa)
+    let half_pitch = std.f64.PI / (2.0 * z) - backlash_mm / (2.0 * rp)
+    let steps = std.f64.max(flank_steps.to_f64(), 2.0)
+    let pts: Vec<geom.Vec2> = []
+    let pitch_step = 2.0 * std.f64.PI / z
+    for k in 0..teeth {
+        let center = k.to_f64() * pitch_step
+        for i in 0..(flank_steps + 1) {
+            let t = i.to_f64() / steps
+            let r = r_root + (r_tip - r_root) * t
+            push_pt(mut pts, r, center - half_tooth_angle(r, rb, half_pitch, inv_p, false))
+        }
+        for i in 0..(flank_steps + 1) {
+            let t = i.to_f64() / steps
+            let r = r_tip + (r_root - r_tip) * t
+            push_pt(mut pts, r, center + half_tooth_angle(r, rb, half_pitch, inv_p, false))
+        }
+    }
+    sketch.Loop2.polygon(pts)
+}
+
 /// Closed outline of the toothed inner boundary of an internal (ring) gear; use it as a hole
 /// loop of a ring profile.
 pub fn internal_gear_loop(
@@ -204,5 +290,40 @@ pub fn cycloidal_disk_profile(
         p1.with_bolt_circle(0.0, 0.0, output_pin_count, output_pin_circle_radius_mm, output_pin_radius_mm * 2.0, 0.0)
     } else {
         p1
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Herringbone / helical sweep helpers (matches the MoonBit component conventions)
+
+/// Clamp a helix angle to 0..45 degrees.
+pub fn clamp_helix_deg(helix_deg: f64) -> f64 {
+    std.f64.clamp(helix_deg, 0.0, 45.0)
+}
+
+/// Sun gear helix angle (degrees) matching a planet/ring helical mesh at the pitch circle.
+pub fn sun_helix_deg(helix_deg: f64, sun_teeth: u64, planet_teeth: u64) -> f64 {
+    let h = geom.deg_to_rad(clamp_helix_deg(helix_deg))
+    let zs = sun_teeth.to_f64()
+    let zp = planet_teeth.to_f64()
+    let tan_bp = std.f64.tan(h) * zp / (zp + 2.0)
+    let sun_tan = tan_bp * (zs + 2.0) / zs
+    std.f64.min(geom.rad_to_deg(std.f64.atan(sun_tan)), 45.0)
+}
+
+/// Half-sweep rotation (radians) for a herringbone gear of half-length `half_length_mm` and
+/// outer radius `outer_radius_mm` at helix angle `helix_deg`.
+pub fn herringbone_half_sweep_rad(helix_deg: f64, half_length_mm: f64, outer_radius_mm: f64) -> f64 {
+    std.f64.tan(geom.deg_to_rad(clamp_helix_deg(helix_deg))) * half_length_mm /
+    std.f64.max(outer_radius_mm, 1.0)
+}
+
+/// Number of angular loft sections per elbow chunk for a half-sweep rotation.
+pub fn herringbone_steps_per_chunk(max_rotation_rad: f64, max_step_deg: f64) -> u64 {
+    let step = geom.deg_to_rad(max_step_deg)
+    if max_rotation_rad <= step {
+        1
+    } else {
+        std.f64.ceil(max_rotation_rad / step).to_u64()
     }
 }

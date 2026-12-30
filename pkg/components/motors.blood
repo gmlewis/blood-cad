@@ -27,6 +27,9 @@ pub struct MotorPreset {
     pub cost_usd: f64
     pub bolt_circle_mm: f64
     pub mount_hole_mm: f64
+    pub bolt_spacing_mm: f64
+    pub pilot_diameter_mm: f64
+    pub pilot_length_mm: f64
     pub bearing: str
     pub driver: str
 }
@@ -56,6 +59,9 @@ fn bldc(
         cost_usd
         bolt_circle_mm
         mount_hole_mm
+        bolt_spacing_mm: 0.0
+        pilot_diameter_mm: 0.0
+        pilot_length_mm: 0.0
         bearing
         driver: "moteus"
     }
@@ -65,6 +71,7 @@ fn nema(
     move name: str, face_mm: f64, body_length_mm: f64, shaft_diameter_mm: f64, shaft_length_mm: f64,
     rated_torque_nm: f64, max_rad_s: f64, voltage_v: f64, current_rated_a: f64,
     current_peak_a: f64, move driver: str, cost_usd: f64, bolt_circle_mm: f64, mount_hole_mm: f64,
+    bolt_spacing_mm: f64, pilot_diameter_mm: f64,
 ) -> MotorPreset {
     MotorPreset {
         name
@@ -85,6 +92,9 @@ fn nema(
         cost_usd
         bolt_circle_mm
         mount_hole_mm
+        bolt_spacing_mm
+        pilot_diameter_mm
+        pilot_length_mm: 2.0
         bearing: "6000"
         driver
     }
@@ -124,6 +134,9 @@ pub fn a12_preset() -> MotorPreset {
         cost_usd: 159.0
         bolt_circle_mm: 32.0
         mount_hole_mm: 4.5
+        bolt_spacing_mm: 0.0
+        pilot_diameter_mm: 0.0
+        pilot_length_mm: 0.0
         bearing: "6901"
         driver: "moteus"
     }
@@ -131,14 +144,14 @@ pub fn a12_preset() -> MotorPreset {
 
 pub fn nema_presets() -> Vec<MotorPreset> {
     [
-        nema("nema8", 20.0, 28.0, 4.0, 20.0, 0.03, 40.0, 24.0, 0.6, 0.8, "A4988", 12.0, 16.0, 2.5),
-        nema("nema11", 28.0, 32.0, 5.0, 20.0, 0.09, 35.0, 24.0, 1.0, 1.2, "A4988", 14.0, 23.0, 2.5),
-        nema("nema14", 35.0, 34.0, 5.0, 20.0, 0.18, 30.0, 24.0, 1.2, 1.6, "A4988", 16.0, 26.0, 3.0),
-        nema("nema17", 42.3, 40.0, 5.0, 24.0, 0.45, 30.0, 24.0, 1.5, 1.9, "A4988", 12.0, 31.0, 3.0),
-        nema("nema23", 56.4, 56.0, 6.35, 21.0, 1.2, 25.0, 24.0, 2.8, 3.5, "TMC2209", 25.0, 47.14, 5.0),
-        nema("nema24", 60.0, 60.0, 8.0, 24.0, 2.0, 20.0, 24.0, 3.5, 4.5, "TMC2209", 35.0, 50.0, 8.0),
-        nema("nema34", 86.0, 86.0, 14.0, 32.0, 6.0, 15.0, 48.0, 4.2, 5.5, "DM542", 55.0, 69.6, 6.0),
-        nema("nema42", 110.4, 120.0, 19.05, 38.1, 12.0, 10.0, 48.0, 5.0, 6.5, "DM542", 110.0, 88.9, 8.0),
+        nema("nema8", 20.3, 28.0, 4.0, 20.0, 0.03, 40.0, 24.0, 0.6, 0.8, "A4988", 12.0, 16.0, 2.8, 15.4, 15.0),
+        nema("nema11", 28.2, 32.0, 5.0, 20.0, 0.09, 35.0, 24.0, 1.0, 1.2, "A4988", 14.0, 23.0, 2.8, 23.0, 22.0),
+        nema("nema14", 35.2, 34.0, 5.0, 20.0, 0.18, 30.0, 24.0, 1.2, 1.6, "A4988", 16.0, 26.0, 3.2, 26.0, 22.0),
+        nema("nema17", 42.3, 40.0, 5.0, 24.0, 0.45, 30.0, 24.0, 1.5, 1.9, "A4988", 12.0, 31.0, 3.384, 31.0, 22.0),
+        nema("nema23", 56.4, 56.0, 6.35, 21.0, 1.2, 25.0, 24.0, 2.8, 3.5, "TMC2209", 25.0, 47.14, 4.512, 47.14, 38.1),
+        nema("nema24", 60.0, 60.0, 8.0, 24.0, 2.0, 20.0, 24.0, 3.5, 4.5, "TMC2209", 35.0, 50.0, 5.2, 47.14, 38.1),
+        nema("nema34", 86.0, 86.0, 12.7, 32.0, 6.0, 15.0, 48.0, 4.2, 5.5, "DM542", 55.0, 69.6, 5.5, 69.6, 73.0),
+        nema("nema42", 110.0, 120.0, 19.05, 38.1, 12.0, 10.0, 48.0, 5.0, 6.5, "DM542", 110.0, 88.9, 8.5, 88.9, 95.0),
     ]
 }
 
