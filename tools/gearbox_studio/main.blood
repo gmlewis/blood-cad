@@ -67,9 +67,10 @@ fn stem(s: State) -> str {
 }
 
 fn help_text() -> str {
-    let s = "gearbox_studio - Blood Gearbox Studio (CLI)\n\n"
-    s.push("Usage: gearbox_studio [options]\n\n")
+    let s = "gearbox_studio - Blood Gearbox Studio (GPUI + CLI)\n\n"
+    s.push("Usage: gearbox_studio [--gui | options]\n\n")
     s.push("Topology:\n")
+    s.push("  --gui                  launch the native GPUI interface (default when no options are given)\n")
     s.push("  --kind <name>          planetary | stepped | wolfrom | cycloidal | harmonic | flat-harmonic\n")
     s.push("  --goal <ratio>         search all topologies for a reduction (e.g. 85, 85:1, 1:85)\n")
     s.push("  --pick <n>             apply recommendation n from --goal to the current state\n")
@@ -87,6 +88,7 @@ fn help_text() -> str {
     s.push("  --export-blood <path>  generate a Blood design program (directory or .blood file)\n")
     s.push("  --export-step <file>   write assembled STEP using the native SolidCore kernel\n")
     s.push("  --export-stl <file>    write tessellated ASCII STL\n")
+    s.push("  --export-svg <file>    write the 2D kinematic canvas as SVG\n")
     s.push("  --export-png <file>    render an isometric PNG via solidcraft-cli\n")
     s.push("  --design-args <args>   extra flags embedded in the generated program's help (ignored)\n")
     s.push("  -h, --help             show this help\n")
@@ -266,14 +268,35 @@ fn info_text(s: State) -> str {
 }
 
 pub fn main() -> u8 needs { std.sys.Host } {
+    let args = std.os.args()
+    let want_help = false
+    let want_gui = args.len() == 0u64
+    let scan = 0
+    while scan < args.len() {
+        let a = args[scan]
+        if a == "-h" || a == "--help" {
+            want_help = true
+        }
+        if a == "--gui" {
+            want_gui = true
+        }
+        scan += 1
+    }
+    if want_gui && !want_help {
+        provide { gpui.Shim } {
+            provide { kernel.Solidcore } {
+                return run_gui()
+            }
+        }
+    }
     provide { kernel.Solidcore } {
-        let args = std.os.args()
         let st = default_state()
         let goal_text = ""
         let pick = -1
         let export_blood_path = ""
         let export_step_path = ""
         let export_stl_path = ""
+        let export_svg_path = ""
         let export_png_path = ""
         let want_info = false
         let want_list = false
@@ -284,6 +307,8 @@ pub fn main() -> u8 needs { std.sys.Host } {
             if a == "-h" || a == "--help" {
                 say(help_text())
                 return 0
+            } else if a == "--gui" {
+                i += 1
             } else if a == "--info" {
                 want_info = true
                 i += 1
@@ -478,6 +503,9 @@ pub fn main() -> u8 needs { std.sys.Host } {
             } else if a == "--export-stl" && has_next {
                 export_stl_path = args[i + 1]
                 i += 2
+            } else if a == "--export-svg" && has_next {
+                export_svg_path = args[i + 1]
+                i += 2
             } else if a == "--export-png" && has_next {
                 export_png_path = args[i + 1]
                 i += 2
@@ -547,13 +575,19 @@ pub fn main() -> u8 needs { std.sys.Host } {
                 say("wrote $export_stl_path\n")
             }
         }
+        if export_svg_path != "" {
+            write_svg_file(st, export_svg_path, mut errors)
+            if errors.len() == 0 {
+                say("wrote $export_svg_path\n")
+            }
+        }
         if export_png_path != "" {
             render_png(st, export_png_path, mut errors)
             if errors.len() == 0 {
                 say("wrote $export_png_path\n")
             }
         }
-        let silent = goal_text != "" || want_list || want_info || export_blood_path != "" || export_step_path != "" || export_stl_path != "" || export_png_path != ""
+        let silent = goal_text != "" || want_list || want_info || export_blood_path != "" || export_step_path != "" || export_stl_path != "" || export_svg_path != "" || export_png_path != ""
         if errors.len() > 0 {
             for e in errors {
                 err_say("error: $e")

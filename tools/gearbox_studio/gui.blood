@@ -1,0 +1,1046 @@
+namespace gearbox_studio
+
+@derive(Copy)
+priv enum Msg {
+    SetPlanetary
+    SetStepped
+    SetWolfrom
+    SetCycloidal
+    SetHarmonic
+    SetFlatHarmonic
+    OpenGoal
+    GoalChanged
+    GoalPick(i64)
+    CloseGoal
+    Adjust(Param, i64)
+    SetPlanetCount(u64)
+    TogglePlay
+    SpeedHalf
+    SpeedOne
+    SpeedTwo
+    ResetAngle
+    CopyStatus
+    ExportStep
+    ExportStl
+    ExportSvg
+    ExportBlood
+}
+
+fn anim_timer_id() -> i64 {
+    101
+}
+
+fn layout_timer_id() -> i64 {
+    108
+}
+
+fn save_step_id() -> i64 {
+    202
+}
+
+fn save_stl_id() -> i64 {
+    203
+}
+
+fn save_svg_id() -> i64 {
+    204
+}
+
+fn save_blood_id() -> i64 {
+    205
+}
+
+fn section_header(ui: gpui.Ui<GuiState, Msg>, title: str) -> gpui.Node<GuiState, Msg> {
+    ui.text_view(title).text_size(10).text_color("#64748b").font_weight(700)
+}
+
+priv fn pill_button(
+    ui: gpui.Ui<GuiState, Msg>,
+    label: str,
+    active: bool,
+    msg: Msg,
+    grow: bool,
+) -> gpui.Node<GuiState, Msg> {
+    let bg = if active { "#2563eb" } else { "#1e293b" }
+    let hover = if active { "#1d4ed8" } else { "#334155" }
+    let border_c = if active { "#60a5fa" } else { "#334155" }
+    let text_c = if active { "#ffffff" } else { "#cbd5e1" }
+    let node = ui.div()
+        .flex_row()
+        .px(9)
+        .py(5)
+        .rounded(7)
+        .bg(bg)
+        .hover_bg(hover)
+        .border(1, border_c)
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .on_click(msg)
+        .child(ui.text(label).text_size(11).text_color(text_c).font_weight(600))
+    if grow {
+        node.grow(1.0)
+    } else {
+        node
+    }
+}
+
+fn step_button(
+    ui: gpui.Ui<GuiState, Msg>,
+    label: str,
+    msg: Msg,
+) -> gpui.Node<GuiState, Msg> {
+    ui.div()
+        .flex_row()
+        .w(26)
+        .h(24)
+        .rounded(6)
+        .bg("#1e293b")
+        .hover_bg("#334155")
+        .border(1, "#334155")
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .on_click(msg)
+        .child(ui.text(label).text_size(13).text_color("#e2e8f0").font_weight(700))
+}
+
+fn stepper_row(
+    ui: gpui.Ui<GuiState, Msg>,
+    label: str,
+    value: str,
+    dec_msg: Msg,
+    inc_msg: Msg,
+) -> gpui.Node<GuiState, Msg> {
+    let value_box = ui.div()
+        .flex_row()
+        .w(54)
+        .items_center()
+        .justify_center()
+        .child(ui.text_view(value).text_size(12).text_color("#f8fafc").font_weight(600))
+    let controls = ui.div()
+        .flex_row()
+        .gap(5)
+        .items_center()
+        .child(step_button(ui, "−", dec_msg))
+        .child(value_box)
+        .child(step_button(ui, "+", inc_msg))
+    ui.div()
+        .flex_row()
+        .w_full()
+        .py(3)
+        .items_center()
+        .justify_between()
+        .child(ui.text_view(label).text_size(12).text_color("#cbd5e1"))
+        .child(controls)
+}
+
+fn metric_row(
+    ui: gpui.Ui<GuiState, Msg>,
+    label: str,
+    value: str,
+    color: str,
+) -> gpui.Node<GuiState, Msg> {
+    ui.div()
+        .flex_row()
+        .w_full()
+        .py(2)
+        .items_center()
+        .justify_between()
+        .child(ui.text_view(label).text_size(11).text_color("#94a3b8"))
+        .child(ui.text_view(value).text_size(11).text_color(color).font_weight(600))
+}
+
+fn planet_count_bar(
+    ui: gpui.Ui<GuiState, Msg>,
+    current: u64,
+    valid: Vec<u64>,
+) -> gpui.Node<GuiState, Msg> {
+    let pills = ui.div().flex_row().gap(4).items_center()
+    for n in 2u64..=6u64 {
+        let active = n == current
+        let ok = valid.contains(n)
+        let bg = if active { "#2563eb" } else if ok { "#1e293b" } else { "#0f172a" }
+        let border_c = if active { "#60a5fa" } else if ok { "#475569" } else { "#1e293b" }
+        let text_c = if active { "#ffffff" } else if ok { "#e2e8f0" } else { "#64748b" }
+        let hover = if active { "#1d4ed8" } else { "#334155" }
+        let pill = ui.div()
+            .flex_row()
+            .w(26)
+            .h(24)
+            .rounded(6)
+            .bg(bg)
+            .hover_bg(hover)
+            .border(1, border_c)
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .on_click(Msg.SetPlanetCount(n))
+            .child(ui.text("$n").text_size(11).text_color(text_c).font_weight(600))
+        pills.children.push(pill)
+    }
+    ui.div()
+        .flex_row()
+        .w_full()
+        .py(3)
+        .items_center()
+        .justify_between()
+        .child(ui.text_view("Planets").text_size(12).text_color("#cbd5e1"))
+        .child(pills)
+}
+
+fn render_params_section(
+    ui: gpui.Ui<GuiState, Msg>,
+    st: State,
+) -> gpui.Node<GuiState, Msg> {
+    let box = ui.div().flex_col().w_full().gap(1)
+    if st.kind == "planetary" {
+        let p = st.planetary
+        box.children.push(stepper_row(
+            ui,
+            "Module (mm)",
+            geom.fmt_fixed(p.module_mm, 2),
+            Msg.Adjust(Param.Module, -1i64),
+            Msg.Adjust(Param.Module, 1i64),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Sun Teeth (Zs)",
+            "${p.sun_teeth}",
+            Msg.Adjust(Param.Sun, -1i64),
+            Msg.Adjust(Param.Sun, 1i64),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Planet Teeth (Zp)",
+            "${p.planet_teeth}",
+            Msg.Adjust(Param.Planet, -1i64),
+            Msg.Adjust(Param.Planet, 1i64),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Gear Length (mm)",
+            geom.fmt_fixed(p.gear_length_mm, 1),
+            Msg.Adjust(Param.GearLength, -1i64),
+            Msg.Adjust(Param.GearLength, 1i64),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Pressure Angle",
+            "${geom.fmt_fixed(p.pressure_angle_deg, 1)}°",
+            Msg.Adjust(Param.Pressure, -1i64),
+            Msg.Adjust(Param.Pressure, 1i64),
+        ))
+        let sun_bore_text = if p.sun_bore_radius_mm <= 0.0 {
+            "Auto"
+        } else {
+            geom.fmt_fixed(p.sun_bore_radius_mm, 1)
+        }
+        box.children.push(stepper_row(
+            ui,
+            "Sun Bore (mm)",
+            sun_bore_text,
+            Msg.Adjust(Param.SunBore, -1i64),
+            Msg.Adjust(Param.SunBore, 1i64),
+        ))
+        let planet_bore_text = if p.planet_bore_radius_mm <= 0.0 {
+            "Auto"
+        } else {
+            geom.fmt_fixed(p.planet_bore_radius_mm, 1)
+        }
+        box.children.push(stepper_row(
+            ui,
+            "Planet Bore (mm)",
+            planet_bore_text,
+            Msg.Adjust(Param.PlanetBore, -1i64),
+            Msg.Adjust(Param.PlanetBore, 1i64),
+        ))
+        box.children.push(planet_count_bar(ui, p.planet_count, valid_planets_planetary(p)))
+    } else if st.kind == "stepped" {
+        let p = st.stepped
+        box.children.push(stepper_row(
+            ui,
+            "Module (mm)",
+            geom.fmt_fixed(p.module_mm, 2),
+            Msg.Adjust(Param.Module, -1i64),
+            Msg.Adjust(Param.Module, 1i64),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Sun Teeth (Zs)",
+            "${p.sun_teeth}",
+            Msg.Adjust(Param.Sun, -1i64),
+            Msg.Adjust(Param.Sun, 1i64),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Tier-1 Planet (Zp1)",
+            "${p.planet_sun_teeth}",
+            Msg.Adjust(Param.P1, -1i64),
+            Msg.Adjust(Param.P1, 1i64),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Tier-2 Planet (Zp2)",
+            "${p.planet_ring_teeth}",
+            Msg.Adjust(Param.P2, -1i64),
+            Msg.Adjust(Param.P2, 1i64),
+        ))
+        box.children.push(planet_count_bar(ui, p.planet_count, valid_planets_stepped(p)))
+    } else if st.kind == "wolfrom" {
+        let p = st.wolfrom
+        box.children.push(stepper_row(
+            ui,
+            "Module (mm)",
+            geom.fmt_fixed(p.module_mm, 2),
+            Msg.Adjust(Param.Module, -1i64),
+            Msg.Adjust(Param.Module, 1i64),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Sun Teeth (Zs)",
+            "${p.sun_teeth}",
+            Msg.Adjust(Param.Sun, -1i64),
+            Msg.Adjust(Param.Sun, 1i64),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Planet Teeth (Zp)",
+            "${p.planet_teeth}",
+            Msg.Adjust(Param.Planet, -1i64),
+            Msg.Adjust(Param.Planet, 1i64),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Ring Diff (dZr)",
+            "${p.ring_diff}",
+            Msg.Adjust(Param.RingDiff, -1i64),
+            Msg.Adjust(Param.RingDiff, 1i64),
+        ))
+        box.children.push(planet_count_bar(ui, p.planet_count, valid_planets_wolfrom(p)))
+    } else if st.kind == "cycloidal" {
+        let p = st.cycloidal
+        box.children.push(stepper_row(
+            ui,
+            "Lobes (Ratio N)",
+            "${p.num_lobes}",
+            Msg.Adjust(Param.Lobes, -1i64),
+            Msg.Adjust(Param.Lobes, 1i64),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Pin Circle R (mm)",
+            geom.fmt_fixed(p.pin_circle_radius_mm, 1),
+            Msg.Adjust(Param.PinCircle, -1i64),
+            Msg.Adjust(Param.PinCircle, 1i64),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Eccentricity (mm)",
+            geom.fmt_fixed(p.eccentricity_mm, 2),
+            Msg.Adjust(Param.Ecc, -1i64),
+            Msg.Adjust(Param.Ecc, 1i64),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Ring Pin R (mm)",
+            geom.fmt_fixed(p.ring_pin_radius_mm, 1),
+            Msg.Adjust(Param.RingPin, -1i64),
+            Msg.Adjust(Param.RingPin, 1i64),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Disks",
+            "${p.num_disks}",
+            Msg.Adjust(Param.Disks, -1i64),
+            Msg.Adjust(Param.Disks, 1i64),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Disk Thickness (mm)",
+            geom.fmt_fixed(p.disk_thickness_mm, 1),
+            Msg.Adjust(Param.DiskThickness, -1i64),
+            Msg.Adjust(Param.DiskThickness, 1i64),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Output Pins",
+            "${p.output_pin_count}",
+            Msg.Adjust(Param.OutputPins, -1i64),
+            Msg.Adjust(Param.OutputPins, 1i64),
+        ))
+    } else if st.kind == "harmonic" {
+        let p = st.harmonic
+        box.children.push(stepper_row(
+            ui,
+            "Module (mm)",
+            geom.fmt_fixed(p.module_mm, 2),
+            Msg.Adjust(Param.Module, -1i64),
+            Msg.Adjust(Param.Module, 1i64),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Flexspline Teeth",
+            "${p.flex_teeth}",
+            Msg.Adjust(Param.FlexTeeth, -1i64),
+            Msg.Adjust(Param.FlexTeeth, 1i64),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Tooth Diff (dZ)",
+            "${p.tooth_diff}",
+            Msg.Adjust(Param.ToothDiff, -1i64),
+            Msg.Adjust(Param.ToothDiff, 1i64),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Gear Width (mm)",
+            geom.fmt_fixed(p.gear_length_mm, 1),
+            Msg.Adjust(Param.GearLength, -1i64),
+            Msg.Adjust(Param.GearLength, 1i64),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Cup Length (mm)",
+            geom.fmt_fixed(p.cup_length_mm, 1),
+            Msg.Adjust(Param.CupLength, -1i64),
+            Msg.Adjust(Param.CupLength, 1i64),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Flex Wall (mm)",
+            geom.fmt_fixed(p.flex_wall_mm, 1),
+            Msg.Adjust(Param.FlexWall, -1i64),
+            Msg.Adjust(Param.FlexWall, 1i64),
+        ))
+    } else {
+        let p = st.flat_harmonic
+        box.children.push(stepper_row(
+            ui,
+            "Module (mm)",
+            geom.fmt_fixed(p.module_mm, 2),
+            Msg.Adjust(Param.Module, -1i64),
+            Msg.Adjust(Param.Module, 1i64),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Flexspline Teeth",
+            "${p.flex_teeth}",
+            Msg.Adjust(Param.FlexTeeth, -1i64),
+            Msg.Adjust(Param.FlexTeeth, 1i64),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Tooth Diff (dZ)",
+            "${p.tooth_diff}",
+            Msg.Adjust(Param.ToothDiff, -1i64),
+            Msg.Adjust(Param.ToothDiff, 1i64),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Ring Length (mm)",
+            geom.fmt_fixed(p.ring_length_mm, 1),
+            Msg.Adjust(Param.RingLength, -1i64),
+            Msg.Adjust(Param.RingLength, 1i64),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Flex Wall (mm)",
+            geom.fmt_fixed(p.flex_wall_mm, 1),
+            Msg.Adjust(Param.FlexWall, -1i64),
+            Msg.Adjust(Param.FlexWall, 1i64),
+        ))
+    }
+    box
+}
+
+fn render_shared_rows(
+    ui: gpui.Ui<GuiState, Msg>,
+    st: State,
+) -> gpui.Node<GuiState, Msg> {
+    let box = ui.div().flex_col().w_full().gap(1)
+    if state_supports_elbows(st) {
+        let elbows = state_num_elbows(st)
+        let elbows_text = if elbows == 0u64 { "0 (straight)" } else { "$elbows" }
+        box.children.push(stepper_row(
+            ui,
+            "Number of elbows",
+            elbows_text,
+            Msg.Adjust(Param.Elbows, -1i64),
+            Msg.Adjust(Param.Elbows, 1i64),
+        ))
+        let helix = if st.kind == "planetary" {
+            st.planetary.helix_deg
+        } else if st.kind == "stepped" {
+            st.stepped.helix_deg
+        } else {
+            st.wolfrom.helix_deg
+        }
+        box.children.push(stepper_row(
+            ui,
+            "Helix Angle",
+            "${geom.fmt_fixed(helix, 1)}°",
+            Msg.Adjust(Param.Helix, -1i64),
+            Msg.Adjust(Param.Helix, 1i64),
+        ))
+    }
+    box
+}
+
+fn render_telemetry_card(
+    ui: gpui.Ui<GuiState, Msg>,
+    st: State,
+) -> gpui.Node<GuiState, Msg> {
+    let card = ui.div()
+        .flex_col()
+        .w_full()
+        .p(10)
+        .rounded(10)
+        .bg("#0b1220")
+        .border(1, "#1e293b")
+        .gap(1)
+    let problems = telemetry_problems(st)
+    if problems.len() > 0u64 {
+        for problem in problems {
+            card.children.push(ui.text_view("Invalid: $problem").text_size(11).text_color("#f87171"))
+        }
+    } else {
+        let metrics = telemetry_metrics(st)
+        for metric in metrics {
+            card.children.push(metric_row(ui, metric.label, metric.value, metric.color))
+        }
+        let notes = telemetry_notes(st)
+        for note in notes {
+            card.children.push(ui.text_view(note).text_size(10).text_color("#94a3b8"))
+        }
+    }
+    card
+}
+
+fn legend_item(
+    ui: gpui.Ui<GuiState, Msg>,
+    label: str,
+    color: str,
+) -> gpui.Node<GuiState, Msg> {
+    ui.text_view(label).text_size(12).text_color(color).font_weight(600)
+}
+
+fn render_legend(ui: gpui.Ui<GuiState, Msg>, kind: str) -> gpui.Node<GuiState, Msg> {
+    let row = ui.div().flex_row().gap(14).items_center().justify_center()
+    if kind == "planetary" {
+        row.children.push(legend_item(ui, "● Sun", "#fb923c"))
+        row.children.push(legend_item(ui, "● Planets", "#4ade80"))
+        row.children.push(legend_item(ui, "● Fixed Ring", "#38bdf8"))
+        row.children.push(legend_item(ui, "● Carrier Out", "#fbbf24"))
+    } else if kind == "stepped" {
+        row.children.push(legend_item(ui, "● Sun", "#fb923c"))
+        row.children.push(legend_item(ui, "● Tier-1", "#4ade80"))
+        row.children.push(legend_item(ui, "● Tier-2", "#2dd4bf"))
+        row.children.push(legend_item(ui, "● Fixed Ring", "#38bdf8"))
+        row.children.push(legend_item(ui, "● Out", "#fbbf24"))
+    } else if kind == "wolfrom" {
+        row.children.push(legend_item(ui, "● Sun", "#fb923c"))
+        row.children.push(legend_item(ui, "● Planets", "#4ade80"))
+        row.children.push(legend_item(ui, "● Fixed Ring", "#38bdf8"))
+        row.children.push(legend_item(ui, "● Output Ring", "#fbbf24"))
+    } else if kind == "cycloidal" {
+        row.children.push(legend_item(ui, "● Ecc. Cam", "#fb923c"))
+        row.children.push(legend_item(ui, "● Cycloid Disk", "#4ade80"))
+        row.children.push(legend_item(ui, "● Ring Pins", "#38bdf8"))
+        row.children.push(legend_item(ui, "● Output Pins", "#fbbf24"))
+    } else if kind == "harmonic" {
+        row.children.push(legend_item(ui, "● Wave Gen", "#fb923c"))
+        row.children.push(legend_item(ui, "● Flexspline", "#4ade80"))
+        row.children.push(legend_item(ui, "● Circular Spline", "#38bdf8"))
+        row.children.push(legend_item(ui, "● Out", "#fbbf24"))
+    } else {
+        row.children.push(legend_item(ui, "● Wave Gen", "#fb923c"))
+        row.children.push(legend_item(ui, "● Flexspline", "#4ade80"))
+        row.children.push(legend_item(ui, "● Fixed Spline", "#38bdf8"))
+        row.children.push(legend_item(ui, "● Output Spline", "#fbbf24"))
+    }
+    row
+}
+
+priv struct ButtonStyle {
+    bg: str
+    hover: str
+    border_c: str
+    text_c: str
+}
+
+priv fn export_button(
+    ui: gpui.Ui<GuiState, Msg>,
+    label: str,
+    style: ButtonStyle,
+    weight: i64,
+    msg: Msg,
+) -> gpui.Node<GuiState, Msg> {
+    ui.div()
+        .flex_row()
+        .grow(1.0)
+        .py(8)
+        .rounded(8)
+        .bg(style.bg)
+        .hover_bg(style.hover)
+        .border(1, style.border_c)
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .on_click(msg)
+        .child(ui.text(label).text_size(12).text_color(style.text_c).font_weight(weight))
+}
+
+fn export_section(ui: gpui.Ui<GuiState, Msg>) -> gpui.Node<GuiState, Msg> {
+    let row1 = ui.div()
+        .flex_row()
+        .gap(6)
+        .w_full()
+        .child(export_button(
+            ui,
+            "Export STEP…",
+            ButtonStyle { bg: "#10b981", hover: "#059669", border_c: "#34d399", text_c: "#022c22" },
+            700,
+            Msg.ExportStep,
+        ))
+        .child(export_button(
+            ui,
+            "Export STL…",
+            ButtonStyle { bg: "#0284c7", hover: "#0369a1", border_c: "#38bdf8", text_c: "#f0f9ff" },
+            700,
+            Msg.ExportStl,
+        ))
+    let row2 = ui.div()
+        .flex_row()
+        .gap(6)
+        .w_full()
+        .child(export_button(
+            ui,
+            "Export SVG…",
+            ButtonStyle { bg: "#1e293b", hover: "#334155", border_c: "#475569", text_c: "#e2e8f0" },
+            600,
+            Msg.ExportSvg,
+        ))
+        .child(export_button(
+            ui,
+            "Export Blood…",
+            ButtonStyle { bg: "#1e293b", hover: "#334155", border_c: "#475569", text_c: "#e2e8f0" },
+            600,
+            Msg.ExportBlood,
+        ))
+    ui.div()
+        .flex_col()
+        .gap(6)
+        .w_full()
+        .pt(2)
+        .child(row1)
+        .child(row2)
+}
+
+fn sidebar(app: GuiState, ui: gpui.Ui<GuiState, Msg>) -> gpui.Node<GuiState, Msg> {
+    let topo_row1 = ui.div()
+        .flex_row()
+        .gap(5)
+        .w_full()
+        .child(pill_button(ui, "Planetary", app.st.kind == "planetary", Msg.SetPlanetary, true))
+        .child(pill_button(ui, "Stepped", app.st.kind == "stepped", Msg.SetStepped, true))
+        .child(pill_button(ui, "Wolfrom", app.st.kind == "wolfrom", Msg.SetWolfrom, true))
+    let topo_row2 = ui.div()
+        .flex_row()
+        .gap(5)
+        .w_full()
+        .child(pill_button(ui, "Cycloidal", app.st.kind == "cycloidal", Msg.SetCycloidal, true))
+        .child(pill_button(ui, "Harmonic", app.st.kind == "harmonic", Msg.SetHarmonic, true))
+        .child(pill_button(ui, "Flat Harm.", app.st.kind == "flat-harmonic", Msg.SetFlatHarmonic, true))
+    let header = ui.div()
+        .flex_col()
+        .gap(1)
+        .child(ui.text_view("Gearbox Studio").text_size(19).text_color("#f8fafc").font_weight(700))
+        .child(ui.text_view("Native Blood GPUI · blood-cad").text_size(11).text_color("#64748b"))
+    let topology_section = ui.div()
+        .flex_col()
+        .gap(5)
+        .w_full()
+        .child(section_header(ui, "GEARBOX TOPOLOGY"))
+        .child(topo_row1)
+        .child(topo_row2)
+        .child(pill_button(ui, "Enter Goal Ratio…", false, Msg.OpenGoal, false))
+    let params_section = ui.div()
+        .flex_col()
+        .gap(2)
+        .w_full()
+        .child(section_header(ui, "STAGE PARAMETERS"))
+        .child(render_params_section(ui, app.st))
+        .child(render_shared_rows(ui, app.st))
+    ui.div()
+        .flex_col()
+        .w(348)
+        .shrink(0.0)
+        .h_full()
+        .p(15)
+        .gap(9)
+        .bg("#0f172a")
+        .border_right(1)
+        .border_color("#1e293b")
+        .overflow_y_scroll()
+        .child(header)
+        .child(topology_section)
+        .child(params_section)
+        .child(render_telemetry_card(ui, app.st))
+        .child(export_section(ui))
+}
+
+fn stage_canvas(
+    ui: gpui.Ui<GuiState, Msg>,
+    st: State,
+    input_angle_rad: f64,
+    size: i64,
+) -> gpui.Node<GuiState, Msg> {
+    let paths: Vec<gpui.CanvasPath> = []
+    add_crosshairs(mut paths)
+    stage_paths(st, input_angle_rad, mut paths)
+    ui.div()
+        .flex_col()
+        .relative()
+        .w(size)
+        .h(size)
+        .bg("#070b14")
+        .rounded(14)
+        .border(1, "#1e293b")
+        .items_center()
+        .justify_center()
+        .child(ui.canvas_paths(paths, size, size))
+}
+
+fn transport_bar(ui: gpui.Ui<GuiState, Msg>, app: GuiState) -> gpui.Node<GuiState, Msg> {
+    let play_label = if app.playing { "⏸ Pause" } else { "▶ Spin" }
+    ui.div()
+        .flex_row()
+        .gap(6)
+        .items_center()
+        .justify_center()
+        .child(pill_button(ui, play_label, !app.playing, Msg.TogglePlay, false))
+        .child(pill_button(ui, "0.5×", app.speed_mult == 0.5, Msg.SpeedHalf, false))
+        .child(pill_button(ui, "1×", app.speed_mult == 1.0, Msg.SpeedOne, false))
+        .child(pill_button(ui, "2×", app.speed_mult == 2.0, Msg.SpeedTwo, false))
+        .child(pill_button(ui, "↺ Reset", false, Msg.ResetAngle, false))
+}
+
+fn status_row(ui: gpui.Ui<GuiState, Msg>, app: GuiState) -> gpui.Node<GuiState, Msg> {
+    let copy_button = ui.div()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .px(8)
+        .py(3)
+        .rounded(6)
+        .bg("#1e293b")
+        .hover_bg("#334155")
+        .border(1, "#334155")
+        .cursor_pointer()
+        .on_click(Msg.CopyStatus)
+        .child(ui.text("Copy").text_size(11).text_color("#cbd5e1").font_weight(600))
+    ui.div()
+        .flex_row()
+        .gap(8)
+        .items_center()
+        .justify_center()
+        .child(ui.text_view(app.status).text_size(11).text_color("#94a3b8"))
+        .child(copy_button)
+}
+
+fn main_view(
+    app: GuiState,
+    ui: gpui.Ui<GuiState, Msg>,
+) -> gpui.Node<GuiState, Msg> needs { gpui.Shim } {
+    let bounds = gpui.node_bounds("gearbox-canvas-box")
+    let side = if bounds.width < bounds.height { bounds.width } else { bounds.height }
+    let canvas_px = if side > 0.0 {
+        let fitting = (side - 8.0).to_i64()
+        if fitting < 8i64 {
+            8i64
+        } else {
+            fitting
+        }
+    } else {
+        canvas_size()
+    }
+    let canvas_box = ui.div()
+        .named("gearbox-canvas-box")
+        .capture_bounds()
+        .w_full()
+        .grow(1.0)
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .child(stage_canvas(ui, app.st, app.input_angle_rad, canvas_px))
+    let main_pane = ui.div()
+        .flex_col()
+        .grow(1.0)
+        .h_full()
+        .min_w(0)
+        .p(16)
+        .gap(10)
+        .items_center()
+        .justify_center()
+        .bg("#020617")
+        .child(render_legend(ui, app.st.kind))
+        .child(canvas_box)
+        .child(transport_bar(ui, app))
+        .child(status_row(ui, app))
+    ui.div()
+        .flex_row()
+        .w_full()
+        .h_full()
+        .bg("#020617")
+        .child(sidebar(app, ui))
+        .child(main_pane)
+}
+
+fn goal_view(
+    app: GuiState,
+    ui: gpui.Ui<GuiState, Msg>,
+) -> gpui.Node<GuiState, Msg> {
+    let hint = match components.parse_goal_ratio(app.goal_text) {
+        .Some(_) => {
+            if app.recommendations.len() == 0u64 {
+                "No single-stage gearbox topology comes within 10% of that ratio."
+            } else {
+                "Click a button to load its topology and tooth/lobe counts."
+            }
+        }
+        .None => "Enter a reduction ratio such as 85, 30:1, or 1:100."
+    }
+    let buttons = ui.div().flex_row().flex_wrap().gap(5).w_full()
+    let current = current_ratio_abs(app.st)
+    for i in 0u64..app.recommendations.len() {
+        let loaded = app.recommendations[i].spec.kind() == app.st.kind && (current - app.recommendations[i].ratio).abs() < 0.05
+        let label = app.recommendations[i].label()
+        let pill = pill_button(ui, label, loaded, Msg.GoalPick(i.to_i64()), false)
+        buttons.children.push(pill)
+    }
+    let input = ui.input_with(
+        app.goal_text,
+        "85 or 85:1",
+        .{ on_change: .Some(Msg.GoalChanged) },
+    )
+    .px(11)
+    .py(7)
+    .bg("#0b1220")
+    .border(1, "#334155")
+    .rounded(8)
+    .text_color("#f8fafc")
+    ui.div()
+        .flex_col()
+        .w_full()
+        .h_full()
+        .bg("#0f172a")
+        .text_color("#e2e8f0")
+        .gap(10)
+        .p(16)
+        .overflow_y_scroll()
+        .child(section_header(ui, "GOAL RATIO"))
+        .child(input)
+        .child(ui.text_view(hint).text_size(11).text_color("#94a3b8"))
+        .child(buttons)
+        .child(pill_button(ui, "Cancel", false, Msg.CloseGoal, false))
+}
+
+fn window_view(
+    app: GuiState,
+    ui: gpui.Ui<GuiState, Msg>,
+) -> gpui.Node<GuiState, Msg> needs { gpui.Shim } {
+    if gpui.window_tag() == "goal" {
+        goal_view(app, ui)
+    } else {
+        main_view(app, ui)
+    }
+}
+
+fn do_export_step(mut app: GuiState, path: str) needs { std.sys.Host, kernel.Solidcore } {
+    let errs: Vec<str> = []
+    write_step_file(app.st, path, mut errs)
+    if errs.len() == 0u64 {
+        app.status = "Exported STEP -> $path"
+        remember_export_path(mut app, path)
+    } else {
+        app.status = "STEP export failed: ${errs[0]}"
+    }
+}
+
+fn do_export_stl(mut app: GuiState, path: str) needs { std.sys.Host, kernel.Solidcore } {
+    let errs: Vec<str> = []
+    write_stl_file(app.st, path, mut errs)
+    if errs.len() == 0u64 {
+        app.status = "Exported STL -> $path"
+        remember_export_path(mut app, path)
+    } else {
+        app.status = "STL export failed: ${errs[0]}"
+    }
+}
+
+fn do_export_svg(mut app: GuiState, path: str) needs { std.sys.Host } {
+    let svg = canvas_to_svg(app.st, app.input_angle_rad)
+    let errs: Vec<str> = []
+    try {
+        std.sys.Fs.write(path, std.bytes.of_str(svg))?
+    } catch {
+        std.sys.IoError { .. } => errs.push("could not write $path")
+    }
+    if errs.len() == 0u64 {
+        app.status = "Exported SVG -> $path"
+        remember_export_path(mut app, path)
+    } else {
+        app.status = "SVG export failed: ${errs[0]}"
+    }
+}
+
+fn do_export_blood(mut app: GuiState, path: str) needs { std.sys.Host } {
+    let errs: Vec<str> = []
+    export_blood(app.st, path, mut errs)
+    if errs.len() == 0u64 {
+        app.status = "Exported Blood package -> $path"
+        remember_export_path(mut app, path)
+    } else {
+        app.status = "Blood export failed: ${errs[0]}"
+    }
+}
+
+fn update(
+    mut app: GuiState,
+    event: gpui.Event,
+    msg: Option<Msg>,
+) needs { gpui.Shim, std.sys.Host, kernel.Solidcore } {
+    match msg {
+        .Some(Msg.SetPlanetary) => {
+            app.st.kind = "planetary"
+            app.status = "Topology: Standard Planetary"
+        }
+        .Some(Msg.SetStepped) => {
+            app.st.kind = "stepped"
+            app.status = "Topology: Stepped Compound Planetary"
+        }
+        .Some(Msg.SetWolfrom) => {
+            app.st.kind = "wolfrom"
+            app.status = "Topology: Wolfrom (3K) Differential"
+        }
+        .Some(Msg.SetCycloidal) => {
+            app.st.kind = "cycloidal"
+            app.status = "Topology: Cycloidal Drive"
+        }
+        .Some(Msg.SetHarmonic) => {
+            app.st.kind = "harmonic"
+            app.status = "Topology: Cup Harmonic Strain-Wave"
+        }
+        .Some(Msg.SetFlatHarmonic) => {
+            app.st.kind = "flat-harmonic"
+            app.status = "Topology: Flat / Pancake Harmonic"
+        }
+        .Some(Msg.OpenGoal) => {
+            refresh_recommendations(mut app)
+            gpui.open_window(
+                gpui.RunOptions.new()
+                    .title("Goal Ratio")
+                    .size(720, 520)
+                    .min_size(480, 320)
+                    .kind(.Dialog)
+                    .tag("goal"),
+            )
+        }
+        .Some(Msg.GoalChanged) => {
+            app.goal_text = event.value.clone()
+            refresh_recommendations(mut app)
+        }
+        .Some(Msg.GoalPick(index)) => {
+            if index >= 0i64 && index.to_u64() < app.recommendations.len() {
+                let rec = app.recommendations[index.to_u64()].clone()
+                apply_recommendation_to_app(mut app, rec)
+            }
+            gpui.close_window()
+        }
+        .Some(Msg.CloseGoal) => gpui.close_window(),
+        .Some(Msg.Adjust(param, dir)) => adjust_param(mut app, param, dir),
+        .Some(Msg.SetPlanetCount(n)) => set_planet_count(mut app, n),
+        .Some(Msg.TogglePlay) => {
+            app.playing = !app.playing
+            if app.playing {
+                gpui.after(16u64, anim_timer_id())
+            }
+        }
+        .Some(Msg.SpeedHalf) => app.speed_mult = 0.5
+        .Some(Msg.SpeedOne) => app.speed_mult = 1.0
+        .Some(Msg.SpeedTwo) => app.speed_mult = 2.0
+        .Some(Msg.ResetAngle) => app.input_angle_rad = 0.0
+        .Some(Msg.CopyStatus) => gpui.write_clipboard(app.status),
+        .Some(Msg.ExportStep) => {
+            let stem_name = stem(app.st)
+            gpui.new_path(
+                request_id: save_step_id(),
+                directory: app.export_dir.clone(),
+                suggested_name: "${stem_name}.step",
+            )
+        }
+        .Some(Msg.ExportStl) => {
+            let stem_name = stem(app.st)
+            gpui.new_path(
+                request_id: save_stl_id(),
+                directory: app.export_dir.clone(),
+                suggested_name: "${stem_name}.stl",
+            )
+        }
+        .Some(Msg.ExportSvg) => {
+            let stem_name = stem(app.st)
+            gpui.new_path(
+                request_id: save_svg_id(),
+                directory: app.export_dir.clone(),
+                suggested_name: "${stem_name}.svg",
+            )
+        }
+        .Some(Msg.ExportBlood) => {
+            let stem_name = stem(app.st)
+            gpui.new_path(
+                request_id: save_blood_id(),
+                directory: app.export_dir.clone(),
+                suggested_name: stem_name,
+            )
+        }
+        .None => ()
+    }
+    if event.type_ == "timer" {
+        if event.timer_id == anim_timer_id() && app.playing {
+            app.input_angle_rad += 0.035 * app.speed_mult
+            if app.input_angle_rad > 200.0 * std.f64.PI {
+                app.input_angle_rad = 0.0
+            }
+            gpui.after(16u64, anim_timer_id())
+        }
+    } else if event.type_ == "newPath" {
+        if event.cancelled || event.path == "" {
+            app.status = "Export canceled"
+        } else if event.request_id == save_step_id() {
+            do_export_step(mut app, event.path)
+        } else if event.request_id == save_stl_id() {
+            do_export_stl(mut app, event.path)
+        } else if event.request_id == save_svg_id() {
+            do_export_svg(mut app, event.path)
+        } else if event.request_id == save_blood_id() {
+            do_export_blood(mut app, event.path)
+        }
+    }
+}
+
+fn run_gui() -> u8 needs { std.sys.Host, gpui.Shim, kernel.Solidcore } {
+    gpui.after(16u64, anim_timer_id())
+    gpui.tick(layout_timer_id(), 200i64)
+    gpui.run_with_options(
+        default_gui_state(),
+        window_view,
+        update,
+        gpui.RunOptions.new()
+            .title("Gearbox Studio")
+            .size(1120, 820)
+            .min_size(860, 620)
+            .app_id("gmlewis.blood-cad.gearbox-studio"),
+    )
+    0u8
+}

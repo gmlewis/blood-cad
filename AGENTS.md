@@ -7,11 +7,14 @@ debugging, iterating and URDF in detail.
 
 ```sh
 ./scripts/build-kernel.sh                 # build Rust SolidCore bridge -> pkg/kernel/vendor/lib/*.a
+./scripts/build-gpui.sh                   # build vendored GPUI shim -> vendor/blood-gpui/native/gpui_shim/target/release
 blood check                               # workspace typecheck
 blood test pkg/<name>                     # targeted tests (fast)
 ./scripts/test-all.sh                     # fast gate (< 5 s): check + core unit tests
-./scripts/test-full.sh                    # full suite (CI-only): all tests, examples, studios
+./scripts/test-full.sh                    # full suite (CI-only): all tests, examples, studios + GUI binaries
 blood run <pkg>.main -- <flags>           # run an example, tool, or generated design
+blood run gearbox_studio.main             # native GPUI Gearbox Studio (no args or --gui)
+blood run actuator_studio.main            # native GPUI Actuator Studio (no args or --gui)
 blood lint                                # style advice (not gating)
 ```
 
@@ -26,11 +29,15 @@ blood lint                                # style advice (not gating)
   Comments and Markdown describe how to use the repo.
 - **Units:** mm and degrees at the CAD boundary; meters/radians internally in `urdf`.
   Z up, +X forward, +Y left. Rotations compose `Rz * Ry * Rx` then translation.
-- **Kernel access:** helpers that call `brep` queries or `kernel.Solidcore` declare
+- **Kernel and GPUI access:** helpers that call `brep` queries or `kernel.Solidcore` declare
   `needs { kernel.Solidcore } fails { kernel.Error }`. Mains and tests wrap the body in
-  `provide { kernel.Solidcore } { ... }`. Every dep leading to `kernel` needs `allow_ffi: true`,
-  and packages with FFI deps must declare a non-empty `caps` set (the full host set used by
-  `cadcli` is `.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio, .Tty`).
+  `provide { kernel.Solidcore } { ... }`. GUI code declares `needs { gpui.Shim }` and wraps
+  `gpui.run`/`run_with_options` in `provide { gpui.Shim } { ... }`. Every dep leading to
+  `kernel` or `gpui` needs `allow_ffi: true`, and packages with FFI deps must declare a non-empty
+  `caps` set (the full host set used by `cadcli` is `.Clock, .Env, .Fs, .Net, .Process,
+  .Random, .Stdio, .Tty`). Build `scripts/build-gpui.sh` once before linking GUI binaries; it
+  weakens the duplicate Rust `rust_eh_personality` symbol so kernel + GPUI static libraries link
+  in dev and release modes.
 - **Fluent ownership:** builders take `move` receivers; read parameters cannot be moved into
   results (`.clone()`). `for x in move xs` requires an owned `Vec`. No `let mut`, no `as`, no
   `+` on `str`, no `use`.
@@ -51,8 +58,9 @@ blood lint                                # style advice (not gating)
 | `pkg/components` | `components` | gears, cycloidal disks, gearbox topologies, motors, actuators |
 | `pkg/view` | `view` | SVG renderer (shaded, four-view sheet) |
 | `pkg/cli` | `cadcli` | command-line runner for components and raw designs |
-| `tools/gearbox_studio` | `gearbox_studio` | CLI gearbox designer / Blood code generator |
-| `tools/actuator_studio` | `actuator_studio` | CLI actuator designer / Blood code generator |
+| `tools/gearbox_studio` | `gearbox_studio` | native GPUI gearbox designer + CLI / Blood code generator |
+| `tools/actuator_studio` | `actuator_studio` | native GPUI actuator designer + CLI / Blood code generator |
+| `vendor/blood-gpui` | `gpui` | vendored Blood GPUI bindings + Rust shim (`gpui.Shim`) |
 | `examples/*` | `bracket`, `flange`, `planetary`, `robot_arm` | runnable demos |
 | `kernel/` | Rust crate `bloodcad_kernel` | SolidCore bridge (`bc_*` C ABI) |
 

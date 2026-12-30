@@ -75,9 +75,15 @@ Lambert shading on `brep.Mesh`; single view, four-view sheet, or file writers.
 `solidcraft-cli snapshot` for PNG, and return exit codes (0 ok, 1 failure, 2 usage).
 
 ### `tools/*` — studios
-`gearbox_studio` and `actuator_studio` hold a parameter `State`, parse CLI flags (including
-`--goal`/`--pick` recommendation search), export STEP/STL/PNG in-process through the kernel,
-and emit standalone Blood packages via `--export-blood`.
+`gearbox_studio` and `actuator_studio` provide native GPUI desktop windows (`gui.blood`,
+`canvas.blood`, `state.blood`) backed by the vendored `gpui` package, with live animated 2D
+topology canvases, parameter/motor controls, goal-ratio dialogs, telemetry and native export
+dialogs. They also keep a CLI `State` path that parses flags (including `--goal`/`--pick`
+recommendation search), exports STEP/STL/SVG/PNG, cartridges and exploded/gearbox STEP
+in-process through the kernel, and emits standalone Blood packages via `--export-blood`.
+`vendor/blood-gpui/` contains the vendored GPUI Blood package and Rust shim; `scripts/build-gpui.sh`
+builds the shim and weakens the duplicate `rust_eh_personality` symbol so it links alongside
+`libbloodcad_kernel.a`.
 
 ### `kernel/` — SolidCore bridge
 `State` holds a mutex-guarded registry of `solidcore_ops::Body` handles, tessellation meshes,

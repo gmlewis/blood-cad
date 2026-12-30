@@ -1,6 +1,6 @@
-/// Gearbox Studio CLI: configure any of the six coaxial gearbox topologies from the command
-/// line, search for a goal reduction, export STEP/STL/PNG through the native kernel, and
-/// generate a standalone Blood design program.
+/// Gearbox Studio: native GPUI designer for all six coaxial gearbox topologies plus a CLI for
+/// headless configuration, goal-ratio search, STEP/STL/SVG/PNG export through the native kernel,
+/// and standalone Blood design generation.
 Package {
     name: "gearbox_studio"
     version: "0.1.0"
@@ -15,5 +15,6 @@ Package {
         Dep { name: "components", allow_ffi: true }
         Dep { name: "cadcli", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio, .Tty], allow_ffi: true }
         Dep { name: "kernel", allow_ffi: true }
+        Dep { name: "gpui", source: .Path { path: "../../vendor/blood-gpui" }, allow_ffi: true }
     ]
 }

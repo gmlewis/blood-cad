@@ -1,0 +1,1782 @@
+namespace actuator_studio
+
+const ANIM_TIMER_ID: i64 = 101
+const LAYOUT_TIMER_ID: i64 = 208
+
+const MAIN_PANE_ID: str = "actuator-main-pane"
+const LEGEND_ROW_ID: str = "actuator-legend-row"
+const TRANSPORT_ROW_ID: str = "actuator-transport-row"
+const STATUS_ROW_ID: str = "actuator-status-row"
+const CANVAS_BOX_ID: str = "actuator-canvas-box"
+
+const MAIN_PANE_PADDING: i64 = 16
+const MAIN_PANE_GAP: i64 = 10
+const SIDEBAR_WIDTH: i64 = 400
+const SIDEBAR_PADDING: i64 = 15
+
+const SAVE_STEP_ID: i64 = 202
+const SAVE_EXPLODED_ID: i64 = 203
+const SAVE_BLOOD_ID: i64 = 204
+const SAVE_GEARBOX_ID: i64 = 205
+const SAVE_CARTRIDGE_ID: i64 = 206
+const SAVE_STL_ID: i64 = 207
+const SAVE_SVG_ID: i64 = 210
+const SAVE_PNG_ID: i64 = 211
+const SAVE_BLOOD_PKG_ID: i64 = 212
+
+const P_PLAN_MODULE: i64 = 1
+const P_PLAN_SUN: i64 = 2
+const P_PLAN_PLANET: i64 = 3
+const P_PLAN_LEN: i64 = 4
+const P_PLAN_ELBOWS: i64 = 5
+const P_PLAN_HELIX: i64 = 6
+
+const P_STEP_MODULE: i64 = 11
+const P_STEP_SUN: i64 = 12
+const P_STEP_P1: i64 = 13
+const P_STEP_P2: i64 = 14
+const P_STEP_ELBOWS: i64 = 15
+const P_STEP_HELIX: i64 = 16
+
+const P_WOLF_MODULE: i64 = 21
+const P_WOLF_SUN: i64 = 22
+const P_WOLF_PLANET: i64 = 23
+const P_WOLF_RINGDIFF: i64 = 24
+const P_WOLF_ELBOWS: i64 = 25
+const P_WOLF_HELIX: i64 = 26
+
+const P_CYC_LOBES: i64 = 31
+const P_CYC_PINCIRCLE: i64 = 32
+const P_CYC_ECC: i64 = 33
+const P_CYC_RINGPIN: i64 = 34
+const P_CYC_DISKS: i64 = 35
+
+const P_HARM_MODULE: i64 = 41
+const P_HARM_FLEX: i64 = 42
+const P_HARM_DIFF: i64 = 43
+const P_HARM_LEN: i64 = 44
+const P_HARM_WALL: i64 = 45
+const P_HARM_CUP: i64 = 46
+
+const P_FHARM_MODULE: i64 = 51
+const P_FHARM_FLEX: i64 = 52
+const P_FHARM_DIFF: i64 = 53
+const P_FHARM_RINGLEN: i64 = 54
+const P_FHARM_WALL: i64 = 55
+
+const P_HUB_THICKNESS: i64 = 61
+const P_FREE_LENGTH: i64 = 62
+
+priv enum Msg {
+    SelectMotor(str)
+    SelectKind(str)
+    StepParam(i64, i64)
+    SetPlanet(i64, i64)
+    ToggleStages
+    ToggleHub
+    ToggleInserts
+    ToggleMoteus
+    ToggleMotorEnclosure
+    ToggleFlush
+    GoalChanged
+    OpenGoal
+    GoalPick(i64)
+    CloseGoal
+    TogglePlaying
+    SetSpeed(f64)
+    ResetAngle
+    CopyStatus
+    ExportStep
+    ExportExploded
+    ExportGearbox
+    ExportCartridge
+    ExportStl
+    ExportSvg
+    ExportPng
+    ExportBlood
+    ExportBloodPackage
+}
+
+priv struct Studio {
+    kind: str
+    planetary: components.PlanetaryParams
+    stepped: components.SteppedParams
+    wolfrom: components.WolfromParams
+    cycloidal: components.CycloidalParams
+    harmonic: components.HarmonicParams
+    flat_harmonic: components.FlatHarmonicParams
+    motor: components.MotorPreset
+    motor_name: str
+    stages: u64
+    output_hub: bool
+    hub_thickness_mm: f64
+    free_length_mm: f64
+    heat_set_inserts: bool
+    moteus_shroud: bool
+    motor_enclosure: bool
+    flush: bool
+    goal_text: str
+    recommendations: Vec<components.StageRecommendation>
+    playing: bool
+    anim_running: bool
+    speed_mult: f64
+    input_angle_rad: f64
+    status: str
+    export_dir: str
+}
+
+priv fn new_studio() -> Studio {
+    let motor = components.motor_preset("5010_360kv") ?? components.a12_preset()
+    Studio {
+        kind: "planetary"
+        planetary: components.PlanetaryParams.new()
+        stepped: components.SteppedParams.new()
+        wolfrom: components.WolfromParams.new()
+        cycloidal: components.CycloidalParams.new()
+        harmonic: components.HarmonicParams.new()
+        flat_harmonic: components.FlatHarmonicParams.new()
+        motor
+        motor_name: "5010_360kv"
+        stages: 1
+        output_hub: true
+        hub_thickness_mm: 10.0
+        free_length_mm: 0.0
+        heat_set_inserts: true
+        moteus_shroud: false
+        motor_enclosure: true
+        flush: true
+        goal_text: "1000"
+        recommendations: []
+        playing: true
+        anim_running: false
+        speed_mult: 1.0
+        input_angle_rad: 0.0
+        status: "Ready — choose motor & gearbox topology or export STEP"
+        export_dir: ""
+    }
+}
+
+/// Converts GUI state into the CLI export state.
+priv fn studio_from_state(s: State) -> Studio {
+    Studio {
+        kind: s.kind.clone()
+        planetary: s.planetary
+        stepped: s.stepped
+        wolfrom: s.wolfrom
+        cycloidal: s.cycloidal
+        harmonic: s.harmonic
+        flat_harmonic: s.flat_harmonic
+        motor: s.motor.clone()
+        motor_name: s.motor.name.clone()
+        stages: s.stages
+        output_hub: s.output_hub
+        hub_thickness_mm: s.hub_thickness_mm
+        free_length_mm: s.free_length_mm
+        heat_set_inserts: s.heat_set_inserts
+        moteus_shroud: s.moteus_shroud
+        motor_enclosure: s.motor_enclosure
+        flush: s.flush
+        goal_text: "1000"
+        recommendations: []
+        playing: false
+        anim_running: false
+        speed_mult: 1.0
+        input_angle_rad: 0.0
+        status: ""
+        export_dir: ""
+    }
+}
+
+/// Converts GUI state into the CLI State used by the export helpers.
+priv fn to_state(app: Studio) -> State {
+    State {
+        kind: app.kind.clone()
+        planetary: app.planetary
+        stepped: app.stepped
+        wolfrom: app.wolfrom
+        cycloidal: app.cycloidal
+        harmonic: app.harmonic
+        flat_harmonic: app.flat_harmonic
+        motor: app.motor.clone()
+        stages: app.stages
+        output_hub: app.output_hub
+        hub_thickness_mm: app.hub_thickness_mm
+        free_length_mm: app.free_length_mm
+        heat_set_inserts: app.heat_set_inserts
+        moteus_shroud: app.moteus_shroud
+        motor_enclosure: app.motor_enclosure
+        flush: app.flush
+    }
+}
+
+priv fn app_spec_for(app: Studio, kind: str) -> components.StageSpec {
+    if kind == "planetary" {
+        components.StageSpec.Planetary(app.planetary)
+    } else if kind == "stepped" {
+        components.StageSpec.Stepped(app.stepped)
+    } else if kind == "wolfrom" {
+        components.StageSpec.Wolfrom(app.wolfrom)
+    } else if kind == "cycloidal" {
+        components.StageSpec.Cycloidal(app.cycloidal)
+    } else if kind == "harmonic" {
+        components.StageSpec.Harmonic(app.harmonic)
+    } else {
+        components.StageSpec.FlatHarmonic(app.flat_harmonic)
+    }
+}
+
+priv fn app_spec(app: Studio) -> components.StageSpec {
+    app_spec_for(app, app.kind)
+}
+
+priv fn supports_elbows(app: Studio) -> bool {
+    app.kind == "planetary" || app.kind == "stepped" || app.kind == "wolfrom"
+}
+
+priv fn max_elbows_for(app: Studio) -> u64 {
+    let len = if app.kind == "planetary" {
+        app.planetary.gear_length_mm
+    } else if app.kind == "stepped" {
+        std.f64.min(app.stepped.tier1_length_mm, app.stepped.tier2_length_mm)
+    } else if app.kind == "wolfrom" {
+        std.f64.min(app.wolfrom.fixed_length_mm, app.wolfrom.output_length_mm)
+    } else {
+        0.0
+    }
+    let m = (len / 2.0).to_u64()
+    if m < 1 { 1 } else { m }
+}
+
+priv fn active_elbows(app: Studio) -> u64 {
+    if app.kind == "planetary" {
+        app.planetary.num_elbows
+    } else if app.kind == "stepped" {
+        app.stepped.num_elbows
+    } else if app.kind == "wolfrom" {
+        app.wolfrom.num_elbows
+    } else {
+        0
+    }
+}
+
+priv fn active_helix(app: Studio) -> f64 {
+    if app.kind == "planetary" {
+        app.planetary.helix_deg
+    } else if app.kind == "stepped" {
+        app.stepped.helix_deg
+    } else if app.kind == "wolfrom" {
+        app.wolfrom.helix_deg
+    } else {
+        0.0
+    }
+}
+
+priv fn iabs64(x: i64) -> i64 {
+    if x < 0 { -x } else { x }
+}
+
+priv fn fit_planets(zs_cur: u64, zp_cur: u64, target_n: u64) -> (u64, u64) {
+    let r1 = zs_cur + 2 * zp_cur
+    if components.wolfrom_possible_planets(zs_cur, zp_cur, r1).contains(target_n) {
+        return (zs_cur, zp_cur)
+    }
+    let best_zs = zs_cur
+    let best_zp = zp_cur
+    let best_dist: i64 = 100000i64
+    for zp in 8..=zp_cur {
+        for zs in 8..=48 {
+            let cand = components.wolfrom_possible_planets(zs, zp, zs + 2 * zp)
+            if cand.contains(target_n) {
+                let d = iabs64(zs.to_i64() - zs_cur.to_i64())
+                    + 3 * iabs64(zp.to_i64() - zp_cur.to_i64())
+                if d < best_dist {
+                    best_dist = d
+                    best_zs = zs
+                    best_zp = zp
+                }
+            }
+        }
+    }
+    (best_zs, best_zp)
+}
+
+priv fn refresh_recommendations(mut app: Studio) {
+    match components.parse_goal_ratio(app.goal_text) {
+        .Some(goal) => {
+            let bases: Vec<components.StageSpec> = []
+            bases.push(app_spec_for(app, "planetary"))
+            bases.push(app_spec_for(app, "stepped"))
+            bases.push(app_spec_for(app, "wolfrom"))
+            bases.push(app_spec_for(app, "cycloidal"))
+            bases.push(app_spec_for(app, "harmonic"))
+            bases.push(app_spec_for(app, "flat-harmonic"))
+            app.recommendations = components.recommend_stages(goal, bases, 0.10)
+        }
+        .None => app.recommendations = []
+    }
+}
+
+priv fn apply_studio_recommendation(mut app: Studio, rec: components.StageRecommendation) {
+    let label = rec.label()
+    let kind = rec.spec.kind()
+    app.kind = kind
+    app.stages = rec.stages
+    match rec.spec {
+        components.StageSpec.Planetary(p) => app.planetary = p
+        components.StageSpec.Stepped(p) => app.stepped = p
+        components.StageSpec.Wolfrom(p) => app.wolfrom = p
+        components.StageSpec.Cycloidal(p) => app.cycloidal = p
+        components.StageSpec.Harmonic(p) => app.harmonic = p
+        components.StageSpec.FlatHarmonic(p) => app.flat_harmonic = p
+    }
+    app.status = "Loaded $label: ${rec.stages} stage(s)"
+}
+
+priv fn step_f64(value: f64, dir: i64, step: f64, lo: f64, hi: f64) -> f64 {
+    if dir < 0 {
+        std.f64.max(value - step, lo)
+    } else {
+        std.f64.min(value + step, hi)
+    }
+}
+
+priv fn step_u64(value: u64, dir: i64, step: u64, lo: u64, hi: u64) -> u64 {
+    if dir < 0 {
+        if value <= lo {
+            lo
+        } else {
+            let next = value - step
+            if next < lo { lo } else { next }
+        }
+    } else if value >= hi {
+        hi
+    } else {
+        let next = value + step
+        if next > hi { hi } else { next }
+    }
+}
+
+priv fn step_param(mut app: Studio, id: i64, dir: i64) {
+    if id == P_PLAN_MODULE {
+        app.planetary = app.planetary.with_module(step_f64(app.planetary.module_mm, dir, 0.1, 0.6, 3.5))
+    } else if id == P_PLAN_SUN {
+        app.planetary = app.planetary.with_sun_teeth(step_u64(app.planetary.sun_teeth, dir, 1, 8, 48))
+    } else if id == P_PLAN_PLANET {
+        app.planetary = app.planetary.with_planet_teeth(step_u64(app.planetary.planet_teeth, dir, 1, 8, 40))
+    } else if id == P_PLAN_LEN {
+        app.planetary = app.planetary.with_gear_length(step_f64(app.planetary.gear_length_mm, dir, 1.0, 6.0, 24.0))
+    } else if id == P_PLAN_ELBOWS {
+        let max_e = max_elbows_for(app)
+        app.planetary = app.planetary.with_num_elbows(step_u64(app.planetary.num_elbows, dir, 1, 0, max_e))
+    } else if id == P_PLAN_HELIX {
+        app.planetary = app.planetary.with_helix_deg(step_f64(app.planetary.helix_deg, dir, 5.0, 0.0, 45.0))
+    } else if id == P_STEP_MODULE {
+        app.stepped = app.stepped.with_module(step_f64(app.stepped.module_mm, dir, 0.1, 0.6, 3.0))
+    } else if id == P_STEP_SUN {
+        app.stepped = app.stepped.with_sun_teeth(step_u64(app.stepped.sun_teeth, dir, 1, 8, 36))
+    } else if id == P_STEP_P1 {
+        app.stepped = app.stepped.with_planet_sun_teeth(step_u64(app.stepped.planet_sun_teeth, dir, 1, 10, 36))
+    } else if id == P_STEP_P2 {
+        app.stepped = app.stepped.with_planet_ring_teeth(step_u64(app.stepped.planet_ring_teeth, dir, 1, 8, 30))
+    } else if id == P_STEP_ELBOWS {
+        let max_e = max_elbows_for(app)
+        app.stepped = app.stepped.with_num_elbows(step_u64(app.stepped.num_elbows, dir, 1, 0, max_e))
+    } else if id == P_STEP_HELIX {
+        app.stepped = app.stepped.with_helix_deg(step_f64(app.stepped.helix_deg, dir, 5.0, 0.0, 45.0))
+    } else if id == P_WOLF_MODULE {
+        app.wolfrom = app.wolfrom.with_module(step_f64(app.wolfrom.module_mm, dir, 0.1, 0.6, 3.0))
+    } else if id == P_WOLF_SUN {
+        app.wolfrom = app.wolfrom.with_sun_teeth(step_u64(app.wolfrom.sun_teeth, dir, 1, 8, 48))
+    } else if id == P_WOLF_PLANET {
+        app.wolfrom = app.wolfrom.with_planet_teeth(step_u64(app.wolfrom.planet_teeth, dir, 1, 8, 36))
+    } else if id == P_WOLF_RINGDIFF {
+        let n = app.wolfrom.planet_count.to_i64()
+        let cur = app.wolfrom.ring_diff
+        let next = if dir < 0 {
+            let raw = cur - n
+            if raw == 0 { -n } else { raw }
+        } else {
+            let raw = cur + n
+            if raw == 0 { n } else { raw }
+        }
+        let lim = 3 * n
+        if next >= -lim && next <= lim {
+            app.wolfrom = app.wolfrom.with_ring_diff(next)
+        }
+    } else if id == P_WOLF_ELBOWS {
+        let max_e = max_elbows_for(app)
+        app.wolfrom = app.wolfrom.with_num_elbows(step_u64(app.wolfrom.num_elbows, dir, 1, 0, max_e))
+    } else if id == P_WOLF_HELIX {
+        app.wolfrom = app.wolfrom.with_helix_deg(step_f64(app.wolfrom.helix_deg, dir, 5.0, 0.0, 45.0))
+    } else if id == P_CYC_LOBES {
+        app.cycloidal = app.cycloidal.with_lobes(step_u64(app.cycloidal.num_lobes, dir, 1, 5, 29))
+    } else if id == P_CYC_PINCIRCLE {
+        app.cycloidal = app.cycloidal.with_pin_circle_radius(step_f64(app.cycloidal.pin_circle_radius_mm, dir, 2.0, 22.0, 64.0))
+    } else if id == P_CYC_ECC {
+        app.cycloidal = app.cycloidal.with_eccentricity(step_f64(app.cycloidal.eccentricity_mm, dir, 0.25, 0.5, 3.5))
+    } else if id == P_CYC_RINGPIN {
+        app.cycloidal = app.cycloidal.with_ring_pin_radius(step_f64(app.cycloidal.ring_pin_radius_mm, dir, 0.5, 1.5, 6.0))
+    } else if id == P_CYC_DISKS {
+        app.cycloidal = app.cycloidal.with_num_disks(if dir < 0 { 1 } else { 2 })
+    } else if id == P_HARM_MODULE {
+        app.harmonic = app.harmonic.with_module(step_f64(app.harmonic.module_mm, dir, 0.1, 0.4, 2.0))
+    } else if id == P_HARM_FLEX {
+        app.harmonic = app.harmonic.with_flex_teeth(step_u64(app.harmonic.flex_teeth, dir, 2, 36, 120))
+    } else if id == P_HARM_DIFF {
+        app.harmonic = app.harmonic.with_tooth_diff(if dir < 0 { 2 } else { 4 })
+    } else if id == P_HARM_LEN {
+        app.harmonic = app.harmonic.with_gear_length(step_f64(app.harmonic.gear_length_mm, dir, 1.0, 6.0, 24.0))
+    } else if id == P_HARM_WALL {
+        app.harmonic = app.harmonic.with_flex_wall(step_f64(app.harmonic.flex_wall_mm, dir, 0.2, 0.6, 3.0))
+    } else if id == P_HARM_CUP {
+        app.harmonic = app.harmonic.with_cup_length(step_f64(app.harmonic.cup_length_mm, dir, 1.0, 10.0, 40.0))
+    } else if id == P_FHARM_MODULE {
+        app.flat_harmonic = app.flat_harmonic.with_module(step_f64(app.flat_harmonic.module_mm, dir, 0.1, 0.4, 2.0))
+    } else if id == P_FHARM_FLEX {
+        app.flat_harmonic = app.flat_harmonic.with_flex_teeth(step_u64(app.flat_harmonic.flex_teeth, dir, 2, 36, 120))
+    } else if id == P_FHARM_DIFF {
+        app.flat_harmonic = app.flat_harmonic.with_tooth_diff(if dir < 0 { 2 } else { 4 })
+    } else if id == P_FHARM_RINGLEN {
+        app.flat_harmonic = app.flat_harmonic.with_ring_length(step_f64(app.flat_harmonic.ring_length_mm, dir, 1.0, 6.0, 22.0))
+    } else if id == P_FHARM_WALL {
+        app.flat_harmonic = app.flat_harmonic.with_flex_wall(step_f64(app.flat_harmonic.flex_wall_mm, dir, 0.2, 0.6, 3.0))
+    } else if id == P_HUB_THICKNESS {
+        app.hub_thickness_mm = step_f64(app.hub_thickness_mm, dir, 1.0, 2.0, 30.0)
+    } else if id == P_FREE_LENGTH {
+        app.free_length_mm = step_f64(app.free_length_mm, dir, 0.5, 0.0, 20.0)
+    }
+}
+
+priv fn set_planet_count(mut app: Studio, topo: i64, n: i64) {
+    let nu = if n < 2 { 2u64 } else if n > 6 { 6u64 } else { n.to_u64() }
+    if topo == 1 {
+        let (zs, zp) = fit_planets(app.planetary.sun_teeth, app.planetary.planet_teeth, nu)
+        app.planetary = app.planetary.with_sun_teeth(zs).with_planet_teeth(zp).with_planet_count(nu)
+    } else if topo == 2 {
+        app.stepped = app.stepped.with_planet_count(nu)
+    } else {
+        let (zs, zp) = fit_planets(app.wolfrom.sun_teeth, app.wolfrom.planet_teeth, nu)
+        let rd = app.wolfrom.ring_diff
+        let nn = nu.to_i64()
+        let rd_new = if rd % nn != 0 {
+            if rd < 0 { -nn } else { nn }
+        } else {
+            rd
+        }
+        app.wolfrom = app.wolfrom.with_sun_teeth(zs).with_planet_teeth(zp).with_planet_count(nu).with_ring_diff(rd_new)
+    }
+}
+
+priv fn select_kind(mut app: Studio, kind: str) {
+    app.kind = kind.clone()
+    app.status = if kind == "planetary" {
+        "Topology: Standard Planetary"
+    } else if kind == "stepped" {
+        "Topology: Stepped Compound Planetary"
+    } else if kind == "wolfrom" {
+        "Topology: Wolfrom (3K) Differential"
+    } else if kind == "cycloidal" {
+        "Topology: Cycloidal Drive"
+    } else if kind == "harmonic" {
+        "Topology: Cup Harmonic Strain-Wave"
+    } else {
+        "Topology: Flat / Pancake Harmonic"
+    }
+}
+
+priv fn select_motor(mut app: Studio, name: str) {
+    match components.motor_preset(name) {
+        .Some(m) => {
+            app.motor = m
+            app.motor_name = name.clone()
+            let low = std.text.ascii_lower_str(name)
+            if low.starts_with("nema") {
+                app.status = "Selected NEMA stepper: $name"
+            } else {
+                app.status = "Selected BLDC motor: $name"
+            }
+        }
+        .None => ()
+    }
+}
+
+priv fn app_ratio(app: Studio) -> f64 {
+    let r = app_spec(app).ratio().abs()
+    if app.stages >= 2 { r * r } else { r }
+}
+
+priv fn motor_is_nema(motor: components.MotorPreset) -> bool {
+    match motor.kind {
+        components.MotorKind.Nema => true
+        _ => false
+    }
+}
+
+priv fn motor_info_text(motor: components.MotorPreset) -> str {
+    if motor_is_nema(motor) {
+        let upper = std.text.ascii_upper_str(motor.name)
+        let d = geom.fmt_fixed(motor.diameter_mm, 1)
+        let l = geom.fmt_fixed(motor.body_length_mm, 1)
+        let sh = geom.fmt_fixed(motor.shaft_diameter_mm, 1)
+        let v = geom.fmt_fixed(motor.voltage_v, 1)
+        let a = geom.fmt_fixed(motor.current_rated_a, 1)
+        let c = geom.fmt_fixed(motor.cost_usd, 1)
+        "$upper $d×$d×$l mm · Ø$sh shaft · ${v}V ${a}A · ${motor.driver} · $$${c}"
+    } else {
+        let d = geom.fmt_fixed(motor.diameter_mm, 1)
+        let l = geom.fmt_fixed(motor.body_length_mm, 1)
+        let kv = geom.fmt_fixed(motor.kv, 1)
+        let v = geom.fmt_fixed(motor.voltage_v, 1)
+        let g = geom.fmt_fixed(motor.mass_g, 1)
+        let c = geom.fmt_fixed(motor.cost_usd, 1)
+        "Ø$d×$l mm · $kv KV · ${v}V · ${g}g · $$${c}"
+    }
+}
+
+// ---------------------------------------------------------------------------
+// View helpers
+// ---------------------------------------------------------------------------
+
+priv fn section_header(ui: gpui.Ui<Studio, Msg>, title: str) -> gpui.Node<Studio, Msg> {
+    ui.text_view(title).text_size(10).text_color("#64748b").font_weight(700)
+}
+
+priv fn pill_button(
+    ui: gpui.Ui<Studio, Msg>,
+    label: str,
+    active: bool,
+    msg: Msg,
+    grow: bool,
+) -> gpui.Node<Studio, Msg> {
+    let node = ui.div()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .px(9)
+        .py(5)
+        .rounded(7)
+        .bg(if active { "#2563eb" } else { "#1e293b" })
+        .hover_bg(if active { "#1d4ed8" } else { "#334155" })
+        .border(1, if active { "#60a5fa" } else { "#334155" })
+        .cursor_pointer()
+        .on_click(msg)
+        .child(
+            ui.text(label)
+                .text_size(11)
+                .text_color(if active { "#ffffff" } else { "#cbd5e1" })
+                .font_weight(600),
+        )
+    if grow { node.grow(1.0) } else { node }
+}
+
+priv fn step_button(
+    ui: gpui.Ui<Studio, Msg>,
+    symbol: str,
+    msg: Msg,
+) -> gpui.Node<Studio, Msg> {
+    ui.div()
+        .flex_row()
+        .w(26)
+        .h(24)
+        .rounded(6)
+        .bg("#1e293b")
+        .hover_bg("#334155")
+        .border(1, "#334155")
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .on_click(msg)
+        .child(ui.text(symbol).text_size(13).text_color("#e2e8f0").font_weight(700))
+}
+
+priv fn stepper_row(
+    ui: gpui.Ui<Studio, Msg>,
+    label: str,
+    value_text: str,
+    dec_msg: Msg,
+    inc_msg: Msg,
+) -> gpui.Node<Studio, Msg> {
+    ui.div()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .w_full()
+        .py(2)
+        .child(ui.text_view(label).text_size(12).text_color("#cbd5e1"))
+        .child(
+            ui.div()
+                .flex_row()
+                .items_center()
+                .gap(5)
+                .child(step_button(ui, "−", dec_msg))
+                .child(
+                    ui.div()
+                        .flex_row()
+                        .w(54)
+                        .items_center()
+                        .justify_center()
+                        .child(ui.text_view(value_text).text_size(12).text_color("#f8fafc").font_weight(600)),
+                )
+                .child(step_button(ui, "+", inc_msg)),
+        )
+}
+
+priv fn metric_row(
+    ui: gpui.Ui<Studio, Msg>,
+    label: str,
+    val: str,
+    color: str,
+) -> gpui.Node<Studio, Msg> {
+    ui.div()
+        .flex_row()
+        .justify_between()
+        .w_full()
+        .py(2)
+        .child(ui.text_view(label).text_size(12).text_color("#94a3b8"))
+        .child(ui.text_view(val).text_size(12).text_color(color).font_weight(600))
+}
+
+priv fn planet_count_bar(
+    ui: gpui.Ui<Studio, Msg>,
+    topo_code: i64,
+    current: u64,
+    valid: Vec<u64>,
+) -> gpui.Node<Studio, Msg> {
+    let row = ui.div().flex_row().gap(5).w_full()
+    for n in 2..=6 {
+        let active = n == current
+        let ok = valid.contains(n)
+        let bg = if active { "#2563eb" } else if ok { "#1e293b" } else { "#0b1220" }
+        let border = if active { "#60a5fa" } else if ok { "#334155" } else { "#1e293b" }
+        let fg = if active { "#ffffff" } else if ok { "#e2e8f0" } else { "#475569" }
+        let node = ui.div()
+            .flex_row()
+            .grow(1.0)
+            .py(4)
+            .rounded(6)
+            .bg(bg)
+            .hover_bg(if active { "#1d4ed8" } else { "#334155" })
+            .border(1, border)
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .on_click(Msg.SetPlanet(topo_code, n.to_i64()))
+            .child(ui.text("${n}").text_size(11).text_color(fg).font_weight(700))
+        row.children.push(node)
+    }
+    row
+}
+
+priv fn render_elbows_row(ui: gpui.Ui<Studio, Msg>, app: Studio) -> gpui.Node<Studio, Msg> {
+    if !supports_elbows(app) {
+        return ui.div()
+    }
+    let id = if app.kind == "planetary" {
+        P_PLAN_ELBOWS
+    } else if app.kind == "stepped" {
+        P_STEP_ELBOWS
+    } else {
+        P_WOLF_ELBOWS
+    }
+    let current = active_elbows(app)
+    stepper_row(
+        ui,
+        "Number of elbows",
+        "${current}",
+        Msg.StepParam(id, -1),
+        Msg.StepParam(id, 1),
+    )
+}
+
+priv fn render_helix_row(ui: gpui.Ui<Studio, Msg>, app: Studio) -> gpui.Node<Studio, Msg> {
+    if !supports_elbows(app) {
+        return ui.div()
+    }
+    let id = if app.kind == "planetary" {
+        P_PLAN_HELIX
+    } else if app.kind == "stepped" {
+        P_STEP_HELIX
+    } else {
+        P_WOLF_HELIX
+    }
+    let current = geom.fmt_fixed(active_helix(app), 1)
+    stepper_row(
+        ui,
+        "Helix Angle (deg)",
+        current,
+        Msg.StepParam(id, -1),
+        Msg.StepParam(id, 1),
+    )
+}
+
+priv fn render_params_section(ui: gpui.Ui<Studio, Msg>, app: Studio) -> gpui.Node<Studio, Msg> {
+    let box = ui.div().flex_col().gap(3).w_full()
+    if app.kind == "planetary" {
+        let p = app.planetary
+        box.children.push(stepper_row(
+            ui,
+            "Module (mm)",
+            geom.fmt_fixed(p.module_mm, 2),
+            Msg.StepParam(P_PLAN_MODULE, -1),
+            Msg.StepParam(P_PLAN_MODULE, 1),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Sun Teeth (Zs)",
+            "${p.sun_teeth}",
+            Msg.StepParam(P_PLAN_SUN, -1),
+            Msg.StepParam(P_PLAN_SUN, 1),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Planet Teeth (Zp)",
+            "${p.planet_teeth}",
+            Msg.StepParam(P_PLAN_PLANET, -1),
+            Msg.StepParam(P_PLAN_PLANET, 1),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Face Width (mm)",
+            geom.fmt_fixed(p.gear_length_mm, 1),
+            Msg.StepParam(P_PLAN_LEN, -1),
+            Msg.StepParam(P_PLAN_LEN, 1),
+        ))
+        let valid = components.wolfrom_possible_planets(
+            p.sun_teeth,
+            p.planet_teeth,
+            p.sun_teeth + 2 * p.planet_teeth,
+        )
+        box.children.push(
+            ui.div()
+                .flex_col()
+                .gap(3)
+                .pt(2)
+                .child(section_header(ui, "PLANET COUNT (2–6)"))
+                .child(planet_count_bar(ui, 1, p.planet_count, valid)),
+        )
+    } else if app.kind == "stepped" {
+        let p = app.stepped
+        box.children.push(stepper_row(
+            ui,
+            "Module (mm)",
+            geom.fmt_fixed(p.module_mm, 2),
+            Msg.StepParam(P_STEP_MODULE, -1),
+            Msg.StepParam(P_STEP_MODULE, 1),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Sun Teeth (Zs)",
+            "${p.sun_teeth}",
+            Msg.StepParam(P_STEP_SUN, -1),
+            Msg.StepParam(P_STEP_SUN, 1),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Planet Tier-1 (Zp1)",
+            "${p.planet_sun_teeth}",
+            Msg.StepParam(P_STEP_P1, -1),
+            Msg.StepParam(P_STEP_P1, 1),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Planet Tier-2 (Zp2)",
+            "${p.planet_ring_teeth}",
+            Msg.StepParam(P_STEP_P2, -1),
+            Msg.StepParam(P_STEP_P2, 1),
+        ))
+        let valid = components.wolfrom_possible_planets(
+            p.sun_teeth,
+            p.planet_sun_teeth,
+            p.sun_teeth + p.planet_sun_teeth + p.planet_ring_teeth,
+        )
+        box.children.push(
+            ui.div()
+                .flex_col()
+                .gap(3)
+                .pt(2)
+                .child(section_header(ui, "PLANET COUNT (2–6)"))
+                .child(planet_count_bar(ui, 2, p.planet_count, valid)),
+        )
+    } else if app.kind == "wolfrom" {
+        let p = app.wolfrom
+        box.children.push(stepper_row(
+            ui,
+            "Module (mm)",
+            geom.fmt_fixed(p.module_mm, 2),
+            Msg.StepParam(P_WOLF_MODULE, -1),
+            Msg.StepParam(P_WOLF_MODULE, 1),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Sun Teeth (Zs)",
+            "${p.sun_teeth}",
+            Msg.StepParam(P_WOLF_SUN, -1),
+            Msg.StepParam(P_WOLF_SUN, 1),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Planet Teeth (Zp)",
+            "${p.planet_teeth}",
+            Msg.StepParam(P_WOLF_PLANET, -1),
+            Msg.StepParam(P_WOLF_PLANET, 1),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Ring Diff (dZr)",
+            "${p.ring_diff}",
+            Msg.StepParam(P_WOLF_RINGDIFF, -1),
+            Msg.StepParam(P_WOLF_RINGDIFF, 1),
+        ))
+        let valid = components.wolfrom_possible_planets(
+            p.sun_teeth,
+            p.planet_teeth,
+            p.sun_teeth + 2 * p.planet_teeth,
+        )
+        box.children.push(
+            ui.div()
+                .flex_col()
+                .gap(3)
+                .pt(2)
+                .child(section_header(ui, "PLANET COUNT (2–6)"))
+                .child(planet_count_bar(ui, 3, p.planet_count, valid)),
+        )
+    } else if app.kind == "cycloidal" {
+        let p = app.cycloidal
+        box.children.push(stepper_row(
+            ui,
+            "Lobes (N)",
+            "${p.num_lobes}",
+            Msg.StepParam(P_CYC_LOBES, -1),
+            Msg.StepParam(P_CYC_LOBES, 1),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Pin Circle R (mm)",
+            geom.fmt_fixed(p.pin_circle_radius_mm, 1),
+            Msg.StepParam(P_CYC_PINCIRCLE, -1),
+            Msg.StepParam(P_CYC_PINCIRCLE, 1),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Eccentricity (mm)",
+            geom.fmt_fixed(p.eccentricity_mm, 2),
+            Msg.StepParam(P_CYC_ECC, -1),
+            Msg.StepParam(P_CYC_ECC, 1),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Ring Pin R (mm)",
+            geom.fmt_fixed(p.ring_pin_radius_mm, 1),
+            Msg.StepParam(P_CYC_RINGPIN, -1),
+            Msg.StepParam(P_CYC_RINGPIN, 1),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Balanced Disks",
+            "${p.num_disks}",
+            Msg.StepParam(P_CYC_DISKS, -1),
+            Msg.StepParam(P_CYC_DISKS, 1),
+        ))
+    } else if app.kind == "harmonic" {
+        let p = app.harmonic
+        box.children.push(stepper_row(
+            ui,
+            "Module (mm)",
+            geom.fmt_fixed(p.module_mm, 2),
+            Msg.StepParam(P_HARM_MODULE, -1),
+            Msg.StepParam(P_HARM_MODULE, 1),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Flexspline Teeth",
+            "${p.flex_teeth}",
+            Msg.StepParam(P_HARM_FLEX, -1),
+            Msg.StepParam(P_HARM_FLEX, 1),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Tooth Diff (dZ)",
+            "${p.tooth_diff}",
+            Msg.StepParam(P_HARM_DIFF, -1),
+            Msg.StepParam(P_HARM_DIFF, 1),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Gear Width (mm)",
+            geom.fmt_fixed(p.gear_length_mm, 1),
+            Msg.StepParam(P_HARM_LEN, -1),
+            Msg.StepParam(P_HARM_LEN, 1),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Cup Length (mm)",
+            geom.fmt_fixed(p.cup_length_mm, 1),
+            Msg.StepParam(P_HARM_CUP, -1),
+            Msg.StepParam(P_HARM_CUP, 1),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Flex Wall (mm)",
+            geom.fmt_fixed(p.flex_wall_mm, 1),
+            Msg.StepParam(P_HARM_WALL, -1),
+            Msg.StepParam(P_HARM_WALL, 1),
+        ))
+    } else {
+        let p = app.flat_harmonic
+        box.children.push(stepper_row(
+            ui,
+            "Module (mm)",
+            geom.fmt_fixed(p.module_mm, 2),
+            Msg.StepParam(P_FHARM_MODULE, -1),
+            Msg.StepParam(P_FHARM_MODULE, 1),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Flexspline Teeth",
+            "${p.flex_teeth}",
+            Msg.StepParam(P_FHARM_FLEX, -1),
+            Msg.StepParam(P_FHARM_FLEX, 1),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Tooth Diff (dZ)",
+            "${p.tooth_diff}",
+            Msg.StepParam(P_FHARM_DIFF, -1),
+            Msg.StepParam(P_FHARM_DIFF, 1),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Ring Length (mm)",
+            geom.fmt_fixed(p.ring_length_mm, 1),
+            Msg.StepParam(P_FHARM_RINGLEN, -1),
+            Msg.StepParam(P_FHARM_RINGLEN, 1),
+        ))
+        box.children.push(stepper_row(
+            ui,
+            "Flex Wall (mm)",
+            geom.fmt_fixed(p.flex_wall_mm, 1),
+            Msg.StepParam(P_FHARM_WALL, -1),
+            Msg.StepParam(P_FHARM_WALL, 1),
+        ))
+    }
+    box
+}
+
+priv fn render_legend(ui: gpui.Ui<Studio, Msg>, kind: str) -> gpui.Node<Studio, Msg> {
+    let row = ui.div()
+        .named(LEGEND_ROW_ID)
+        .capture_bounds()
+        .flex_row()
+        .gap(14)
+        .items_center()
+        .justify_center()
+    if kind == "planetary" {
+        row.children.push(legend_item(ui, "● Sun", "#fb923c"))
+        row.children.push(legend_item(ui, "● Planets", "#4ade80"))
+        row.children.push(legend_item(ui, "● Fixed Ring", "#38bdf8"))
+        row.children.push(legend_item(ui, "● Carrier Out", "#fbbf24"))
+    } else if kind == "stepped" {
+        row.children.push(legend_item(ui, "● Sun", "#fb923c"))
+        row.children.push(legend_item(ui, "● Tier-1", "#4ade80"))
+        row.children.push(legend_item(ui, "● Tier-2", "#2dd4bf"))
+        row.children.push(legend_item(ui, "● Fixed Ring", "#38bdf8"))
+        row.children.push(legend_item(ui, "● Out", "#fbbf24"))
+    } else if kind == "wolfrom" {
+        row.children.push(legend_item(ui, "● Sun", "#fb923c"))
+        row.children.push(legend_item(ui, "● Planets", "#4ade80"))
+        row.children.push(legend_item(ui, "● Fixed Ring", "#38bdf8"))
+        row.children.push(legend_item(ui, "● Output Ring", "#fbbf24"))
+    } else if kind == "cycloidal" {
+        row.children.push(legend_item(ui, "● Ecc. Cam", "#fb923c"))
+        row.children.push(legend_item(ui, "● Cycloid Disk", "#4ade80"))
+        row.children.push(legend_item(ui, "● Ring Pins", "#38bdf8"))
+        row.children.push(legend_item(ui, "● Output Pins", "#fbbf24"))
+    } else if kind == "harmonic" {
+        row.children.push(legend_item(ui, "● Wave Gen", "#fb923c"))
+        row.children.push(legend_item(ui, "● Flexspline", "#4ade80"))
+        row.children.push(legend_item(ui, "● Circular Spline", "#38bdf8"))
+        row.children.push(legend_item(ui, "● Out", "#fbbf24"))
+    } else {
+        row.children.push(legend_item(ui, "● Wave Gen", "#fb923c"))
+        row.children.push(legend_item(ui, "● Flexspline", "#4ade80"))
+        row.children.push(legend_item(ui, "● Fixed Spline", "#38bdf8"))
+        row.children.push(legend_item(ui, "● Output Spline", "#fbbf24"))
+    }
+    row
+}
+
+priv fn legend_item(
+    ui: gpui.Ui<Studio, Msg>,
+    label: str,
+    color: str,
+) -> gpui.Node<Studio, Msg> {
+    ui.text_view(label).text_size(12).text_color(color).font_weight(600)
+}
+
+priv struct ButtonStyle {
+    bg: str
+    hover: str
+    border: str
+    color: str
+    weight: i64
+}
+
+priv fn primary_export_style() -> ButtonStyle {
+    ButtonStyle {
+        bg: "#10b981"
+        hover: "#059669"
+        border: "#34d399"
+        color: "#022c22"
+        weight: 700
+    }
+}
+
+priv fn svg_export_style() -> ButtonStyle {
+    ButtonStyle {
+        bg: "#0284c7"
+        hover: "#0369a1"
+        border: "#38bdf8"
+        color: "#f0f9ff"
+        weight: 700
+    }
+}
+
+priv fn secondary_export_style() -> ButtonStyle {
+    ButtonStyle {
+        bg: "#1e293b"
+        hover: "#334155"
+        border: "#475569"
+        color: "#e2e8f0"
+        weight: 600
+    }
+}
+
+priv fn action_button(
+    ui: gpui.Ui<Studio, Msg>,
+    label: str,
+    msg: Msg,
+    style: ButtonStyle,
+) -> gpui.Node<Studio, Msg> {
+    ui.div()
+        .flex_row()
+        .grow(1.0)
+        .py(8)
+        .rounded(8)
+        .bg(style.bg)
+        .hover_bg(style.hover)
+        .border(1, style.border)
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .on_click(msg)
+        .child(ui.text(label).text_size(12).text_color(style.color).font_weight(style.weight))
+}
+
+priv fn secondary_export_button(
+    ui: gpui.Ui<Studio, Msg>,
+    label: str,
+    msg: Msg,
+) -> gpui.Node<Studio, Msg> {
+    action_button(ui, label, msg, secondary_export_style())
+}
+
+// ---------------------------------------------------------------------------
+// Sidebar sections
+// ---------------------------------------------------------------------------
+
+priv fn motor_section(ui: gpui.Ui<Studio, Msg>, app: Studio) -> gpui.Node<Studio, Msg> {
+    let motor_row = ui.div().flex_row().flex_wrap().gap(4).w_full()
+    let motor_ids: Vec<str> = ["5010_360kv", "5008_335kv", "5208_180kv", "5065_270kv", "6354_190kv", "a12"]
+    let motor_labels: Vec<str> = ["5010", "5008", "5208", "5065", "6354", "A12"]
+    for i in 0..motor_ids.len() {
+        let id = motor_ids[i].clone()
+        let label = motor_labels[i].clone()
+        let active = app.motor_name == id
+        motor_row.children.push(pill_button(ui, label, active, Msg.SelectMotor(id), true))
+    }
+
+    let nema_row1 = ui.div().flex_row().flex_wrap().gap(4).w_full()
+    let nema_row2 = ui.div().flex_row().flex_wrap().gap(4).w_full()
+    let nema_ids: Vec<str> = [
+        "nema8", "nema11", "nema14", "nema17", "nema23", "nema24", "nema34", "nema42",
+    ]
+    let nema_labels: Vec<str> = [
+        "NEMA8", "NEMA11", "NEMA14", "NEMA17", "NEMA23", "NEMA24", "NEMA34", "NEMA42",
+    ]
+    for i in 0..nema_ids.len() {
+        let id = nema_ids[i].clone()
+        let label = nema_labels[i].clone()
+        let active = app.motor_name == id
+        let btn = pill_button(ui, label, active, Msg.SelectMotor(id), true)
+        if i < 4 {
+            nema_row1.children.push(btn)
+        } else {
+            nema_row2.children.push(btn)
+        }
+    }
+
+    ui.div()
+        .flex_col()
+        .gap(4)
+        .w_full()
+        .child(section_header(ui, "BLDC MOTOR PRESET"))
+        .child(motor_row)
+        .child(section_header(ui, "NEMA STEPPER PRESET"))
+        .child(nema_row1)
+        .child(nema_row2)
+        .child(ui.paragraph(motor_info_text(app.motor)).text_size(10).text_color("#94a3b8"))
+}
+
+priv fn topology_section(ui: gpui.Ui<Studio, Msg>, app: Studio) -> gpui.Node<Studio, Msg> {
+    let row1 = ui.div()
+        .flex_row()
+        .flex_wrap()
+        .gap(5)
+        .w_full()
+        .child(pill_button(ui, "Planetary", app.kind == "planetary", Msg.SelectKind("planetary"), true))
+        .child(pill_button(ui, "Stepped", app.kind == "stepped", Msg.SelectKind("stepped"), true))
+        .child(pill_button(ui, "Wolfrom", app.kind == "wolfrom", Msg.SelectKind("wolfrom"), true))
+    let row2 = ui.div()
+        .flex_row()
+        .flex_wrap()
+        .gap(5)
+        .w_full()
+        .child(pill_button(ui, "Cycloidal", app.kind == "cycloidal", Msg.SelectKind("cycloidal"), true))
+        .child(pill_button(ui, "Harmonic", app.kind == "harmonic", Msg.SelectKind("harmonic"), true))
+        .child(pill_button(ui, "Flat Harm.", app.kind == "flat-harmonic", Msg.SelectKind("flat-harmonic"), true))
+    ui.div()
+        .flex_col()
+        .gap(4)
+        .w_full()
+        .child(section_header(ui, "GEARBOX TOPOLOGY"))
+        .child(row1)
+        .child(row2)
+        .child(pill_button(ui, "Enter Goal Ratio…", false, Msg.OpenGoal, false))
+}
+
+priv fn params_block(ui: gpui.Ui<Studio, Msg>, app: Studio) -> gpui.Node<Studio, Msg> {
+    let col = ui.div()
+        .flex_col()
+        .gap(2)
+        .w_full()
+        .child(section_header(ui, "STAGE PARAMETERS"))
+        .child(render_params_section(ui, app))
+        .child(render_elbows_row(ui, app))
+        .child(render_helix_row(ui, app))
+    let problems = app_spec(app).problems()
+    if !problems.is_empty() {
+        col.children.push(
+            ui.paragraph(problems[0].clone())
+                .text_size(10)
+                .text_color("#fbbf24"),
+        )
+    }
+    col
+}
+
+priv fn options_section(ui: gpui.Ui<Studio, Msg>, app: Studio) -> gpui.Node<Studio, Msg> {
+    let stage_label = if app.stages == 1 { "1 Stage" } else { "2 Stages" }
+    let row1 = ui.div()
+        .flex_row()
+        .flex_wrap()
+        .gap(5)
+        .w_full()
+        .child(pill_button(ui, stage_label, app.stages == 2, Msg.ToggleStages, true))
+        .child(pill_button(ui, "Hub", app.output_hub, Msg.ToggleHub, true))
+        .child(pill_button(ui, "Inserts", app.heat_set_inserts, Msg.ToggleInserts, true))
+        .child(pill_button(ui, "Moteus", app.moteus_shroud, Msg.ToggleMoteus, true))
+    let row2 = ui.div()
+        .flex_row()
+        .flex_wrap()
+        .gap(5)
+        .w_full()
+        .child(pill_button(ui, "Enclosure", app.motor_enclosure, Msg.ToggleMotorEnclosure, true))
+        .child(pill_button(ui, "Flush", app.flush, Msg.ToggleFlush, true))
+    ui.div()
+        .flex_col()
+        .gap(4)
+        .w_full()
+        .child(section_header(ui, "ACTUATOR OPTIONS"))
+        .child(row1)
+        .child(row2)
+        .child(stepper_row(
+            ui,
+            "Hub Thickness (mm)",
+            geom.fmt_fixed(app.hub_thickness_mm, 1),
+            Msg.StepParam(P_HUB_THICKNESS, -1),
+            Msg.StepParam(P_HUB_THICKNESS, 1),
+        ))
+        .child(stepper_row(
+            ui,
+            "Free Length (mm)",
+            geom.fmt_fixed(app.free_length_mm, 1),
+            Msg.StepParam(P_FREE_LENGTH, -1),
+            Msg.StepParam(P_FREE_LENGTH, 1),
+        ))
+}
+
+priv fn telemetry_card(ui: gpui.Ui<Studio, Msg>, app: Studio) -> gpui.Node<Studio, Msg> {
+    let spec = app_spec(app)
+    let one_ratio = spec.ratio()
+    let total_signed_red = if app.stages >= 2 { one_ratio * one_ratio } else { one_ratio }
+    let one_eff = spec.efficiency()
+    let total_eff = if app.stages >= 2 { one_eff * one_eff } else { one_eff }
+    let ratio_mag = std.f64.abs(total_signed_red)
+    let nema = motor_is_nema(app.motor)
+    let no_load_motor_rpm = if nema {
+        app.motor.max_rad_s * 60.0 / (2.0 * std.f64.PI)
+    } else {
+        app.motor.kv * app.motor.voltage_v
+    }
+    let rated_nm = if nema {
+        app.motor.rated_torque_nm * ratio_mag * total_eff
+    } else {
+        components.bldc_torque_constant(app.motor.kv) * app.motor.current_rated_a * ratio_mag * total_eff
+    }
+    let peak_nm = if nema {
+        if app.motor.current_rated_a > 0.0 {
+            rated_nm * (app.motor.current_peak_a / app.motor.current_rated_a)
+        } else {
+            rated_nm
+        }
+    } else {
+        components.bldc_torque_constant(app.motor.kv) * app.motor.current_peak_a * ratio_mag * total_eff
+    }
+    let out_rpm = if ratio_mag > 1.0e-6 { no_load_motor_rpm / ratio_mag } else { 0.0 }
+    let is_pip = supports_elbows(app) && active_elbows(app) > 0
+    let stage_r = stage_outer_radius(app)
+    let stage_h = components.stage_height_estimate(spec) * app.stages.to_f64()
+    let stage_size = "Ø${geom.fmt_fixed(stage_r * 2.0, 1)} × ${geom.fmt_fixed(stage_h, 1)} mm"
+    let stage_r_cm = stage_r * 0.1
+    let stage_vol = std.f64.PI * stage_r_cm * stage_r_cm * (stage_h * 0.1)
+    let volume_text = "${geom.fmt_fixed(stage_vol, 1)} cm³"
+    let eff_pct = geom.fmt_fixed(total_eff * 100.0, 1)
+    let ratio_text = "${geom.fmt_fixed(total_signed_red, 2)} : 1"
+    let speed_text = "${geom.fmt_fixed(out_rpm, 1)} RPM"
+    let torque_text = "${geom.fmt_fixed(rated_nm, 2)} / ${geom.fmt_fixed(peak_nm, 2)} N·m"
+    let build_text = if is_pip { "Print-in-Place" } else { "Axially Assembled" }
+    let mass_text = "${geom.fmt_fixed(app.motor.mass_g, 1)} g · $$${geom.fmt_fixed(app.motor.cost_usd, 2)}"
+    let bom_text = build_bom_text(app)
+    ui.div()
+        .flex_col()
+        .w_full()
+        .p(10)
+        .rounded(10)
+        .bg("#0b1220")
+        .border(1, "#1e293b")
+        .gap(1)
+        .child(metric_row(ui, "Total Reduction", ratio_text, "#38bdf8"))
+        .child(metric_row(
+            ui,
+            "Efficiency",
+            "${eff_pct}%",
+            if total_eff >= 0.8 { "#4ade80" } else { "#fbbf24" },
+        ))
+        .child(metric_row(ui, "No-Load Speed", speed_text, "#f8fafc"))
+        .child(metric_row(ui, "Rated / Peak Torque", torque_text, "#fbbf24"))
+        .child(metric_row(ui, "Build Style", build_text, if is_pip { "#fbbf24" } else { "#4ade80" }))
+        .child(metric_row(ui, "Stage Size", stage_size, "#f8fafc"))
+        .child(metric_row(ui, "Envelope Volume", volume_text, "#f8fafc"))
+        .child(metric_row(ui, "Motor Mass / Cost", mass_text, "#f8fafc"))
+        .child(metric_row(ui, "BOM", bom_text, "#cbd5e1"))
+}
+
+priv fn build_bom_text(app: Studio) -> str {
+    let out = "1 motor · ${app.stages} stage"
+    if app.stages > 1 {
+        out.push("s")
+    }
+    if app.output_hub {
+        out.push(" · hub")
+    }
+    if app.heat_set_inserts {
+        out.push(" · inserts")
+    }
+    if app.moteus_shroud {
+        out.push(" · shroud")
+    }
+    if app.motor_enclosure {
+        out.push(" · enclosure")
+    }
+    if app.flush {
+        out.push(" · flush")
+    }
+    out
+}
+
+priv fn export_section(ui: gpui.Ui<Studio, Msg>) -> gpui.Node<Studio, Msg> {
+    let row1 = ui.div()
+        .flex_row()
+        .gap(6)
+        .w_full()
+        .child(action_button(ui, "Export STEP…", Msg.ExportStep, primary_export_style()))
+        .child(action_button(ui, "Export SVG…", Msg.ExportSvg, svg_export_style()))
+    let row2 = ui.div()
+        .flex_row()
+        .gap(6)
+        .w_full()
+        .child(secondary_export_button(ui, "Exploded STEP…", Msg.ExportExploded))
+        .child(secondary_export_button(ui, "Gearbox STEP…", Msg.ExportGearbox))
+    let row3 = ui.div()
+        .flex_row()
+        .gap(6)
+        .w_full()
+        .child(secondary_export_button(ui, "Export STL…", Msg.ExportStl))
+        .child(secondary_export_button(ui, "Export PNG…", Msg.ExportPng))
+    let row4 = ui.div()
+        .flex_row()
+        .gap(6)
+        .w_full()
+        .child(secondary_export_button(ui, "Cartridge…", Msg.ExportCartridge))
+        .child(secondary_export_button(ui, "Export Blood…", Msg.ExportBlood))
+    let row5 = ui.div()
+        .flex_row()
+        .w_full()
+        .child(secondary_export_button(ui, "Export Blood Package…", Msg.ExportBloodPackage))
+    ui.div()
+        .flex_col()
+        .gap(6)
+        .w_full()
+        .pt(2)
+        .child(row1)
+        .child(row2)
+        .child(row3)
+        .child(row4)
+        .child(row5)
+}
+
+priv fn sidebar(ui: gpui.Ui<Studio, Msg>, app: Studio) -> gpui.Node<Studio, Msg> {
+    let header = ui.div()
+        .flex_col()
+        .gap(1)
+        .child(
+            ui.text_view("Actuator & Gearbox Studio")
+                .text_size(18)
+                .text_color("#f8fafc")
+                .font_weight(700),
+        )
+        .child(
+            ui.text_view("Native Blood GPUI · gmlewis/blood-cad")
+                .text_size(11)
+                .text_color("#64748b"),
+        )
+    let content = ui.div()
+        .flex_col()
+        .w_full()
+        .gap(8)
+        .child(header)
+        .child(motor_section(ui, app))
+        .child(topology_section(ui, app))
+        .child(params_block(ui, app))
+        .child(options_section(ui, app))
+        .child(telemetry_card(ui, app))
+    let scroller = ui.div()
+        .flex_col()
+        .grow(1.0)
+        .min_h(0)
+        .overflow_y_scroll()
+        .p(SIDEBAR_PADDING)
+        .child(content)
+    let footer = ui.div()
+        .flex_col()
+        .w_full()
+        .p(SIDEBAR_PADDING)
+        .pt(10)
+        .border_top(1)
+        .border_color("#1e293b")
+        .bg("#0f172a")
+        .child(export_section(ui))
+    ui.div()
+        .flex_col()
+        .w(SIDEBAR_WIDTH)
+        .h_full()
+        .shrink(0.0)
+        .bg("#0f172a")
+        .border_right(1)
+        .border_color("#1e293b")
+        .child(scroller)
+        .child(footer)
+}
+
+priv fn transport_bar(ui: gpui.Ui<Studio, Msg>, app: Studio) -> gpui.Node<Studio, Msg> {
+    let play_label = if app.playing { "⏸ Pause" } else { "▶ Spin" }
+    ui.div()
+        .named(TRANSPORT_ROW_ID)
+        .capture_bounds()
+        .flex_row()
+        .gap(6)
+        .items_center()
+        .justify_center()
+        .child(pill_button(ui, play_label, !app.playing, Msg.TogglePlaying, false))
+        .child(pill_button(ui, "0.5×", app.speed_mult == 0.5, Msg.SetSpeed(0.5), false))
+        .child(pill_button(ui, "1×", app.speed_mult == 1.0, Msg.SetSpeed(1.0), false))
+        .child(pill_button(ui, "2×", app.speed_mult == 2.0, Msg.SetSpeed(2.0), false))
+        .child(pill_button(ui, "↺ Reset", false, Msg.ResetAngle, false))
+}
+
+priv fn status_row(ui: gpui.Ui<Studio, Msg>, app: Studio) -> gpui.Node<Studio, Msg> {
+    ui.div()
+        .named(STATUS_ROW_ID)
+        .capture_bounds()
+        .flex_row()
+        .gap(8)
+        .items_center()
+        .justify_center()
+        .child(ui.text_view(app.status).text_size(11).text_color("#94a3b8"))
+        .child(
+            ui.div()
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .px(8)
+                .py(3)
+                .rounded(6)
+                .bg("#1e293b")
+                .hover_bg("#334155")
+                .border(1, "#334155")
+                .cursor_pointer()
+                .on_click(Msg.CopyStatus)
+                .child(ui.text("Copy").text_size(11).text_color("#cbd5e1").font_weight(600)),
+        )
+}
+
+priv fn compute_canvas_size() -> (i64, bool) needs { gpui.Shim } {
+    let main_bounds = gpui.node_bounds(MAIN_PANE_ID)
+    let legend_bounds = gpui.node_bounds(LEGEND_ROW_ID)
+    let transport_bounds = gpui.node_bounds(TRANSPORT_ROW_ID)
+    let status_bounds = gpui.node_bounds(STATUS_ROW_ID)
+    let chrome_h = 2.0 * MAIN_PANE_PADDING.to_f64()
+        + 3.0 * MAIN_PANE_GAP.to_f64()
+        + legend_bounds.height
+        + transport_bounds.height
+        + status_bounds.height
+    let have_layout = main_bounds.width > 0.0
+        && main_bounds.height > 0.0
+        && legend_bounds.height > 0.0
+        && transport_bounds.height > 0.0
+        && status_bounds.height > 0.0
+    if have_layout {
+        let avail_w = main_bounds.width - 2.0 * MAIN_PANE_PADDING.to_f64() - 8.0
+        let avail_h = main_bounds.height - chrome_h - 8.0
+        let side = std.f64.min(avail_w, avail_h)
+        let size = if side >= 8.0 { side.to_i64() } else { 8i64 }
+        (size, true)
+    } else {
+        (CANVAS_SIZE, false)
+    }
+}
+
+priv fn app_view(app: Studio, ui: gpui.Ui<Studio, Msg>) -> gpui.Node<Studio, Msg> needs { gpui.Shim } {
+    let (canvas_size, have_layout) = compute_canvas_size()
+    if !have_layout {
+        gpui.tick(LAYOUT_TIMER_ID, 200i64)
+        if app.playing && !app.anim_running {
+            gpui.after(16u64, ANIM_TIMER_ID)
+        }
+    }
+    let main_pane = ui.div()
+        .named(MAIN_PANE_ID)
+        .capture_bounds()
+        .flex_col()
+        .grow(1.0)
+        .h_full()
+        .min_w(0)
+        .p(MAIN_PANE_PADDING)
+        .gap(MAIN_PANE_GAP)
+        .items_center()
+        .justify_center()
+        .bg("#020617")
+        .child(render_legend(ui, app.kind))
+        .child(
+            ui.div()
+                .named(CANVAS_BOX_ID)
+                .capture_bounds()
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .child(render_stage_canvas(ui, app, canvas_size)),
+        )
+        .child(transport_bar(ui, app))
+        .child(status_row(ui, app))
+    ui.div()
+        .flex_row()
+        .w_full()
+        .h_full()
+        .bg("#020617")
+        .child(sidebar(ui, app))
+        .child(main_pane)
+}
+
+priv fn goal_view(app: Studio, ui: gpui.Ui<Studio, Msg>) -> gpui.Node<Studio, Msg> {
+    let hint = match components.parse_goal_ratio(app.goal_text) {
+        .Some(_) => {
+            if app.recommendations.is_empty() {
+                "No actuator type comes within 10% of that ratio."
+            } else {
+                "Click a button to load all of its settings. Each shows its reduction; two equal stages are used when that is the closest match."
+            }
+        }
+        .None => "Enter a reduction such as 1000 or 1000:1."
+    }
+    let buttons = ui.div().flex_row().flex_wrap().gap(5).w_full()
+    let current = app_ratio(app)
+    let index = 0i64
+    for rec in app.recommendations {
+        let loaded = rec.spec.kind() == app.kind && std.f64.abs(current - rec.ratio) < 0.05
+        let label = rec.label()
+        buttons.children.push(pill_button(ui, label, loaded, Msg.GoalPick(index), false))
+        index += 1i64
+    }
+    ui.div()
+        .flex_col()
+        .gap(8)
+        .p(12)
+        .w_full()
+        .h_full()
+        .overflow_y_scroll()
+        .bg("#020617")
+        .child(section_header(ui, "GOAL RATIO"))
+        .child(
+            ui.input_with(
+                app.goal_text,
+                "1000 or 1000:1",
+                .{ on_change: .Some(Msg.GoalChanged) },
+            )
+            .w_full()
+            .px(11)
+            .py(7)
+            .bg("#0b1220")
+            .border(1, "#334155")
+            .rounded(8),
+        )
+        .child(ui.text_view(hint).text_size(10).text_color("#94a3b8"))
+        .child(buttons)
+        .child(pill_button(ui, "Cancel", false, Msg.CloseGoal, false))
+}
+
+priv fn window_view(
+    app: Studio,
+    ui: gpui.Ui<Studio, Msg>,
+) -> gpui.Node<Studio, Msg> needs { gpui.Shim } {
+    let tag = gpui.window_tag()
+    if tag == "goal" {
+        goal_view(app, ui)
+    } else {
+        app_view(app, ui)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Export dispatch
+// ---------------------------------------------------------------------------
+
+priv fn errors_text(errors: Vec<str>) -> str {
+    let out = ""
+    let i = 0u64
+    while i < errors.len() {
+        if i > 0 {
+            out.push("; ")
+        }
+        out.push(errors[i].clone())
+        i += 1
+    }
+    out
+}
+
+priv fn write_svg_file(path: str, svg: str, mut err: Vec<str>) needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.write(path, std.bytes.of_str(svg))?
+    } catch {
+        std.sys.IoError { .. } => err.push("could not write $path")
+    }
+}
+
+priv fn do_export(mut app: Studio, req: i64, path: str) needs { std.sys.Host, kernel.Solidcore } {
+    let st = to_state(app)
+    let errors: Vec<str> = []
+    if req == SAVE_STEP_ID {
+        write_step_file(st, path, false, mut errors)
+    } else if req == SAVE_EXPLODED_ID {
+        write_step_file(st, path, true, mut errors)
+    } else if req == SAVE_GEARBOX_ID {
+        write_gearbox_step(st, path, mut errors)
+    } else if req == SAVE_CARTRIDGE_ID {
+        write_cartridge_dir(st, path, mut errors)
+    } else if req == SAVE_STL_ID {
+        write_stl_file(st, path, mut errors)
+    } else if req == SAVE_PNG_ID {
+        render_png(st, path, mut errors)
+    } else if req == SAVE_BLOOD_ID || req == SAVE_BLOOD_PKG_ID {
+        export_blood(st, path, mut errors)
+    } else if req == SAVE_SVG_ID {
+        let svg = canvas_to_svg(app)
+        write_svg_file(path, svg, mut errors)
+    }
+    if errors.is_empty() {
+        let parent = std.path.parent(path.trim()) ?? ""
+        if !parent.is_empty() {
+            app.export_dir = parent
+        }
+        if req == SAVE_CARTRIDGE_ID {
+            app.status = "Wrote cartridge STEP files to $path (bottom-print.step, top-print.step, assembled.step, exploded.step)"
+        } else if req == SAVE_BLOOD_PKG_ID {
+            app.status = "Wrote Blood package to $path"
+        } else if req == SAVE_BLOOD_ID {
+            app.status = "Wrote Blood design to $path"
+        } else {
+            app.status = "Wrote $path"
+        }
+    } else {
+        app.status = "error: ${errors_text(errors)}"
+    }
+}
+
+priv fn handle_new_path(mut app: Studio, event: gpui.Event) needs { std.sys.Host, kernel.Solidcore } {
+    let req = event.request_id
+    let relevant = req == SAVE_STEP_ID
+        || req == SAVE_EXPLODED_ID
+        || req == SAVE_GEARBOX_ID
+        || req == SAVE_CARTRIDGE_ID
+        || req == SAVE_STL_ID
+        || req == SAVE_PNG_ID
+        || req == SAVE_SVG_ID
+        || req == SAVE_BLOOD_ID
+        || req == SAVE_BLOOD_PKG_ID
+    if !relevant {
+        return
+    }
+    let path = event.path.clone()
+    if event.cancelled || path.is_empty() {
+        app.status = "Export canceled"
+        return
+    }
+    do_export(mut app, req, path)
+}
+
+priv fn handle_event(mut app: Studio, event: gpui.Event) needs { gpui.Shim, std.sys.Host, kernel.Solidcore } {
+    let kind = event.kind()
+    if kind == "timer" {
+        if event.timer_id == ANIM_TIMER_ID {
+            if app.playing {
+                app.anim_running = true
+                app.input_angle_rad = app.input_angle_rad + 0.035 * app.speed_mult
+                if app.input_angle_rad > 200.0 * std.f64.PI {
+                    app.input_angle_rad = 0.0
+                }
+                gpui.after(16u64, ANIM_TIMER_ID)
+            } else {
+                app.anim_running = false
+            }
+        }
+    } else if kind == "newPath" {
+        handle_new_path(mut app, event)
+    }
+}
+
+priv fn update(mut app: Studio, event: gpui.Event, msg: Option<Msg>) needs { gpui.Shim, std.sys.Host, kernel.Solidcore } {
+    match msg {
+        .Some(Msg.SelectMotor(name)) => select_motor(mut app, name),
+        .Some(Msg.SelectKind(kind)) => select_kind(mut app, kind),
+        .Some(Msg.StepParam(id, dir)) => step_param(mut app, id, dir),
+        .Some(Msg.SetPlanet(topo, n)) => set_planet_count(mut app, topo, n),
+        .Some(Msg.ToggleStages) => {
+            app.stages = if app.stages == 1 { 2 } else { 1 }
+            app.status = "Stacked stages: ${app.stages}"
+        }
+        .Some(Msg.ToggleHub) => app.output_hub = !app.output_hub,
+        .Some(Msg.ToggleInserts) => app.heat_set_inserts = !app.heat_set_inserts,
+        .Some(Msg.ToggleMoteus) => app.moteus_shroud = !app.moteus_shroud,
+        .Some(Msg.ToggleMotorEnclosure) => app.motor_enclosure = !app.motor_enclosure,
+        .Some(Msg.ToggleFlush) => app.flush = !app.flush,
+        .Some(Msg.GoalChanged) => {
+            app.goal_text = event.value.clone()
+            refresh_recommendations(mut app)
+        }
+        .Some(Msg.OpenGoal) => {
+            refresh_recommendations(mut app)
+            gpui.open_window(
+                gpui.RunOptions.new()
+                    .title("Goal Ratio")
+                    .size(760, 620)
+                    .min_size(520, 360)
+                    .kind(.Dialog)
+                    .tag("goal"),
+            )
+        }
+        .Some(Msg.GoalPick(index)) => {
+            let i = if index < 0 { 0u64 } else { index.to_u64() }
+            match app.recommendations.get_cloned(i) {
+                .Some(rec) => {
+                    apply_studio_recommendation(mut app, rec)
+                    gpui.close_window()
+                }
+                .None => ()
+            }
+        }
+        .Some(Msg.CloseGoal) => gpui.close_window(),
+        .Some(Msg.TogglePlaying) => {
+            app.playing = !app.playing
+            if app.playing && !app.anim_running {
+                app.anim_running = true
+                gpui.after(16u64, ANIM_TIMER_ID)
+            }
+        }
+        .Some(Msg.SetSpeed(mult)) => app.speed_mult = mult,
+        .Some(Msg.ResetAngle) => app.input_angle_rad = 0.0,
+        .Some(Msg.CopyStatus) => gpui.write_clipboard(app.status),
+        .Some(Msg.ExportStep) => {
+            let suggested = "actuator-${app.motor_name}-${app.kind}.step"
+            gpui.new_path(request_id: SAVE_STEP_ID, directory: app.export_dir.clone(), suggested_name: suggested)
+        }
+        .Some(Msg.ExportExploded) => {
+            let suggested = "actuator-${app.motor_name}-${app.kind}-exploded.step"
+            gpui.new_path(request_id: SAVE_EXPLODED_ID, directory: app.export_dir.clone(), suggested_name: suggested)
+        }
+        .Some(Msg.ExportGearbox) => {
+            let suggested = "actuator-${app.motor_name}-${app.kind}-gearbox-only.step"
+            gpui.new_path(request_id: SAVE_GEARBOX_ID, directory: app.export_dir.clone(), suggested_name: suggested)
+        }
+        .Some(Msg.ExportCartridge) => {
+            let suggested = "actuator-${app.motor_name}-${app.kind}-cartridge"
+            gpui.new_path(request_id: SAVE_CARTRIDGE_ID, directory: app.export_dir.clone(), suggested_name: suggested)
+        }
+        .Some(Msg.ExportStl) => {
+            let suggested = "actuator-${app.motor_name}-${app.kind}.stl"
+            gpui.new_path(request_id: SAVE_STL_ID, directory: app.export_dir.clone(), suggested_name: suggested)
+        }
+        .Some(Msg.ExportSvg) => {
+            let suggested = "actuator-${app.motor_name}-${app.kind}.svg"
+            gpui.new_path(request_id: SAVE_SVG_ID, directory: app.export_dir.clone(), suggested_name: suggested)
+        }
+        .Some(Msg.ExportPng) => {
+            let suggested = "actuator-${app.motor_name}-${app.kind}.png"
+            gpui.new_path(request_id: SAVE_PNG_ID, directory: app.export_dir.clone(), suggested_name: suggested)
+        }
+        .Some(Msg.ExportBlood) => {
+            let suggested = "actuator-${app.motor_name}-${app.kind}-blood.blood"
+            gpui.new_path(request_id: SAVE_BLOOD_ID, directory: app.export_dir.clone(), suggested_name: suggested)
+        }
+        .Some(Msg.ExportBloodPackage) => {
+            let suggested = "actuator-${app.motor_name}-${app.kind}-package"
+            gpui.new_path(request_id: SAVE_BLOOD_PKG_ID, directory: app.export_dir.clone(), suggested_name: suggested)
+        }
+        .None => ()
+    }
+    handle_event(mut app, event)
+}
+
+/// Launches the native GPUI Actuator & Gearbox Studio window.
+priv fn gui_main() needs { std.sys.Host, gpui.Shim, kernel.Solidcore } {
+    let app = new_studio()
+    gpui.run_with_options(
+        app,
+        window_view,
+        update,
+        gpui.RunOptions.new()
+            .title("Actuator & Gearbox Studio")
+            .size(1120, 980)
+            .min_size(900, 640)
+            .app_id("gmlewis.blood-actuator-studio")
+            .tag("main"),
+    )
+}

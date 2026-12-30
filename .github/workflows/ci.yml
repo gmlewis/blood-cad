@@ -25,15 +25,19 @@ jobs:
     steps:
       - name: Checkout blood-cad
         uses: actions/checkout@v7
-        with:
-          path: blood-cad
 
       - name: Checkout SolidCraft (SolidCore kernel crates)
         uses: actions/checkout@v7
         with:
           repository: tangency-labs/solidcraft
           ref: main
-          path: storytold/solidcraft
+          path: solidcraft
+
+      - name: Link SolidCraft sibling for the kernel crate
+        run: |
+          link_dir="$(cd ../../ && pwd)/storytold"
+          mkdir -p "$link_dir"
+          ln -sfn "$GITHUB_WORKSPACE/solidcraft" "$link_dir/solidcraft"
 
       - name: Set up Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -43,22 +47,38 @@ jobs:
       - name: Cache kernel Cargo build
         uses: actions/cache@v6
         with:
-          path: blood-cad/kernel/target
-          key: ${{ runner.os }}-kernel-cargo-${{ hashFiles('blood-cad/kernel/Cargo.lock') }}
+          path: kernel/target
+          key: ${{ runner.os }}-kernel-cargo-${{ hashFiles('kernel/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-kernel-cargo-
 
-      - name: Install clang
+      - name: Cache GPUI shim Cargo build
+        uses: actions/cache@v6
+        with:
+          path: vendor/blood-gpui/native/gpui_shim/target
+          key: ${{ runner.os }}-gpui-shim-${{ hashFiles('vendor/blood-gpui/native/gpui_shim/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-gpui-shim-
+
+      - name: Install clang and GUI link libraries
         run: |
-          if ! command -v clang >/dev/null 2>&1; then
+          missing=""
+          command -v clang >/dev/null 2>&1 || missing="$missing clang"
+          for pkg in pkg-config binutils libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libvulkan-dev libfontconfig-dev libfreetype-dev libxcb1-dev; do
+            if ! dpkg -s "$pkg" >/dev/null 2>&1; then
+              missing="$missing $pkg"
+            fi
+          done
+          if [ -n "$missing" ]; then
             sudo apt-get update
-            sudo apt-get install -y --no-install-recommends clang
+            sudo apt-get install -y --no-install-recommends $missing
           fi
           clang --version
 
       - name: Set up latest Blood compiler
         id: blood
-        uses: ./blood-cad/.github/actions/setup-blood
+        uses: ./.github/actions/setup-blood
 
       - name: Cache Blood build cache
         uses: actions/cache@v6
@@ -69,15 +89,15 @@ jobs:
             blood-cache-linux-x86_64-${{ steps.blood.outputs.version }}-
 
       - name: Build SolidCore kernel bridge
-        working-directory: blood-cad
         run: ./scripts/build-kernel.sh
 
+      - name: Build GPUI shim
+        run: ./scripts/build-gpui.sh
+
       - name: Fast regression gate
-        working-directory: blood-cad
         run: time ./scripts/test-all.sh
 
       - name: Full test suite
-        working-directory: blood-cad
         run: ./scripts/test-full.sh
 
       - name: Prune Blood build cache

@@ -10,6 +10,9 @@ cd "$repo"
 if [ ! -f pkg/kernel/vendor/lib/libbloodcad_kernel.a ]; then
     ./scripts/build-kernel.sh
 fi
+if [ ! -f vendor/blood-gpui/native/gpui_shim/target/release/libgpui_shim.a ]; then
+    ./scripts/build-gpui.sh
+fi
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/blood-cad-test.XXXXXX")
 cleanup() {
@@ -42,6 +45,8 @@ test -f "$tmp/cartridge/bottom-print.step"
 test -f "$tmp/cartridge/top-print.step"
 test -f "$tmp/cartridge/assembled.step"
 test -f "$tmp/cartridge/exploded.step"
+blood build gearbox_studio.main -o "$tmp/gearbox_studio"
+blood build actuator_studio.main -o "$tmp/actuator_studio"
 
 echo "== generated Blood designs"
 blood run gearbox_studio.main -- --kind planetary --export-blood designs/smoke_gearbox

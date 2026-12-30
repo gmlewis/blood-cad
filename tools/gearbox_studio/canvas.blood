@@ -1,0 +1,832 @@
+namespace gearbox_studio
+
+fn canvas_size() -> i64 {
+    560
+}
+
+fn frac01(x: f64) -> f64 {
+    x - std.f64.floor(x)
+}
+
+fn circle_path(
+    cx: f64,
+    cy: f64,
+    r: f64,
+    fill: str,
+    stroke: str,
+    width: f64,
+    dash: Vec<f64>,
+    segs: u64,
+) -> gpui.CanvasPath {
+    let cmds: Vec<gpui.Json> = []
+    for i in 0u64..=segs {
+        let a = 2.0 * std.f64.PI * i.to_f64() / segs.to_f64()
+        let x = cx + r * std.f64.cos(a)
+        let y = cy + r * std.f64.sin(a)
+        if i == 0u64 {
+            cmds.push(gpui.path_move(x, y))
+        } else {
+            cmds.push(gpui.path_line(x, y))
+        }
+    }
+    cmds.push(gpui.path_close())
+    gpui.canvas_path(cmds, fill: fill.clone(), stroke: stroke.clone(), width: width, dash: dash.clone())
+}
+
+fn spoke_path(
+    cx: f64,
+    cy: f64,
+    r0: f64,
+    r1: f64,
+    angle: f64,
+    stroke: str,
+    width: f64,
+) -> gpui.CanvasPath {
+    let ca = std.f64.cos(angle)
+    let sa = std.f64.sin(angle)
+    let cmds: Vec<gpui.Json> = [
+        gpui.path_move(cx + r0 * ca, cy + r0 * sa),
+        gpui.path_line(cx + r1 * ca, cy + r1 * sa),
+    ]
+    gpui.canvas_path(cmds, stroke: stroke.clone(), width: width)
+}
+
+fn push_polar(
+    mut cmds: Vec<gpui.Json>,
+    first: bool,
+    cx: f64,
+    cy: f64,
+    r: f64,
+    a: f64,
+) -> bool {
+    let x = cx + r * std.f64.cos(a)
+    let y = cy + r * std.f64.sin(a)
+    if first {
+        cmds.push(gpui.path_move(x, y))
+    } else {
+        cmds.push(gpui.path_line(x, y))
+    }
+    false
+}
+
+fn push_xy(mut cmds: Vec<gpui.Json>, first: bool, x: f64, y: f64) -> bool {
+    if first {
+        cmds.push(gpui.path_move(x, y))
+    } else {
+        cmds.push(gpui.path_line(x, y))
+    }
+    false
+}
+
+fn add_crosshairs(mut paths: Vec<gpui.CanvasPath>) {
+    paths.push(gpui.canvas_path(
+        [gpui.path_move(0.03, 0.5), gpui.path_line(0.97, 0.5)],
+        stroke: "#1e293b55",
+        width: 1.0,
+    ))
+    paths.push(gpui.canvas_path(
+        [gpui.path_move(0.5, 0.03), gpui.path_line(0.5, 0.97)],
+        stroke: "#1e293b55",
+        width: 1.0,
+    ))
+}
+
+/// Closed external involute spur gear polygon with tooth 0 centered at `rotation`.
+fn external_gear_path(
+    cx: f64,
+    cy: f64,
+    module_mm: f64,
+    teeth: u64,
+    pressure_angle_deg: f64,
+    rotation: f64,
+    scale: f64,
+    fill: str,
+    stroke: str,
+    width: f64,
+) -> gpui.CanvasPath {
+    let z = teeth.to_f64()
+    let alpha = pressure_angle_deg * std.f64.PI / 180.0
+    let rp = module_mm * z / 2.0
+    let rb = rp * std.f64.cos(alpha)
+    let ra = rp + 0.95 * module_mm
+    let rf = std.f64.max(rp - 1.2 * module_mm, 0.2 * module_mm)
+    let inv_a = std.f64.tan(alpha) - alpha
+    let half_tooth_base = std.f64.PI / (2.0 * z) + inv_a
+    let r_start = if rb > rf { rb } else { rf }
+    let flank_steps = 3u64
+    let cmds: Vec<gpui.Json> = []
+    let first = true
+    for k in 0u64..teeth {
+        let center_a = rotation + 2.0 * std.f64.PI * k.to_f64() / z
+        let root_half = half_tooth_base + 0.08 / z
+        if rf < rb {
+            first = push_polar(mut cmds, first, cx, cy, rf * scale, center_a - root_half)
+        }
+        for s in 0u64..=flank_steps {
+            let t = s.to_f64() / flank_steps.to_f64()
+            let r = r_start + (ra - r_start) * t
+            let cos_phi = std.f64.clamp(rb / r, -1.0, 1.0)
+            let phi = std.f64.acos(cos_phi)
+            let inv_phi = std.f64.tan(phi) - phi
+            let da = half_tooth_base - inv_phi
+            first = push_polar(mut cmds, first, cx, cy, r * scale, center_a - da)
+        }
+        for s in 0u64..=flank_steps {
+            let t = 1.0 - s.to_f64() / flank_steps.to_f64()
+            let r = r_start + (ra - r_start) * t
+            let cos_phi = std.f64.clamp(rb / r, -1.0, 1.0)
+            let phi = std.f64.acos(cos_phi)
+            let inv_phi = std.f64.tan(phi) - phi
+            let da = half_tooth_base - inv_phi
+            first = push_polar(mut cmds, first, cx, cy, r * scale, center_a + da)
+        }
+        if rf < rb {
+            first = push_polar(mut cmds, first, cx, cy, rf * scale, center_a + root_half)
+        }
+    }
+    cmds.push(gpui.path_close())
+    gpui.canvas_path(cmds, fill: fill.clone(), stroke: stroke.clone(), width: width)
+}
+
+/// Closed internal ring gear tooth contour with internal tooth 0 centered at `rotation`.
+fn internal_ring_teeth_path(
+    cx: f64,
+    cy: f64,
+    module_mm: f64,
+    teeth: u64,
+    pressure_angle_deg: f64,
+    rotation: f64,
+    scale: f64,
+    fill: str,
+    stroke: str,
+    width: f64,
+) -> gpui.CanvasPath {
+    let z = teeth.to_f64()
+    let alpha = pressure_angle_deg * std.f64.PI / 180.0
+    let rp = module_mm * z / 2.0
+    let rb = rp * std.f64.cos(alpha)
+    let r_tip = std.f64.max(rp - 0.8 * module_mm, rb + 0.05 * module_mm)
+    let r_root = rp + 1.2 * module_mm
+    let inv_a = std.f64.tan(alpha) - alpha
+    let half_space_base = std.f64.PI / (2.0 * z) + inv_a
+    let pitch_step = 2.0 * std.f64.PI / z
+    let flank_steps = 2u64
+    let cmds: Vec<gpui.Json> = []
+    let first = true
+    for k in 0u64..teeth {
+        let space_a = rotation + (k.to_f64() + 0.5) * pitch_step
+        for s in 0u64..=flank_steps {
+            let t = s.to_f64() / flank_steps.to_f64()
+            let r = r_tip + (r_root - r_tip) * t
+            let cos_phi = std.f64.clamp(rb / r, -1.0, 1.0)
+            let phi = std.f64.acos(cos_phi)
+            let inv_phi = std.f64.tan(phi) - phi
+            let da = half_space_base - inv_phi
+            first = push_polar(mut cmds, first, cx, cy, r * scale, space_a - da)
+        }
+        for s in 0u64..=flank_steps {
+            let t = 1.0 - s.to_f64() / flank_steps.to_f64()
+            let r = r_tip + (r_root - r_tip) * t
+            let cos_phi = std.f64.clamp(rb / r, -1.0, 1.0)
+            let phi = std.f64.acos(cos_phi)
+            let inv_phi = std.f64.tan(phi) - phi
+            let da = half_space_base - inv_phi
+            first = push_polar(mut cmds, first, cx, cy, r * scale, space_a + da)
+        }
+    }
+    cmds.push(gpui.path_close())
+    gpui.canvas_path(cmds, fill: fill.clone(), stroke: stroke.clone(), width: width)
+}
+
+/// 1. Standard planetary gearbox animation.
+fn render_planetary_paths(
+    state: State,
+    input_angle_rad: f64,
+    mut paths: Vec<gpui.CanvasPath>,
+) {
+    let p = state.planetary
+    let cx = 0.5
+    let cy = 0.5
+    let m = p.module_mm
+    let zs = p.sun_teeth
+    let zp = p.planet_teeth
+    let zr = zs + 2u64 * zp
+    let n = if p.planet_count < 1u64 { 1u64 } else { p.planet_count }
+    let r_ring_outer = m * (zr.to_f64() / 2.0 + 1.25) + 5.0
+    let scale = 0.435 / r_ring_outer
+    let cd = m * (zs + zp).to_f64() / 2.0
+    let sun_a = input_angle_rad
+    let carrier_a = sun_a * zs.to_f64() / (zs + zr).to_f64()
+    let ring_phase = if zp % 2u64 == 0u64 { 0.0 } else { std.f64.PI / zr.to_f64() }
+
+    paths.push(circle_path(cx, cy, r_ring_outer * scale, "#0c2238cc", "#38bdf888", 2.0, [], 72u64))
+    paths.push(internal_ring_teeth_path(cx, cy, m, zr, 20.0, ring_phase, scale, "#070b14", "#38bdf8cc", 1.5))
+
+    paths.push(circle_path(cx, cy, cd * scale, "", "#fbbf2455", 2.0, [5.0, 4.0], 64u64))
+    let ptr_r1 = (r_ring_outer + 1.4 * m) * scale
+    paths.push(spoke_path(cx, cy, cd * scale, ptr_r1, carrier_a, "#fbbf24ff", 3.5))
+    paths.push(circle_path(
+        cx + ptr_r1 * std.f64.cos(carrier_a),
+        cy + ptr_r1 * std.f64.sin(carrier_a),
+        0.011,
+        "#fbbf24ff",
+        "#fef3c7ff",
+        1.2,
+        [],
+        16u64,
+    ))
+
+    paths.push(external_gear_path(cx, cy, m, zs, 20.0, sun_a, scale, "#ea580c66", "#fb923cff", 1.7))
+    let sun_bore = std.f64.max(m * (zs.to_f64() / 2.0 - 1.25) * 0.45, 1.5)
+    for s in 0u64..3u64 {
+        let sa = sun_a + 2.0 * std.f64.PI * s.to_f64() / 3.0
+        paths.push(spoke_path(cx, cy, sun_bore * scale, m * zs.to_f64() * 0.42 * scale, sa, "#fdba74cc", 2.0))
+    }
+    paths.push(circle_path(cx, cy, sun_bore * scale, "#070b14", "#fb923cff", 1.4, [], 28u64))
+
+    let p_bore = std.f64.max(m * (zp.to_f64() / 2.0 - 1.25) * 0.42, 1.5)
+    for i in 0u64..n {
+        let a = 2.0 * std.f64.PI * i.to_f64() / n.to_f64() + carrier_a
+        let px = cx + cd * scale * std.f64.cos(a)
+        let py = cy + cd * scale * std.f64.sin(a)
+        let p_rot = a - zs.to_f64() / zp.to_f64() * (sun_a - a) + std.f64.PI + std.f64.PI / zp.to_f64()
+        paths.push(external_gear_path(px, py, m, zp, 20.0, p_rot, scale, "#16a34a55", "#4ade80ee", 1.6))
+        paths.push(spoke_path(px, py, p_bore * scale, m * zp.to_f64() * 0.4 * scale, p_rot, "#86efacdd", 2.0))
+        paths.push(circle_path(px, py, p_bore * scale, "#070b14", "#fbbf24cc", 1.6, [], 24u64))
+    }
+}
+
+/// 2. Stepped compound planetary gearbox animation.
+fn render_stepped_paths(
+    state: State,
+    input_angle_rad: f64,
+    mut paths: Vec<gpui.CanvasPath>,
+) {
+    let p = state.stepped
+    let cx = 0.5
+    let cy = 0.5
+    let m = p.module_mm
+    let zs = p.sun_teeth
+    let zp1 = p.planet_sun_teeth
+    let zp2 = p.planet_ring_teeth
+    let zr = zs + zp1 + zp2
+    let n = if p.planet_count < 1u64 { 1u64 } else { p.planet_count }
+    let cd = m * (zs + zp1).to_f64() / 2.0
+    let r_p1_outer = cd + m * (zp1.to_f64() / 2.0 + 1.0)
+    let r_ring_outer = m * (zr.to_f64() / 2.0 + 1.25) + 5.0
+    let max_r = if r_ring_outer > r_p1_outer + 2.0 { r_ring_outer } else { r_p1_outer + 2.0 }
+    let scale = 0.435 / max_r
+    let sun_a = input_angle_rad
+    let ratio = 1.0 + (zr * zp1).to_f64() / (zs * zp2).to_f64()
+    let carrier_a = sun_a / ratio
+    let ring_pitch = 2.0 * std.f64.PI / zr.to_f64()
+    let ring_turn = std.f64.PI + std.f64.PI / zp1.to_f64()
+    let ring_phase_in_pitches = frac01(ring_turn / (2.0 * std.f64.PI / zp2.to_f64()))
+    let ring_rot = ring_pitch * (ring_phase_in_pitches + 0.5)
+
+    paths.push(circle_path(cx, cy, r_ring_outer * scale, "#0c2238bb", "#38bdf888", 2.0, [], 72u64))
+    paths.push(internal_ring_teeth_path(cx, cy, m, zr, 20.0, ring_rot, scale, "#070b14", "#38bdf8cc", 1.5))
+
+    paths.push(circle_path(cx, cy, cd * scale, "", "#fbbf2455", 1.8, [5.0, 4.0], 64u64))
+    let ptr_r1 = (max_r + 1.2 * m) * scale
+    paths.push(spoke_path(cx, cy, cd * scale, ptr_r1, carrier_a, "#fbbf24ff", 3.5))
+    paths.push(circle_path(
+        cx + ptr_r1 * std.f64.cos(carrier_a),
+        cy + ptr_r1 * std.f64.sin(carrier_a),
+        0.011,
+        "#fbbf24ff",
+        "#fef3c7ff",
+        1.2,
+        [],
+        16u64,
+    ))
+
+    let min_zp = if zp1 < zp2 { zp1 } else { zp2 }
+    let p_bore = std.f64.max(m * (min_zp.to_f64() / 2.0 - 1.25) * 0.42, 1.2)
+    for i in 0u64..n {
+        let a = 2.0 * std.f64.PI * i.to_f64() / n.to_f64() + carrier_a
+        let px = cx + cd * scale * std.f64.cos(a)
+        let py = cy + cd * scale * std.f64.sin(a)
+        let p_rot = a - zs.to_f64() / zp1.to_f64() * (sun_a - a) + std.f64.PI + std.f64.PI / zp1.to_f64()
+        paths.push(external_gear_path(px, py, m, zp2, 20.0, p_rot, scale, "#0d948877", "#2dd4bfff", 1.7))
+    }
+
+    paths.push(external_gear_path(cx, cy, m, zs, 20.0, sun_a, scale, "#ea580c66", "#fb923cff", 1.7))
+    let sun_bore = std.f64.max(m * (zs.to_f64() / 2.0 - 1.25) * 0.45, 1.5)
+    paths.push(circle_path(cx, cy, sun_bore * scale, "#070b14", "#fb923cff", 1.4, [], 28u64))
+
+    for i in 0u64..n {
+        let a = 2.0 * std.f64.PI * i.to_f64() / n.to_f64() + carrier_a
+        let px = cx + cd * scale * std.f64.cos(a)
+        let py = cy + cd * scale * std.f64.sin(a)
+        let p_rot = a - zs.to_f64() / zp1.to_f64() * (sun_a - a) + std.f64.PI + std.f64.PI / zp1.to_f64()
+        paths.push(external_gear_path(px, py, m, zp1, 20.0, p_rot, scale, "#16a34a28", "#4ade80bb", 1.4))
+        paths.push(spoke_path(px, py, p_bore * scale, m * zp2.to_f64() * 0.42 * scale, p_rot, "#99f6e4dd", 2.0))
+        paths.push(circle_path(px, py, p_bore * scale, "#070b14", "#fbbf24cc", 1.4, [], 24u64))
+    }
+}
+
+/// 3. Wolfrom (3K) differential gearbox animation.
+fn render_wolfrom_paths(
+    state: State,
+    input_angle_rad: f64,
+    mut paths: Vec<gpui.CanvasPath>,
+) {
+    let p = state.wolfrom
+    let cx = 0.5
+    let cy = 0.5
+    let m = p.module_mm
+    let zs = p.sun_teeth
+    let zp = p.planet_teeth
+    let zr1 = components.wolfrom_ring1_teeth(p)
+    let zr2 = components.wolfrom_ring2_teeth(p)
+    let denom = zr2.to_f64() - zp.to_f64()
+    let m2 = if denom > 1.0 {
+        m * (zr1.to_f64() - zp.to_f64()) / denom
+    } else {
+        m
+    }
+    let n = if p.planet_count < 1u64 { 1u64 } else { p.planet_count }
+    let cd = m * (zs + zp).to_f64() / 2.0
+    let r1_outer = m * (zr1.to_f64() / 2.0 + 1.25) + 5.0
+    let r2_outer = m2 * (zr2.to_f64() / 2.0 + 1.25) + 4.0
+    let max_r = if r1_outer > r2_outer { r1_outer } else { r2_outer }
+    let scale = 0.435 / max_r
+
+    let sun_a = input_angle_rad
+    let carrier_a = sun_a * zs.to_f64() / (zs + zr1).to_f64()
+    let d_f = zr2.to_f64() - zr1.to_f64()
+    let signed_red = if d_f.abs() < 1.0e-6 {
+        0.0
+    } else {
+        (zs.to_f64() + zr1.to_f64()) * zr2.to_f64() / (zs.to_f64() * d_f)
+    }
+    let out_a = if signed_red.abs() > 1.0e-6 { sun_a / signed_red } else { 0.0 }
+    let r1_phase = if zp % 2u64 == 0u64 { 0.0 } else { std.f64.PI / zr1.to_f64() }
+    let r2_phase = if zp % 2u64 == 0u64 { 0.0 } else { std.f64.PI / zr2.to_f64() }
+
+    paths.push(circle_path(cx, cy, r1_outer * scale, "#0c2238cc", "#38bdf888", 2.0, [], 72u64))
+    paths.push(internal_ring_teeth_path(cx, cy, m, zr1, 20.0, r1_phase, scale, "#00000000", "#38bdf877", 1.0))
+
+    paths.push(circle_path(cx, cy, r2_outer * scale, "#00000000", "#f59e0b88", 1.5, [], 72u64))
+    let lug_r0 = (m2 * zr2.to_f64() / 2.0 + 0.5 * m2) * scale
+    let lug_r1 = (max_r + 1.4 * m) * scale
+    paths.push(spoke_path(cx, cy, lug_r0, lug_r1, out_a, "#fbbf24ff", 4.0))
+    paths.push(circle_path(
+        cx + lug_r1 * std.f64.cos(out_a),
+        cy + lug_r1 * std.f64.sin(out_a),
+        0.011,
+        "#fbbf24ff",
+        "#fef3c7ff",
+        1.2,
+        [],
+        16u64,
+    ))
+
+    paths.push(external_gear_path(cx, cy, m, zs, 20.0, sun_a, scale, "#ea580c66", "#fb923cff", 1.7))
+    let sun_bore = std.f64.max(m * (zs.to_f64() / 2.0 - 1.25) * 0.45, 1.5)
+    paths.push(circle_path(cx, cy, sun_bore * scale, "#070b14", "#fb923cff", 1.4, [], 28u64))
+
+    let p_bore = std.f64.max(m * (zp.to_f64() / 2.0 - 1.25) * 0.42, 1.5)
+    for i in 0u64..n {
+        let a = 2.0 * std.f64.PI * i.to_f64() / n.to_f64() + carrier_a
+        let px = cx + cd * scale * std.f64.cos(a)
+        let py = cy + cd * scale * std.f64.sin(a)
+        let p_rot = a - zs.to_f64() / zp.to_f64() * (sun_a - a) + std.f64.PI + std.f64.PI / zp.to_f64()
+        paths.push(external_gear_path(px, py, m, zp, 20.0, p_rot, scale, "#16a34a44", "#4ade80aa", 1.4))
+        paths.push(external_gear_path(px, py, m2, zp, 20.0, p_rot, scale, "#0d948855", "#2dd4bfee", 1.6))
+        paths.push(spoke_path(px, py, p_bore * scale, m2 * zp.to_f64() * 0.4 * scale, p_rot, "#99f6e4dd", 2.0))
+        paths.push(circle_path(px, py, p_bore * scale, "#070b14", "#2dd4bfcc", 1.4, [], 24u64))
+    }
+
+    paths.push(internal_ring_teeth_path(cx, cy, m2, zr2, 20.0, r2_phase + out_a, scale, "#00000000", "#fbbf24ee", 1.6))
+}
+
+/// Exact epitrochoid cycloidal disk profile.
+fn cycloid_disk_path(
+    cx: f64,
+    cy: f64,
+    n_lobes: u64,
+    r_pin_circle: f64,
+    r_roller: f64,
+    ecc: f64,
+    rotation: f64,
+    scale: f64,
+    fill: str,
+    stroke: str,
+    width: f64,
+) -> gpui.CanvasPath {
+    let n = n_lobes.to_f64()
+    let n_pins = n + 1.0
+    let segs_raw = n_lobes * 20u64
+    let segs = if segs_raw < 160u64 { 160u64 } else { segs_raw }
+    let cmds: Vec<gpui.Json> = []
+    let first = true
+    let cr = std.f64.cos(rotation)
+    let sr = std.f64.sin(rotation)
+    let safe_ecc = std.f64.max(ecc, 1.0e-6)
+    for i in 0u64..=segs {
+        let t = 2.0 * std.f64.PI * i.to_f64() / segs.to_f64()
+        let psi = std.f64.atan2(
+            -std.f64.sin(n * t),
+            r_pin_circle / (safe_ecc * n_pins) - std.f64.cos(n * t),
+        )
+        let lx = r_pin_circle * std.f64.cos(t) - r_roller * std.f64.cos(t + psi) - ecc * std.f64.cos(n_pins * t)
+        let ly = r_pin_circle * std.f64.sin(t) - r_roller * std.f64.sin(t + psi) - ecc * std.f64.sin(n_pins * t)
+        let wx = cx + (lx * cr - ly * sr) * scale
+        let wy = cy + (lx * sr + ly * cr) * scale
+        first = push_xy(mut cmds, first, wx, wy)
+    }
+    cmds.push(gpui.path_close())
+    gpui.canvas_path(cmds, fill: fill.clone(), stroke: stroke.clone(), width: width)
+}
+
+/// 4. Cycloidal drive animation.
+fn render_cycloidal_paths(
+    state: State,
+    input_angle_rad: f64,
+    mut paths: Vec<gpui.CanvasPath>,
+) {
+    let p = state.cycloidal
+    let cx = 0.5
+    let cy = 0.5
+    let n = if p.num_lobes < 1u64 { 1u64 } else { p.num_lobes }
+    let r_pc = p.pin_circle_radius_mm
+    let r_pin = p.ring_pin_radius_mm
+    let ecc = p.eccentricity_mm
+    let r_housing = r_pc + r_pin + 5.0
+    let scale = 0.435 / r_housing
+    let in_a = input_angle_rad
+    let out_a = -in_a / n.to_f64()
+
+    paths.push(circle_path(cx, cy, r_housing * scale, "#0c2238aa", "#38bdf877", 2.0, [], 72u64))
+    paths.push(circle_path(cx, cy, (r_pc + r_pin + 0.5) * scale, "#070b14", "#1e293b", 1.2, [], 72u64))
+
+    if p.num_disks >= 2u64 {
+        let dx2 = cx - ecc * scale * std.f64.cos(in_a)
+        let dy2 = cy - ecc * scale * std.f64.sin(in_a)
+        paths.push(cycloid_disk_path(
+            dx2,
+            dy2,
+            n,
+            r_pc,
+            r_pin,
+            ecc,
+            out_a + std.f64.PI / n.to_f64(),
+            scale,
+            "#0d948833",
+            "#2dd4bf88",
+            1.4,
+        ))
+    }
+
+    let dx = cx + ecc * scale * std.f64.cos(in_a)
+    let dy = cy + ecc * scale * std.f64.sin(in_a)
+    paths.push(cycloid_disk_path(dx, dy, n, r_pc, r_pin, ecc, out_a, scale, "#16a34a55", "#4ade80ee", 1.8))
+
+    let out_pin_count = if p.output_pin_count < 1u64 { 1u64 } else { p.output_pin_count }
+    let out_pc = components.cycloidal_output_pin_circle_radius(p)
+    let out_pin_r = components.cycloidal_output_pin_radius(p)
+    let hole_r = out_pin_r + ecc
+    for k in 0u64..out_pin_count {
+        let ha = out_a + 2.0 * std.f64.PI * k.to_f64() / out_pin_count.to_f64()
+        let hx = dx + out_pc * scale * std.f64.cos(ha)
+        let hy = dy + out_pc * scale * std.f64.sin(ha)
+        paths.push(circle_path(hx, hy, hole_r * scale, "#070b14", "#4ade8088", 1.2, [], 24u64))
+    }
+
+    let n_pins = n + 1u64
+    for k in 0u64..n_pins {
+        let pa = 2.0 * std.f64.PI * k.to_f64() / n_pins.to_f64()
+        let px = cx + r_pc * scale * std.f64.cos(pa)
+        let py = cy + r_pc * scale * std.f64.sin(pa)
+        paths.push(circle_path(px, py, r_pin * scale, "#0284c7aa", "#38bdf8ff", 1.4, [], 18u64))
+    }
+
+    for k in 0u64..out_pin_count {
+        let oa = out_a + 2.0 * std.f64.PI * k.to_f64() / out_pin_count.to_f64()
+        let ox = cx + out_pc * scale * std.f64.cos(oa)
+        let oy = cy + out_pc * scale * std.f64.sin(oa)
+        paths.push(circle_path(ox, oy, out_pin_r * scale, "#f59e0bcc", "#fef3c7ff", 1.4, [], 18u64))
+    }
+    let ptr_r1 = (r_housing + 1.5) * scale
+    paths.push(spoke_path(cx, cy, out_pc * scale, ptr_r1, out_a, "#fbbf24ff", 3.5))
+    paths.push(circle_path(
+        cx + ptr_r1 * std.f64.cos(out_a),
+        cy + ptr_r1 * std.f64.sin(out_a),
+        0.011,
+        "#fbbf24ff",
+        "#fef3c7ff",
+        1.2,
+        [],
+        16u64,
+    ))
+
+    let cam_r = components.cycloidal_eccentric_bearing_radius(p)
+    paths.push(circle_path(dx, dy, cam_r * scale, "#ea580c77", "#fb923cff", 1.8, [], 32u64))
+    paths.push(spoke_path(cx, cy, 0.0, cam_r * scale, in_a, "#fdba74ff", 2.2))
+    paths.push(circle_path(cx, cy, cam_r * 0.35 * scale, "#070b14", "#fb923cff", 1.4, [], 20u64))
+}
+
+/// Dynamically deformed elliptical flexspline tooth loop.
+fn deformed_flexspline_path(
+    cx: f64,
+    cy: f64,
+    module_mm: f64,
+    teeth: u64,
+    delta_mm: f64,
+    wave_angle: f64,
+    flex_rotation: f64,
+    scale: f64,
+    fill: str,
+    stroke: str,
+    width: f64,
+) -> gpui.CanvasPath {
+    let z = teeth.to_f64()
+    let rp = module_mm * z / 2.0
+    let r_tip_off = 0.9 * module_mm
+    let r_root_off = -1.0 * module_mm
+    let pitch = 2.0 * std.f64.PI / z
+    let cmds: Vec<gpui.Json> = []
+    let first = true
+    let offsets: Vec<(f64, f64)> = [
+        (-0.42, r_root_off),
+        (-0.28, r_root_off),
+        (-0.16, r_tip_off),
+        (0.16, r_tip_off),
+        (0.28, r_root_off),
+        (0.42, r_root_off),
+    ]
+    for k in 0u64..teeth {
+        let base_a = flex_rotation + k.to_f64() * pitch
+        for pt in offsets {
+            let (df, dr) = pt
+            let theta = base_a + df * pitch
+            let deform = delta_mm * std.f64.cos(2.0 * (theta - wave_angle))
+            let r = rp + deform + dr
+            first = push_polar(mut cmds, first, cx, cy, r * scale, theta)
+        }
+    }
+    cmds.push(gpui.path_close())
+    gpui.canvas_path(cmds, fill: fill.clone(), stroke: stroke.clone(), width: width)
+}
+
+/// Elliptical wave generator cam plus rolling bearing balls at half speed.
+fn add_wave_generator(
+    mut paths: Vec<gpui.CanvasPath>,
+    cx: f64,
+    cy: f64,
+    r_flex_inner: f64,
+    delta: f64,
+    wave_angle: f64,
+    flex_angle: f64,
+    scale: f64,
+) {
+    let ball_r = std.f64.min(std.f64.max(r_flex_inner * 0.065, 1.0), 2.2)
+    let r_cam_base = std.f64.max(r_flex_inner - 2.0 * ball_r - 0.3, 4.0)
+    let r_major = r_cam_base + delta
+    let r_minor = std.f64.max(r_cam_base - delta, 3.0)
+    let cmds: Vec<gpui.Json> = []
+    let first = true
+    let cw = std.f64.cos(wave_angle)
+    let sw = std.f64.sin(wave_angle)
+    let segs = 64u64
+    for i in 0u64..=segs {
+        let t = 2.0 * std.f64.PI * i.to_f64() / segs.to_f64()
+        let lx = r_major * std.f64.cos(t)
+        let ly = r_minor * std.f64.sin(t)
+        let wx = cx + (lx * cw - ly * sw) * scale
+        let wy = cy + (lx * sw + ly * cw) * scale
+        first = push_xy(mut cmds, first, wx, wy)
+    }
+    cmds.push(gpui.path_close())
+    paths.push(gpui.canvas_path(cmds, fill: "#ea580c55", stroke: "#fb923cff", width: 2.0))
+    paths.push(spoke_path(cx, cy, -r_major * 0.85 * scale, r_major * 0.85 * scale, wave_angle, "#fdba74ee", 2.5))
+
+    let n_balls = 18u64
+    let r_ball_center = r_flex_inner - ball_r
+    let cage_angle = 0.5 * (wave_angle + flex_angle)
+    for b in 0u64..n_balls {
+        let world_theta = 2.0 * std.f64.PI * b.to_f64() / n_balls.to_f64() + cage_angle
+        let t = world_theta - wave_angle
+        let lx = (r_ball_center + delta) * std.f64.cos(t)
+        let ly = (r_ball_center - delta) * std.f64.sin(t)
+        let wx = cx + (lx * cw - ly * sw) * scale
+        let wy = cy + (lx * sw + ly * cw) * scale
+        paths.push(circle_path(wx, wy, ball_r * 0.88 * scale, "#fed7aadd", "#fb923cff", 1.0, [], 12u64))
+    }
+    paths.push(circle_path(cx, cy, r_minor * 0.34 * scale, "#070b14", "#fb923cff", 1.5, [], 24u64))
+}
+
+/// 5 & 6. Cup harmonic and flat harmonic strain-wave animation.
+fn render_harmonic_paths(
+    state: State,
+    is_flat: bool,
+    input_angle_rad: f64,
+    mut paths: Vec<gpui.CanvasPath>,
+) {
+    let m = if is_flat { state.flat_harmonic.module_mm } else { state.harmonic.module_mm }
+    let zf = if is_flat { state.flat_harmonic.flex_teeth } else { state.harmonic.flex_teeth }
+    let dz = if is_flat { state.flat_harmonic.tooth_diff } else { state.harmonic.tooth_diff }
+    let wall = if is_flat { state.flat_harmonic.flex_wall_mm } else { state.harmonic.flex_wall_mm }
+    let cx = 0.5
+    let cy = 0.5
+    let zc = zf + dz
+    let r_circ_pitch = m * zc.to_f64() / 2.0
+    let r_outer = r_circ_pitch + 1.25 * m + 4.5
+    let scale = 0.435 / r_outer
+
+    let wave_a = input_angle_rad
+    let flex_a = -wave_a * dz.to_f64() / zf.to_f64()
+    let delta = m * dz.to_f64() * 0.65
+    let circ_phase = std.f64.PI / zc.to_f64()
+
+    paths.push(circle_path(cx, cy, r_outer * scale, "#0c2238cc", "#38bdf888", 2.0, [], 72u64))
+    paths.push(internal_ring_teeth_path(cx, cy, m, zc, 20.0, circ_phase, scale, "#070b14", "#38bdf8cc", 1.4))
+
+    if is_flat {
+        let out_a = flex_a
+        paths.push(circle_path(cx, cy, (r_outer - 1.2) * scale, "#f59e0b14", "#fbbf2477", 1.5, [6.0, 4.0], 72u64))
+        paths.push(internal_ring_teeth_path(
+            cx,
+            cy,
+            m,
+            zf,
+            20.0,
+            std.f64.PI / zf.to_f64() + out_a,
+            scale,
+            "#00000000",
+            "#fbbf24bb",
+            1.3,
+        ))
+        let lug_r0 = (r_circ_pitch + 0.5 * m) * scale
+        let lug_r1 = (r_outer + 1.4 * m) * scale
+        paths.push(spoke_path(cx, cy, lug_r0, lug_r1, out_a, "#fbbf24ff", 4.0))
+        paths.push(circle_path(
+            cx + lug_r1 * std.f64.cos(out_a),
+            cy + lug_r1 * std.f64.sin(out_a),
+            0.011,
+            "#fbbf24ff",
+            "#fef3c7ff",
+            1.2,
+            [],
+            16u64,
+        ))
+    }
+
+    paths.push(deformed_flexspline_path(cx, cy, m, zf, delta, wave_a, flex_a, scale, "#16a34a44", "#4ade80ee", 1.5))
+
+    let r_flex_inner = std.f64.max(m * zf.to_f64() / 2.0 - 1.15 * m - wall, 6.0)
+    let inner_cmds: Vec<gpui.Json> = []
+    let first_in = true
+    for i in 0u64..=72u64 {
+        let t = 2.0 * std.f64.PI * i.to_f64() / 72.0
+        let r = r_flex_inner + delta * std.f64.cos(2.0 * (t - wave_a))
+        first_in = push_polar(mut inner_cmds, first_in, cx, cy, r * scale, t)
+    }
+    inner_cmds.push(gpui.path_close())
+    paths.push(gpui.canvas_path(inner_cmds, fill: "#070b14", stroke: "#4ade8099", width: 1.3))
+
+    if !is_flat {
+        let ptr_r0 = r_flex_inner * scale
+        let ptr_r1 = (r_outer + 1.4 * m) * scale
+        paths.push(spoke_path(cx, cy, ptr_r0, ptr_r1, flex_a, "#fbbf24ff", 3.5))
+        paths.push(circle_path(
+            cx + ptr_r1 * std.f64.cos(flex_a),
+            cy + ptr_r1 * std.f64.sin(flex_a),
+            0.011,
+            "#fbbf24ff",
+            "#fef3c7ff",
+            1.2,
+            [],
+            16u64,
+        ))
+    }
+
+    add_wave_generator(mut paths, cx, cy, r_flex_inner, delta, wave_a, flex_a, scale)
+}
+
+fn stage_paths(state: State, input_angle_rad: f64, mut paths: Vec<gpui.CanvasPath>) {
+    if state.kind == "planetary" {
+        render_planetary_paths(state, input_angle_rad, mut paths)
+    } else if state.kind == "stepped" {
+        render_stepped_paths(state, input_angle_rad, mut paths)
+    } else if state.kind == "wolfrom" {
+        render_wolfrom_paths(state, input_angle_rad, mut paths)
+    } else if state.kind == "cycloidal" {
+        render_cycloidal_paths(state, input_angle_rad, mut paths)
+    } else if state.kind == "harmonic" {
+        render_harmonic_paths(state, false, input_angle_rad, mut paths)
+    } else {
+        render_harmonic_paths(state, true, input_angle_rad, mut paths)
+    }
+}
+
+fn hex_nibble(b: u8) -> i64 {
+    let c = b.to_i64()
+    if c >= 48i64 && c <= 57i64 {
+        c - 48i64
+    } else if c >= 97i64 && c <= 102i64 {
+        c - 97i64 + 10i64
+    } else if c >= 65i64 && c <= 70i64 {
+        c - 65i64 + 10i64
+    } else {
+        15i64
+    }
+}
+
+fn svg_color_and_opacity(hex: str) -> (str, str) {
+    if hex == "" {
+        return ("none", "")
+    }
+    if hex.len() == 9u64 && hex.starts_with("#") {
+        let rgb = hex[..7].clone()
+        let hi = hex_nibble(std.text.byte(hex, 7u64))
+        let lo = hex_nibble(std.text.byte(hex, 8u64))
+        let alpha = hi * 16i64 + lo
+        let op = geom.fmt_num(alpha.to_f64() / 255.0)
+        (rgb, op)
+    } else {
+        (hex.clone(), "")
+    }
+}
+
+fn json_num_at(items: Vec<gpui.Json>, index: u64) -> f64 {
+    match items[index] {
+        .Num(value) => value,
+        _ => 0.0
+    }
+}
+
+fn svg_path_data(commands: Vec<gpui.Json>, sz: f64) -> str {
+    let d = ""
+    for cmd in commands {
+        if cmd is .Arr(items) && items.len() >= 1u64 {
+            let kind = match items[0] {
+                .Str(s) => s.clone(),
+                _ => ""
+            }
+            if kind == "move" && items.len() >= 3u64 {
+                let x = json_num_at(items, 1u64) * sz
+                let y = json_num_at(items, 2u64) * sz
+                d.push("M${geom.fmt_num(x)} ${geom.fmt_num(y)} ")
+            } else if kind == "line" && items.len() >= 3u64 {
+                let x = json_num_at(items, 1u64) * sz
+                let y = json_num_at(items, 2u64) * sz
+                d.push("L${geom.fmt_num(x)} ${geom.fmt_num(y)} ")
+            } else if kind == "close" {
+                d.push("Z ")
+            }
+        }
+    }
+    d
+}
+
+fn canvas_to_svg(state: State, input_angle_rad: f64) -> str {
+    let paths: Vec<gpui.CanvasPath> = []
+    add_crosshairs(mut paths)
+    stage_paths(state, input_angle_rad, mut paths)
+    let sz_i = canvas_size()
+    let sz = sz_i.to_f64()
+    let buf = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"$sz_i\" height=\"$sz_i\" viewBox=\"0 0 $sz_i $sz_i\">\n"
+    buf.push("  <rect width=\"$sz_i\" height=\"$sz_i\" fill=\"#070b14\"/>\n")
+    for p in paths {
+        let fill = p.fill.clone()
+        let stroke = p.stroke.clone()
+        let width = p.width
+        let dash = p.dash.clone()
+        let d = svg_path_data(p.commands, sz)
+        let (fill_c, fill_op) = svg_color_and_opacity(fill)
+        let (stroke_c, stroke_op) = svg_color_and_opacity(stroke)
+        buf.push("  <path d=\"$d\" fill=\"$fill_c\"")
+        if fill_op != "" {
+            buf.push(" fill-opacity=\"$fill_op\"")
+        }
+        buf.push(" stroke=\"$stroke_c\" stroke-width=\"${geom.fmt_num(width)}\"")
+        if stroke_op != "" {
+            buf.push(" stroke-opacity=\"$stroke_op\"")
+        }
+        if dash.len() > 0u64 {
+            let da = ""
+            for i in 0u64..dash.len() {
+                if i > 0u64 {
+                    da.push(",")
+                }
+                da.push(geom.fmt_num(dash[i]))
+            }
+            buf.push(" stroke-dasharray=\"$da\"")
+        }
+        buf.push("/>\n")
+    }
+    buf.push("</svg>\n")
+    buf
+}
+
+fn write_svg_file(s: State, path: str, mut err: Vec<str>) needs { std.sys.Fs } {
+    let svg = canvas_to_svg(s, 0.0)
+    try {
+        std.sys.Fs.write(path, std.bytes.of_str(svg))?
+    } catch {
+        std.sys.IoError { .. } => err.push("could not write $path")
+    }
+}

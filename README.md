@@ -1,12 +1,13 @@
 # blood-cad
 
-A STEP-focused, command-line CAD system written in the [Blood](https://github.com/anomalyco/blood)
+A STEP-focused CAD system written in the [Blood](https://github.com/anomalyco/blood)
 language. The Blood language *is* the DSL: parametric parts, sketched profiles, boolean features,
 gears, gearboxes, actuators and robot assemblies are authored as fluent Blood values and evaluated
 by a native B-rep kernel bridge to [SolidCore](https://github.com/tangency-labs/solidcore)
 (the CAD kernel from SolidCraft).
 
-- **No GUI, no notebooks, no scripting glue.** Designs are Blood packages; the shell runs them.
+- **Blood-native DSL, no notebooks or scripting glue.** Designs are Blood packages; the shell runs them, and the two studios also run as native GPU desktop apps.
+- **Native GPUI studio windows** for Gearbox Studio and Actuator Studio (vendored `blood-gpui` bindings): live animated 2D topology canvas, full parameter controls, goal-ratio dialog, telemetry, and native export dialogs, backed by the same SolidCore kernel.
 - **Exact B-rep geometry** through SolidCore: analytic primitives, planar/arc profile extrusion,
   revolution, multi-section lofting, booleans, fillets, chamfers, shells, STEP AP242 export/import
   with multi-product assembly structure, tessellation.
@@ -17,8 +18,9 @@ by a native B-rep kernel bridge to [SolidCore](https://github.com/tangency-labs/
   cycloidal disks, six coaxial gearbox topologies (full planetary, stepped, Wolfrom, cycloidal,
   cup harmonic and flat harmonic mechanisms), BLDC/A12/NEMA motor presets, motorized actuator
   builder, two-piece snap cartridges, goal-ratio search.
-- **Command-line studios:** `gearbox_studio` and `actuator_studio` configure a design, export
-  STEP/STL/PNG directly, and generate a runnable Blood package instead of MoonBit code.
+- **CLI + GUI studios:** `gearbox_studio` and `actuator_studio` configure a design, export
+  STEP/STL/SVG/PNG directly (exploded STEP, gearbox STEP and snap cartridges for actuators),
+  and generate a runnable Blood package instead of MoonBit code.
 - **Visualization without a viewer UI:** built-in SVG renderer (`pkg/view`), STL output, and
   `solidcraft-cli snapshot` for GPU PNG previews.
 - **Agent skills** in [`skills/`](skills/) for writing, visualizing, debugging and iterating
@@ -30,8 +32,9 @@ by a native B-rep kernel bridge to [SolidCore](https://github.com/tangency-labs/
 | --- | --- |
 | Blood ≥ 0.0.26 | `blood --version`; PATH setup per Blood docs |
 | Clang 16+ | Blood native build prerequisite |
-| Rust ≥ 1.88 (1.100.1 pinned by SolidCore) | builds the kernel bridge |
+| Rust ≥ 1.88 (1.100.1 pinned by SolidCore) | builds the kernel bridge and the vendored GPUI shim (`vendor/blood-gpui`) |
 | SolidCraft checkout | at `../storytold/solidcraft` relative to this repo (or set `SOLIDCORE_ROOT`), providing `solidcore/` |
+| Linux GUI packages (Linux only) | `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libxcb1-dev`, `libwayland-dev`, `libvulkan-dev` (or a GPU driver), `libfontconfig-dev`, `libfreetype-dev`; GUI windows use Wayland (X11 backend unavailable in gpui 0.3) |
 | `solidcraft-cli` (optional) | GPU PNG snapshots (`--png`); SolidCraft MCP tools also work |
 | `rsvg-convert` (optional) | SVG → PNG conversion for the built-in SVG renderer |
 
@@ -42,6 +45,7 @@ No Python is used anywhere in this repository.
 ```sh
 # from the blood-cad repository root
 ./scripts/build-kernel.sh      # cargo build --release kernel/ + install pkg/kernel/vendor/lib/libbloodcad_kernel.a
+./scripts/build-gpui.sh        # cargo build --release vendor/blood-gpui/native/gpui_shim
 blood check
 ./scripts/test-all.sh          # fast regression gate (< 5 s): check + core unit tests
 ```
@@ -49,6 +53,12 @@ blood check
 `kernel/` is a Rust `staticlib` crate that depends on the SolidCore crates via relative paths
 (`../../../storytold/solidcraft/solidcore/crates/*`). `scripts/build-kernel.sh` accepts
 `SOLIDCORE_ROOT=/path/to/solidcraft/solidcore` when your checkout lives elsewhere.
+
+`vendor/blood-gpui/` is the vendored Blood GPUI package and its Rust shim
+(`native/gpui_shim`). `scripts/build-gpui.sh` builds `libgpui_shim.a` and weakens the duplicate
+`rust_eh_personality` symbol so binaries can link both Rust static libraries in Blood dev and
+release builds on macOS and Linux. Studio GUI runs need both `scripts/build-kernel.sh` and
+`scripts/build-gpui.sh` to have been run once.
 
 ## Quick start
 
@@ -63,7 +73,9 @@ blood run flange.main -- --bom - --analyze --step /tmp/flange.step
 # 3. Robot assembly: links, mates, revolute joints, URDF, gravity torques
 blood run robot_arm.main -- --urdf /tmp/arm.urdf --analyze --inspect-json
 
-# 4. Gearbox and actuator studios
+# 4. Gearbox and actuator studios: native GUI (no args or --gui) and CLI flags
+blood run gearbox_studio.main            # native GPUI Gearbox Studio window
+blood run actuator_studio.main           # native GPUI Actuator Studio window
 blood run gearbox_studio.main -- --goal 85
 blood run gearbox_studio.main -- --kind planetary --export-step /tmp/planetary.step
 blood run gearbox_studio.main -- --kind wolfrom --export-blood designs/wolfrom_demo
@@ -108,12 +120,13 @@ pkg/cad/                 Component, BodyPart, PartMeta, mates, JointSpec, compil
 pkg/components/          involute gears, cycloidal disks, 6 gearbox topologies, motors, stages
 pkg/view/                SVG renderer (iso/front/top/right, four-view sheet)
 pkg/cli/                 cadcli: run_component / run_design command-line runner
-tools/gearbox_studio/    CLI gearbox designer + Blood code generator
-tools/actuator_studio/   CLI motorized actuator designer + Blood code generator
+tools/gearbox_studio/    native GPUI gearbox designer + CLI + Blood code generator
+tools/actuator_studio/   native GPUI motorized actuator designer + CLI + Blood code generator
+vendor/blood-gpui/       vendored GPUI Blood bindings + Rust shim
 examples/                bracket, flange, planetary, robot_arm
 designs/                 generated Blood design packages (git-ignored)
 skills/                  agent skills: blood-cad, modeling, visualizing, debugging, iterating, urdf
-scripts/                 build-kernel.sh, test-all.sh (fast gate), test-full.sh (CI-only full suite)
+scripts/                 build-kernel.sh, build-gpui.sh, test-all.sh (fast gate), test-full.sh (CI-only full suite)
 ```
 
 ## API tour
@@ -219,10 +232,29 @@ bindings and `pkg/brep/eval.blood` for the evaluator.
 
 ## Studios
 
+Both studio packages launch a native GPUI window when run with no arguments or `--gui`, and keep
+the full CLI below for headless/scripted use. The GUI windows are supported on macOS (Apple
+Silicon) and Linux Wayland (needs the GUI packages in the requirements table; X11 is not
+available in gpui 0.3). The windows include an animated 2D topology canvas (with SVG export),
+parameter steppers/pills, goal-ratio dialog, telemetry, playback transport and native save
+dialogs. Exports run synchronously through the SolidCore kernel.
+
 ### Gearbox Studio (`tools/gearbox_studio`)
 
+```sh
+blood run gearbox_studio.main            # native GPUI window (or --gui)
 ```
-gearbox_studio [--kind planetary|stepped|wolfrom|cycloidal|harmonic|flat-harmonic]
+
+GUI controls: six topology pills, goal-ratio dialog with recommendation buttons, full parameter
+steppers for each topology (including planet-count bars, elbows/helix, bores, pressure angle,
+cycloidal pins/disks, harmonic cup/ring dimensions), animated canvas with pause/speed/reset,
+telemetry card, status copy, and Export STEP / STL / SVG / Blood dialogs.
+
+CLI:
+
+```
+gearbox_studio [--gui]
+  --kind planetary|stepped|wolfrom|cycloidal|harmonic|flat-harmonic
   --goal <ratio> --pick <n> --list
   planetary: --module --sun --planet --planet-count --gear-length --num-elbows --helix-deg --sun-bore --planet-bore --pressure-angle
   stepped:   --module --sun --p1 --p2 --planet-count --num-elbows --helix-deg
@@ -230,21 +262,33 @@ gearbox_studio [--kind planetary|stepped|wolfrom|cycloidal|harmonic|flat-harmoni
   cycloidal: --lobes --pin-circle --ring-pin --ecc --disks --disk-thickness --output-pin-count --output-pin-circle --output-pin-radius
   harmonic:  --module --flex-teeth --tooth-diff --gear-length --cup-length --wall
   flat harm: --module --flex-teeth --tooth-diff --ring-length --wall
-  --info --export-blood <dir|file.blood> --export-step <file> --export-stl <file> --export-png <file>
+  --info --export-blood <dir|file.blood> --export-step <file> --export-stl <file>
+  --export-svg <file> --export-png <file>
 ```
 
 `--num-elbows > 0` selects herringbone gears; `--helix-deg` sets the helix angle (default 30°).
 
 ### Actuator Studio (`tools/actuator_studio`)
 
-Same topology flags plus:
+```sh
+blood run actuator_studio.main           # native GPUI window (or --gui)
+```
+
+GUI controls: all 14 BLDC/A12/NEMA motor presets, six topology pills, stage parameter steppers and
+planet-count bars (with helix/elbows), stages 1/2, output hub/hub thickness/free length/heat-set
+inserts/moteus shroud/motor enclosure/flush options, goal-ratio dialog, animated gearbox +
+actuator envelope canvas (Spin/Pause, speeds, Reset), telemetry/BOM card, status copy, and native
+dialogs for Export STEP / Exploded STEP / Gearbox STEP / Cartridge / STL / SVG / PNG / Blood
+package.
+
+CLI (same topology flags plus):
 
 ```
-  --helix-deg <deg> --motor <bldc|a12|nema preset> --stages <1|2> --list-motors
+  --gui --helix-deg <deg> --motor <bldc|a12|nema preset> --stages <1|2> --list-motors
   --output-hub on|off --hub-thickness <mm> --free-length <mm> --heat-set-inserts on|off
   --moteus-shroud on|off --motor-enclosure on|off --flush on|off
   --export-step --export-exploded --export-gearbox --export-cartridge <dir>
-  --export-stl --export-png --export-blood
+  --export-stl --export-svg --export-png --export-blood
 ```
 
 `--export-cartridge <dir>` writes `bottom-print.step`, `top-print.step`, `assembled.step` and
@@ -257,7 +301,7 @@ template): the output package calls `components` builders and `cadcli.run_compon
 
 ```sh
 ./scripts/test-all.sh     # fast gate (< 5 s): blood check + core unit tests (geom, sketch, urdf, view, brep, cad)
-./scripts/test-full.sh    # full suite (CI-only): all package tests, examples, studios, generated designs
+./scripts/test-full.sh    # full suite (CI-only): builds missing kernel/GPUI shims, all tests, examples, studios + GUI binaries, generated designs
 blood test pkg/geom pkg/sketch pkg/urdf pkg/brep pkg/cad pkg/components pkg/view
 blood test pkg/components  # long gear/gearbox/actuator tests (run in scripts/test-full.sh)
 blood check pkg/brep      # or any package

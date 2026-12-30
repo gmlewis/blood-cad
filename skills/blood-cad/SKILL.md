@@ -78,8 +78,10 @@ component has multiple links; `--assembly-step` always writes the multi-product 
 3. **Components library** — `components`: involute spur/helical/herringbone and ring gears,
    cycloidal disks, six full gearbox topologies, snap cartridges, BLDC/A12/NEMA motor presets,
    stage recommendations, motorized actuators.
-4. **Studios** — CLI generators for gearbox / actuator configurations that emit runnable Blood
-   packages or export STEP/STL/PNG directly.
+4. **Studios** — native GPUI desktop apps (no args or `--gui`) plus CLI generators for gearbox /
+   actuator configurations; export STEP/STL/SVG/PNG, cartridges, or runnable Blood packages.
+   The GPUI app code uses `vendor/blood-gpui` (`gpui.Shim`); run `./scripts/build-gpui.sh` once
+   before building GUI binaries.
 
 ## Required wiring (copy this)
 
@@ -118,6 +120,28 @@ pub fn main() -> u8 needs { std.sys.Host } {
 In **tests**, provide the kernel directly: `test "…" { provide { kernel.Solidcore } { … } }`.
 Any helper that calls kernel-backed functions must declare `needs { kernel.Solidcore } fails { kernel.Error }`.
 
+GUI packages also depend on the vendored GPUI package and provide its service:
+
+```blood
+// package.blood: Dep { name: "gpui", source: .Path { path: "../../vendor/blood-gpui" }, allow_ffi: true }
+pub fn main() -> u8 needs { std.sys.Host, gpui.Shim } {
+    provide { gpui.Shim } {
+        provide { kernel.Solidcore } {
+            gpui.run(state, view, update)
+        }
+    }
+    0u8
+}
+```
+
+MoonBit gpui uses closure handlers; Blood GPUI nodes take data messages (`Msg` enum) delivered to
+`update(mut state, event, msg)`. Inputs use `gpui.input_with(value, placeholder,
+gpui.InputOptions { on_change: .Some(Msg...) })` and `event.value`. Build the GPUI shim once with
+`./scripts/build-gpui.sh`; it weakens the duplicate `rust_eh_personality` so kernel + GPUI Rust
+static libraries link in dev and release builds. On Linux GUI windows require Wayland (X11 is
+unavailable in gpui 0.3) plus `libxkbcommon`, `libwayland`, Vulkan, fontconfig and freetype;
+macOS Apple Silicon is supported.
+
 ## Units and axes
 
 - CAD: **millimeters**, rotations in **degrees** for `rotate_*` / `with_rotation_deg`, Z up, +X forward, +Y left.
@@ -130,6 +154,8 @@ Any helper that calls kernel-backed functions must declare `needs { kernel.Solid
 ## Studios quick start
 
 ```sh
+blood run gearbox_studio.main             # native GPUI Gearbox Studio (or --gui)
+blood run actuator_studio.main            # native GPUI Actuator Studio (or --gui)
 blood run gearbox_studio.main -- --info
 blood run gearbox_studio.main -- --kind wolfrom --goal 85
 blood run gearbox_studio.main -- --kind planetary --export-blood designs/my_gearbox

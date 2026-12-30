@@ -1,0 +1,671 @@
+namespace gearbox_studio
+
+@derive(Copy, Eq)
+priv enum Param {
+    Module
+    Sun
+    Planet
+    GearLength
+    Elbows
+    Helix
+    Pressure
+    SunBore
+    PlanetBore
+    P1
+    P2
+    RingDiff
+    Lobes
+    PinCircle
+    Ecc
+    RingPin
+    Disks
+    DiskThickness
+    OutputPins
+    FlexTeeth
+    ToothDiff
+    CupLength
+    RingLength
+    FlexWall
+}
+
+priv struct Metric {
+    label: str
+    value: str
+    color: str
+}
+
+priv struct GuiState {
+    st: State
+    goal_text: str
+    recommendations: Vec<components.StageRecommendation>
+    playing: bool
+    speed_mult: f64
+    input_angle_rad: f64
+    status: str
+    export_dir: str
+}
+
+fn default_gui_state() -> GuiState {
+    GuiState {
+        st: default_state()
+        goal_text: "85"
+        recommendations: []
+        playing: true
+        speed_mult: 1.0
+        input_angle_rad: 0.0
+        status: "Ready — choose gearbox topology, enter a goal ratio, or export STEP / STL / SVG / Blood"
+        export_dir: ""
+    }
+}
+
+fn kind_supports_elbows(kind: str) -> bool {
+    kind == "planetary" || kind == "stepped" || kind == "wolfrom"
+}
+
+fn state_num_elbows(st: State) -> u64 {
+    if st.kind == "planetary" {
+        st.planetary.num_elbows
+    } else if st.kind == "stepped" {
+        st.stepped.num_elbows
+    } else if st.kind == "wolfrom" {
+        st.wolfrom.num_elbows
+    } else {
+        0u64
+    }
+}
+
+fn state_supports_elbows(st: State) -> bool {
+    kind_supports_elbows(st.kind)
+}
+
+fn refresh_recommendations(mut app: GuiState) {
+    match components.parse_goal_ratio(app.goal_text) {
+        .Some(goal) => {
+            app.recommendations = components.recommend_default(goal)
+        }
+        .None => {
+            app.recommendations = []
+        }
+    }
+}
+
+fn apply_recommendation_to_app(mut app: GuiState, rec: components.StageRecommendation) {
+    let label = rec.label()
+    let stages = rec.stages
+    match rec.spec {
+        components.StageSpec.Planetary(p) => {
+            app.st.kind = "planetary"
+            app.st.planetary = p
+        }
+        components.StageSpec.Stepped(p) => {
+            app.st.kind = "stepped"
+            app.st.stepped = p
+        }
+        components.StageSpec.Wolfrom(p) => {
+            app.st.kind = "wolfrom"
+            app.st.wolfrom = p
+        }
+        components.StageSpec.Cycloidal(p) => {
+            app.st.kind = "cycloidal"
+            app.st.cycloidal = p
+        }
+        components.StageSpec.Harmonic(p) => {
+            app.st.kind = "harmonic"
+            app.st.harmonic = p
+        }
+        components.StageSpec.FlatHarmonic(p) => {
+            app.st.kind = "flat-harmonic"
+            app.st.flat_harmonic = p
+        }
+    }
+    if stages > 1u64 {
+        app.status = "Loaded $label (showing 1 of $stages stages)"
+    } else {
+        app.status = "Loaded $label"
+    }
+}
+
+fn valid_planets_planetary(p: components.PlanetaryParams) -> Vec<u64> {
+    components.wolfrom_possible_planets(p.sun_teeth, p.planet_teeth, components.planetary_ring_teeth(p))
+}
+
+fn valid_planets_stepped(p: components.SteppedParams) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for n in 2u64..=6u64 {
+        if (p.sun_teeth + p.planet_sun_teeth) % n == 0u64 {
+            out.push(n)
+        }
+    }
+    out
+}
+
+fn valid_planets_wolfrom(p: components.WolfromParams) -> Vec<u64> {
+    components.wolfrom_possible_planets(p.sun_teeth, p.planet_teeth, components.wolfrom_ring1_teeth(p))
+}
+
+/// Nearest `(zs, zp)` around the current teeth that permits `target_n` equally spaced planets.
+fn fit_planets(zs0: u64, zp0: u64, target_n: u64) -> (u64, u64) {
+    let best_zs = zs0
+    let best_zp = zp0
+    let best_cost = 999999i64
+    for dzs in -8i64..=8i64 {
+        let zsi = zs0.to_i64() + dzs
+        if zsi < 8i64 {
+            continue
+        }
+        let zs = zsi.to_u64()
+        for dzp in -8i64..=8i64 {
+            let zpi = zp0.to_i64() + dzp
+            if zpi < 8i64 {
+                continue
+            }
+            let zp = zpi.to_u64()
+            let zr = zs + 2u64 * zp
+            if (zs + zr) % target_n != 0u64 {
+                continue
+            }
+            if !components.wolfrom_possible_planets(zs, zp, zr).contains(target_n) {
+                continue
+            }
+            let adzs = if dzs < 0i64 { -dzs } else { dzs }
+            let adzp = if dzp < 0i64 { -dzp } else { dzp }
+            let cost = adzs * 2i64 + adzp
+            if cost < best_cost {
+                best_cost = cost
+                best_zs = zs
+                best_zp = zp
+            }
+        }
+    }
+    (best_zs, best_zp)
+}
+
+/// Nearest `(zs, zp1)` for a Stepped stage that allows `target_n` planets.
+fn fit_stepped_planets(st: State, target_n: u64) -> (u64, u64) {
+    let base = st.stepped
+    let zs0 = base.sun_teeth
+    let zp1_0 = base.planet_sun_teeth
+    let best_zs = zs0
+    let best_zp1 = zp1_0
+    let best_cost = 999999i64
+    for dzs in -8i64..=8i64 {
+        let zsi = zs0.to_i64() + dzs
+        if zsi < 8i64 {
+            continue
+        }
+        let zs = zsi.to_u64()
+        for dzp in -8i64..=8i64 {
+            let zp1i = zp1_0.to_i64() + dzp
+            if zp1i < 10i64 {
+                continue
+            }
+            let zp1 = zp1i.to_u64()
+            if (zs + zp1) % target_n != 0u64 {
+                continue
+            }
+            let candidate = base.with_sun_teeth(zs).with_planet_sun_teeth(zp1).with_planet_count(target_n)
+            if !components.stepped_problems(candidate).is_empty() {
+                continue
+            }
+            let adzs = if dzs < 0i64 { -dzs } else { dzs }
+            let adzp = if dzp < 0i64 { -dzp } else { dzp }
+            let cost = adzs * 2i64 + adzp
+            if cost < best_cost {
+                best_cost = cost
+                best_zs = zs
+                best_zp1 = zp1
+            }
+        }
+    }
+    (best_zs, best_zp1)
+}
+
+fn set_planet_count(mut app: GuiState, n: u64) {
+    if app.st.kind == "planetary" {
+        app.st.planetary = app.st.planetary.with_planet_count(n)
+        let p = app.st.planetary
+        let zr = components.planetary_ring_teeth(p)
+        if !components.wolfrom_possible_planets(p.sun_teeth, p.planet_teeth, zr).contains(n) {
+            let (zs, zp) = fit_planets(p.sun_teeth, p.planet_teeth, n)
+            app.st.planetary = app.st.planetary.with_sun_teeth(zs).with_planet_teeth(zp)
+            app.status = "Auto-fitted Zs=$zs, Zp=$zp for $n planets"
+        }
+    } else if app.st.kind == "stepped" {
+        app.st.stepped = app.st.stepped.with_planet_count(n)
+        let p = app.st.stepped
+        if (p.sun_teeth + p.planet_sun_teeth) % n != 0u64 {
+            let (zs, zp1) = fit_stepped_planets(app.st, n)
+            app.st.stepped = app.st.stepped.with_sun_teeth(zs).with_planet_sun_teeth(zp1)
+            app.status = "Auto-fitted Zs=$zs, Zp1=$zp1 for $n planets"
+        }
+    } else if app.st.kind == "wolfrom" {
+        app.st.wolfrom = app.st.wolfrom.with_planet_count(n)
+        let p = app.st.wolfrom
+        if p.ring_diff % n.to_i64() != 0i64 {
+            let next = if p.ring_diff < 0i64 { -n.to_i64() } else { n.to_i64() }
+            app.st.wolfrom = app.st.wolfrom.with_ring_diff(next)
+        }
+        let p2 = app.st.wolfrom
+        let zr1 = components.wolfrom_ring1_teeth(p2)
+        if !components.wolfrom_possible_planets(p2.sun_teeth, p2.planet_teeth, zr1).contains(n) {
+            let (zs, zp) = fit_planets(p2.sun_teeth, p2.planet_teeth, n)
+            app.st.wolfrom = app.st.wolfrom.with_sun_teeth(zs).with_planet_teeth(zp)
+            app.status = "Auto-fitted Zs=$zs, Zp=$zp for $n planets"
+        }
+    }
+}
+
+fn step_u64(v: u64, dir: i64, lo: u64, hi: u64, step: u64) -> u64 {
+    if dir < 0i64 {
+        if v <= lo + step {
+            lo
+        } else {
+            v - step
+        }
+    } else {
+        if v + step >= hi {
+            hi
+        } else {
+            v + step
+        }
+    }
+}
+
+fn step_f64(v: f64, dir: i64, lo: f64, hi: f64, step: f64) -> f64 {
+    let raw = if dir < 0i64 { v - step } else { v + step }
+    let rounded = std.f64.round(raw * 1000.0) / 1000.0
+    if rounded < lo {
+        lo
+    } else if rounded > hi {
+        hi
+    } else {
+        rounded
+    }
+}
+
+fn adjust_param(mut app: GuiState, param: Param, dir: i64) {
+    match param {
+        Param.Module => {
+            if app.st.kind == "planetary" {
+                app.st.planetary = app.st.planetary.with_module(step_f64(app.st.planetary.module_mm, dir, 0.6, 3.5, 0.1))
+            } else if app.st.kind == "stepped" {
+                app.st.stepped = app.st.stepped.with_module(step_f64(app.st.stepped.module_mm, dir, 0.6, 3.0, 0.1))
+            } else if app.st.kind == "wolfrom" {
+                app.st.wolfrom = app.st.wolfrom.with_module(step_f64(app.st.wolfrom.module_mm, dir, 0.6, 3.0, 0.1))
+            } else if app.st.kind == "harmonic" {
+                app.st.harmonic = app.st.harmonic.with_module(step_f64(app.st.harmonic.module_mm, dir, 0.4, 2.0, 0.1))
+            } else if app.st.kind == "flat-harmonic" {
+                app.st.flat_harmonic = app.st.flat_harmonic.with_module(step_f64(app.st.flat_harmonic.module_mm, dir, 0.4, 2.0, 0.1))
+            }
+        }
+        Param.Sun => {
+            if app.st.kind == "planetary" {
+                app.st.planetary = app.st.planetary.with_sun_teeth(step_u64(app.st.planetary.sun_teeth, dir, 8u64, 48u64, 1u64))
+            } else if app.st.kind == "stepped" {
+                app.st.stepped = app.st.stepped.with_sun_teeth(step_u64(app.st.stepped.sun_teeth, dir, 8u64, 36u64, 1u64))
+            } else if app.st.kind == "wolfrom" {
+                app.st.wolfrom = app.st.wolfrom.with_sun_teeth(step_u64(app.st.wolfrom.sun_teeth, dir, 8u64, 48u64, 1u64))
+            }
+        }
+        Param.Planet => {
+            if app.st.kind == "planetary" {
+                app.st.planetary = app.st.planetary.with_planet_teeth(step_u64(app.st.planetary.planet_teeth, dir, 8u64, 40u64, 1u64))
+            } else if app.st.kind == "wolfrom" {
+                app.st.wolfrom = app.st.wolfrom.with_planet_teeth(step_u64(app.st.wolfrom.planet_teeth, dir, 8u64, 36u64, 1u64))
+            }
+        }
+        Param.GearLength => {
+            if app.st.kind == "planetary" {
+                app.st.planetary = app.st.planetary.with_gear_length(step_f64(app.st.planetary.gear_length_mm, dir, 6.0, 24.0, 1.0))
+            } else if app.st.kind == "harmonic" {
+                app.st.harmonic = app.st.harmonic.with_gear_length(step_f64(app.st.harmonic.gear_length_mm, dir, 6.0, 24.0, 1.0))
+            }
+        }
+        Param.Elbows => {
+            if app.st.kind == "planetary" {
+                app.st.planetary = app.st.planetary.with_num_elbows(step_u64(app.st.planetary.num_elbows, dir, 0u64, 10u64, 1u64))
+            } else if app.st.kind == "stepped" {
+                app.st.stepped = app.st.stepped.with_num_elbows(step_u64(app.st.stepped.num_elbows, dir, 0u64, 10u64, 1u64))
+            } else if app.st.kind == "wolfrom" {
+                app.st.wolfrom = app.st.wolfrom.with_num_elbows(step_u64(app.st.wolfrom.num_elbows, dir, 0u64, 10u64, 1u64))
+            }
+        }
+        Param.Helix => {
+            if app.st.kind == "planetary" {
+                app.st.planetary = app.st.planetary.with_helix_deg(step_f64(app.st.planetary.helix_deg, dir, 0.0, 45.0, 5.0))
+            } else if app.st.kind == "stepped" {
+                app.st.stepped = app.st.stepped.with_helix_deg(step_f64(app.st.stepped.helix_deg, dir, 0.0, 45.0, 5.0))
+            } else if app.st.kind == "wolfrom" {
+                app.st.wolfrom = app.st.wolfrom.with_helix_deg(step_f64(app.st.wolfrom.helix_deg, dir, 0.0, 45.0, 5.0))
+            }
+        }
+        Param.Pressure => {
+            if app.st.kind == "planetary" {
+                app.st.planetary = app.st.planetary.with_pressure_angle(step_f64(app.st.planetary.pressure_angle_deg, dir, 14.0, 25.0, 1.0))
+            }
+        }
+        Param.SunBore => {
+            if app.st.kind == "planetary" {
+                app.st.planetary = app.st.planetary.with_sun_bore_radius(step_f64(app.st.planetary.sun_bore_radius_mm, dir, 0.0, 12.0, 0.5))
+            }
+        }
+        Param.PlanetBore => {
+            if app.st.kind == "planetary" {
+                app.st.planetary = app.st.planetary.with_planet_bore_radius(step_f64(app.st.planetary.planet_bore_radius_mm, dir, 0.0, 12.0, 0.5))
+            }
+        }
+        Param.P1 => {
+            if app.st.kind == "stepped" {
+                app.st.stepped = app.st.stepped.with_planet_sun_teeth(step_u64(app.st.stepped.planet_sun_teeth, dir, 10u64, 36u64, 1u64))
+            }
+        }
+        Param.P2 => {
+            if app.st.kind == "stepped" {
+                app.st.stepped = app.st.stepped.with_planet_ring_teeth(step_u64(app.st.stepped.planet_ring_teeth, dir, 8u64, 30u64, 1u64))
+            }
+        }
+        Param.RingDiff => {
+            if app.st.kind == "wolfrom" {
+                let p = app.st.wolfrom
+                let n = p.planet_count.to_i64()
+                if n > 0i64 {
+                    let dir_step = if dir < 0i64 { -n } else { n }
+                    let raw = p.ring_diff + dir_step
+                    let next = if raw == 0i64 { dir_step } else { raw }
+                    if next >= -3i64 * n && next <= 3i64 * n {
+                        app.st.wolfrom = p.with_ring_diff(next)
+                    }
+                }
+            }
+        }
+        Param.Lobes => {
+            if app.st.kind == "cycloidal" {
+                app.st.cycloidal = app.st.cycloidal.with_lobes(step_u64(app.st.cycloidal.num_lobes, dir, 5u64, 29u64, 1u64))
+            }
+        }
+        Param.PinCircle => {
+            if app.st.kind == "cycloidal" {
+                app.st.cycloidal = app.st.cycloidal.with_pin_circle_radius(step_f64(app.st.cycloidal.pin_circle_radius_mm, dir, 22.0, 64.0, 2.0))
+            }
+        }
+        Param.Ecc => {
+            if app.st.kind == "cycloidal" {
+                app.st.cycloidal = app.st.cycloidal.with_eccentricity(step_f64(app.st.cycloidal.eccentricity_mm, dir, 0.5, 3.5, 0.1))
+            }
+        }
+        Param.RingPin => {
+            if app.st.kind == "cycloidal" {
+                app.st.cycloidal = app.st.cycloidal.with_ring_pin_radius(step_f64(app.st.cycloidal.ring_pin_radius_mm, dir, 1.5, 6.0, 0.5))
+            }
+        }
+        Param.Disks => {
+            if app.st.kind == "cycloidal" {
+                let next = if dir < 0i64 { 1u64 } else { 2u64 }
+                app.st.cycloidal = app.st.cycloidal.with_num_disks(next)
+            }
+        }
+        Param.DiskThickness => {
+            if app.st.kind == "cycloidal" {
+                app.st.cycloidal = app.st.cycloidal.with_disk_thickness(step_f64(app.st.cycloidal.disk_thickness_mm, dir, 4.0, 16.0, 1.0))
+            }
+        }
+        Param.OutputPins => {
+            if app.st.kind == "cycloidal" {
+                app.st.cycloidal = app.st.cycloidal.with_output_pin_count(step_u64(app.st.cycloidal.output_pin_count, dir, 3u64, 12u64, 1u64))
+            }
+        }
+        Param.FlexTeeth => {
+            if app.st.kind == "harmonic" {
+                app.st.harmonic = app.st.harmonic.with_flex_teeth(step_u64(app.st.harmonic.flex_teeth, dir, 36u64, 120u64, 2u64))
+            } else if app.st.kind == "flat-harmonic" {
+                app.st.flat_harmonic = app.st.flat_harmonic.with_flex_teeth(step_u64(app.st.flat_harmonic.flex_teeth, dir, 36u64, 120u64, 2u64))
+            }
+        }
+        Param.ToothDiff => {
+            let next = if dir < 0i64 { 2u64 } else { 4u64 }
+            if app.st.kind == "harmonic" {
+                app.st.harmonic = app.st.harmonic.with_tooth_diff(next)
+            } else if app.st.kind == "flat-harmonic" {
+                app.st.flat_harmonic = app.st.flat_harmonic.with_tooth_diff(next)
+            }
+        }
+        Param.CupLength => {
+            if app.st.kind == "harmonic" {
+                app.st.harmonic = app.st.harmonic.with_cup_length(step_f64(app.st.harmonic.cup_length_mm, dir, 10.0, 40.0, 2.0))
+            }
+        }
+        Param.RingLength => {
+            if app.st.kind == "flat-harmonic" {
+                app.st.flat_harmonic = app.st.flat_harmonic.with_ring_length(step_f64(app.st.flat_harmonic.ring_length_mm, dir, 6.0, 22.0, 1.0))
+            }
+        }
+        Param.FlexWall => {
+            if app.st.kind == "harmonic" {
+                app.st.harmonic = app.st.harmonic.with_flex_wall(step_f64(app.st.harmonic.flex_wall_mm, dir, 0.7, 3.0, 0.2))
+            } else if app.st.kind == "flat-harmonic" {
+                app.st.flat_harmonic = app.st.flat_harmonic.with_flex_wall(step_f64(app.st.flat_harmonic.flex_wall_mm, dir, 0.7, 3.0, 0.2))
+            }
+        }
+    }
+}
+
+fn params_outer_radius(st: State) -> f64 {
+    if st.kind == "planetary" {
+        let p = st.planetary
+        let zr = components.planetary_ring_teeth(p)
+        components.gear_pitch_radius(p.module_mm, zr) + 1.25 * p.module_mm + std.f64.max(2.6 * p.module_mm, 4.0)
+    } else if st.kind == "stepped" {
+        let p = st.stepped
+        let zr = components.stepped_fixed_ring_teeth(p)
+        let r_ring = components.gear_pitch_radius(p.module_mm, zr) + 1.25 * p.module_mm + std.f64.max(2.6 * p.module_mm, 4.0)
+        let cd = p.module_mm * (p.sun_teeth + p.planet_sun_teeth).to_f64() * 0.5
+        let r_p1 = cd + p.module_mm * (p.planet_sun_teeth.to_f64() * 0.5 + 1.0) + 2.0
+        std.f64.max(r_ring, r_p1)
+    } else if st.kind == "wolfrom" {
+        let p = st.wolfrom
+        let zr1 = components.wolfrom_ring1_teeth(p)
+        let zr2 = components.wolfrom_ring2_teeth(p)
+        let denom = zr2.to_f64() - p.planet_teeth.to_f64()
+        let m2 = if denom > 1.0 {
+            p.module_mm * (zr1.to_f64() - p.planet_teeth.to_f64()) / denom
+        } else {
+            p.module_mm
+        }
+        let r1 = components.gear_pitch_radius(p.module_mm, zr1) + 1.25 * p.module_mm + std.f64.max(2.6 * p.module_mm, 4.0)
+        let r2 = components.gear_pitch_radius(m2, zr2) + 1.25 * m2 + std.f64.max(2.6 * m2, 4.0)
+        std.f64.max(r1, r2)
+    } else if st.kind == "cycloidal" {
+        let p = st.cycloidal
+        p.pin_circle_radius_mm + p.ring_pin_radius_mm + std.f64.max(6.0, 2.0 * p.ring_pin_radius_mm)
+    } else if st.kind == "harmonic" {
+        let p = st.harmonic
+        components.gear_pitch_radius(p.module_mm, p.flex_teeth + p.tooth_diff) + p.module_mm + p.outer_wall_mm
+    } else {
+        let p = st.flat_harmonic
+        components.gear_pitch_radius(p.module_mm, p.flex_teeth + p.tooth_diff) + p.module_mm + std.f64.max(p.outer_wall_mm, 3.5)
+    }
+}
+
+fn params_length_mm(st: State) -> f64 {
+    if st.kind == "planetary" {
+        let p = st.planetary
+        p.gear_length_mm
+    } else if st.kind == "stepped" {
+        let p = st.stepped
+        p.tier1_length_mm + p.tier2_length_mm + p.gap_mm
+    } else if st.kind == "wolfrom" {
+        let p = st.wolfrom
+        p.fixed_length_mm + p.output_length_mm + p.gap_mm
+    } else if st.kind == "cycloidal" {
+        let p = st.cycloidal
+        p.num_disks.to_f64() * p.disk_thickness_mm + (p.num_disks.to_f64() - 1.0) * p.gap_mm
+    } else if st.kind == "harmonic" {
+        let p = st.harmonic
+        std.f64.max(p.cup_length_mm, p.gear_length_mm)
+    } else {
+        let p = st.flat_harmonic
+        2.0 * p.ring_length_mm + p.ring_gap_mm
+    }
+}
+
+fn volume_estimate_cm3(st: State) -> f64 {
+    let r = params_outer_radius(st)
+    let l = params_length_mm(st)
+    let fill = if st.kind == "cycloidal" {
+        0.55
+    } else if st.kind == "planetary" || st.kind == "stepped" || st.kind == "wolfrom" {
+        0.42
+    } else {
+        0.45
+    }
+    std.f64.PI * r * r * l / 1000.0 * fill
+}
+
+fn wolfrom_output_module_mm(p: components.WolfromParams) -> f64 {
+    let zr1 = components.wolfrom_ring1_teeth(p)
+    let zr2 = components.wolfrom_ring2_teeth(p)
+    let denom = zr2.to_f64() - p.planet_teeth.to_f64()
+    if denom > 1.0 {
+        p.module_mm * (zr1.to_f64() - p.planet_teeth.to_f64()) / denom
+    } else {
+        p.module_mm
+    }
+}
+
+fn telemetry_metrics(st: State) -> Vec<Metric> {
+    let metrics: Vec<Metric> = []
+    let spec = state_spec(st)
+    if !spec.problems().is_empty() {
+        return metrics
+    }
+    let ratio = spec.ratio()
+    let ratio_abs = ratio.abs()
+    let eff = spec.efficiency()
+    let is_pip = state_supports_elbows(st) && state_num_elbows(st) > 0u64
+    let build_style = if is_pip { "Print-in-Place" } else { "Axially Assembled" }
+    let build_color = if is_pip { "#fbbf24" } else { "#4ade80" }
+    if st.kind == "planetary" {
+        let p = st.planetary
+        metrics.push(Metric { label: "Reduction Ratio", value: "${geom.fmt_fixed(ratio, 2)} : 1", color: "#38bdf8" })
+        metrics.push(Metric { label: "Ring Teeth (Zr)", value: "${components.planetary_ring_teeth(p)}", color: "#e2e8f0" })
+        metrics.push(Metric { label: "Center Distance", value: "${geom.fmt_fixed(components.planetary_center_distance(p), 2)} mm", color: "#e2e8f0" })
+        metrics.push(Metric { label: "Outer Diameter", value: "${geom.fmt_fixed(params_outer_radius(st) * 2.0, 1)} mm", color: "#e2e8f0" })
+        metrics.push(Metric { label: "Gear Length", value: "${geom.fmt_fixed(p.gear_length_mm, 1)} mm", color: "#e2e8f0" })
+        metrics.push(Metric { label: "Build Style", value: build_style, color: build_color })
+    } else if st.kind == "stepped" {
+        let p = st.stepped
+        let cd = p.module_mm * (p.sun_teeth + p.planet_sun_teeth).to_f64() * 0.5
+        metrics.push(Metric { label: "Reduction Ratio", value: "${geom.fmt_fixed(ratio, 2)} : 1", color: "#38bdf8" })
+        metrics.push(Metric { label: "Ring Teeth (Zr)", value: "${components.stepped_fixed_ring_teeth(p)}", color: "#e2e8f0" })
+        metrics.push(Metric { label: "Center Distance", value: "${geom.fmt_fixed(cd, 2)} mm", color: "#e2e8f0" })
+        metrics.push(Metric { label: "Outer Diameter", value: "${geom.fmt_fixed(params_outer_radius(st) * 2.0, 1)} mm", color: "#e2e8f0" })
+        metrics.push(Metric { label: "Total Length", value: "${geom.fmt_fixed(params_length_mm(st), 1)} mm", color: "#e2e8f0" })
+        metrics.push(Metric { label: "Build Style", value: build_style, color: build_color })
+    } else if st.kind == "wolfrom" {
+        let p = st.wolfrom
+        let zr1 = components.wolfrom_ring1_teeth(p)
+        let zr2 = components.wolfrom_ring2_teeth(p)
+        metrics.push(Metric { label: "Reduction Ratio", value: "${geom.fmt_fixed(ratio, 2)} : 1", color: "#38bdf8" })
+        metrics.push(Metric { label: "Fixed / Out Ring", value: "$zr1 / $zr2 T", color: "#e2e8f0" })
+        metrics.push(Metric { label: "Output Module (m2)", value: "${geom.fmt_fixed(wolfrom_output_module_mm(p), 3)} mm", color: "#e2e8f0" })
+        metrics.push(Metric { label: "Outer Diameter", value: "${geom.fmt_fixed(params_outer_radius(st) * 2.0, 1)} mm", color: "#e2e8f0" })
+        metrics.push(Metric { label: "Total Length", value: "${geom.fmt_fixed(params_length_mm(st), 1)} mm", color: "#e2e8f0" })
+        metrics.push(Metric { label: "Build Style", value: build_style, color: build_color })
+    } else if st.kind == "cycloidal" {
+        let p = st.cycloidal
+        metrics.push(Metric { label: "Reduction Ratio", value: "${geom.fmt_fixed(ratio, 2)} : 1", color: "#38bdf8" })
+        metrics.push(Metric { label: "Ring Pins", value: "${p.num_lobes + 1u64}", color: "#e2e8f0" })
+        metrics.push(Metric { label: "Outer Diameter", value: "${geom.fmt_fixed(params_outer_radius(st) * 2.0, 1)} mm", color: "#e2e8f0" })
+        metrics.push(Metric { label: "Stack Length", value: "${geom.fmt_fixed(params_length_mm(st), 1)} mm", color: "#e2e8f0" })
+        metrics.push(Metric { label: "Build Style", value: build_style, color: build_color })
+    } else if st.kind == "harmonic" {
+        let p = st.harmonic
+        let zc = p.flex_teeth + p.tooth_diff
+        let delta = p.module_mm * p.tooth_diff.to_f64() * 0.65
+        metrics.push(Metric { label: "Reduction Ratio", value: "${geom.fmt_fixed(ratio, 2)} : 1", color: "#38bdf8" })
+        metrics.push(Metric { label: "Circular Spline", value: "$zc T", color: "#e2e8f0" })
+        metrics.push(Metric { label: "Radial Deflection", value: "${geom.fmt_fixed(delta, 2)} mm", color: "#e2e8f0" })
+        metrics.push(Metric { label: "Outer Diameter", value: "${geom.fmt_fixed(params_outer_radius(st) * 2.0, 1)} mm", color: "#e2e8f0" })
+        metrics.push(Metric { label: "Total Length", value: "${geom.fmt_fixed(params_length_mm(st), 1)} mm", color: "#e2e8f0" })
+        metrics.push(Metric { label: "Build Style", value: build_style, color: build_color })
+    } else {
+        let p = st.flat_harmonic
+        let zc = p.flex_teeth + p.tooth_diff
+        let delta = p.module_mm * p.tooth_diff.to_f64() * 0.65
+        metrics.push(Metric { label: "Reduction Ratio", value: "${geom.fmt_fixed(ratio, 2)} : 1", color: "#38bdf8" })
+        metrics.push(Metric { label: "Circular Spline", value: "$zc T", color: "#e2e8f0" })
+        metrics.push(Metric { label: "Radial Deflection", value: "${geom.fmt_fixed(delta, 2)} mm", color: "#e2e8f0" })
+        metrics.push(Metric { label: "Outer Diameter", value: "${geom.fmt_fixed(params_outer_radius(st) * 2.0, 1)} mm", color: "#e2e8f0" })
+        metrics.push(Metric { label: "Total Length", value: "${geom.fmt_fixed(params_length_mm(st), 1)} mm", color: "#e2e8f0" })
+        metrics.push(Metric { label: "Build Style", value: build_style, color: build_color })
+    }
+    let speed_out = if ratio_abs > 1.0e-9 { 1000.0 / ratio_abs } else { 0.0 }
+    let torque_out = ratio_abs * eff
+    let vol_cm3 = volume_estimate_cm3(st)
+    let mass_g = vol_cm3 * (geom.Density.pla().kg_per_m3 / 1000.0)
+    metrics.push(Metric { label: "Efficiency", value: "${geom.fmt_fixed(eff * 100.0, 0)}%", color: "#e2e8f0" })
+    metrics.push(Metric { label: "Speed (1000 rpm in)", value: "${geom.fmt_fixed(speed_out, 1)} rpm", color: "#e2e8f0" })
+    metrics.push(Metric { label: "Torque (1 N·m in)", value: "${geom.fmt_fixed(torque_out, 2)} N·m", color: "#e2e8f0" })
+    metrics.push(Metric { label: "Est. Volume", value: "${geom.fmt_fixed(vol_cm3, 1)} cm³", color: "#e2e8f0" })
+    metrics.push(Metric { label: "Est. Mass (PLA)", value: "${geom.fmt_fixed(mass_g, 1)} g", color: "#e2e8f0" })
+    metrics
+}
+
+fn telemetry_problems(st: State) -> Vec<str> {
+    state_spec(st).problems()
+}
+
+fn telemetry_notes(st: State) -> Vec<str> {
+    let notes: Vec<str> = []
+    if st.kind == "wolfrom" {
+        let p = st.wolfrom
+        let valid = components.wolfrom_possible_planets(p.sun_teeth, p.planet_teeth, components.wolfrom_ring1_teeth(p))
+        if valid.contains(p.planet_count) {
+            notes.push("${p.planet_count} planets evenly spaced")
+        } else {
+            let list = ""
+            for i in 0u64..valid.len() {
+                if i > 0u64 {
+                    list.push(", ")
+                }
+                list.push("${valid[i]}")
+            }
+            if list == "" {
+                notes.push("No evenly spaced planet counts for these teeth")
+            } else {
+                notes.push("Planet spacing: use $list")
+            }
+        }
+    }
+    notes
+}
+
+fn current_ratio_abs(st: State) -> f64 {
+    state_spec(st).ratio().abs()
+}
+
+/// Returns the parent directory of `path`, or `""` when it has no separator.
+fn export_path_parent(path: str) -> str {
+    let last_sep = -1i64
+    for i in 0u64..path.len() {
+        let b = std.text.byte(path, i)
+        if b == 47u8 || b == 92u8 {
+            last_sep = i.to_i64()
+        }
+    }
+    if last_sep < 0i64 {
+        ""
+    } else if last_sep == 0i64 {
+        "/"
+    } else {
+        let cut = last_sep.to_u64()
+        path[..cut].clone()
+    }
+}
+
+fn remember_export_path(mut app: GuiState, path: str) {
+    let parent = export_path_parent(path)
+    if parent != "" {
+        app.export_dir = parent
+    }
+}

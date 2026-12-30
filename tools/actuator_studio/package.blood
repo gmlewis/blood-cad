@@ -1,6 +1,7 @@
-/// Actuator Studio CLI: motorized gearbox actuators combining one of the six gearbox
-/// topologies with BLDC, A12, or NEMA motor presets. Exports STEP / exploded STEP / STL / PNG
-/// and generates a standalone Blood design program.
+/// Actuator Studio: native GPUI designer plus CLI for motorized gearbox actuators combining one
+/// of the six gearbox topologies with BLDC, A12, or NEMA motor presets. Exports STEP / exploded
+/// STEP / gearbox STEP / cartridges / STL / SVG / PNG and generates a standalone Blood design
+/// program.
 Package {
     name: "actuator_studio"
     version: "0.1.0"
@@ -15,5 +16,6 @@ Package {
         Dep { name: "components", allow_ffi: true }
         Dep { name: "cadcli", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio, .Tty], allow_ffi: true }
         Dep { name: "kernel", allow_ffi: true }
+        Dep { name: "gpui", source: .Path { path: "../../vendor/blood-gpui" }, allow_ffi: true }
     ]
 }

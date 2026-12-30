@@ -106,8 +106,10 @@ fn stem(s: State) -> str {
 }
 
 fn help_text() -> str {
-    let s = "actuator_studio - Blood Actuator & Gearbox Studio (CLI)\n\n"
-    s.push("Usage: actuator_studio [options]\n\n")
+    let s = "actuator_studio - Blood Actuator & Gearbox Studio\n\n"
+    s.push("Usage: actuator_studio [options]\n")
+    s.push("       actuator_studio --gui     launch the native GPUI studio window\n")
+    s.push("       actuator_studio           same as --gui\n\n")
     s.push("Topology & motor:\n")
     s.push("  --kind <name>          planetary | stepped | wolfrom | cycloidal | harmonic | flat-harmonic\n")
     s.push("  --motor <preset>       BLDC: 5010_360kv 5008_335kv 5208_180kv 5065_270kv 6354_190kv a12\n")
@@ -138,6 +140,8 @@ fn help_text() -> str {
     s.push("  --export-stl <file>    write tessellated ASCII STL\n")
     s.push("  --export-cartridge <dir>  write printable two-piece snap cartridge STEPs (stepped/wolfrom)\n")
     s.push("  --export-png <file>    render an isometric PNG via solidcraft-cli\n")
+    s.push("  --export-svg <file>    write the current canvas frame as SVG\n")
+    s.push("  --gui                  launch the native GPUI studio window\n")
     s.push("  -h, --help             show this help\n")
     s
 }
@@ -401,9 +405,26 @@ fn motors_text() -> str {
     out
 }
 
+priv fn has_gui_flag(args: Vec<str>) -> bool {
+    for a in args {
+        if a == "--gui" {
+            return true
+        }
+    }
+    false
+}
+
 pub fn main() -> u8 needs { std.sys.Host } {
+    let args = std.os.args()
+    if args.is_empty() || has_gui_flag(args) {
+        provide { gpui.Shim } {
+            provide { kernel.Solidcore } {
+                gui_main()
+            }
+        }
+        return 0
+    }
     provide { kernel.Solidcore } {
-        let args = std.os.args()
         let st = default_state()
         let goal_text = ""
         let pick = -1
@@ -414,6 +435,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         let export_cartridge_path = ""
         let export_stl_path = ""
         let export_png_path = ""
+        let export_svg_path = ""
         let want_info = false
         let want_list = false
         let want_motors = false
@@ -661,6 +683,9 @@ pub fn main() -> u8 needs { std.sys.Host } {
             } else if a == "--export-png" && has_next {
                 export_png_path = args[i + 1]
                 i += 2
+            } else if a == "--export-svg" && has_next {
+                export_svg_path = args[i + 1]
+                i += 2
             } else {
                 err_say("unknown or incomplete option '$a' (try actuator_studio --help)")
                 return 2
@@ -668,7 +693,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         }
         if want_motors {
             say(motors_text())
-            if !want_info && goal_text == "" && export_blood_path == "" && export_step_path == "" && export_stl_path == "" && export_png_path == "" && export_exploded_path == "" && export_gearbox_path == "" && export_cartridge_path == "" {
+            if !want_info && goal_text == "" && export_blood_path == "" && export_step_path == "" && export_stl_path == "" && export_png_path == "" && export_exploded_path == "" && export_gearbox_path == "" && export_cartridge_path == "" && export_svg_path == "" {
                 return 0
             }
         }
@@ -704,6 +729,13 @@ pub fn main() -> u8 needs { std.sys.Host } {
         let errors: Vec<str> = []
         if want_info || want_list {
             say(info_text(st))
+        }
+        if export_svg_path != "" {
+            let svg = canvas_to_svg(studio_from_state(st))
+            write_svg_file(export_svg_path, svg, mut errors)
+            if errors.len() == 0 {
+                say("wrote $export_svg_path\n")
+            }
         }
         if export_blood_path != "" {
             export_blood(st, export_blood_path, mut errors)
@@ -747,7 +779,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
                 say("wrote $export_png_path\n")
             }
         }
-        let silent = goal_text != "" || want_list || want_motors || want_info || export_blood_path != "" || export_step_path != "" || export_exploded_path != "" || export_gearbox_path != "" || export_cartridge_path != "" || export_stl_path != "" || export_png_path != ""
+        let silent = goal_text != "" || want_list || want_motors || want_info || export_blood_path != "" || export_step_path != "" || export_exploded_path != "" || export_gearbox_path != "" || export_cartridge_path != "" || export_stl_path != "" || export_png_path != "" || export_svg_path != ""
         if errors.len() > 0 {
             for e in errors {
                 err_say("error: $e")
