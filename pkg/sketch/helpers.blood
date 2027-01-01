@@ -1,0 +1,114 @@
+namespace sketch
+
+/// Signed area of a 2D polygon in mm^2; positive when counter-clockwise.
+pub fn polygon_area_2d(pts: Vec<geom.Vec2>) -> f64 {
+    let n = pts.len()
+    if n < 3 {
+        return 0.0
+    }
+    let area = 0.0
+    for i in 0..n {
+        let j = (i + 1) % n
+        area += pts[i].x * pts[j].y - pts[j].x * pts[i].y
+    }
+    area / 2.0
+}
+
+/// Loop oriented counter-clockwise (reversed copy when the signed area is negative).
+pub fn force_ccw(pts: Vec<geom.Vec2>) -> Vec<geom.Vec2> {
+    if polygon_area_2d(pts) < 0.0 {
+        let out: Vec<geom.Vec2> = []
+        for i in 0..pts.len() {
+            out.push(pts[pts.len() - 1 - i])
+        }
+        out
+    } else {
+        pts
+    }
+}
+
+/// Loop oriented clockwise (reversed copy when the signed area is positive).
+pub fn force_cw(pts: Vec<geom.Vec2>) -> Vec<geom.Vec2> {
+    if polygon_area_2d(pts) > 0.0 {
+        let out: Vec<geom.Vec2> = []
+        for i in 0..pts.len() {
+            out.push(pts[pts.len() - 1 - i])
+        }
+        out
+    } else {
+        pts
+    }
+}
+
+/// Ray-casting point-in-polygon test in the XY plane.
+pub fn is_point_in_polygon(p: geom.Vec2, poly: Vec<geom.Vec2>) -> bool {
+    let n = poly.len()
+    if n < 3 {
+        return false
+    }
+    let inside = false
+    for i in 0..n {
+        let j = (i + 1) % n
+        let xi = poly[i].x
+        let yi = poly[i].y
+        let xj = poly[j].x
+        let yj = poly[j].y
+        let intersect = (yi > p.y) != (yj > p.y) &&
+            p.x < (xj - xi) * (p.y - yi) / (yj - yi) + xi
+        if intersect {
+            inside = !inside
+        }
+    }
+    inside
+}
+
+/// Point at `angle_deg` on a circle of `radius` centered at the origin.
+pub fn point_on_circle(radius: f64, angle_deg: f64) -> geom.Vec2 {
+    geom.Vec2.polar(radius, angle_deg)
+}
+
+/// Center of the segment `a`-`b`.
+pub fn midpoint(a: geom.Vec2, b: geom.Vec2) -> geom.Vec2 {
+    geom.Vec2 { x: (a.x + b.x) / 2.0, y: (a.y + b.y) / 2.0 }
+}
+
+/// Perpendicular foot of `p` on the infinite line through `a` and `b`; a degenerate line
+/// returns `a`.
+pub fn project_point_to_line(p: geom.Vec2, a: geom.Vec2, b: geom.Vec2) -> geom.Vec2 {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let denom = dx * dx + dy * dy
+    if denom == 0.0 {
+        return a
+    }
+    let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / denom
+    geom.Vec2 { x: a.x + t * dx, y: a.y + t * dy }
+}
+
+/// `count` hole centers evenly spaced on `radius`, starting at `start_angle_deg` (CCW from +X).
+pub fn bolt_circle(count: u64, radius: f64, start_angle_deg: f64) -> Vec<geom.Vec2> {
+    let n = if count < 1 { 1 } else { count }
+    let step = 360.0 / n.to_f64()
+    let out: Vec<geom.Vec2> = []
+    for i in 0..n {
+        out.push(point_on_circle(radius, start_angle_deg + i.to_f64() * step))
+    }
+    out
+}
+
+/// `cols * rows` hole centers on a rectangular pitch, centered on `center`, row-major.
+pub fn grid_of_holes(
+    cols: u64, rows: u64, pitch_x: f64, pitch_y: f64, center: geom.Vec2,
+) -> Vec<geom.Vec2> {
+    let c = if cols < 1 { 1 } else { cols }
+    let r = if rows < 1 { 1 } else { rows }
+    let x0 = center.x - (c - 1).to_f64() * pitch_x / 2.0
+    let y0 = center.y - (r - 1).to_f64() * pitch_y / 2.0
+    let out: Vec<geom.Vec2> = []
+    for iy in 0..r {
+        for ix in 0..c {
+            out.push(geom.Vec2 { x: x0 + ix.to_f64() * pitch_x, y: y0 + iy.to_f64() * pitch_y })
+        }
+    }
+    out
+}

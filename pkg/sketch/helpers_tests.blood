@@ -1,0 +1,114 @@
+namespace sketch
+
+fn near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 1.0e-9 }
+
+test "bolt_circle places holes on a radius at even angles" {
+    let pts = bolt_circle(4, 10.0, 0.0)
+    assert pts.len() == 4
+    assert near(pts[0].x, 10.0) && near(pts[0].y, 0.0)
+    assert near(pts[1].x, 0.0) && near(pts[1].y, 10.0)
+    assert near(pts[2].x, -10.0) && near(pts[2].y, 0.0)
+    assert near(pts[3].x, 0.0) && near(pts[3].y, -10.0)
+    let angled = bolt_circle(4, 10.0, 45.0)
+    assert near(angled[0].x, 7.0710678118654755)
+    assert near(angled[0].y, 7.0710678118654755)
+}
+
+test "point_on_circle, midpoint and line projection are exact" {
+    let p = point_on_circle(5.0, 0.0)
+    assert near(p.x, 5.0) && near(p.y, 0.0)
+    let q = point_on_circle(5.0, 180.0)
+    assert near(q.x, -5.0) && near(q.y, 0.0)
+    let m = midpoint(geom.Vec2 { x: 0.0, y: 0.0 }, geom.Vec2 { x: 10.0, y: 4.0 })
+    assert near(m.x, 5.0) && near(m.y, 2.0)
+    let a = project_point_to_line(
+        geom.Vec2 { x: 5.0, y: 3.0 }, geom.Vec2 { x: 0.0, y: 0.0 }, geom.Vec2 { x: 10.0, y: 0.0 },
+    )
+    assert near(a.x, 5.0) && near(a.y, 0.0)
+    let b = project_point_to_line(
+        geom.Vec2 { x: 2.0, y: 9.0 }, geom.Vec2 { x: 2.0, y: 0.0 }, geom.Vec2 { x: 2.0, y: 5.0 },
+    )
+    assert near(b.x, 2.0) && near(b.y, 9.0)
+    let c = project_point_to_line(
+        geom.Vec2 { x: 3.0, y: 3.0 }, geom.Vec2 { x: 1.0, y: 1.0 }, geom.Vec2 { x: 1.0, y: 1.0 },
+    )
+    assert near(c.x, 1.0) && near(c.y, 1.0)
+}
+
+test "grid_of_holes is centered and row-major" {
+    let pts = grid_of_holes(3, 2, 10.0, 5.0, geom.Vec2.zero())
+    assert pts.len() == 6
+    assert near(pts[0].x, -10.0) && near(pts[0].y, -2.5)
+    assert near(pts[1].x, 0.0) && near(pts[1].y, -2.5)
+    assert near(pts[2].x, 10.0) && near(pts[2].y, -2.5)
+    assert near(pts[3].x, -10.0) && near(pts[3].y, 2.5)
+    assert near(pts[5].x, 10.0) && near(pts[5].y, 2.5)
+}
+
+test "polygon area orientation and point-in-polygon helpers" {
+    let ccw: Vec<geom.Vec2> = [
+        geom.Vec2 { x: 0.0, y: 0.0 }, geom.Vec2 { x: 10.0, y: 0.0 },
+        geom.Vec2 { x: 10.0, y: 10.0 }, geom.Vec2 { x: 0.0, y: 10.0 },
+    ]
+    assert near(polygon_area_2d(ccw), 100.0)
+    assert near(polygon_area_2d(force_cw(ccw)), -100.0)
+    assert near(polygon_area_2d(force_ccw(force_cw(ccw))), 100.0)
+    assert is_point_in_polygon(geom.Vec2 { x: 5.0, y: 5.0 }, ccw)
+    assert !is_point_in_polygon(geom.Vec2 { x: 15.0, y: 5.0 }, ccw)
+}
+
+test "Profile2D with_hole_at applies fit growth" {
+    let plate = Profile2D.new(Loop2.centered_rect(40.0, 40.0))
+        .with_hole_at(20.0, 20.0, 6.0, Fit.Free)
+    assert plate.holes.len() == 1
+    let (x0, y0, x1, y1) = plate.holes[0].bounds(32)
+    assert near(x0, 20.0 - 3.25) && near(x1, 20.0 + 3.25)
+    assert near(y0, 20.0 - 3.25) && near(y1, 20.0 + 3.25)
+    let nominal = Profile2D.new(Loop2.centered_rect(40.0, 40.0))
+        .with_hole_at(0.0, 0.0, 6.0, Fit.Nominal)
+    let (nx0, _, nx1, _) = nominal.holes[0].bounds(32)
+    assert near(nx1 - nx0, 6.0)
+}
+
+test "Profile2D fitted holes and grid helpers add one loop per location" {
+    let locs = bolt_circle(6, 15.0, 0.0)
+    let plate = Profile2D.new(Loop2.circle(geom.Vec2.zero(), 20.0))
+        .with_bolt_circle_fit(6, 15.0, 3.0, 0.0, Fit.Nominal)
+    assert plate.holes.len() == 6
+    for i in 0..6 {
+        let (x0, y0, x1, y1) = plate.holes[i].bounds(32)
+        assert near((x0 + x1) * 0.5, locs[i].x)
+        assert near((y0 + y1) * 0.5, locs[i].y)
+    }
+    let grid = Profile2D.new(Loop2.centered_rect(100.0, 60.0))
+        .with_grid_of_holes(3, 2, 20.0, 15.0, 4.0, geom.Vec2.zero(), Fit.Nominal)
+    assert grid.holes.len() == 6
+    let circle = Profile2D.circle(40.0)
+    assert near(circle.area(), std.f64.PI * 400.0)
+}
+
+test "Profile2D is_simple detects self intersections and escaping holes" {
+    assert Profile2D.new(Loop2.centered_rect(20.0, 10.0)).is_simple()
+    let bowtie: Vec<geom.Vec2> = [
+        geom.Vec2 { x: 0.0, y: 0.0 }, geom.Vec2 { x: 10.0, y: 10.0 },
+        geom.Vec2 { x: 10.0, y: 0.0 }, geom.Vec2 { x: 0.0, y: 10.0 },
+    ]
+    assert !Profile2D.new(Loop2.polygon(bowtie)).is_simple()
+    assert !Profile2D.new(Loop2.centered_rect(20.0, 10.0))
+        .with_hole_at(10.0, 0.0, 4.0, Fit.Nominal).is_simple()
+}
+
+test "PointPattern2D length and geometric 3D helpers" {
+    let ring = PointPattern2D.ring(4, 20.0, 0.0, 0.0, 0.0)
+    assert ring.length() == 4
+    let p = geom.rotate_point(geom.Vec3.unit_x(), 0.0, 0.0, 90.0)
+    assert near(p.x, 0.0) && near(p.y, 1.0)
+    let e = geom.matrix_to_euler(geom.Mat3.from_euler_deg(10.0, 20.0, 30.0))
+    assert near(e.x, 10.0) && near(e.y, 20.0) && near(e.z, 30.0)
+    let pts: Vec<geom.Vec3> = [
+        geom.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, geom.Vec3 { x: 2.0, y: 0.0, z: 0.0 },
+        geom.Vec3 { x: 2.0, y: 3.0, z: 0.0 }, geom.Vec3 { x: 0.0, y: 3.0, z: 0.0 },
+    ]
+    let area = geom.cycle_area_3d(pts, [0u32, 1, 2, 3])
+    assert near(area.x, 0.0) && near(area.y, 0.0) && near(area.z, 6.0)
+}

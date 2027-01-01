@@ -80,3 +80,8 @@ pub fn PointPattern2D.combine(a: PointPattern2D, b: PointPattern2D) -> PointPatt
     }
     PointPattern2D { points: pts }
 }
+
+/// Number of points in this pattern.
+pub fn PointPattern2D.length(p: PointPattern2D) -> u64 {
+    p.points.len()
+}

@@ -53,7 +53,7 @@ blood lint                                # gating: keep at 0 findings
 | Folder | Package | Purpose |
 | --- | --- | --- |
 | `pkg/geom` | `geom` | math, transforms, planes, AABBs, colors, units, deterministic formatting |
-| `pkg/sketch` | `sketch` | segment loops, profiles, Sketch2D fluent kit, patterns, fit/hole patterns |
+| `pkg/sketch` | `sketch` | segment loops, profiles, Sketch2D fluent kit, patterns, fit/hole patterns, 2D polygon/constraint helpers and fitted Profile2D hole helpers |
 | `pkg/kernel` | `kernel` | C ABI bindings (`kernel.Solidcore`) and error helpers |
 | `pkg/brep` | `brep` | fluent solid tree, evaluator, STEP/STL, mass/bounds/tessellation |
 | `pkg/urdf` | `urdf` | robot model, inertia, FK, diagnostics, URDF XML parser/writer, MJCF |

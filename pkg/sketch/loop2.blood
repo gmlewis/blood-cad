@@ -273,3 +273,112 @@ pub fn Profile2D.normalized(p: Profile2D) -> Profile2D {
     }
     Profile2D { outer, holes }
 }
+
+/// Profile with a circular outer boundary of `diameter` centered on the origin.
+pub fn Profile2D.circle(diameter: f64) -> Profile2D {
+    Profile2D.new(Loop2.circle(geom.Vec2.zero(), diameter * 0.5))
+}
+
+fn fit_grown_diameter(diameter: f64, fit: Fit) -> f64 {
+    diameter + 2.0 * fit.per_face_mm()
+}
+
+/// Add one circular hole at `(x, y)` whose diameter is grown by `fit`'s per-face clearance.
+pub fn Profile2D.with_hole_at(
+    move p: Profile2D, x: f64, y: f64, diameter: f64, fit: Fit,
+) -> Profile2D {
+    let d = fit_grown_diameter(diameter, fit)
+    p.add_hole(Loop2.circle(geom.Vec2 { x, y }, d * 0.5))
+}
+
+/// Add one circular hole at each location in `locs`, each diameter grown by `fit`.
+pub fn Profile2D.with_holes_at(
+    move p: Profile2D, locs: Vec<geom.Vec2>, diameter: f64, fit: Fit,
+) -> Profile2D {
+    let d = fit_grown_diameter(diameter, fit)
+    let out = p
+    for loc in locs {
+        out = out.add_hole(Loop2.circle(loc, d * 0.5))
+    }
+    out
+}
+
+/// Add `count` evenly spaced fitted holes on `radius` starting at `start_angle_deg`.
+pub fn Profile2D.with_bolt_circle_fit(
+    move p: Profile2D, count: u64, radius: f64, hole_diameter: f64, start_angle_deg: f64,
+    fit: Fit,
+) -> Profile2D {
+    p.with_holes_at(bolt_circle(count, radius, start_angle_deg), hole_diameter, fit)
+}
+
+/// Add a `cols * rows` grid of fitted holes centered on `center`.
+pub fn Profile2D.with_grid_of_holes(
+    move p: Profile2D, cols: u64, rows: u64, pitch_x: f64, pitch_y: f64, hole_diameter: f64,
+    center: geom.Vec2, fit: Fit,
+) -> Profile2D {
+    p.with_holes_at(
+        grid_of_holes(cols, rows, pitch_x, pitch_y, center), hole_diameter, fit,
+    )
+}
+
+fn seg_cross(a: geom.Vec2, b: geom.Vec2, c: geom.Vec2, d: geom.Vec2) -> bool {
+    let o1 = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+    let o2 = (b.x - a.x) * (d.y - a.y) - (b.y - a.y) * (d.x - a.x)
+    let o3 = (d.x - c.x) * (a.y - c.y) - (d.y - c.y) * (a.x - c.x)
+    let o4 = (d.x - c.x) * (b.y - c.y) - (d.y - c.y) * (b.x - c.x)
+    (o1 > 0.0 && o2 < 0.0 || o1 < 0.0 && o2 > 0.0) &&
+        (o3 > 0.0 && o4 < 0.0 || o3 < 0.0 && o4 > 0.0)
+}
+
+fn polyline_simple(pts: Vec<geom.Vec2>) -> bool {
+    let n = pts.len()
+    if n < 3 {
+        return false
+    }
+    if std.f64.abs(polygon_area_2d(pts)) < 1.0e-12 {
+        return false
+    }
+    for i in 0..n {
+        let a = pts[i]
+        let b = pts[(i + 1) % n]
+        for j in (i + 2)..n {
+            if i == 0 && j == n - 1 {
+                continue
+            }
+            if seg_cross(a, b, pts[j], pts[(j + 1) % n]) {
+                return false
+            }
+        }
+    }
+    true
+}
+
+/// True when the outer loop is a simple (non-self-intersecting) polygon and holes stay inside
+/// the outer boundary without crossing it.
+pub fn Profile2D.is_simple(p: Profile2D) -> bool {
+    let outer_pts = p.outer.polyline(8)
+    if !polyline_simple(outer_pts) {
+        return false
+    }
+    for h in p.holes {
+        let hp = h.polyline(8)
+        if !polyline_simple(hp) {
+            return false
+        }
+        for k in 0..hp.len() {
+            if !is_point_in_polygon(hp[k], outer_pts) {
+                return false
+            }
+        }
+        for i in 0..outer_pts.len() {
+            let a = outer_pts[i]
+            let b = outer_pts[(i + 1) % outer_pts.len()]
+            for j in 0..hp.len() {
+                if seg_cross(a, b, hp[j], hp[(j + 1) % hp.len()]) {
+                    return false
+                }
+            }
+        }
+    }
+    true
+}
