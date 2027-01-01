@@ -22,7 +22,7 @@ trap cleanup EXIT
 
 blood check
 blood lint
-blood test pkg/geom pkg/sketch pkg/step pkg/collision pkg/motion pkg/common pkg/mechanisms pkg/urdf pkg/brep pkg/cad pkg/components pkg/view pkg/cli templates/starter tools/step-stats
+blood test pkg/geom pkg/sketch pkg/step pkg/collision pkg/motion pkg/common pkg/mechanisms pkg/urdf pkg/brep pkg/cad pkg/components pkg/view pkg/cli templates/starter tools/step-stats tools/validate-step
 
 echo "== examples"
 blood run bracket.main -- --info --step "$tmp/bracket.step" --svg "$tmp/bracket.svg"
@@ -112,6 +112,26 @@ blood run tools/validate-urdf -- "$tmp/arm.urdf" > "$tmp/validate-urdf.txt"
 grep -q "\[PASS\] xml_syntax" "$tmp/validate-urdf.txt"
 grep -q "^OK$" "$tmp/validate-urdf.txt"
 ./scripts/validate-urdf "$tmp/arm.urdf" | grep -q "^OK$"
+blood run tools/validate-step -- --no-mesh pkg/step/testdata/simple-box.step.txt > "$tmp/validate-step.txt"
+grep -q "\[PASS\] syntax envelope" "$tmp/validate-step.txt"
+grep -q "\[PASS\] reals" "$tmp/validate-step.txt"
+grep -q "\[PASS\] references" "$tmp/validate-step.txt"
+grep -q "\[PASS\] topology: 12 edges, each used by exactly two faces" "$tmp/validate-step.txt"
+grep -q "\[PASS\] orientation" "$tmp/validate-step.txt"
+grep -q "\[PASS\] planarity" "$tmp/validate-step.txt"
+grep -q "^  OK$" "$tmp/validate-step.txt"
+./scripts/validate-step --no-mesh --json pkg/step/testdata/simple-box.step.txt > "$tmp/validate-step.json"
+grep -q '"ok": true' "$tmp/validate-step.json"
+grep -q '"name": "syntax envelope"' "$tmp/validate-step.json"
+blood run tools/validate-step -- --quiet --no-mesh pkg/step/testdata/simple-box.step.txt | grep -q "simple-box.step.txt: OK"
+blood run tools/validate-step -- --no-mesh pkg/step/testdata/ap242-stress.step.txt > "$tmp/validate-step-fail.txt" && {
+    echo "expected invalid STEP to fail validation" >&2; exit 1
+} || true
+grep -q "\[FAIL\] references" "$tmp/validate-step-fail.txt"
+if blood run tools/validate-step -- --bogus 2> /dev/null; then
+    echo "expected unknown option to fail" >&2; exit 1
+fi
+blood run tools/validate-step -- --help | grep -q "validate_step"
 blood run tools/step-stats -- --self-test | grep -q "self-test: ok"
 blood run tools/step-stats -- "$tmp/bracket.step" --json | grep -q '"MANIFOLD_SOLID_BREP": [1-9]'
 blood run tools/step-stats -- "$tmp/bracket.step" | grep -q "bbox_from_points_mm:"

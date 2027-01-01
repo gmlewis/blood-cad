@@ -145,11 +145,33 @@ test "detail levels parse and rank" {
     assert DetailLevel.name(DetailLevel.FullyModeled) == "fully-modeled"
 }
 
+test "detail level aliases match sibling step-bridge parse" {
+    assert parse_detail_level("simple") == Option.Some(DetailLevel.Simplified)
+    assert parse_detail_level("detail") == Option.Some(DetailLevel.Detailed)
+    assert parse_detail_level("fully_modeled") == Option.Some(DetailLevel.FullyModeled)
+    assert parse_detail_level("full") == Option.Some(DetailLevel.FullyModeled)
+    assert parse_detail_level("") == Option.None
+    assert detail_level_name(DetailLevel.Simplified) == "simplified"
+    assert detail_level_name(DetailLevel.Detailed) == "detailed"
+    assert detail_level_name(DetailLevel.FullyModeled) == "fully-modeled"
+}
+
+test "detail_level_with_threads upgrades helical requests" {
+    assert detail_level_with_threads(DetailLevel.Simplified, Option.None) == DetailLevel.Simplified
+    assert detail_level_with_threads(DetailLevel.Simplified, Option.Some(ThreadRepresentation.ThreadNone)) == DetailLevel.Simplified
+    assert detail_level_with_threads(DetailLevel.Simplified, Option.Some(ThreadRepresentation.Cosmetic)) == DetailLevel.Simplified
+    assert detail_level_with_threads(DetailLevel.Simplified, Option.Some(ThreadRepresentation.Helical)) == DetailLevel.FullyModeled
+    assert detail_level_with_threads(DetailLevel.Detailed, Option.Some(ThreadRepresentation.Helical)) == DetailLevel.FullyModeled
+}
+
 test "threads representation parses and detail policy resolves" {
     assert parse_thread_rep("none") == Option.Some(ThreadRepresentation.ThreadNone)
+    assert parse_thread_rep("") == Option.Some(ThreadRepresentation.ThreadNone)
     assert parse_thread_rep("cosmetic") == Option.Some(ThreadRepresentation.Cosmetic)
     assert parse_thread_rep("helical") == Option.Some(ThreadRepresentation.Helical)
     assert parse_thread_rep("bogus") == Option.None
+    assert thread_rep_name(ThreadRepresentation.ThreadNone) == "none"
+    assert thread_rep_name(ThreadRepresentation.Helical) == "helical"
     assert ThreadRepresentation.Helical.name() == "helical"
     let simplified = DetailPolicy.for_level(DetailLevel.Simplified)
     assert simplified.threads == ThreadRepresentation.ThreadNone

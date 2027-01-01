@@ -66,6 +66,7 @@ blood lint                                # gating: keep at 0 findings
 | `tools/gearbox_studio` | `gearbox_studio` | native GPUI gearbox designer + CLI / Blood code generator |
 | `tools/actuator_studio` | `actuator_studio` | native GPUI actuator designer + CLI / Blood code generator |
 | `tools/validate-urdf` | `validate_urdf` | structural URDF validator (`--check-meshes`, `[PASS|FAIL]` output) |
+| `tools/validate-step` | `validate_step` | STEP validator (`--no-mesh`, `--gmsh`, `--json`, `--quiet`; envelope/reals/references/topology/orientation/planarity + OCCT/gmsh) |
 | `tools/step-stats` | `step_stats` | parse-only STEP structure introspection (`--json`, `--self-test`) |
 | `package.lock` | — | pins the public `gmlewis/blood-gpui` (`gpui`) dependency |
 | `examples/*` | `bracket`, `flange`, `planetary`, `robot_arm`, `tree-repair` | runnable demos (+ `examples/run-example.sh`) |

@@ -1,0 +1,1853 @@
+namespace validate_step
+
+/// One named validation check with its outcome and human-readable detail.
+pub struct Check {
+    pub name: str
+    pub ok: bool
+    pub detail: str
+    pub skipped: bool
+}
+
+fn check_make(name: str, ok: bool, detail: str, skipped: bool) -> Check {
+    // Used by tests to construct synthetic results.
+    Check { name: name.clone(), ok: ok, detail: detail.clone(), skipped: skipped }
+}
+
+fn check_ok(name: str, detail: str) -> Check {
+    check_make(name, true, detail, false)
+}
+
+fn check_fail(name: str, detail: str) -> Check {
+    check_make(name, false, detail, false)
+}
+
+fn check_skip(name: str, detail: str) -> Check {
+    check_make(name, true, detail, true)
+}
+
+/// The checks run for one STEP file.
+pub struct ValidationResult {
+    pub path: str
+    pub checks: Vec<Check>
+}
+
+/// True when no non-skipped check failed.
+pub fn ValidationResult.is_ok(r: ValidationResult) -> bool {
+    let n = r.checks.len()
+    for i in 0..n {
+        let c = r.checks[i]
+        if !c.skipped && !c.ok {
+            return false
+        }
+    }
+    true
+}
+
+fn json_escape(s: str) -> str {
+    let out = ""
+    for ch in s.chars() {
+        if ch == '\\' {
+            out.push("\\\\")
+        } else if ch == '"' {
+            out.push("\\\"")
+        } else if ch == '\n' {
+            out.push("\\n")
+        } else if ch == '\r' {
+            out.push("\\r")
+        } else if ch == '\t' {
+            out.push("\\t")
+        } else {
+            out.push_scalar(ch)
+        }
+    }
+    out
+}
+
+/// Pretty JSON for one file result, matching the sibling `validate-step --json` layout.
+pub fn ValidationResult.to_json_pretty(r: ValidationResult) -> str {
+    let sb = ""
+    sb.push("  {\n")
+    sb.push("    \"path\": \"${json_escape(r.path)}\",\n")
+    let ok_str = if r.is_ok() { "true" } else { "false" }
+    sb.push("    \"ok\": ${ok_str},\n")
+    sb.push("    \"checks\": [\n")
+    let n = r.checks.len()
+    for i in 0..n {
+        let c = r.checks[i]
+        let c_ok = if c.ok { "true" } else { "false" }
+        let c_skip = if c.skipped { "true" } else { "false" }
+        sb.push("      {\n")
+        sb.push("        \"name\": \"${json_escape(c.name)}\",\n")
+        sb.push("        \"ok\": ${c_ok},\n")
+        sb.push("        \"skipped\": ${c_skip},\n")
+        sb.push("        \"detail\": \"${json_escape(c.detail)}\"\n")
+        if i + 1 < n {
+            sb.push("      },\n")
+        } else {
+            sb.push("      }\n")
+        }
+    }
+    sb.push("    ]\n")
+    sb.push("  }")
+    sb
+}
+
+/// Pretty JSON array of every validated file.
+pub fn results_to_json(results: Vec<ValidationResult>) -> str {
+    let sb = ""
+    sb.push("[\n")
+    let n = results.len()
+    for i in 0..n {
+        sb.push(results[i].clone().to_json_pretty())
+        if i + 1 < n {
+            sb.push(",\n")
+        } else {
+            sb.push("\n")
+        }
+    }
+    sb.push("]")
+    sb
+}
+
+fn is_ascii_digit(b: u8) -> bool {
+    b >= 48u8 && b <= 57u8
+}
+
+fn is_ascii_alnum(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8)
+}
+
+fn is_ws(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 13u8 || b == 10u8
+}
+
+/// Split a STEP source into statements on top-level semicolons, respecting strings and
+/// `/* ... */` comments. The trailing statement is included when non-blank.
+pub fn split_statements(text: str) -> Vec<str> {
+    let n = text.len()
+    let statements: Vec<str> = []
+    let start = 0u64
+    let i = 0u64
+    while i < n {
+        let c = text.byte(i)
+        if c == 39u8 {
+            i = i + 1
+            while i < n {
+                if text.byte(i) == 39u8 {
+                    if i + 1 < n && text.byte(i + 1) == 39u8 {
+                        i = i + 2
+                        continue
+                    }
+                    i = i + 1
+                    break
+                }
+                i = i + 1
+            }
+        } else if c == 47u8 && i + 1 < n && text.byte(i + 1) == 42u8 {
+            i = i + 2
+            while i < n {
+                if text.byte(i) == 42u8 && i + 1 < n && text.byte(i + 1) == 47u8 {
+                    i = i + 2
+                    break
+                }
+                i = i + 1
+            }
+        } else if c == 59u8 {
+            statements.push(text[start..i].clone())
+            i = i + 1
+            start = i
+        } else {
+            i = i + 1
+        }
+    }
+    let tail = text[start..n].clone()
+    if tail.trim().len() > 0 {
+        statements.push(tail)
+    }
+    statements
+}
+
+fn mask_byte(b: u8) -> u8 {
+    if b == 10u8 {
+        10u8
+    } else {
+        32u8
+    }
+}
+
+/// Replace the contents of strings and comments with spaces, preserving newlines.
+pub fn mask_strings_and_comments(text: str) -> str {
+    let n = text.len()
+    let out: Vec<u8> = []
+    let i = 0u64
+    while i < n {
+        let c = text.byte(i)
+        if c == 39u8 {
+            out.push(mask_byte(c))
+            i = i + 1
+            while i < n {
+                let b = text.byte(i)
+                if b == 39u8 {
+                    if i + 1 < n && text.byte(i + 1) == 39u8 {
+                        out.push(mask_byte(b))
+                        out.push(mask_byte(b))
+                        i = i + 2
+                        continue
+                    }
+                    out.push(mask_byte(b))
+                    i = i + 1
+                    break
+                }
+                out.push(mask_byte(b))
+                i = i + 1
+            }
+        } else if c == 47u8 && i + 1 < n && text.byte(i + 1) == 42u8 {
+            out.push(mask_byte(c))
+            out.push(mask_byte(text.byte(i + 1)))
+            i = i + 2
+            while i < n {
+                if text.byte(i) == 42u8 && i + 1 < n && text.byte(i + 1) == 47u8 {
+                    out.push(mask_byte(text.byte(i)))
+                    out.push(mask_byte(text.byte(i + 1)))
+                    i = i + 2
+                    break
+                }
+                out.push(mask_byte(text.byte(i)))
+                i = i + 1
+            }
+        } else {
+            out.push(c)
+            i = i + 1
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn trim_end_ws(s: str) -> str {
+    let n = s.len()
+    while n > 0 && is_ws(s.byte(n - 1)) {
+        return trim_end_ws(s[0..n - 1].clone())
+    }
+    s.clone()
+}
+
+/// ISO 10303-21 envelope: starts with `ISO-10303-21;`, ends with `END-ISO-10303-21;`,
+/// and contains `HEADER;`, `DATA;`, and `ENDSEC;`.
+pub fn check_envelope(text: str) -> Check {
+    let n = text.len()
+    let start = 0u64
+    while start < n {
+        let b = text.byte(start)
+        if b == 32u8 || b == 9u8 || b == 13u8 || b == 10u8 {
+            start = start + 1
+        } else if b == 239u8 && start + 2 < n && text.byte(start + 1) == 187u8 &&
+            text.byte(start + 2) == 191u8 {
+            start = start + 3
+        } else {
+            break
+        }
+    }
+    let body = text[start..n].clone()
+    if !body.starts_with("ISO-10303-21;") {
+        return check_fail("syntax envelope", "does not start with ISO-10303-21;")
+    }
+    let stripped = trim_end_ws(text)
+    if !stripped.ends_with("END-ISO-10303-21;") {
+        return check_fail("syntax envelope", "does not end with END-ISO-10303-21;")
+    }
+    if !text.contains("HEADER;") {
+        return check_fail("syntax envelope", "missing HEADER;")
+    }
+    if !text.contains("DATA;") {
+        return check_fail("syntax envelope", "missing DATA;")
+    }
+    if !text.contains("ENDSEC;") {
+        return check_fail("syntax envelope", "missing ENDSEC;")
+    }
+    check_ok("syntax envelope", "ISO-10303-21 with HEADER and DATA")
+}
+
+fn is_valid_exp_real(s: str) -> bool {
+    let n = s.len()
+    let i = 0u64
+    if i < n && (s.byte(i) == 43u8 || s.byte(i) == 45u8) {
+        i = i + 1
+    }
+    let d1 = i
+    while i < n && is_ascii_digit(s.byte(i)) {
+        i = i + 1
+    }
+    if i == d1 {
+        return false
+    }
+    if i >= n || s.byte(i) != 46u8 {
+        return false
+    }
+    i = i + 1
+    while i < n && is_ascii_digit(s.byte(i)) {
+        i = i + 1
+    }
+    if i >= n || s.byte(i) != 69u8 {
+        return false
+    }
+    i = i + 1
+    if i < n && (s.byte(i) == 43u8 || s.byte(i) == 45u8) {
+        i = i + 1
+    }
+    let d2 = i
+    while i < n && is_ascii_digit(s.byte(i)) {
+        i = i + 1
+    }
+    i > d2 && i == n
+}
+
+fn is_valid_dot_real(s: str) -> bool {
+    let n = s.len()
+    let i = 0u64
+    if i < n && (s.byte(i) == 43u8 || s.byte(i) == 45u8) {
+        i = i + 1
+    }
+    let d1 = i
+    while i < n && is_ascii_digit(s.byte(i)) {
+        i = i + 1
+    }
+    if i == d1 {
+        return false
+    }
+    if i >= n || s.byte(i) != 46u8 {
+        return false
+    }
+    i = i + 1
+    while i < n && is_ascii_digit(s.byte(i)) {
+        i = i + 1
+    }
+    i == n
+}
+
+fn is_valid_int_lit(s: str) -> bool {
+    let n = s.len()
+    let i = 0u64
+    if i < n && (s.byte(i) == 43u8 || s.byte(i) == 45u8) {
+        i = i + 1
+    }
+    let d1 = i
+    while i < n && is_ascii_digit(s.byte(i)) {
+        i = i + 1
+    }
+    i > d1 && i == n
+}
+
+/// End byte of a numeric literal starting at `pos`, if one starts there.
+fn match_number_at(s: str, pos: u64) -> Option<u64> {
+    let n = s.len()
+    let i = pos
+    if i < n && (s.byte(i) == 43u8 || s.byte(i) == 45u8) {
+        i = i + 1
+    }
+    let body_start = i
+    if i < n && is_ascii_digit(s.byte(i)) {
+        while i < n && is_ascii_digit(s.byte(i)) {
+            i = i + 1
+        }
+        if i < n && s.byte(i) == 46u8 {
+            i = i + 1
+            while i < n && is_ascii_digit(s.byte(i)) {
+                i = i + 1
+            }
+        }
+    } else if i < n && s.byte(i) == 46u8 && i + 1 < n && is_ascii_digit(s.byte(i + 1)) {
+        i = i + 1
+        while i < n && is_ascii_digit(s.byte(i)) {
+            i = i + 1
+        }
+    } else {
+        return Option.None
+    }
+    if i == body_start {
+        return Option.None
+    }
+    if i < n && (s.byte(i) == 101u8 || s.byte(i) == 69u8) {
+        let j = i + 1
+        if j < n && (s.byte(j) == 43u8 || s.byte(j) == 45u8) {
+            j = j + 1
+        }
+        let exp_start = j
+        while j < n && is_ascii_digit(s.byte(j)) {
+            j = j + 1
+        }
+        if j > exp_start {
+            i = j
+        }
+    }
+    Option.Some(i)
+}
+
+/// Check every numeric literal outside strings/comments against ISO 10303-21 real syntax:
+/// upper-case `E`, mandatory decimal point, leading digit.
+pub fn check_reals(text: str) -> Check {
+    let masked = mask_strings_and_comments(text)
+    let n = masked.len()
+    let errors: Vec<str> = []
+    let checked = 0u64
+    let i = 0u64
+    let line = 1u64
+    while i < n {
+        if masked.byte(i) == 10u8 {
+            line = line + 1
+            i = i + 1
+            continue
+        }
+        match match_number_at(masked, i) {
+            Option.Some(end) => {
+                let prev_ok = if i == 0 {
+                    true
+                } else {
+                    let p = masked.byte(i - 1)
+                    p != 35u8 && !is_ascii_alnum(p) && p != 95u8
+                }
+                let next_ok = if end >= n {
+                    true
+                } else {
+                    let nx = masked.byte(end)
+                    !is_ascii_alnum(nx) && nx != 95u8
+                }
+                if prev_ok && next_ok {
+                    let token = masked[i..end].clone()
+                    checked = checked + 1
+                    let reason = if token.contains("e") {
+                        "lower-case exponent (STEP requires E)"
+                    } else if token.contains("E") {
+                        if !is_valid_exp_real(token) {
+                            "exponent needs a decimal point in the mantissa"
+                        } else {
+                            ""
+                        }
+                    } else if token.contains(".") {
+                        if !is_valid_dot_real(token) {
+                            "real needs digits before the decimal point"
+                        } else {
+                            ""
+                        }
+                    } else if !is_valid_int_lit(token) {
+                        "malformed integer"
+                    } else {
+                        ""
+                    }
+                    if reason != "" {
+                        errors.push("line ${line}: '${token}': ${reason}")
+                        if errors.len() >= 10 {
+                            break
+                        }
+                    }
+                }
+                i = end
+            }
+            Option.None => i = i + 1
+        }
+    }
+    let ne = errors.len()
+    if ne > 0 {
+        let head: Vec<str> = []
+        let limit = if ne < 5 { ne } else { 5 }
+        for k in 0..limit {
+            head.push(errors[k].clone())
+        }
+        let detail = "${ne}+ non-conforming numeric literals: ${std.text.join(head, "; ")}"
+        return check_fail("reals", detail)
+    }
+    check_ok("reals", "${checked} numeric literals are ISO 10303-21 conforming")
+}
+
+struct Model {
+    entities: Map<i64, str>
+    points: Map<i64, (f64, f64, f64)>
+    directions: Map<i64, (f64, f64, f64)>
+    vertex_points: Map<i64, i64>
+    edge_curves: Map<i64, (i64, i64)>
+    oriented_edges: Map<i64, (i64, bool)>
+    edge_loops: Map<i64, Vec<i64>>
+    face_bounds: Map<i64, i64>
+    face_bound_orientation: Map<i64, bool>
+    advanced_faces: Map<i64, (Vec<i64>, i64)>
+    planes: Map<i64, i64>
+    axis2: Map<i64, (i64, i64, i64)>
+    closed_shells: Map<i64, Vec<i64>>
+    solids: Map<i64, i64>
+}
+
+fn model_new() -> Model {
+    Model {
+        entities: Map.new<i64, str>(),
+        points: Map.new<i64, (f64, f64, f64)>(),
+        directions: Map.new<i64, (f64, f64, f64)>(),
+        vertex_points: Map.new<i64, i64>(),
+        edge_curves: Map.new<i64, (i64, i64)>(),
+        oriented_edges: Map.new<i64, (i64, bool)>(),
+        edge_loops: Map.new<i64, Vec<i64>>(),
+        face_bounds: Map.new<i64, i64>(),
+        face_bound_orientation: Map.new<i64, bool>(),
+        advanced_faces: Map.new<i64, (Vec<i64>, i64)>(),
+        planes: Map.new<i64, i64>(),
+        axis2: Map.new<i64, (i64, i64, i64)>(),
+        closed_shells: Map.new<i64, Vec<i64>>(),
+        solids: Map.new<i64, i64>(),
+    }
+}
+
+fn parse_entity_stmt(s: str) -> Option<(i64, str)> {
+    let n = s.len()
+    if n == 0 || s.byte(0) != 35u8 {
+        return Option.None
+    }
+    let i = 1u64
+    let d_start = i
+    while i < n && is_ascii_digit(s.byte(i)) {
+        i = i + 1
+    }
+    if i == d_start {
+        return Option.None
+    }
+    let eid: Option<i64> = try {
+        Option.Some(std.num.parse_i64(s[d_start..i].clone())?)
+    } catch {
+        std.Malformed { .. } => Option.None
+        std.Overflow { .. } => Option.None
+    }
+    let eid_val = match eid {
+        Option.Some(v) => v
+        Option.None => return Option.None
+    }
+    while i < n && is_ws(s.byte(i)) {
+        i = i + 1
+    }
+    if i >= n || s.byte(i) != 61u8 {
+        return Option.None
+    }
+    i = i + 1
+    let body = std.bytes.Bytes.new()
+    let k = i
+    while k < n {
+        if !is_ws(s.byte(k)) {
+            body.push_byte(s.byte(k))
+        }
+        k = k + 1
+    }
+    let body_str = body.into_str_lossy()
+    Option.Some((eid_val, body_str))
+}
+
+/// Split `NAME(arg1,arg2,...)` into `(NAME, args)` at top-level commas, respecting nested
+/// parentheses and quoted strings.
+pub fn parse_call(body: str) -> Option<(str, Vec<str>)> {
+    let n = body.len()
+    let lp: Option<u64> = Option.None
+    let i = 0u64
+    while i < n {
+        if body.byte(i) == 40u8 {
+            lp = Option.Some(i)
+            break
+        }
+        i = i + 1
+    }
+    let lp_u = match lp {
+        Option.None => return Option.None
+        Option.Some(v) => v
+    }
+    if lp_u == 0 || body.byte(n - 1) != 41u8 {
+        return Option.None
+    }
+    let name = body[0..lp_u].clone()
+    let args: Vec<str> = []
+    let seg = lp_u + 1
+    let depth = 0i64
+    let in_str = false
+    let j = lp_u + 1
+    let end = n - 1
+    while j < end {
+        let ch = body.byte(j)
+        if in_str {
+            if ch == 39u8 {
+                if j + 1 < end && body.byte(j + 1) == 39u8 {
+                    j = j + 2
+                    continue
+                }
+                in_str = false
+            }
+        } else if ch == 39u8 {
+            in_str = true
+        } else if ch == 40u8 {
+            depth = depth + 1
+        } else if ch == 41u8 {
+            depth = depth - 1
+        } else if ch == 44u8 && depth == 0 {
+            args.push(body[seg..j].clone())
+            seg = j + 1
+        }
+        j = j + 1
+    }
+    let last = body[seg..end].clone()
+    if last != "" || args.len() > 0 {
+        args.push(last)
+    }
+    Option.Some((name, args))
+}
+
+fn parse_ref(s: str) -> Option<i64> {
+    let t = s.trim()
+    if !t.starts_with("#") {
+        return Option.None
+    }
+    let rest = t[1..].clone()
+    try {
+        Option.Some(std.num.parse_i64(rest)?)
+    } catch {
+        std.Malformed { .. } => Option.None
+        std.Overflow { .. } => Option.None
+    }
+}
+
+fn parse_bool_flag(s: str) -> Option<bool> {
+    if s == ".T." {
+        Option.Some(true)
+    } else if s == ".F." {
+        Option.Some(false)
+    } else {
+        Option.None
+    }
+}
+
+/// Every `#id` reference appearing anywhere in `s`, in order.
+pub fn parse_refs_list(s: str) -> Vec<i64> {
+    let out: Vec<i64> = []
+    let n = s.len()
+    let i = 0u64
+    while i < n {
+        if s.byte(i) == 35u8 {
+            i = i + 1
+            let d_start = i
+            while i < n && is_ascii_digit(s.byte(i)) {
+                i = i + 1
+            }
+            if i > d_start {
+                let parsed: Option<i64> = try {
+                    Option.Some(std.num.parse_i64(s[d_start..i].clone())?)
+                } catch {
+                    std.Malformed { .. } => Option.None
+                    std.Overflow { .. } => Option.None
+                }
+                match parsed {
+                    Option.Some(v) => if v >= 0 { out.push(v) }
+                    Option.None => ()
+                }
+            }
+        } else {
+            i = i + 1
+        }
+    }
+    out
+}
+
+fn strip_parens(s: str) -> Option<str> {
+    if s.len() >= 2 && s.starts_with("(") && s.ends_with(")") {
+        Option.Some(s[1..s.len() - 1].clone())
+    } else {
+        Option.None
+    }
+}
+
+fn parse_nums_tuple(s: str) -> Result<Vec<f64>, str> {
+    let inner = match strip_parens(s) {
+        Option.Some(x) => x
+        Option.None => return Result.Ok { value: [] }
+    }
+    let out: Vec<f64> = []
+    let parts = inner.split(",")
+    let np = parts.len()
+    for idx in 0..np {
+        let p = parts[idx].trim().clone()
+        if p == "" {
+            continue
+        }
+        let parsed: Result<f64, str> = try {
+            Result.Ok { value: std.num.parse_f64(p)? }
+        } catch {
+            std.Malformed { .. } => Result.Err { error: "invalid float '${p}': malformed" }
+        }
+        match parsed {
+            Result.Ok { value } => out.push(value)
+            Result.Err { error } => return Result.Err { error: error }
+        }
+    }
+    Result.Ok { value: out }
+}
+
+fn parse_entities(text: str) -> Model {
+    let model = model_new()
+    let stmts = split_statements(text)
+    let ns = stmts.len()
+    for si in 0..ns {
+        let s = stmts[si].trim().clone()
+        if s == "" {
+            continue
+        }
+        match parse_entity_stmt(s) {
+            Option.Some((eid, body)) => model.entities.insert(eid, body)
+            Option.None => ()
+        }
+    }
+    let ekeys = model.entities.keys_view()
+    let ne = ekeys.len()
+    for ki in 0..ne {
+        let eid = ekeys[ki]
+        let body = model.entities.lookup(eid) ?? ""
+        match parse_call(body) {
+            Option.None => ()
+            Option.Some((name, args)) =>
+                if name == "CARTESIAN_POINT" && args.len() == 2 {
+                    let vals = match parse_nums_tuple(args[1].clone()) {
+                        Result.Ok { value } => value
+                        Result.Err { error } => {
+                            let _ = error
+                            let empty: Vec<f64> = []
+                            empty
+                        }
+                    }
+                    if vals.len() == 3 {
+                        model.points.insert(eid, (vals[0], vals[1], vals[2]))
+                    }
+                } else if name == "DIRECTION" && args.len() == 2 {
+                    let vals = match parse_nums_tuple(args[1].clone()) {
+                        Result.Ok { value } => value
+                        Result.Err { error } => {
+                            let _ = error
+                            let empty: Vec<f64> = []
+                            empty
+                        }
+                    }
+                    if vals.len() == 3 {
+                        model.directions.insert(eid, (vals[0], vals[1], vals[2]))
+                    }
+                } else if name == "VERTEX_POINT" && args.len() == 2 {
+                    match parse_ref(args[1].clone()) {
+                        Option.Some(r) => model.vertex_points.insert(eid, r)
+                        Option.None => ()
+                    }
+                } else if name == "EDGE_CURVE" && args.len() == 5 {
+                    match (parse_ref(args[1].clone()), parse_ref(args[2].clone())) {
+                        (Option.Some(v1), Option.Some(v2)) => model.edge_curves.insert(eid, (v1, v2))
+                        _ => ()
+                    }
+                } else if name == "ORIENTED_EDGE" && args.len() == 5 && args[1] == "*" &&
+                    args[2] == "*" {
+                    match (parse_ref(args[3].clone()), parse_bool_flag(args[4].clone())) {
+                        (Option.Some(e), Option.Some(sense)) => model.oriented_edges.insert(eid, (e, sense))
+                        _ => ()
+                    }
+                } else if name == "EDGE_LOOP" && args.len() == 2 {
+                    match strip_parens(args[1].clone()) {
+                        Option.Some(inner) => model.edge_loops.insert(eid, parse_refs_list(inner))
+                        Option.None => ()
+                    }
+                } else if (name == "FACE_BOUND" || name == "FACE_OUTER_BOUND") &&
+                    args.len() == 3 {
+                    match (parse_ref(args[1].clone()), parse_bool_flag(args[2].clone())) {
+                        (Option.Some(loop_id), Option.Some(ori)) => {
+                            model.face_bounds.insert(eid, loop_id)
+                            model.face_bound_orientation.insert(eid, ori)
+                        }
+                        _ => ()
+                    }
+                } else if name == "ADVANCED_FACE" && args.len() == 4 {
+                    match (strip_parens(args[1].clone()), parse_ref(args[2].clone()), parse_bool_flag(args[3].clone())) {
+                        (Option.Some(inner), Option.Some(surf), Option.Some(_)) =>
+                            model.advanced_faces.insert(eid, (parse_refs_list(inner), surf))
+                        _ => ()
+                    }
+                } else if name == "PLANE" && args.len() == 2 {
+                    match parse_ref(args[1].clone()) {
+                        Option.Some(ax) => model.planes.insert(eid, ax)
+                        Option.None => ()
+                    }
+                } else if name == "AXIS2_PLACEMENT_3D" && args.len() == 4 {
+                    match (parse_ref(args[1].clone()), parse_ref(args[2].clone()), parse_ref(args[3].clone())) {
+                        (Option.Some(loc), Option.Some(axis), Option.Some(ref_dir)) =>
+                            model.axis2.insert(eid, (loc, axis, ref_dir))
+                        _ => ()
+                    }
+                } else if name == "CLOSED_SHELL" && args.len() == 2 {
+                    match strip_parens(args[1].clone()) {
+                        Option.Some(inner) => model.closed_shells.insert(eid, parse_refs_list(inner))
+                        Option.None => ()
+                    }
+                } else if (name == "MANIFOLD_SOLID_BREP" || name == "BREP_WITH_VOIDS") &&
+                    args.len() >= 2 {
+                    match parse_ref(args[1].clone()) {
+                        Option.Some(sh) => model.solids.insert(eid, sh)
+                        Option.None => ()
+                    }
+                }
+        }
+    }
+    model
+}
+
+fn unit_vec(v: (f64, f64, f64)) -> (f64, f64, f64) {
+    let len = std.f64.sqrt(v.0 * v.0 + v.1 * v.1 + v.2 * v.2)
+    if len == 0.0 {
+        (0.0, 0.0, 1.0)
+    } else {
+        (v.0 / len, v.1 / len, v.2 / len)
+    }
+}
+
+fn push_map_vec_i64(mut m: Map<i64, Vec<i64>>, key: i64, val: i64) {
+    match m.lookup(key) {
+        Option.Some(arr) => {
+            let mut_arr = arr
+            mut_arr.push(val)
+            m.insert(key, mut_arr)
+        }
+        Option.None => {
+            let fresh: Vec<i64> = []
+            fresh.push(val)
+            m.insert(key, fresh)
+        }
+    }
+}
+
+fn push_map_edge_use(mut m: Map<i64, Vec<(i64, bool)>>, key: i64, use_face: i64, sense: bool) {
+    match m.lookup(key) {
+        Option.Some(arr) => {
+            let mut_arr = arr
+            mut_arr.push((use_face, sense))
+            m.insert(key, mut_arr)
+        }
+        Option.None => {
+            let fresh: Vec<(i64, bool)> = []
+            fresh.push((use_face, sense))
+            m.insert(key, fresh)
+        }
+    }
+}
+
+/// Every `#id` reference resolves to an entity in the same file.
+pub fn check_references(model: Model) -> Check {
+    let missing: Vec<str> = []
+    let keys = model.entities.keys_view()
+    let n = keys.len()
+    for ki in 0..n {
+        let eid = keys[ki]
+        let body = model.entities.lookup(eid) ?? ""
+        let refs = parse_refs_list(body)
+        let nr = refs.len()
+        for ri in 0..nr {
+            let r = refs[ri]
+            if !model.entities.contains(r) {
+                missing.push("#${eid} -> #${r}")
+                if missing.len() >= 10 {
+                    break
+                }
+            }
+        }
+        if missing.len() >= 10 {
+            break
+        }
+    }
+    if missing.len() > 0 {
+        let detail = "missing entity references: ${std.text.join(missing, "; ")}"
+        return check_fail("references", detail)
+    }
+    check_ok("references", "${model.entities.len()} entities, all references resolve")
+}
+
+fn solid_shell_contains(m: Map<i64, bool>, key: i64) -> bool {
+    m.contains(key)
+}
+
+/// Shell membership, edge-use count (exactly two faces per edge), and orientation checks.
+pub fn check_topology(model: Model) -> Vec<Check> {
+    let checks: Vec<Check> = []
+    let face_shell: Map<i64, i64> = Map.new<i64, i64>()
+    let shell_faces: Map<i64, Vec<i64>> = Map.new<i64, Vec<i64>>()
+    let skeys = model.closed_shells.keys_view()
+    let ns = skeys.len()
+    for si in 0..ns {
+        let shell_id = skeys[si]
+        let face_ids = model.closed_shells.lookup(shell_id) ?? []
+        let nf = face_ids.len()
+        for fi in 0..nf {
+            let face_id = face_ids[fi]
+            match face_shell.lookup(face_id) {
+                Option.Some(prev_shell) => {
+                    checks.push(check_fail(
+                        "shells",
+                        "face #${face_id} is in shells #${prev_shell} and #${shell_id}",
+                    ))
+                    return checks
+                }
+                Option.None => {
+                    face_shell.insert(face_id, shell_id)
+                    push_map_vec_i64(mut shell_faces, shell_id, face_id)
+                }
+            }
+        }
+    }
+    let orphan_faces = 0u64
+    let akeys = model.advanced_faces.keys_view()
+    let na = akeys.len()
+    for ai in 0..na {
+        let fid = akeys[ai]
+        if !face_shell.contains(fid) {
+            orphan_faces = orphan_faces + 1
+        }
+    }
+    let solid_shells: Map<i64, bool> = Map.new<i64, bool>()
+    let sol_keys = model.solids.keys_view()
+    let nsol = sol_keys.len()
+    for i in 0..nsol {
+        let sh = model.solids.lookup(sol_keys[i]) ?? 0
+        solid_shells.insert(sh, true)
+    }
+    let orphan_shells = 0u64
+    for i in 0..ns {
+        let sh = skeys[i]
+        if !solid_shell_contains(solid_shells, sh) {
+            orphan_shells = orphan_shells + 1
+        }
+    }
+    if orphan_faces > 0 {
+        checks.push(check_fail("shells", "${orphan_faces} faces are not in a CLOSED_SHELL"))
+        return checks
+    }
+    if orphan_shells > 0 {
+        checks.push(check_fail("shells", "${orphan_shells} CLOSED_SHELLs are not in a solid"))
+        return checks
+    }
+    checks.push(check_ok(
+        "shells",
+        "${model.solids.len()} solids, ${model.closed_shells.len()} closed shells, ${model.advanced_faces.len()} faces",
+    ))
+
+    let face_edges: Map<i64, Vec<(i64, bool)>> = Map.new<i64, Vec<(i64, bool)>>()
+    for ai in 0..na {
+        let face_id = akeys[ai]
+        let face_data = model.advanced_faces.lookup(face_id) ?? ([], 0)
+        let bound_ids = face_data.0
+        let uses: Vec<(i64, bool)> = []
+        let ok = true
+        let nb = bound_ids.len()
+        for bi in 0..nb {
+            let bound_id = bound_ids[bi]
+            match model.face_bounds.lookup(bound_id) {
+                Option.None => {
+                    ok = false
+                    break
+                }
+                Option.Some(loop_id) => match model.edge_loops.lookup(loop_id) {
+                    Option.None => {
+                        ok = false
+                        break
+                    }
+                    Option.Some(oe_ids) => {
+                        let ori = model.face_bound_orientation.lookup(bound_id) ?? true
+                        let reversed_bound = !ori
+                        let noe = oe_ids.len()
+                        for oi in 0..noe {
+                            let oe_id = oe_ids[oi]
+                            match model.oriented_edges.lookup(oe_id) {
+                                Option.None => {
+                                    ok = false
+                                    break
+                                }
+                                Option.Some((edge_id, sense)) =>
+                                    uses.push((edge_id, sense != reversed_bound))
+                            }
+                        }
+                        if !ok {
+                            break
+                        }
+                    }
+                }
+            }
+        }
+        if !ok {
+            checks.push(check_fail("topology", "face #${face_id} has an unparsable bound"))
+            return checks
+        }
+        face_edges.insert(face_id, uses)
+    }
+
+    let bad_edges: Vec<str> = []
+    let same_edges: Vec<str> = []
+    let total_edges = 0u64
+    let sf_keys = shell_faces.keys_view()
+    let nsf = sf_keys.len()
+    for sfi in 0..nsf {
+        let face_ids = shell_faces.lookup(sf_keys[sfi]) ?? []
+        let edge_uses: Map<i64, Vec<(i64, bool)>> = Map.new<i64, Vec<(i64, bool)>>()
+        let nf = face_ids.len()
+        for fi in 0..nf {
+            let face_id = face_ids[fi]
+            match face_edges.lookup(face_id) {
+                Option.Some(uses) => {
+                    let nu = uses.len()
+                    for ui in 0..nu {
+                        let (edge_id, sense) = uses[ui]
+                        push_map_edge_use(mut edge_uses, edge_id, face_id, sense)
+                    }
+                }
+                Option.None => ()
+            }
+        }
+        let ekeys = edge_uses.keys_view()
+        let ne = ekeys.len()
+        for ei in 0..ne {
+            let edge_id = ekeys[ei]
+            let uses = edge_uses.lookup(edge_id) ?? []
+            total_edges = total_edges + 1
+            if uses.len() != 2 {
+                if bad_edges.len() < 5 {
+                    bad_edges.push("#${edge_id} used ${uses.len()}x")
+                }
+                continue
+            }
+            let (first_face, first_sense) = uses[0]
+            let (second_face, second_sense) = uses[1]
+            if first_face == second_face {
+                if first_sense == second_sense {
+                    if same_edges.len() < 5 {
+                        same_edges.push("#${edge_id}")
+                    }
+                }
+            } else if first_sense == second_sense {
+                if same_edges.len() < 5 {
+                    same_edges.push("#${edge_id}")
+                }
+            }
+        }
+    }
+    if bad_edges.len() > 0 {
+        checks.push(check_fail(
+            "topology",
+            "${bad_edges.len()}+ edges are not used by exactly two faces: ${std.text.join(bad_edges, ", ")}",
+        ))
+    } else {
+        checks.push(check_ok("topology", "${total_edges} edges, each used by exactly two faces"))
+    }
+    if same_edges.len() > 0 {
+        checks.push(check_fail(
+            "orientation",
+            "${same_edges.len()}+ edges are traversed in the same direction by both faces: ${std.text.join(same_edges, ", ")}",
+        ))
+    } else {
+        checks.push(check_ok("orientation", "every shared edge is traversed in opposite directions"))
+    }
+    checks
+}
+
+/// Every `ADVANCED_FACE` on a `PLANE` has all its vertices within `tol` mm of the plane.
+pub fn check_planarity(model: Model, tol: f64) -> Check {
+    let worst = 0.0
+    let worst_face: Option<i64> = Option.None
+    let mut_non_planar = 0u64
+    let checked = 0u64
+    let akeys = model.advanced_faces.keys_view()
+    let na = akeys.len()
+    for ai in 0..na {
+        let face_id = akeys[ai]
+        let face_data = model.advanced_faces.lookup(face_id) ?? ([], 0)
+        let bound_ids = face_data.0
+        let surface_id = face_data.1
+        let plane_id = match model.planes.lookup(surface_id) {
+            Option.Some(id) => id
+            Option.None => continue
+        }
+        let axis2 = match model.axis2.lookup(plane_id) {
+            Option.Some(a) => a
+            Option.None => return check_fail("planarity", "face #${face_id} has an unparsable PLANE")
+        }
+        let (loc_id, axis_id, _ref_id) = axis2
+        let loc = match model.points.lookup(loc_id) {
+            Option.Some(p) => p
+            Option.None => return check_fail("planarity", "face #${face_id} has an unparsable plane frame")
+        }
+        let dir = match model.directions.lookup(axis_id) {
+            Option.Some(d) => d
+            Option.None => return check_fail("planarity", "face #${face_id} has an unparsable plane frame")
+        }
+        let normal = unit_vec(dir)
+        let vertex_ids = Map.new<i64, bool>()
+        let nb = bound_ids.len()
+        for bi in 0..nb {
+            let bound_id = bound_ids[bi]
+            let loop_id = match model.face_bounds.lookup(bound_id) {
+                Option.Some(id) => id
+                Option.None => continue
+            }
+            let oe_ids = match model.edge_loops.lookup(loop_id) {
+                Option.Some(ids) => ids
+                Option.None => continue
+            }
+            let noe = oe_ids.len()
+            for oi in 0..noe {
+                match model.oriented_edges.lookup(oe_ids[oi]) {
+                    Option.Some((edge_id, _)) =>
+                        match model.edge_curves.lookup(edge_id) {
+                            Option.Some((v1, v2)) => {
+                                vertex_ids.insert(v1, true)
+                                vertex_ids.insert(v2, true)
+                            }
+                            Option.None => ()
+                        }
+                    Option.None => ()
+                }
+            }
+        }
+        let face_worst = 0.0
+        let vkeys = vertex_ids.keys_view()
+        let nv = vkeys.len()
+        for vi in 0..nv {
+            let vertex_id = vkeys[vi]
+            let cp_id = match model.vertex_points.lookup(vertex_id) {
+                Option.Some(id) => id
+                Option.None => return check_fail("planarity", "face #${face_id} has an unparsable vertex")
+            }
+            let p = match model.points.lookup(cp_id) {
+                Option.Some(pt) => pt
+                Option.None => return check_fail("planarity", "face #${face_id} has an unparsable vertex")
+            }
+            let d = std.f64.abs(
+                (p.0 - loc.0) * normal.0 + (p.1 - loc.1) * normal.1 + (p.2 - loc.2) * normal.2,
+            )
+            if d > face_worst {
+                face_worst = d
+            }
+        }
+        checked = checked + 1
+        if face_worst > worst {
+            worst = face_worst
+            worst_face = Option.Some(face_id)
+        }
+        if face_worst > tol {
+            mut_non_planar = mut_non_planar + 1
+        }
+    }
+    if mut_non_planar > 0 {
+        let wf = match worst_face {
+            Option.Some(id) => "#${id}"
+            Option.None => "#?"
+        }
+        return check_fail(
+            "planarity",
+            "${mut_non_planar} PLANE faces deviate more than ${tol} mm (worst ${worst} mm on face ${wf})",
+        )
+    }
+    let warning = if worst > 1.0e-6 { " (warning: above 1e-6 mm)" } else { "" }
+    check_ok("planarity", "${checked} PLANE faces, worst deviation ${worst} mm${warning}")
+}
+
+/// True when the DATA section contains a `NEXT_ASSEMBLY_USAGE_OCCURRENCE` entity.
+pub fn is_assembly_document(text: str) -> bool {
+    let lines = text.split("\n")
+    let nl = lines.len()
+    for li in 0..nl {
+        let s = lines[li].trim().clone()
+        if !s.starts_with("#") {
+            continue
+        }
+        let n = s.len()
+        let i = 1u64
+        let d_start = i
+        while i < n && is_ascii_digit(s.byte(i)) {
+            i = i + 1
+        }
+        if i == d_start {
+            continue
+        }
+        while i < n && is_ws(s.byte(i)) {
+            i = i + 1
+        }
+        if i >= n || s.byte(i) != 61u8 {
+            continue
+        }
+        i = i + 1
+        while i < n && is_ws(s.byte(i)) {
+            i = i + 1
+        }
+        let rest = s[i..n].clone()
+        if rest.starts_with("NEXT_ASSEMBLY_USAGE_OCCURRENCE") && rest.len() >= 30 {
+            let after = rest[30..].trim().clone()
+            if after.starts_with("(") {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn tcl_escape(path: str) -> str {
+    let out = ""
+    for ch in path.chars() {
+        if ch == '\\' {
+            out.push("\\\\")
+        } else if ch == '"' {
+            out.push("\\\"")
+        } else {
+            out.push_scalar(ch)
+        }
+    }
+    out
+}
+
+/// The last `max_lines` non-empty lines of `text`, joined with `; `.
+pub fn tail_lines(text: str, max_lines: u64) -> str {
+    let non_empty: Vec<str> = []
+    let lines = text.split("\n")
+    let nl = lines.len()
+    for li in 0..nl {
+        let s = lines[li].trim().clone()
+        if s != "" {
+            non_empty.push(s)
+        }
+    }
+    let n = non_empty.len()
+    let start = if n > max_lines { n - max_lines } else { 0 }
+    let slice: Vec<str> = []
+    for i in start..n {
+        slice.push(non_empty[i].clone())
+    }
+    std.text.join(slice, "; ")
+}
+
+/// True when the first line mentioning `NbShapes` reports a sum of zero.
+pub fn check_nbshapes_zero(output: str) -> bool {
+    let lines = output.split("\n")
+    let nl = lines.len()
+    for li in 0..nl {
+        let line = lines[li].clone()
+        if line.contains("NbShapes") {
+            let n = line.len()
+            let sum = 0i64
+            let i = 0u64
+            while i < n {
+                if is_ascii_digit(line.byte(i)) {
+                    let v = 0i64
+                    while i < n && is_ascii_digit(line.byte(i)) {
+                        v = v * 10 + (line.byte(i) - 48u8).to_i64()
+                        i = i + 1
+                    }
+                    sum = sum + v
+                } else {
+                    i = i + 1
+                }
+            }
+            return sum == 0
+        }
+    }
+    false
+}
+
+fn read_u32_le(b: Vec<u8>, off: u64) -> u32 {
+    let b0 = b[off].to_u32()
+    let b1 = b[off + 1].to_u32()
+    let b2 = b[off + 2].to_u32()
+    let b3 = b[off + 3].to_u32()
+    b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+}
+
+fn read_f32_le(b: Vec<u8>, off: u64) -> f64 {
+    std.f32.from_bits(read_u32_le(b, off)).to_f64()
+}
+
+/// Parse binary or ASCII STL bytes into triangles.
+pub fn parse_stl_triangles(data: Vec<u8>) -> Vec<((f64, f64, f64), (f64, f64, f64), (f64, f64, f64))> {
+    let tris: Vec<((f64, f64, f64), (f64, f64, f64), (f64, f64, f64))> = []
+    if data.len() >= 84 {
+        let count = read_u32_le(data, 80).to_u64()
+        if count > 0 && 84 + 50 * count <= data.len() {
+            let off = 84
+            for _ in 0..count {
+                let v0: (f64, f64, f64) = (read_f32_le(data, off + 12), read_f32_le(data, off + 16), read_f32_le(data, off + 20))
+                let v1: (f64, f64, f64) = (read_f32_le(data, off + 24), read_f32_le(data, off + 28), read_f32_le(data, off + 32))
+                let v2: (f64, f64, f64) = (read_f32_le(data, off + 36), read_f32_le(data, off + 40), read_f32_le(data, off + 44))
+                tris.push((v0, v1, v2))
+                off = off + 50
+            }
+            return tris
+        }
+    }
+    let text = std.text.from_utf8_lossy(data.view_of())
+    let cur: Vec<(f64, f64, f64)> = []
+    let lines = text.split("\n")
+    let nl = lines.len()
+    for li in 0..nl {
+        let parts: Vec<str> = []
+        let raw_parts = lines[li].trim().split(" ")
+        let nrp = raw_parts.len()
+        for pi in 0..nrp {
+            let t = raw_parts[pi].trim().clone()
+            if t != "" {
+                parts.push(t)
+            }
+        }
+        if parts.len() == 4 && parts[0] == "vertex" {
+            let x: Option<f64> = try {
+                Option.Some(std.num.parse_f64(parts[1].clone())?)
+            } catch {
+                std.Malformed { .. } => Option.None
+            }
+            let y: Option<f64> = try {
+                Option.Some(std.num.parse_f64(parts[2].clone())?)
+            } catch {
+                std.Malformed { .. } => Option.None
+            }
+            let z: Option<f64> = try {
+                Option.Some(std.num.parse_f64(parts[3].clone())?)
+            } catch {
+                std.Malformed { .. } => Option.None
+            }
+            match (x, y, z) {
+                (Option.Some(xv), Option.Some(yv), Option.Some(zv)) => cur.push((xv, yv, zv))
+                _ => ()
+            }
+        } else if parts.len() > 0 && parts[0] == "endfacet" {
+            if cur.len() == 3 {
+                tris.push((cur[0], cur[1], cur[2]))
+            }
+            cur.clear()
+        }
+    }
+    tris
+}
+
+fn quantize_5(v: f64) -> i64 {
+    let scaled = v * 100000.0
+    let rounded = if scaled >= 0.0 {
+        (scaled + 0.5).to_i64()
+    } else {
+        (scaled - 0.5).to_i64()
+    }
+    if rounded == 0 {
+        0
+    } else {
+        rounded
+    }
+}
+
+fn qpt_lt(a: (i64, i64, i64), b: (i64, i64, i64)) -> bool {
+    if a.0 != b.0 {
+        a.0 < b.0
+    } else if a.1 != b.1 {
+        a.1 < b.1
+    } else {
+        a.2 < b.2
+    }
+}
+
+fn bump_edge(mut edges: Map<((i64, i64, i64), (i64, i64, i64)), i64>, a: (i64, i64, i64), b: (i64, i64, i64)) {
+    let key = if qpt_lt(a, b) { (a, b) } else { (b, a) }
+    let prev = edges.lookup(key) ?? 0
+    edges.insert(key, prev + 1)
+}
+
+/// Count non-degenerate triangles, distinct edges, open edges, non-manifold edges, and
+/// degenerate facets in an STL triangle list.
+pub fn stl_edges(triangles: Vec<((f64, f64, f64), (f64, f64, f64), (f64, f64, f64))>) -> (u64, u64, u64, u64, u64) {
+    let edges: Map<((i64, i64, i64), (i64, i64, i64)), i64> = Map.new<((i64, i64, i64), (i64, i64, i64)), i64>()
+    let degenerate = 0u64
+    let nt = triangles.len()
+    for ti in 0..nt {
+        let tri = triangles[ti]
+        let p0: (i64, i64, i64) = (quantize_5(tri.0.0), quantize_5(tri.0.1), quantize_5(tri.0.2))
+        let p1: (i64, i64, i64) = (quantize_5(tri.1.0), quantize_5(tri.1.1), quantize_5(tri.1.2))
+        let p2: (i64, i64, i64) = (quantize_5(tri.2.0), quantize_5(tri.2.1), quantize_5(tri.2.2))
+        if p0 == p1 || p1 == p2 || p2 == p0 {
+            degenerate = degenerate + 1
+            continue
+        }
+        bump_edge(mut edges, p0, p1)
+        bump_edge(mut edges, p1, p2)
+        bump_edge(mut edges, p2, p0)
+    }
+    let open_edges = 0u64
+    let nonmanifold = 0u64
+    let vals = edges.values_view()
+    let nv = vals.len()
+    for i in 0..nv {
+        if vals[i] == 1 {
+            open_edges = open_edges + 1
+        } else if vals[i] > 2 {
+            nonmanifold = nonmanifold + 1
+        }
+    }
+    let good = triangles.len() - degenerate
+    (good, edges.len(), open_edges, nonmanifold, degenerate)
+}
+
+fn which_tool(name: str) -> Option<str> needs { std.sys.Host } {
+    let cmd = std.sys.command("sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, "command -v \"$1\"")
+    std.sys.arg(mut cmd, "sh")
+    std.sys.arg(mut cmd, name)
+    let out = try {
+        std.sys.Process.run_status(cmd)?
+    } catch {
+        std.sys.IoError { .. } => return Option.None
+    }
+    let code_ok = match out.status {
+        std.sys.Exit.Code { code } => code == 0u8
+        _ => false
+    }
+    if code_ok {
+        let trimmed = out.stdout.trim().clone()
+        if trimmed != "" {
+            return Option.Some(trimmed)
+        }
+    }
+    Option.None
+}
+
+fn find_occt_tool() -> Option<str> needs { std.sys.Host } {
+    match which_tool("occt-draw") {
+        Option.Some(p) => Option.Some(p)
+        Option.None => which_tool("DRAWEXE")
+    }
+}
+
+fn make_temp_dir(prefix: str) -> Option<str> needs { std.sys.Host } {
+    let cmd = std.sys.command("mktemp")
+    std.sys.arg(mut cmd, "-d")
+    std.sys.arg(mut cmd, prefix)
+    let out = try {
+        std.sys.Process.run_status(cmd)?
+    } catch {
+        std.sys.IoError { .. } => return Option.None
+    }
+    let code_ok = match out.status {
+        std.sys.Exit.Code { code } => code == 0u8
+        _ => false
+    }
+    if !code_ok {
+        return Option.None
+    }
+    let dir = out.stdout.trim().clone()
+    if dir == "" {
+        Option.None
+    } else {
+        Option.Some(dir)
+    }
+}
+
+fn remove_tree(dir: str) needs { std.sys.Host } {
+    let cmd = std.sys.command("rm")
+    std.sys.arg(mut cmd, "-rf")
+    std.sys.arg(mut cmd, dir)
+    let removed: Option<bool> = try {
+        let _ = std.sys.Process.run_status(cmd)?
+        Option.Some(true)
+    } catch {
+        std.sys.IoError { .. } => Option.None
+    }
+    let _ = removed
+}
+
+fn write_script(path: str, text: str) -> bool needs { std.sys.Host } {
+    try {
+        std.sys.write_text(path, text)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+fn run_draw_piped(tool: str, tcl: str, timeout_ms: u64) -> Option<(i64, str, str)> needs { std.sys.Host } {
+    let dir = match make_temp_dir("/tmp/step-validate-XXXXXX") {
+        Option.Some(d) => d
+        Option.None => return Option.None
+    }
+    let script_path = std.path.join(dir, "run.tcl")
+    if !write_script(script_path, tcl) {
+        remove_tree(dir)
+        return Option.None
+    }
+    let cmd = std.sys.command("sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, "exec \"$1\" -b < \"$2\"")
+    std.sys.arg(mut cmd, "sh")
+    std.sys.arg(mut cmd, tool)
+    std.sys.arg(mut cmd, script_path)
+    cmd.timeout_ns = timeout_ms * 1_000_000u64
+    let out = try {
+        std.sys.Process.run_status(cmd)?
+    } catch {
+        std.sys.IoError { .. } => {
+            remove_tree(dir)
+            return Option.None
+        }
+    }
+    let timed_out = out.timed_out
+    let result = (0i64, out.stdout.clone(), out.stderr.clone())
+    remove_tree(dir)
+    if timed_out {
+        Option.None
+    } else {
+        Option.Some(result)
+    }
+}
+
+/// Run OCCT `checkshape` through `occt-draw`/`DRAWEXE` piped over stdin.
+fn check_occt_checkshape(path: str) -> Check needs { std.sys.Host } {
+    let tool = match find_occt_tool() {
+        Option.Some(t) => t
+        Option.None => return check_fail(
+            "occt checkshape",
+            "neither occt-draw nor DRAWEXE is on PATH; OCCT is required for STEP validation",
+        )
+    }
+    let esc = tcl_escape(path)
+    let tcl = "pload ALL\ntestreadstep \"${esc}\" a\nnbshapes a\ncheckshape a\nexit\n"
+    match run_draw_piped(tool, tcl, 900_000u64) {
+        Option.None => check_fail("occt checkshape", "timed out after 900 s")
+        Option.Some((_code, stdout, stderr)) => {
+            let combined = "${stdout}\n${stderr}"
+            if check_nbshapes_zero(combined) {
+                return check_fail(
+                    "occt checkshape",
+                    "Validation failed: OCCT reported zero topology (nbshapes=0).",
+                )
+            }
+            if combined.contains("This shape seems to be valid") {
+                check_ok("occt checkshape", "This shape seems to be valid")
+            } else {
+                let tail = tail_lines(combined, 3u64)
+                if tail != "" {
+                    check_fail("occt checkshape", tail)
+                } else {
+                    check_fail("occt checkshape", "checkshape failed")
+                }
+            }
+        }
+    }
+}
+
+fn read_file_bytes(path: str) -> Result<Vec<u8>, str> needs { std.sys.Host } {
+    try {
+        Result.Ok { value: std.sys.Fs.read(path)? }
+    } catch {
+        std.sys.IoError { .. } => Result.Err { error: "io error on ${path}" }
+    }
+}
+
+fn fs_exists(path: str) -> bool needs { std.sys.Host } {
+    try {
+        std.sys.Fs.exists(path)?
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+/// Tessellate through OCCT (`incmesh`/`writestl`) and verify the STL has no open edges.
+fn check_occt_mesh(path: str, deflection: f64) -> Check needs { std.sys.Host } {
+    let tool = match find_occt_tool() {
+        Option.Some(t) => t
+        Option.None => return check_fail(
+            "occt mesh",
+            "neither occt-draw nor DRAWEXE is on PATH; OCCT is required for STEP validation",
+        )
+    }
+    let tmp_dir = match make_temp_dir("/tmp/step-validate-XXXXXX") {
+        Option.Some(d) => d
+        Option.None => return check_fail("occt mesh", "mktemp failed")
+    }
+    let stl_path = std.path.join(tmp_dir, "mesh.stl")
+    let esc_step = tcl_escape(path)
+    let esc_stl = tcl_escape(stl_path)
+    let tcl = "pload ALL\ntestreadstep \"${esc_step}\" a\nincmesh a ${deflection}\nwritestl a \"${esc_stl}\"\nexit\n"
+    let res = run_draw_piped(tool, tcl, 1_200_000u64)
+    let check = match res {
+        Option.None => check_fail("occt mesh", "tessellation timed out after 1200 s")
+        Option.Some((_code, stdout, stderr)) => {
+            let combined = "${stdout}\n${stderr}"
+            if !fs_exists(stl_path) {
+                check_fail("occt mesh", "no STL produced: ${tail_lines(combined, 3u64)}")
+            } else {
+                match read_file_bytes(stl_path) {
+                    Result.Err { error } => {
+                        let _ = error
+                        check_fail("mesh", "the STL could not be parsed")
+                    }
+                    Result.Ok { value: raw } =>
+                        if raw.len() == 0 {
+                            check_fail("occt mesh", "no STL produced: ${tail_lines(combined, 3u64)}")
+                        } else {
+                            let triangles = parse_stl_triangles(raw)
+                            if triangles.len() == 0 {
+                                check_fail("mesh", "the STL could not be parsed")
+                            } else {
+                                let (tris, edges, open_edges, nonmanifold, degenerate) = stl_edges(triangles)
+                                if open_edges > 0 {
+                                    check_fail("occt mesh", "${tris} triangles, ${edges} edges, ${open_edges} open edges")
+                                } else {
+                                    let warning = if nonmanifold > 0 {
+                                        ", ${nonmanifold} non-manifold edges (separate bodies may touch)"
+                                    } else {
+                                        ""
+                                    }
+                                    let degen = if degenerate > 0 {
+                                        ", ${degenerate} degenerate facets ignored at singular points"
+                                    } else {
+                                        ""
+                                    }
+                                    check_ok(
+                                        "occt mesh",
+                                        "${tris} triangles, ${edges} edges, 0 open edges${warning}${degen}",
+                                    )
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+    remove_tree(tmp_dir)
+    check
+}
+
+/// Tessellate through `gmsh` and verify the STL has no open edges.
+fn check_gmsh_mesh(path: str, required: bool) -> Check needs { std.sys.Host } {
+    let tool = match which_tool("gmsh") {
+        Option.Some(t) => t
+        Option.None => if required {
+            return check_fail("gmsh mesh", "gmsh is not on PATH")
+        } else {
+            return check_skip("gmsh mesh", "skipped: gmsh not installed")
+        }
+    }
+    let tmp_dir = match make_temp_dir("/tmp/step-validate-gmsh-XXXXXX") {
+        Option.Some(d) => d
+        Option.None => return check_fail("gmsh mesh", "mktemp failed")
+    }
+    let stl_path = std.path.join(tmp_dir, "mesh.stl")
+    let cmd = std.sys.command(tool)
+    std.sys.arg(mut cmd, path)
+    std.sys.arg(mut cmd, "-2")
+    std.sys.arg(mut cmd, "-format")
+    std.sys.arg(mut cmd, "stl")
+    std.sys.arg(mut cmd, "-o")
+    std.sys.arg(mut cmd, stl_path)
+    std.sys.arg(mut cmd, "-v")
+    std.sys.arg(mut cmd, "1")
+    cmd.timeout_ns = 1_800_000u64 * 1_000_000u64
+    let out_res: Option<std.sys.Output> = try {
+        Option.Some(std.sys.Process.run_status(cmd)?)
+    } catch {
+        std.sys.IoError { .. } => Option.None
+    }
+    let check = match out_res {
+        Option.None => check_fail("gmsh mesh", "tessellation timed out after 1800 s")
+        Option.Some(out) => {
+            let combined = "${out.stdout}\n${out.stderr}"
+            if out.timed_out {
+                check_fail("gmsh mesh", "tessellation timed out after 1800 s")
+            } else if !fs_exists(stl_path) {
+                check_fail("gmsh mesh", "no STL produced: ${tail_lines(combined, 3u64)}")
+            } else {
+                match read_file_bytes(stl_path) {
+                    Result.Err { error } => {
+                        let _ = error
+                        check_fail("mesh", "the STL could not be parsed")
+                    }
+                    Result.Ok { value: raw } =>
+                        if raw.len() == 0 {
+                            check_fail("gmsh mesh", "no STL produced: ${tail_lines(combined, 3u64)}")
+                        } else {
+                            let triangles = parse_stl_triangles(raw)
+                            if triangles.len() == 0 {
+                                check_fail("mesh", "the STL could not be parsed")
+                            } else {
+                                let (tris, edges, open_edges, nonmanifold, _degenerate) = stl_edges(triangles)
+                                if open_edges > 0 {
+                                    check_fail("gmsh mesh", "${tris} triangles, ${edges} edges, ${open_edges} open edges")
+                                } else {
+                                    let warning = if nonmanifold > 0 {
+                                        ", ${nonmanifold} non-manifold edges (separate bodies may touch)"
+                                    } else {
+                                        ""
+                                    }
+                                    check_ok("gmsh mesh", "${tris} triangles, ${edges} edges, 0 open edges${warning}")
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+    remove_tree(tmp_dir)
+    check
+}
+
+/// Run every check for one STEP file on disk.
+pub fn validate_step_file(
+    path: str, tessellate: bool, gmsh: bool, planarity_tol: f64, deflection: f64,
+) -> ValidationResult needs { std.sys.Host } {
+    let checks: Vec<Check> = []
+    let text_res: Result<str, str> = try {
+        Result.Ok { value: std.sys.Fs.read_text(path)? }
+    } catch {
+        std.sys.IoError { .. } => Result.Err { error: "io error on ${path}" }
+        std.Malformed { at } => Result.Err { error: "malformed text at byte ${at}" }
+    }
+    let text = match text_res {
+        Result.Ok { value } => value
+        Result.Err { error } => {
+            checks.push(check_fail("read", error))
+            return ValidationResult { path: path.clone(), checks: checks }
+        }
+    }
+    checks.push(check_envelope(text))
+    checks.push(check_reals(text))
+    let model = parse_entities(text)
+    checks.push(check_references(model))
+    let topo = check_topology(model)
+    let nt = topo.len()
+    for i in 0..nt {
+        checks.push(topo[i].clone())
+    }
+    checks.push(check_planarity(model, planarity_tol))
+    let assembly = is_assembly_document(text)
+    if assembly {
+        let note = "skipped: STEP assembly product structure has no single topological shape; use a CAD assembly importer (the flat export can use the single-shape gate)"
+        checks.push(check_skip("occt checkshape", note))
+        if tessellate {
+            checks.push(check_skip("occt mesh", note))
+        }
+        if gmsh {
+            checks.push(check_skip("gmsh mesh", note))
+        }
+    } else {
+        checks.push(check_occt_checkshape(path))
+        if tessellate {
+            checks.push(check_occt_mesh(path, deflection))
+        }
+        if gmsh {
+            checks.push(check_gmsh_mesh(path, true))
+        }
+    }
+    ValidationResult { path: path.clone(), checks: checks }
+}
+
+/// Print one file result to stdout in the sibling text layout.
+pub fn print_result(result: ValidationResult, quiet: bool) needs { std.sys.Stdio } {
+    if quiet && result.is_ok() {
+        std.sys.Stdio.write_out("${result.path}: OK\n") ?? ()
+        return
+    }
+    std.sys.Stdio.write_out("${result.path}\n") ?? ()
+    let n = result.checks.len()
+    for i in 0..n {
+        let check = result.checks[i]
+        let tag = if check.skipped {
+            "SKIP"
+        } else if check.ok {
+            "PASS"
+        } else {
+            "FAIL"
+        }
+        std.sys.Stdio.write_out("  [${tag}] ${check.name}: ${check.detail}\n") ?? ()
+    }
+    if result.is_ok() {
+        std.sys.Stdio.write_out("  OK\n") ?? ()
+    } else {
+        std.sys.Stdio.write_out("  FAILED\n") ?? ()
+    }
+}
+
+pub fn usage_text() -> str {
+    "Usage: validate_step [--no-mesh] [--gmsh] [--deflection MM] [--planarity-tol MM] [--json] [--quiet] <file.step> [...]"
+}
+
+/// CLI entry point; returns the process exit code (0 ok, 1 validation failed, 2 usage).
+pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    let files: Vec<str> = []
+    let no_mesh = false
+    let gmsh = false
+    let deflection = 0.05
+    let planarity_tol = 0.01
+    let as_json = false
+    let quiet = false
+    let i = 0u64
+    while i < args.len() {
+        let arg = args[i].clone()
+        i = i + 1
+        if arg == "-h" || arg == "--help" {
+            std.sys.Stdio.write_out("${usage_text()}\n") ?? ()
+            return 0
+        } else if arg == "--no-mesh" {
+            no_mesh = true
+        } else if arg == "--gmsh" {
+            gmsh = true
+        } else if arg == "--json" {
+            as_json = true
+        } else if arg == "--quiet" {
+            quiet = true
+        } else if arg == "--deflection" && i < args.len() {
+            let parsed: Option<f64> = try {
+                Option.Some(std.num.parse_f64(args[i].clone())?)
+            } catch {
+                std.Malformed { .. } => Option.None
+            }
+            match parsed {
+                Option.Some(v) => deflection = v
+                Option.None => {
+                    std.sys.Stdio.write_out("error: invalid --deflection: ${args[i]}\n") ?? ()
+                    return 2
+                }
+            }
+            i = i + 1
+        } else if arg == "--planarity-tol" && i < args.len() {
+            let parsed: Option<f64> = try {
+                Option.Some(std.num.parse_f64(args[i].clone())?)
+            } catch {
+                std.Malformed { .. } => Option.None
+            }
+            match parsed {
+                Option.Some(v) => planarity_tol = v
+                Option.None => {
+                    std.sys.Stdio.write_out("error: invalid --planarity-tol: ${args[i]}\n") ?? ()
+                    return 2
+                }
+            }
+            i = i + 1
+        } else if arg.starts_with("-") {
+            std.sys.Stdio.write_out("error: unknown option: ${arg}\n") ?? ()
+            return 2
+        } else {
+            files.push(arg)
+        }
+    }
+    if files.len() == 0 {
+        std.sys.Stdio.write_out("${usage_text()}\n") ?? ()
+        return 2
+    }
+    let results: Vec<ValidationResult> = []
+    let all_ok = true
+    let nf = files.len()
+    for fi in 0..nf {
+        let r = validate_step_file(files[fi].clone(), !no_mesh, gmsh, planarity_tol, deflection)
+        if !r.is_ok() {
+            all_ok = false
+        }
+        results.push(r)
+    }
+    if as_json {
+        std.sys.Stdio.write_out("${results_to_json(results)}\n") ?? ()
+    } else {
+        let nr = results.len()
+        for ri in 0..nr {
+            print_result(results[ri].clone(), quiet)
+        }
+    }
+    if all_ok { 0 } else { 1 }
+}
+

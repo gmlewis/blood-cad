@@ -26,7 +26,7 @@
 escaping. No external dependencies.
 
 ### `sketch` — 2D profiles
-`Seg2` (line, arc), `Loop2` (closed segment loop with exact signed area and bounds),
+`Seg2` (line, arc, cubic Bezier), `Loop2` (closed segment loop with exact signed area and bounds),
 `Profile2D` (outer loop + holes, normalized windings), `Sketch2D` (centered fluent 2D kit),
 `PointPattern2D`, `HolePattern`, `Fit`. Profiles encode to flat arrays for the kernel's
 `bc_extrude` / `bc_revolve`.
@@ -133,7 +133,7 @@ library, and weakens the duplicate `rust_eh_personality` symbol so it links alon
 `State` holds a mutex-guarded registry of `solidcore_ops::Body` handles, tessellation meshes,
 import sessions, STEP export sessions, and multi-product assembly sessions. Booleans consume
 both operands; STEP export sessions take ownership and convert bodies to records via
-`to_record`. Extrusion builds record `Region2` loops with exact line/arc segments and calls
+`to_record`. Extrusion builds record `Region2` loops with exact line/arc/cubic segments and calls
 `solidcore_ops::prism::extrude_planar_regions`; revolutions use
 `solidcore_ops::sweep::revolve`; loft joins line/arc sections with `solidcore_ops::sweep::loft`;
 fillet/chamfer select record edges geometrically and call

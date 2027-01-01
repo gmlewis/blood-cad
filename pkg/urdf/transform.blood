@@ -1,0 +1,63 @@
+namespace urdf
+
+// Sibling `urdf` transform helpers adapted to `geom.Vec3` / `geom.Mat3` / `geom.Transform`.
+// Angles are radians (the URDF/SI boundary); convert with `geom.Angle` or `geom.deg_to_rad`
+// at the CAD boundary. `geom.Mat3.apply` is `Mat3.mul_vec`, `Matrix3x3.identity` is
+// `Mat3.identity`, and `geom.Transform` carries the same `rot`/`trans` fields.
+
+/// Sum of two vectors.
+pub fn v3_add(a: geom.Vec3, b: geom.Vec3) -> geom.Vec3 { a.add(b) }
+
+/// Difference `a - b`.
+pub fn v3_sub(a: geom.Vec3, b: geom.Vec3) -> geom.Vec3 { a.sub(b) }
+
+/// Scale a vector by a scalar.
+pub fn v3_scale(a: geom.Vec3, s: f64) -> geom.Vec3 { a.scale(s) }
+
+/// Dot product.
+pub fn v3_dot(a: geom.Vec3, b: geom.Vec3) -> f64 { a.dot(b) }
+
+/// Cross product.
+pub fn v3_cross(a: geom.Vec3, b: geom.Vec3) -> geom.Vec3 { a.cross(b) }
+
+/// Euclidean length.
+pub fn v3_len(a: geom.Vec3) -> f64 { a.length() }
+
+/// Unit vector in the same direction; the zero vector stays zero.
+pub fn v3_norm(a: geom.Vec3) -> geom.Vec3 { a.normalize() }
+
+/// Rotation matrix from fixed-axis roll, pitch, yaw (radians), `Rz(yaw) * Ry(pitch) * Rx(roll)`.
+pub fn rotation_matrix_rpy(roll: f64, pitch: f64, yaw: f64) -> geom.Mat3 {
+    geom.Mat3.from_euler_deg(
+        geom.rad_to_deg(roll), geom.rad_to_deg(pitch), geom.rad_to_deg(yaw),
+    )
+}
+
+/// Extract `(roll, pitch, yaw)` radians from a rotation matrix; gimbal lock reports roll 0.
+pub fn matrix_to_rpy(m: geom.Mat3) -> geom.Vec3 {
+    let e = m.to_euler_deg()
+    geom.Vec3 {
+        x: geom.deg_to_rad(e.x)
+        y: geom.deg_to_rad(e.y)
+        z: geom.deg_to_rad(e.z)
+    }
+}
+
+/// Rodrigues rotation matrix for a unit axis and angle in radians. A zero axis returns identity.
+pub fn rotation_matrix_axis_angle(axis: geom.Vec3, angle_rad: f64) -> geom.Mat3 {
+    let u = v3_norm(axis)
+    if u.length() <= 0.0 {
+        return geom.Mat3.identity()
+    }
+    geom.Mat3.from_axis_angle_deg(u, geom.rad_to_deg(angle_rad))
+}
+
+/// Rigid transform from a URDF origin (translation in meters, rotation from `rpy` radians).
+pub fn transform_from_origin(origin: Origin) -> geom.Transform {
+    origin.to_transform()
+}
+
+/// URDF origin from a rigid transform (translation kept in meters, rotation as `rpy` radians).
+pub fn transform_to_origin(t: geom.Transform) -> Origin {
+    Origin.from_transform(t)
+}

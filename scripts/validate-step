@@ -1,0 +1,6 @@
+#!/bin/sh
+# Validate STEP files: ISO 10303-21 envelope, real syntax, references, shell/edge topology,
+# orientation, planarity, and optional OCCT/gmsh tessellation checks.
+set -eu
+repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+exec blood run "$repo/tools/validate-step" -- "$@"

@@ -64,7 +64,7 @@ Queries on a node (all need `kernel.Solidcore`, fail `kernel.Error`):
 
 ## 2. Sketches and 2D profiles (`sketch`)
 
-`sketch.Sketch2D` — centered fluent 2D kit with exact line/arc segments:
+`sketch.Sketch2D` — centered fluent 2D kit with exact line/arc/cubic segments:
 
 ```blood
 let s = sketch.Sketch2D.rounded_rect(60.0, 40.0, 6.0)   // width, height, corner radius
@@ -85,6 +85,8 @@ Lower level `sketch.Loop2` / `sketch.Seg2` / `sketch.Profile2D`:
 `Loop2.rect`, `centered_rect`, `rounded_rect`, `circle(center, radius)`, `slot(length, width)`,
 `regular_polygon(sides, radius, start_deg)`, `polygon(points)`; `Loop2.signed_area`,
 `bounds(arc_segs)`, `polyline(arc_segs)`, `translate`, `rotate_deg`, `scale`, `reversed`.
+`Seg2` segments are `Seg2.Line`, `Seg2.Arc`, and `Seg2.Cubic` (cubic Bezier control points
+`p0`, `p1`, `p2`, `p3`); `Seg2.sample(n)` and `Loop2.signed_area` cover all three.
 `Profile2D.new(outer)`, `.add_hole(loop)`, `.with_hole_circle(x, y, diam)`,
 `.with_bolt_circle(cx, cy, count, bcd_radius, hole_diam, start_deg)`, `.area()`, `.normalized()`.
 

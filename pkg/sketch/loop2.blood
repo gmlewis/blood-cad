@@ -117,6 +117,17 @@ pub fn Loop2.signed_area(l: Loop2) -> f64 {
                 area += (p0.x * p1.y - p1.x * p0.y) * 0.5
                 area += radius * radius * 0.5 * (geom.deg_to_rad(sweep_deg) - geom.deg_to_rad(sweep_deg).sin())
             }
+            Seg2.Cubic { p0, p1, p2, p3 } => {
+                // Shoelace over 8 samples, matching the kernel's cubic area sampling.
+                let prev = p0
+                for k in 1..8 {
+                    let t = k.to_f64() / 8.0
+                    let pt = Seg2.cubic_point(p0, p1, p2, p3, t)
+                    area += (prev.x * pt.y - pt.x * prev.y) * 0.5
+                    prev = pt
+                }
+                area += (prev.x * p3.y - p3.x * prev.y) * 0.5
+            }
         }
     }
     area

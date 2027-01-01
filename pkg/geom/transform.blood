@@ -158,17 +158,18 @@ pub fn Mat3.from_axis_angle_deg(axis: Vec3, angle_deg: f64) -> Mat3 {
 
 /// Extract URDF `rpy` (rx, ry, rz) in degrees from a rotation matrix.
 pub fn Mat3.to_euler_deg(m: Mat3) -> Vec3 {
-    let sy = -m.m20
-    if sy > 1.0 || sy < -1.0 {
-        // Gimbal lock: roll = 0.
-        let ry = if sy > 0.0 { 90.0 } else { -90.0 }
-        let rx = rad_to_deg(std.f64.atan2(m.m12, m.m11))
-        return Vec3 { x: rx, y: ry, z: 0.0 }
+    let z = -m.m20
+    let clamped = if z < -1.0 { -1.0 } else if z > 1.0 { 1.0 } else { z }
+    let ry = std.f64.asin(clamped)
+    if std.f64.abs(std.f64.cos(ry)) > 1.0e-6 {
+        let rx = std.f64.atan2(m.m21, m.m22)
+        let rz = std.f64.atan2(m.m10, m.m00)
+        Vec3 { x: rad_to_deg(rx), y: rad_to_deg(ry), z: rad_to_deg(rz) }
+    } else {
+        // Gimbal lock: roll = 0, yaw absorbs the remaining rotation.
+        let rz = std.f64.atan2(-m.m01, m.m11)
+        Vec3 { x: 0.0, y: rad_to_deg(ry), z: rad_to_deg(rz) }
     }
-    let ry = std.f64.asin(sy)
-    let rx = std.f64.atan2(m.m21, m.m22)
-    let rz = std.f64.atan2(m.m10, m.m00)
-    Vec3 { x: rad_to_deg(rx), y: rad_to_deg(ry), z: rad_to_deg(rz) }
 }
 
 /// Rotation matrix `R` applied to a symmetric tensor: `R * I * R^T`.

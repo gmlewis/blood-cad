@@ -1,0 +1,118 @@
+namespace urdf
+
+fn tf_near(a: f64, b: f64) -> bool {
+    std.f64.abs(a - b) < 1.0e-9
+}
+
+fn tf_near_vec(a: geom.Vec3, b: geom.Vec3) -> bool {
+    tf_near(a.x, b.x) && tf_near(a.y, b.y) && tf_near(a.z, b.z)
+}
+
+fn tf_near_matrix(a: geom.Mat3, b: geom.Mat3) -> bool {
+    tf_near(a.m00, b.m00) && tf_near(a.m01, b.m01) && tf_near(a.m02, b.m02) &&
+    tf_near(a.m10, b.m10) && tf_near(a.m11, b.m11) && tf_near(a.m12, b.m12) &&
+    tf_near(a.m20, b.m20) && tf_near(a.m21, b.m21) && tf_near(a.m22, b.m22)
+}
+
+test "vector helpers" {
+    let a = geom.Vec3 { x: 1.0, y: 2.0, z: 3.0 }
+    let b = geom.Vec3 { x: 4.0, y: 5.0, z: 6.0 }
+    assert tf_near_vec(v3_add(a, b), geom.Vec3 { x: 5.0, y: 7.0, z: 9.0 })
+    assert tf_near_vec(v3_sub(b, a), geom.Vec3 { x: 3.0, y: 3.0, z: 3.0 })
+    assert tf_near_vec(v3_scale(a, 2.0), geom.Vec3 { x: 2.0, y: 4.0, z: 6.0 })
+    assert tf_near(v3_dot(a, b), 32.0)
+    assert tf_near_vec(
+        v3_cross(geom.Vec3.unit_x(), geom.Vec3.unit_y()),
+        geom.Vec3 { x: 0.0, y: 0.0, z: 1.0 },
+    )
+    assert tf_near(v3_len(geom.Vec3 { x: 3.0, y: 4.0, z: 0.0 }), 5.0)
+    assert tf_near_vec(v3_norm(geom.Vec3.zero()), geom.Vec3.zero())
+    assert tf_near_vec(v3_norm(geom.Vec3 { x: 2.0, y: 0.0, z: 0.0 }), geom.Vec3.unit_x())
+}
+
+test "rpy to matrix to rpy roundtrips" {
+    let pi_2 = std.f64.PI * 0.5
+    let angles: Vec<(f64, f64, f64)> = [
+        (0.0, 0.0, 0.0),
+        (0.3, -0.4, 0.5),
+        (pi_2, 0.0, 0.0),
+        (0.0, 0.0, pi_2),
+        (0.1, 1.2, -0.7),
+        (pi_2, pi_2, pi_2),
+    ]
+    let n = angles.len()
+    for i in 0..n {
+        let ang = angles[i]
+        let m = rotation_matrix_rpy(ang.0, ang.1, ang.2)
+        let rpy = matrix_to_rpy(m)
+        let m2 = rotation_matrix_rpy(rpy.x, rpy.y, rpy.z)
+        assert tf_near_matrix(m, m2)
+    }
+}
+
+test "gimbal lock pitch extraction" {
+    let m = rotation_matrix_rpy(0.0, std.f64.PI * 0.5, 0.6)
+    let rpy = matrix_to_rpy(m)
+    assert tf_near(rpy.x, 0.0)
+    assert tf_near(rpy.y, std.f64.PI * 0.5)
+    assert tf_near(rpy.z, 0.6)
+}
+
+test "axis angle rotates x into y" {
+    let m = rotation_matrix_axis_angle(geom.Vec3.unit_z(), std.f64.PI * 0.5)
+    assert tf_near_vec(m.mul_vec(geom.Vec3.unit_x()), geom.Vec3.unit_y())
+    let m2 = rotation_matrix_axis_angle(geom.Vec3.zero(), 1.0)
+    assert tf_near_matrix(m2, geom.Mat3.identity())
+}
+
+test "transform compose and inverse" {
+    let t = transform_from_origin(Origin.new(
+        geom.Vec3 { x: 1.0, y: 2.0, z: 3.0 },
+        geom.Vec3 { x: 0.2, y: -0.3, z: 0.4 },
+    ))
+    let ident = t.compose(t.inverse())
+    assert tf_near_matrix(ident.rot, geom.Mat3.identity())
+    assert tf_near_vec(ident.trans, geom.Vec3.zero())
+    let p = geom.Vec3 { x: 0.5, y: -1.0, z: 2.5 }
+    let m = rotation_matrix_rpy(0.2, -0.3, 0.4)
+    let expected = v3_add(m.mul_vec(p), t.trans)
+    assert tf_near_vec(t.apply_point(p), expected)
+}
+
+test "transform to origin roundtrip" {
+    let o = Origin.new(
+        geom.Vec3 { x: 0.1, y: 0.2, z: 0.3 },
+        geom.Vec3 { x: 0.4, y: 0.5, z: 0.6 },
+    )
+    let o2 = transform_to_origin(transform_from_origin(o))
+    assert tf_near_vec(o2.xyz, o.xyz)
+    let m1 = rotation_matrix_rpy(o.rpy.x, o.rpy.y, o.rpy.z)
+    let m2 = rotation_matrix_rpy(o2.rpy.x, o2.rpy.y, o2.rpy.z)
+    assert tf_near_matrix(m1, m2)
+}
+
+test "length arithmetic with units methods" {
+    let a = geom.Length.m(0.5)
+    let b = geom.Length.cm(25.0)
+    assert tf_near(a.add(b).to_m(), 0.75)
+    assert tf_near(a.sub(b).to_m(), 0.25)
+    assert tf_near(a.neg().to_m(), -0.5)
+    assert tf_near(a.scale(3.0).to_m(), 1.5)
+}
+
+test "angle arithmetic with units methods" {
+    let sum = geom.Angle.deg(30.0).add(geom.Angle.deg(60.0))
+    assert tf_near(sum.to_deg(), 90.0)
+    let diff = geom.Angle.deg(90.0).sub(geom.Angle.deg(45.0))
+    assert tf_near(diff.to_deg(), 45.0)
+    assert tf_near(geom.Angle.deg(45.0).neg().to_deg(), -45.0)
+}
+
+test "mass arithmetic with units methods" {
+    let a = geom.Mass.kg(1.0)
+    let b = geom.Mass.grams(250.0)
+    assert tf_near(a.add(b).to_kg(), 1.25)
+    assert tf_near(a.sub(b).to_kg(), 0.75)
+    assert tf_near(geom.Mass.kg(2.0).to_grams(), 2000.0)
+    assert tf_near(geom.Mass.lbs(1.0).to_kg(), 0.45359237)
+}

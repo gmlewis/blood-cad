@@ -328,7 +328,8 @@ fn reverse_loop(segs: &mut Vec<Seg2>) {
 
 /// Decode encoded profile loops into `Region2` values.
 ///
-/// Segment encoding: `types[i]` 0 = line (`data`: x0,y0,x1,y1), 1 = arc (`data`: cx,cy,r,start,sweep).
+/// Segment encoding: `types[i]` 0 = line (`data`: x0,y0,x1,y1), 1 = arc (`data`: cx,cy,r,start,sweep),
+/// 2 = cubic Bezier (`data`: p0.x,p0.y,p1.x,p1.y,p2.x,p2.y,p3.x,p3.y).
 /// Loop `l` spans segments `starts[l] .. starts[l] + counts[l]`; `roles[l]` 0 starts a region
 /// with this loop as its outer boundary, 1 adds it as a hole to the current region.
 unsafe fn decode_regions(
@@ -363,7 +364,7 @@ unsafe fn decode_regions(
                 let b = RVec2::new(data[cursor + 2], data[cursor + 3]);
                 cursor += 4;
                 Seg2::Line { a, b }
-            } else {
+            } else if ty == 1 {
                 if cursor + 5 > data.len() {
                     return Err("profile arc data out of range".to_string());
                 }
@@ -373,6 +374,18 @@ unsafe fn decode_regions(
                 let sweep = data[cursor + 4];
                 cursor += 5;
                 Seg2::Arc { center, radius, start, sweep }
+            } else if ty == 2 {
+                if cursor + 8 > data.len() {
+                    return Err("profile cubic data out of range".to_string());
+                }
+                let p0 = RVec2::new(data[cursor], data[cursor + 1]);
+                let p1 = RVec2::new(data[cursor + 2], data[cursor + 3]);
+                let p2 = RVec2::new(data[cursor + 4], data[cursor + 5]);
+                let p3 = RVec2::new(data[cursor + 6], data[cursor + 7]);
+                cursor += 8;
+                Seg2::Cubic { p0, p1, p2, p3 }
+            } else {
+                return Err(format!("unknown profile segment type {ty}"));
             };
             segs.push(seg);
         }
@@ -1341,7 +1354,7 @@ pub unsafe extern "C" fn bc_loft(
                 let b = RVec2::new(data[cursor + 2], data[cursor + 3]);
                 cursor += 4;
                 Seg2::Line { a, b }
-            } else {
+            } else if ty == 1 {
                 if cursor + 5 > data.len() {
                     return fail(&mut st, "loft arc data out of range".to_string());
                 }
@@ -1351,6 +1364,18 @@ pub unsafe extern "C" fn bc_loft(
                 let sweep = data[cursor + 4];
                 cursor += 5;
                 Seg2::Arc { center, radius, start, sweep }
+            } else if ty == 2 {
+                if cursor + 8 > data.len() {
+                    return fail(&mut st, "loft cubic data out of range".to_string());
+                }
+                let p0 = RVec2::new(data[cursor], data[cursor + 1]);
+                let p1 = RVec2::new(data[cursor + 2], data[cursor + 3]);
+                let p2 = RVec2::new(data[cursor + 4], data[cursor + 5]);
+                let p3 = RVec2::new(data[cursor + 6], data[cursor + 7]);
+                cursor += 8;
+                Seg2::Cubic { p0, p1, p2, p3 }
+            } else {
+                return fail(&mut st, format!("unknown loft segment type {ty}"));
             };
             segs.push(seg);
         }

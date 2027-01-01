@@ -212,6 +212,21 @@ test "robot builders and lookups are immutable" {
     assert with_extra.extra.len() == 1
 }
 
+test "robot new accepts optional version and documentation" {
+    let plain = Robot.new("plain")
+    assert plain.version.is_none()
+    assert plain.documentation == ""
+    let full = Robot.new("full", Option.Some("1.0"), "doc")
+    assert full.version == Option.Some("1.0")
+    assert full.documentation == "doc"
+    let xml = full.to_urdf_xml()
+    assert xml.contains("<robot name=\"full\" version=\"1.0\">")
+    assert xml.contains("doc")
+    let named = Robot.new("named", Option.None, "documentation")
+    assert named.version.is_none()
+    assert named.documentation == "documentation"
+}
+
 test "Link.with_colored_body and with_colored_body add paired visual and collision" {
     let cyl = Geometry.cylinder(0.04, 0.10)
     let base = Link.new("base")

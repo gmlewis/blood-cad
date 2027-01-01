@@ -1,0 +1,350 @@
+namespace validate_step
+
+fn test_wrap(data: str) -> str {
+    "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nENDSEC;\nDATA;\n${data}\nENDSEC;\nEND-ISO-10303-21;\n"
+}
+
+fn test_cylinder(seam_down: str, bottom_lateral: str) -> str {
+    let lines: Vec<str> = [
+        "#1=CARTESIAN_POINT('',(5.0,0.0,0.0));",
+        "#2=CARTESIAN_POINT('',(5.0,0.0,10.0));",
+        "#3=CARTESIAN_POINT('',(0.0,0.0,0.0));",
+        "#4=CARTESIAN_POINT('',(0.0,0.0,10.0));",
+        "#5=DIRECTION('',(0.0,0.0,1.0));",
+        "#6=DIRECTION('',(1.0,0.0,0.0));",
+        "#7=AXIS2_PLACEMENT_3D('',#3,#5,#6);",
+        "#8=AXIS2_PLACEMENT_3D('',#4,#5,#6);",
+        "#9=VERTEX_POINT('',#1);",
+        "#10=VERTEX_POINT('',#2);",
+        "#11=CIRCLE('',#7,5.0);",
+        "#12=CIRCLE('',#8,5.0);",
+        "#13=VECTOR('',#5,1.0);",
+        "#14=LINE('',#1,#13);",
+        "#20=EDGE_CURVE('',#9,#10,#14,.T.);",
+        "#21=EDGE_CURVE('',#9,#9,#11,.T.);",
+        "#22=EDGE_CURVE('',#10,#10,#12,.T.);",
+        "#30=ORIENTED_EDGE('',*,*,#20,.T.);",
+        "#31=ORIENTED_EDGE('',*,*,#22,.F.);",
+        "#32=ORIENTED_EDGE('',*,*,#20,.${seam_down}.);",
+        "#33=ORIENTED_EDGE('',*,*,#21,.${bottom_lateral}.);",
+        "#34=ORIENTED_EDGE('',*,*,#21,.F.);",
+        "#35=ORIENTED_EDGE('',*,*,#22,.T.);",
+        "#40=EDGE_LOOP('',(#30,#31,#32,#33));",
+        "#41=EDGE_LOOP('',(#34));",
+        "#42=EDGE_LOOP('',(#35));",
+        "#50=FACE_OUTER_BOUND('',#40,.T.);",
+        "#51=FACE_OUTER_BOUND('',#41,.T.);",
+        "#52=FACE_OUTER_BOUND('',#42,.T.);",
+        "#60=CYLINDRICAL_SURFACE('',#7,5.0);",
+        "#61=PLANE('',#7);",
+        "#62=PLANE('',#8);",
+        "#70=ADVANCED_FACE('',(#50),#60,.T.);",
+        "#71=ADVANCED_FACE('',(#51),#61,.T.);",
+        "#72=ADVANCED_FACE('',(#52),#62,.T.);",
+        "#80=CLOSED_SHELL('',(#70,#71,#72));",
+        "#81=MANIFOLD_SOLID_BREP('',#80);",
+    ]
+    test_wrap(std.text.join(lines, "\n"))
+}
+
+fn test_planar_face(z4: str) -> str {
+    let data: Vec<str> = [
+        "#1=CARTESIAN_POINT('',(0.0,0.0,0.0));",
+        "#2=CARTESIAN_POINT('',(10.0,0.0,0.0));",
+        "#3=CARTESIAN_POINT('',(10.0,10.0,0.0));",
+        "#4=CARTESIAN_POINT('',(0.0,10.0,${z4}));",
+        "#5=DIRECTION('',(0.0,0.0,1.0));",
+        "#6=DIRECTION('',(1.0,0.0,0.0));",
+        "#7=AXIS2_PLACEMENT_3D('',#1,#5,#6);",
+        "#8=VERTEX_POINT('',#1);",
+        "#9=VERTEX_POINT('',#2);",
+        "#10=VERTEX_POINT('',#3);",
+        "#11=VERTEX_POINT('',#4);",
+        "#12=CIRCLE('',#7,1.0);",
+        "#13=EDGE_CURVE('',#8,#9,#12,.T.);",
+        "#14=EDGE_CURVE('',#9,#10,#12,.T.);",
+        "#15=EDGE_CURVE('',#10,#11,#12,.T.);",
+        "#16=EDGE_CURVE('',#11,#8,#12,.T.);",
+        "#17=ORIENTED_EDGE('',*,*,#13,.T.);",
+        "#18=ORIENTED_EDGE('',*,*,#14,.T.);",
+        "#19=ORIENTED_EDGE('',*,*,#15,.T.);",
+        "#20=ORIENTED_EDGE('',*,*,#16,.T.);",
+        "#21=EDGE_LOOP('',(#17,#18,#19,#20));",
+        "#22=FACE_OUTER_BOUND('',#21,.T.);",
+        "#23=PLANE('',#7);",
+        "#24=ADVANCED_FACE('',(#22),#23,.T.);",
+    ]
+    test_wrap(std.text.join(data, "\n"))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Ported sibling main_wbtest.mbt cases
+
+test "valid reals" {
+    let text = test_wrap("#1=CARTESIAN_POINT('',(1.0E-9,2.,3.0));")
+    assert check_reals(text).ok
+}
+
+test "lowercase exponent fails" {
+    let text = test_wrap("#1=CARTESIAN_POINT('',(1.0e-9,2.,3.0));")
+    assert !check_reals(text).ok
+}
+
+test "exponent needs decimal point" {
+    let text = test_wrap("#1=FOO(1E-9,2.,3.0);")
+    assert !check_reals(text).ok
+}
+
+test "real needs leading digit" {
+    let text = test_wrap("#1=CARTESIAN_POINT('',(.5,2.,3.0));")
+    assert !check_reals(text).ok
+}
+
+test "strings and comments are ignored" {
+    let text = test_wrap("#1=CARTESIAN_POINT('name 1.0e-9',(0.0,0.0,0.0)); /* 1.0e-9 */")
+    assert check_reals(text).ok
+}
+
+test "envelope check" {
+    assert check_envelope(test_wrap("")).ok
+    assert !check_envelope("DATA;").ok
+}
+
+test "seam edge is valid topology" {
+    let checks = check_topology(parse_entities(test_cylinder("F", "T")))
+    assert checks.len() == 3
+    let n = checks.len()
+    for i in 0..n {
+        assert checks[i].ok
+    }
+}
+
+test "seam with same orientation fails" {
+    let checks = check_topology(parse_entities(test_cylinder("T", "T")))
+    let found_orientation_fail = false
+    let n = checks.len()
+    for i in 0..n {
+        let c = checks[i]
+        if !c.ok && c.name == "orientation" {
+            found_orientation_fail = true
+        }
+    }
+    assert found_orientation_fail
+}
+
+test "bottom edge used same direction fails orientation" {
+    let checks = check_topology(parse_entities(test_cylinder("F", "F")))
+    let found_orientation_fail = false
+    let n = checks.len()
+    for i in 0..n {
+        let c = checks[i]
+        if !c.ok && c.name == "orientation" {
+            found_orientation_fail = true
+        }
+    }
+    assert found_orientation_fail
+}
+
+test "reversed face bound flips loop direction" {
+    let text = test_cylinder("F", "T")
+    assert text.contains("#50=FACE_OUTER_BOUND('',#40,.T.);")
+    let t1 = text.replace("#50=FACE_OUTER_BOUND('',#40,.T.);", "#50=FACE_OUTER_BOUND('',#40,.F.);")
+    assert t1.contains("#30=ORIENTED_EDGE('',*,*,#20,.T.);")
+    let t2 = t1.replace("#30=ORIENTED_EDGE('',*,*,#20,.T.);", "#30=ORIENTED_EDGE('',*,*,#20,.F.);")
+    let t3 = t2.replace("#31=ORIENTED_EDGE('',*,*,#22,.F.);", "#31=ORIENTED_EDGE('',*,*,#22,.T.);")
+    let t4 = t3.replace("#32=ORIENTED_EDGE('',*,*,#20,.F.);", "#32=ORIENTED_EDGE('',*,*,#20,.T.);")
+    let t5 = t4.replace("#33=ORIENTED_EDGE('',*,*,#21,.T.);", "#33=ORIENTED_EDGE('',*,*,#21,.F.);")
+    let checks = check_topology(parse_entities(t5))
+    let n = checks.len()
+    for i in 0..n {
+        assert checks[i].ok
+    }
+}
+
+test "assembly marker detected" {
+    assert !is_assembly_document(test_wrap(""))
+    let text = test_wrap("#1=NEXT_ASSEMBLY_USAGE_OCCURRENCE('1','a','b',#2,#3,$);")
+    assert is_assembly_document(text)
+    assert !is_assembly_document(test_wrap("/* NEXT_ASSEMBLY_USAGE_OCCURRENCE */"))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Additional ports and coverage
+
+test "references report missing ids" {
+    let text = test_wrap("#1=CARTESIAN_POINT('',(0.0,0.0,0.0));\n#2=LINE('',#1,#9);")
+    let c = check_references(parse_entities(text))
+    assert !c.ok
+    assert c.detail.contains("#2 -> #9")
+}
+
+test "references pass when every id resolves" {
+    let text = test_wrap("#1=CARTESIAN_POINT('',(0.0,0.0,0.0));\n#2=LINE('',#1,#1);")
+    let c = check_references(parse_entities(text))
+    assert c.ok
+    assert c.detail.contains("2 entities, all references resolve")
+}
+
+test "planarity accepts a flat face" {
+    let c = check_planarity(parse_entities(test_planar_face("0.0")), 0.01)
+    assert c.ok
+    assert c.detail.contains("1 PLANE faces, worst deviation 0")
+}
+
+test "planarity rejects a lifted vertex" {
+    let c = check_planarity(parse_entities(test_planar_face("0.5")), 0.01)
+    assert !c.ok
+    assert c.detail.contains("1 PLANE faces deviate more than 0.01 mm")
+    assert c.detail.contains("on face #24")
+}
+
+test "planarity tolerance is configurable" {
+    let c = check_planarity(parse_entities(test_planar_face("0.5")), 1.0)
+    assert c.ok
+}
+
+test "parse_call splits nested args" {
+    let parsed = parse_call("FOO('a,b',BAR(1,2),#3,.T.)")
+    match parsed {
+        Option.Some((name, args)) => {
+            assert name == "FOO"
+            assert args.len() == 4
+            assert args[0] == "'a,b'"
+            assert args[1] == "BAR(1,2)"
+            assert args[2] == "#3"
+            assert args[3] == ".T."
+        }
+        Option.None => assert false
+    }
+}
+
+test "parse_refs_list collects every id" {
+    let refs = parse_refs_list("(#1,#22,#333)")
+    assert refs.len() == 3
+    assert refs[0] == 1
+    assert refs[1] == 22
+    assert refs[2] == 333
+}
+
+test "validate json pretty matches sibling layout" {
+    let checks: Vec<Check> = []
+    checks.push(check_make("name", true, "detail", false))
+    let r = ValidationResult { path: "a.step", checks: checks }
+    let json = r.to_json_pretty()
+    let expected = "  {\n    \"path\": \"a.step\",\n    \"ok\": true,\n    \"checks\": [\n      {\n        \"name\": \"name\",\n        \"ok\": true,\n        \"skipped\": false,\n        \"detail\": \"detail\"\n      }\n    ]\n  }"
+    assert json == expected
+    let results: Vec<ValidationResult> = [r.clone(), r]
+    let arr = results_to_json(results)
+    assert arr.starts_with("[\n")
+    assert arr.ends_with("\n]")
+    assert arr.contains("  },\n  {\n")
+}
+
+test "json escape handles quotes backslashes and control characters" {
+    let escaped = json_escape("a\"b\\c\nd\te")
+    assert escaped == "a\\\"b\\\\c\\nd\\te"
+}
+
+test "stl_edges counts open edges of an open quad" {
+    let v0: (f64, f64, f64) = (0.0, 0.0, 0.0)
+    let v1: (f64, f64, f64) = (1.0, 0.0, 0.0)
+    let v2: (f64, f64, f64) = (1.0, 1.0, 0.0)
+    let v3: (f64, f64, f64) = (0.0, 1.0, 0.0)
+    let tris: Vec<((f64, f64, f64), (f64, f64, f64), (f64, f64, f64))> = [
+        (v0, v1, v2),
+        (v0, v2, v3),
+    ]
+    let (nt, edges, open_edges, nonmanifold, degenerate) = stl_edges(tris)
+    assert nt == 2
+    assert edges == 5
+    assert open_edges == 4
+    assert nonmanifold == 0
+    assert degenerate == 0
+}
+
+test "stl_edges ignores degenerate facets and reports non-manifold edges" {
+    let v0: (f64, f64, f64) = (0.0, 0.0, 0.0)
+    let v1: (f64, f64, f64) = (1.0, 0.0, 0.0)
+    let v2: (f64, f64, f64) = (1.0, 1.0, 0.0)
+    let v3: (f64, f64, f64) = (0.0, 1.0, 0.0)
+    let tris: Vec<((f64, f64, f64), (f64, f64, f64), (f64, f64, f64))> = [
+        (v0, v1, v2),
+        (v0, v2, v3),
+        (v0, v1, v2),
+        (v0, v0, v1),
+    ]
+    let (nt, _edges, open_edges, nonmanifold, degenerate) = stl_edges(tris)
+    assert nt == 3
+    assert open_edges == 2
+    assert nonmanifold == 1
+    assert degenerate == 1
+}
+
+test "parse_stl_triangles reads ascii stl" {
+    let text = "solid s\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid s\n"
+    let tris = parse_stl_triangles(std.bytes.of_str(text))
+    assert tris.len() == 1
+    let (a, b, c) = tris[0]
+    assert a == (0.0, 0.0, 0.0)
+    assert b == (1.0, 0.0, 0.0)
+    assert c == (0.0, 1.0, 0.0)
+}
+
+test "parse_stl_triangles reads binary stl" {
+    let buf: Vec<u8> = []
+    for i in 0..80 {
+        buf.push(0u8)
+    }
+    buf.push(1u8)
+    buf.push(0u8)
+    buf.push(0u8)
+    buf.push(0u8)
+    // normal (ignored) + 3 vertices
+    let floats: Vec<f32> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 2.0, 0.0]
+    let nf = floats.len()
+    for i in 0..nf {
+        let bits = std.f32.to_bits(floats[i])
+        buf.push((bits & 255u32).to_u8())
+        buf.push(((bits >> 8) & 255u32).to_u8())
+        buf.push(((bits >> 16) & 255u32).to_u8())
+        buf.push(((bits >> 24) & 255u32).to_u8())
+    }
+    buf.push(0u8)
+    buf.push(0u8)
+    let tris = parse_stl_triangles(buf)
+    assert tris.len() == 1
+    let (a, b, c) = tris[0]
+    assert a == (0.0, 0.0, 0.0)
+    assert b == (1.0, 0.0, 0.0)
+    assert c == (0.0, 2.0, 0.0)
+}
+
+test "check_nbshapes_zero sums integers on the NbShapes line" {
+    assert check_nbshapes_zero("NbShapes: 0\n")
+    assert !check_nbshapes_zero("NbShapes: 1 solid\n")
+    assert !check_nbshapes_zero("no shapes line here\n")
+}
+
+test "tail_lines keeps the last non-empty lines" {
+    let t = tail_lines("\na\n\nb\nc\nd\n", 3)
+    assert t == "b; c; d"
+}
+
+test "simple-box fixture passes pure checks" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("pkg/step/testdata/simple-box.step.txt")?
+        assert check_envelope(text).ok
+        assert check_reals(text).ok
+        let model = parse_entities(text)
+        assert check_references(model).ok
+        let topo = check_topology(model)
+        assert topo.len() == 3
+        let nt = topo.len()
+        for i in 0..nt {
+            assert topo[i].ok
+        }
+        assert topo[0].detail.contains("1 solids, 1 closed shells, 6 faces")
+        assert check_planarity(model, 0.01).ok
+        assert !is_assembly_document(text)
+    }
+}

@@ -73,12 +73,15 @@ pub struct Robot {
     pub extra: Vec<RawXmlNode>
 }
 
-/// Empty robot with the given name.
-pub fn Robot.new(move name: str) -> Robot {
+/// Empty robot with the given name; optional `version` and `documentation` fill the
+/// `<robot>` element attributes/text.
+pub fn Robot.new(
+    move name: str, version: Option<str> = Option.None, documentation: str = "",
+) -> Robot {
     Robot {
         name
-        version: Option.None
-        documentation: ""
+        version: version.clone()
+        documentation: documentation.clone()
         materials: []
         links: []
         joints: []

@@ -1,0 +1,7 @@
+namespace validate_step
+
+/// Validate STEP files: `validate-step [--no-mesh] [--gmsh] [--deflection MM]
+/// [--planarity-tol MM] [--json] [--quiet] <file.step> [...]`.
+pub fn main() -> u8 needs { std.sys.Host } {
+    run_cli(std.os.args())
+}

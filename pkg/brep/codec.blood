@@ -35,6 +35,17 @@ fn encode_loop(move enc: EncodedProfile, loop_segs: Vec<sketch.Seg2>, role: u8) 
                 data.push(geom.deg_to_rad(start_deg))
                 data.push(geom.deg_to_rad(sweep_deg))
             }
+            sketch.Seg2.Cubic { p0, p1, p2, p3 } => {
+                types.push(2)
+                data.push(p0.x)
+                data.push(p0.y)
+                data.push(p1.x)
+                data.push(p1.y)
+                data.push(p2.x)
+                data.push(p2.y)
+                data.push(p3.x)
+                data.push(p3.y)
+            }
         }
     }
     EncodedProfile { types, data, roles, starts, counts }
@@ -110,6 +121,17 @@ pub fn encode_loft_sections(sections: Vec<LoftSection>) -> EncodedLoft {
                     data.push(radius)
                     data.push(geom.deg_to_rad(start_deg))
                     data.push(geom.deg_to_rad(sweep_deg))
+                }
+                sketch.Seg2.Cubic { p0, p1, p2, p3 } => {
+                    types.push(2)
+                    data.push(p0.x)
+                    data.push(p0.y)
+                    data.push(p1.x)
+                    data.push(p1.y)
+                    data.push(p2.x)
+                    data.push(p2.y)
+                    data.push(p3.x)
+                    data.push(p3.y)
                 }
             }
         }

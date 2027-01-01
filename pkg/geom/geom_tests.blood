@@ -23,6 +23,30 @@ test "euler rotations compose as Rz Ry Rx" {
     assert std.f64.abs(q.y - 1.0) < 1.0e-12
 }
 
+test "euler extraction round trips and handles gimbal lock" {
+    let cases: Vec<(f64, f64, f64)> = [
+        (0.0, 0.0, 0.0),
+        (17.0, -23.0, 29.0),
+        (90.0, 0.0, 0.0),
+        (0.0, 0.0, 90.0),
+        (5.0, 69.0, -40.0),
+    ]
+    let n = cases.len()
+    for i in 0..n {
+        let c = cases[i]
+        let m = Mat3.from_euler_deg(c.0, c.1, c.2)
+        let rpy = m.to_euler_deg()
+        let m2 = Mat3.from_euler_deg(rpy.x, rpy.y, rpy.z)
+        let a = m.mul_vec(Vec3 { x: 1.0, y: 0.0, z: 0.0 })
+        let b = m2.mul_vec(Vec3 { x: 1.0, y: 0.0, z: 0.0 })
+        assert a.near(b, 1.0e-9)
+    }
+    let locked = Mat3.from_euler_deg(0.0, 90.0, 34.0).to_euler_deg()
+    assert std.f64.abs(locked.x) < 1.0e-6
+    assert std.f64.abs(locked.y - 90.0) < 1.0e-6
+    assert std.f64.abs(locked.z - 34.0) < 1.0e-6
+}
+
 test "transform inverse round trips" {
     let t = Transform.from_euler_deg(30.0, -20.0, 50.0).with_translation(5.0, -7.0, 11.0)
     let p = Vec3 { x: 3.0, y: 4.0, z: 5.0 }

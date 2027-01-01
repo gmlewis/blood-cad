@@ -206,6 +206,7 @@ pkg/cli/                 cadcli: run_component / run_design command-line runner
 tools/gearbox_studio/    native GPUI gearbox designer + CLI + Blood code generator
 tools/actuator_studio/   native GPUI motorized actuator designer + CLI + Blood code generator
 tools/validate-urdf/     structural URDF validator CLI (`xml_syntax`, `links`, `joints`, `topology`)
+tools/validate-step/     STEP validator CLI (envelope, reals, references, topology, orientation, planarity, OCCT/gmsh)
 tools/step-stats/        parse-only STEP structure introspection (entity/surface counts, point bbox)
 package.lock             pins the public gmlewis/blood-gpui GPUI dependency
 examples/                bracket, flange, planetary, robot_arm, tree-repair + run-example.sh
@@ -246,8 +247,9 @@ Node features: `translate`, `rotate_x/y/z`, `rotate_axis`, `transform`, `union_w
 `Sketch2D.rect/rounded_rect/circle/slot/polygon/regular_polygon` with
 `with_hole_circle`, `with_bolt_circle`, `with_pattern_holes`, `with_rect_hole`,
 `with_slot_hole`, `with_polygon_hole`, `translate`, `rotate_deg`, `scale`, `to_profile`.
-`Profile2D` supports exact line and arc segments (`Seg2.Line`, `Seg2.Arc`) so extruded circles
-produce true cylindrical faces.
+`Profile2D` supports exact line, arc, and cubic Bezier segments (`Seg2.Line`, `Seg2.Arc`,
+`Seg2.Cubic`) so extruded circles produce true cylindrical faces and cubic contours extrude
+as exact NURBS surfaces.
 
 ### Components — `cad`
 
@@ -309,7 +311,7 @@ let report = comp.analyze()
 `kernel/src/lib.rs` exposes a C ABI (`bc_*`) over SolidCore:
 
 - primitives (`bc_box`, `bc_cylinder`, `bc_cone`, `bc_sphere`, `bc_torus`),
-- profile extrusion with exact line/arc loops and holes (`bc_extrude`), revolution (`bc_revolve`),
+- profile extrusion with exact line/arc/cubic loops and holes (`bc_extrude`), revolution (`bc_revolve`),
   multi-section loft (`bc_loft`),
 - booleans union/subtract/intersect (`bc_boolean`), rigid transforms (`bc_transform`),
 - edge round/chamfer by geometric selector (`bc_blend_edges`), shell (`bc_shell`),

@@ -9,12 +9,31 @@ pub enum Seg2 {
     /// Circular arc about `center` starting at angle `start_deg`, sweeping `sweep_deg`
     /// counter-clockwise when positive.
     Arc { center: geom.Vec2, radius: f64, start_deg: f64, sweep_deg: f64 }
+    /// Cubic Bezier curve with control points `p0` (start), `p1`, `p2`, and `p3` (end).
+    Cubic { p0: geom.Vec2, p1: geom.Vec2, p2: geom.Vec2, p3: geom.Vec2 }
 }
 
 pub fn Seg2.line(a: geom.Vec2, b: geom.Vec2) -> Seg2 { Seg2.Line { a, b } }
 
 pub fn Seg2.arc(center: geom.Vec2, radius: f64, start_deg: f64, sweep_deg: f64) -> Seg2 {
     Seg2.Arc { center, radius, start_deg, sweep_deg }
+}
+
+pub fn Seg2.cubic(p0: geom.Vec2, p1: geom.Vec2, p2: geom.Vec2, p3: geom.Vec2) -> Seg2 {
+    Seg2.Cubic { p0, p1, p2, p3 }
+}
+
+/// Point on the cubic Bezier at parameter `t` in `[0, 1]`.
+pub fn Seg2.cubic_point(p0: geom.Vec2, p1: geom.Vec2, p2: geom.Vec2, p3: geom.Vec2, t: f64) -> geom.Vec2 {
+    let u = 1.0 - t
+    let b0 = u * u * u
+    let b1 = 3.0 * u * u * t
+    let b2 = 3.0 * u * t * t
+    let b3 = t * t * t
+    geom.Vec2 {
+        x: b0 * p0.x + b1 * p1.x + b2 * p2.x + b3 * p3.x,
+        y: b0 * p0.y + b1 * p1.y + b2 * p2.y + b3 * p3.y,
+    }
 }
 
 /// Start point of the segment.
@@ -24,6 +43,7 @@ pub fn Seg2.start(s: Seg2) -> geom.Vec2 {
         Seg2.Arc { center, radius, start_deg, .. } => {
             geom.Vec2 { x: center.x + radius * geom.deg_to_rad(start_deg).cos(), y: center.y + radius * geom.deg_to_rad(start_deg).sin() }
         }
+        Seg2.Cubic { p0, .. } => p0
     }
 }
 
@@ -35,6 +55,7 @@ pub fn Seg2.end(s: Seg2) -> geom.Vec2 {
             let ang = geom.deg_to_rad(start_deg + sweep_deg)
             geom.Vec2 { x: center.x + radius * ang.cos(), y: center.y + radius * ang.sin() }
         }
+        Seg2.Cubic { p3, .. } => p3
     }
 }
 
@@ -48,6 +69,7 @@ pub fn Seg2.reversed(s: Seg2) -> Seg2 {
             start_deg: start_deg + sweep_deg,
             sweep_deg: -sweep_deg,
         }
+        Seg2.Cubic { p0, p1, p2, p3 } => Seg2.Cubic { p0: p3, p1: p2, p2: p1, p3: p0 }
     }
 }
 
@@ -61,6 +83,12 @@ pub fn Seg2.translate(s: Seg2, dx: f64, dy: f64) -> Seg2 {
             start_deg,
             sweep_deg,
         }
+        Seg2.Cubic { p0, p1, p2, p3 } => Seg2.Cubic {
+            p0: p0.add(shift),
+            p1: p1.add(shift),
+            p2: p2.add(shift),
+            p3: p3.add(shift),
+        }
     }
 }
 
@@ -73,6 +101,12 @@ pub fn Seg2.rotate_deg(s: Seg2, angle_deg: f64) -> Seg2 {
             start_deg: start_deg + angle_deg,
             sweep_deg,
         }
+        Seg2.Cubic { p0, p1, p2, p3 } => Seg2.Cubic {
+            p0: p0.rotate_deg(angle_deg),
+            p1: p1.rotate_deg(angle_deg),
+            p2: p2.rotate_deg(angle_deg),
+            p3: p3.rotate_deg(angle_deg),
+        }
     }
 }
 
@@ -84,6 +118,12 @@ pub fn Seg2.scale(s: Seg2, factor: f64) -> Seg2 {
             radius: radius * factor,
             start_deg,
             sweep_deg,
+        }
+        Seg2.Cubic { p0, p1, p2, p3 } => Seg2.Cubic {
+            p0: p0.scale(factor),
+            p1: p1.scale(factor),
+            p2: p2.scale(factor),
+            p3: p3.scale(factor),
         }
     }
 }
@@ -98,6 +138,15 @@ pub fn Seg2.sample(s: Seg2, arc_segs: u64) -> Vec<geom.Vec2> {
             for i in 0..n {
                 let ang = geom.deg_to_rad(start_deg + sweep_deg * (i.to_f64() / n.to_f64()))
                 out.push(geom.Vec2 { x: center.x + radius * ang.cos(), y: center.y + radius * ang.sin() })
+            }
+            out
+        }
+        Seg2.Cubic { p0, p1, p2, p3 } => {
+            let n = if arc_segs < 1 { 1 } else { arc_segs }
+            let out: Vec<geom.Vec2> = []
+            for i in 0..n {
+                let t = i.to_f64() / n.to_f64()
+                out.push(Seg2.cubic_point(p0, p1, p2, p3, t))
             }
             out
         }

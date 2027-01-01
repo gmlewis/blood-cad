@@ -144,6 +144,50 @@ test "loft through two squares forms a frustum" {
     }
 }
 
+test "extruded cubic bezier profile volume matches analytic area" {
+    provide { kernel.Solidcore } {
+        let lp = sketch.Loop2.new([
+            sketch.Seg2.Line { a: geom.Vec2 { x: 0.0, y: 0.0 }, b: geom.Vec2 { x: 10.0, y: 0.0 } },
+            sketch.Seg2.Cubic {
+                p0: geom.Vec2 { x: 10.0, y: 0.0 },
+                p1: geom.Vec2 { x: 10.0, y: 10.0 },
+                p2: geom.Vec2 { x: 0.0, y: 10.0 },
+                p3: geom.Vec2 { x: 0.0, y: 0.0 },
+            },
+        ])
+        let p = sketch.Profile2D.new(lp)
+        let n = Shape.extruded(p.clone(), geom.Plane.XY, 10.0).with_name("cubic-bulge")
+        let v = n.volume_mm3()?
+        // Analytic area between y = 0 and the cubic is 60 mm^2.
+        assert std.f64.abs(v - 600.0) / 600.0 < 1.0e-3
+        let b = n.bounds()?
+        assert std.f64.abs(b.max.y - 7.5) < 1.0e-6
+        assert std.f64.abs(b.max.z - 10.0) < 1.0e-9
+    }
+}
+
+test "lofted cubic bezier sections keep volume" {
+    provide { kernel.Solidcore } {
+        let lp = sketch.Loop2.new([
+            sketch.Seg2.Line { a: geom.Vec2 { x: 0.0, y: 0.0 }, b: geom.Vec2 { x: 10.0, y: 0.0 } },
+            sketch.Seg2.Cubic {
+                p0: geom.Vec2 { x: 10.0, y: 0.0 },
+                p1: geom.Vec2 { x: 10.0, y: 10.0 },
+                p2: geom.Vec2 { x: 0.0, y: 10.0 },
+                p3: geom.Vec2 { x: 0.0, y: 0.0 },
+            },
+        ])
+        let p = sketch.Profile2D.new(lp)
+        let s0 = brep.LoftSection.new(p.clone(), 0.0)
+        let s1 = brep.LoftSection.new(p, 10.0)
+        let n = brep.Shape.lofted([s0, s1], 1).with_name("cubic-loft")
+        let v = n.volume_mm3()?
+        assert std.f64.abs(v - 600.0) / 600.0 < 2.0e-2
+        let b = n.bounds()?
+        assert std.f64.abs(b.max.z - 10.0) < 1.0e-9
+    }
+}
+
 test "loft through twisted sections keeps volume" {
     provide { kernel.Solidcore } {
         let p = sketch.Profile2D.new(sketch.Loop2.centered_rect(10.0, 10.0))

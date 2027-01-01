@@ -24,12 +24,20 @@ pub fn DetailLevel.name(d: DetailLevel) -> str {
     }
 }
 
-/// Parses a detail level name (`simplified`, `detailed`, `fully-modeled`).
+/// Parse a detail-level option: `simplified`/`simple`, `detailed`/`detail`, and
+/// `fully-modeled`/`fully_modeled`/`full`. Anything else is `None`.
 pub fn parse_detail_level(s: str) -> Option<DetailLevel> {
-    if s == "simplified" { Option.Some(DetailLevel.Simplified) }
-    else if s == "detailed" { Option.Some(DetailLevel.Detailed) }
-    else if s == "fully-modeled" { Option.Some(DetailLevel.FullyModeled) }
+    if s == "simplified" || s == "simple" { Option.Some(DetailLevel.Simplified) }
+    else if s == "detailed" || s == "detail" { Option.Some(DetailLevel.Detailed) }
+    else if s == "fully-modeled" || s == "fully_modeled" || s == "full" {
+        Option.Some(DetailLevel.FullyModeled)
+    }
     else { Option.None }
+}
+
+/// The canonical CLI name of a detail level.
+pub fn detail_level_name(d: DetailLevel) -> str {
+    d.name()
 }
 
 /// How threads are represented in generated geometry.
@@ -48,12 +56,28 @@ pub fn ThreadRepresentation.name(t: ThreadRepresentation) -> str {
     }
 }
 
-/// Parses a thread representation name (`none`, `cosmetic`, `helical`).
+/// Parse a thread-representation option: `none`/empty, `cosmetic`, and `helical`.
 pub fn parse_thread_rep(s: str) -> Option<ThreadRepresentation> {
-    if s == "none" { Option.Some(ThreadRepresentation.ThreadNone) }
+    if s == "none" || s == "" { Option.Some(ThreadRepresentation.ThreadNone) }
     else if s == "cosmetic" { Option.Some(ThreadRepresentation.Cosmetic) }
     else if s == "helical" { Option.Some(ThreadRepresentation.Helical) }
     else { Option.None }
+}
+
+/// The canonical CLI name of a thread representation.
+pub fn thread_rep_name(t: ThreadRepresentation) -> str {
+    t.name()
+}
+
+/// The detail level implied by a thread override: a `Helical` request implies
+/// `FullyModeled`; the other modes keep the caller's detail level.
+pub fn detail_level_with_threads(
+    level: DetailLevel, threads: Option<ThreadRepresentation>,
+) -> DetailLevel {
+    match threads {
+        Option.Some(ThreadRepresentation.Helical) => DetailLevel.FullyModeled
+        _ => level
+    }
 }
 
 /// Resolved interpretation of a detail level for one component family.

@@ -1,0 +1,11 @@
+/// Validate a STEP file the way a strict importer or fabricator will: ISO 10303-21
+/// envelope, real-number syntax, reference resolution, shell/edge topology, orientation,
+/// PLANE face planarity, and optional OCCT/gmsh tessellation checks.
+Package {
+    name: "validate_step"
+    version: "0.1.0"
+    entry: "validate_step.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio, .Tty]
+    deps: []
+    test_caps: [.Fs]
+}

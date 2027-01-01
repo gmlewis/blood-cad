@@ -33,6 +33,57 @@ test "sketch holes subtract area and wind clockwise" {
     assert std.f64.abs(p.area() - expected) < 1.0e-6
 }
 
+test "cubic bezier segment geometry" {
+    let p0 = geom.Vec2 { x: 0.0, y: 0.0 }
+    let p1 = geom.Vec2 { x: 10.0 / 3.0, y: 0.0 }
+    let p2 = geom.Vec2 { x: 20.0 / 3.0, y: 0.0 }
+    let p3 = geom.Vec2 { x: 10.0, y: 0.0 }
+    let c = Seg2.cubic(p0, p1, p2, p3)
+    assert std.f64.abs(c.start().x - p0.x) < 1.0e-12 && std.f64.abs(c.start().y - p0.y) < 1.0e-12
+    assert std.f64.abs(c.end().x - p3.x) < 1.0e-12 && std.f64.abs(c.end().y - p3.y) < 1.0e-12
+    let r = c.reversed()
+    assert std.f64.abs(r.start().x - p3.x) < 1.0e-12 && std.f64.abs(r.end().x - p0.x) < 1.0e-12
+    let pts = c.sample(4)
+    assert pts.len() == 4
+    // Equally spaced control points trace a straight line at constant speed.
+    assert std.f64.abs(pts[1].x - 2.5) < 1.0e-9
+    assert std.f64.abs(pts[3].x - 7.5) < 1.0e-9
+    let moved = c.translate(1.0, 2.0)
+    assert std.f64.abs(moved.start().x - 1.0) < 1.0e-9
+    assert std.f64.abs(moved.start().y - 2.0) < 1.0e-9
+    let scaled = c.scale(2.0)
+    assert std.f64.abs(scaled.end().x - 20.0) < 1.0e-9
+    let rot = Seg2.cubic(
+        geom.Vec2.zero(),
+        geom.Vec2 { x: 1.0, y: 0.0 },
+        geom.Vec2 { x: 2.0, y: 1.0 },
+        geom.Vec2 { x: 3.0, y: 1.0 },
+    ).rotate_deg(90.0)
+    match rot {
+        Seg2.Cubic { p1: q1, p3: q3, .. } => {
+            assert std.f64.abs(q1.x) < 1.0e-9 && std.f64.abs(q1.y - 1.0) < 1.0e-9
+            assert std.f64.abs(q3.x + 1.0) < 1.0e-9 && std.f64.abs(q3.y - 3.0) < 1.0e-9
+        }
+        _ => assert false
+    }
+}
+
+test "cubic loop signed area matches sampled shoelace" {
+    let lp = Loop2.new([
+        Seg2.Line { a: geom.Vec2 { x: 0.0, y: 0.0 }, b: geom.Vec2 { x: 10.0, y: 0.0 } },
+        Seg2.Cubic {
+            p0: geom.Vec2 { x: 10.0, y: 0.0 },
+            p1: geom.Vec2 { x: 10.0, y: 10.0 },
+            p2: geom.Vec2 { x: 0.0, y: 10.0 },
+            p3: geom.Vec2 { x: 0.0, y: 0.0 },
+        },
+    ])
+    // 8-sample shoelace of the Bezier bulge (analytic area is 60 mm^2).
+    assert std.f64.abs(lp.signed_area() - 58.447265625) < 1.0e-6
+    let pts = lp.polyline(8)
+    assert pts.len() == 1 + 8
+}
+
 test "patterns place points" {
     let ring = PointPattern2D.ring(4, 20.0, 0.0, 0.0, 0.0)
     assert ring.points.len() == 4
