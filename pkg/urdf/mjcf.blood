@@ -245,9 +245,7 @@ fn mjcf_body_xml(r: Robot, link_idx: u64, level: u64, depth: u64) -> str {
         if off_zero {
             s.push(attr("diaginertia", fmt3(ten.ixx, ten.iyy, ten.izz)))
         } else {
-            // fullinertia takes the inertia matrix components; stored products are negated
-            // matrix off-diagonals.
-            s.push(attr("fullinertia", fmt6(ten.ixx, ten.iyy, ten.izz, -ten.ixy, -ten.ixz, -ten.iyz)))
+            s.push(attr("fullinertia", fmt6(ten.ixx, ten.iyy, ten.izz, ten.ixy, ten.ixz, ten.iyz)))
         }
         s.push("/>\n")
     }

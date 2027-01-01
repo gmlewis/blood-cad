@@ -536,8 +536,3 @@ pub fn Component.to_robot(c: Component) -> urdf.Robot {
     c.compile().to_robot()
 }
 
-/// Build the URDF robot at a posed configuration (`joint_positions` in radians/meters).
-pub fn Component.to_robot_posed(c: Component, joint_positions: Map<str, f64>) -> urdf.Robot {
-    let _ = joint_positions
-    c.to_robot()
-}

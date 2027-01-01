@@ -1,0 +1,147 @@
+namespace tree_repair
+
+/// Outer diameter of the insert in millimeters (fits the top opening of the pot).
+const OUTER_DIAM_MM: f64 = 128.0
+/// Height of the lower section in millimeters.
+const HEIGHT_MM: f64 = 25.0
+/// Height of the added top section in millimeters.
+const TOP_LAYER_HEIGHT_MM: f64 = 5.0
+/// Diameter of the central tree-trunk clearance bore in the lower section.
+const CENTER_HOLE_DIAM_MM: f64 = 38.0
+/// Diameter of the central bore in the added top section.
+const TOP_HOLE_DIAM_MM: f64 = 29.3
+/// Number of air-flow cutouts arranged around the bore.
+const CUTOUT_COUNT: u64 = 5
+/// Closest approach of each cutout to the disc center (leaves a 4 mm hub ring).
+const CUTOUT_INNER_RADIUS_MM: f64 = 23.0
+/// Farthest corner radius of each cutout (leaves a 16 mm perimeter rim).
+const CUTOUT_OUTER_RADIUS_MM: f64 = 48.0
+/// Angular half-spread of the cutout's outer corner centers in degrees.
+const CUTOUT_OUTER_HALF_ANGLE_DEG: f64 = 5.0
+/// Corner arc radius of each cutout in millimeters.
+const CUTOUT_CORNER_RADIUS_MM: f64 = 11.0
+/// Radius of the curved side arcs joining the corners (no straight edges).
+const CUTOUT_SIDE_RADIUS_MM: f64 = 18.0
+/// Angle of the first cutout in degrees (one cutout centered at the top of the disc).
+const CUTOUT_START_ANGLE_DEG: f64 = 90.0
+
+fn direction_deg(d: geom.Vec2) -> f64 {
+    geom.rad_to_deg(std.f64.atan2(d.y, d.x))
+}
+
+/// Counter-clockwise sweep in degrees from direction `from` to direction `to`.
+fn sweep_deg(from: geom.Vec2, to: geom.Vec2) -> f64 {
+    let s = geom.rad_to_deg(std.f64.atan2(from.cross(to), from.dot(to)))
+    if s <= 0.0 { s + 360.0 } else { s }
+}
+
+/// Point where the side circle (center `o`, radius `side_radius`) meets the corner circle
+/// (center `v`, radius `corner_radius`) with internal tangency.
+fn side_tangent_point(o: geom.Vec2, v: geom.Vec2, side_radius: f64, corner_radius: f64) -> geom.Vec2 {
+    let k = side_radius / (side_radius - corner_radius)
+    o.add(v.sub(o).scale(k))
+}
+
+/// Convex counter-clockwise loop made only of arcs: corner arcs of `corner_radius` at each
+/// polygon vertex, joined by side arcs of `side_radius` internally tangent to both.
+fn arc_triangle_loop(vertices: Vec<geom.Vec2>, corner_radius: f64, side_radius: f64) -> sketch.Loop2 {
+    let n = vertices.len()
+    let side_centers: Vec<geom.Vec2> = []
+    for i in 0..n {
+        let a = vertices[i]
+        let b = vertices[(i + 1) % n]
+        let chord = b.sub(a)
+        let d = chord.length()
+        let u = geom.Vec2.normalize(chord)
+        let interior = geom.Vec2 { x: -u.y, y: u.x }
+        let offset = side_radius - corner_radius
+        let h = std.f64.sqrt(std.f64.max(offset * offset - d * d * 0.25, 0.0))
+        side_centers.push(a.add(b).scale(0.5).add(interior.scale(h)))
+    }
+    let segs: Vec<sketch.Seg2> = []
+    for i in 0..n {
+        let j = (i + 1) % n
+        let o = side_centers[i]
+        let vi = vertices[i]
+        let vj = vertices[j]
+        let ti = side_tangent_point(o, vi, side_radius, corner_radius)
+        let tj = side_tangent_point(o, vj, side_radius, corner_radius)
+        let di = ti.sub(o)
+        let dj = tj.sub(o)
+        segs.push(sketch.Seg2.Arc {
+            center: o,
+            radius: side_radius,
+            start_deg: direction_deg(di),
+            sweep_deg: sweep_deg(di, dj),
+        })
+        let o_next = side_centers[j]
+        let t_out = side_tangent_point(o_next, vj, side_radius, corner_radius)
+        let c0 = tj.sub(vj)
+        let c1 = t_out.sub(vj)
+        segs.push(sketch.Seg2.Arc {
+            center: vj,
+            radius: corner_radius,
+            start_deg: direction_deg(c0),
+            sweep_deg: sweep_deg(c0, c1),
+        })
+    }
+    sketch.Loop2.new(segs)
+}
+
+/// One rounded-triangular air-flow cutout pointing radially along +X before rotation.
+fn cutout_loop() -> sketch.Loop2 {
+    let r = CUTOUT_CORNER_RADIUS_MM
+    let tip_r = CUTOUT_INNER_RADIUS_MM + r
+    let corner_r = CUTOUT_OUTER_RADIUS_MM - r
+    // Counter-clockwise base triangle; its corner arcs reach CUTOUT_INNER_RADIUS_MM at the
+    // hub and CUTOUT_OUTER_RADIUS_MM at the rim.
+    let base: Vec<geom.Vec2> = [
+        geom.Vec2 { x: tip_r, y: 0.0 },
+        geom.Vec2.polar(corner_r, -CUTOUT_OUTER_HALF_ANGLE_DEG),
+        geom.Vec2.polar(corner_r, CUTOUT_OUTER_HALF_ANGLE_DEG),
+    ]
+    arc_triangle_loop(base, r, CUTOUT_SIDE_RADIUS_MM)
+}
+
+/// Top-view cross-section: outer circle minus the five cutouts (and an optional central
+/// hole when `center_hole_diam_mm` is positive).
+fn insert_profile(center_hole_diam_mm: f64) -> sketch.Profile2D {
+    let profile = sketch.Profile2D.new(sketch.Loop2.circle(geom.Vec2.zero(), OUTER_DIAM_MM * 0.5))
+    if center_hole_diam_mm > 0.0 {
+        profile = profile.add_hole(sketch.Loop2.circle(geom.Vec2.zero(), center_hole_diam_mm * 0.5))
+    }
+    let base = cutout_loop()
+    for i in 0..CUTOUT_COUNT {
+        let angle_deg = CUTOUT_START_ANGLE_DEG + 360.0 * i.to_f64() / CUTOUT_COUNT.to_f64()
+        profile = profile.add_hole(base.rotate_deg(angle_deg))
+    }
+    profile
+}
+
+/// A 3D-printed insert for the top of the pot: a 128 mm diameter disc with five rounded
+/// air-flow cutouts, a 25 mm lower section with a 38 mm trunk bore and a 5 mm top section
+/// with a 29.3 mm bore.
+pub fn design() -> brep.Design {
+    let total_height = HEIGHT_MM + TOP_LAYER_HEIGHT_MM
+    let lower_cutter = brep.Shape.cylinder(CENTER_HOLE_DIAM_MM, HEIGHT_MM + 2.0)
+        .with_name("trunk_bore")
+        .translate(0.0, 0.0, HEIGHT_MM * 0.5 - 1.0)
+    let top_cutter = brep.Shape.cylinder(TOP_HOLE_DIAM_MM, TOP_LAYER_HEIGHT_MM + 2.0)
+        .with_name("top_bore")
+        .translate(0.0, 0.0, HEIGHT_MM + TOP_LAYER_HEIGHT_MM * 0.5)
+    let solid = brep.Shape.extruded(insert_profile(0.0), geom.Plane.XY, total_height)
+        .with_name("tree_repair_insert")
+        .with_color(geom.Rgb.new(0.25, 0.55, 0.85))
+        .cut_with(lower_cutter)
+        .cut_with(top_cutter)
+    brep.Design.new("tree_repair")
+        .with_description("Tree holder repair insert with trunk bore and five air-flow cutouts")
+        .add(solid)
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { kernel.Solidcore } {
+        let args = std.os.args()
+        cadcli.run_design(design(), "tree_repair", "Tree holder repair insert with trunk bore and five air-flow cutouts", "tree_repair", args)
+    }
+}

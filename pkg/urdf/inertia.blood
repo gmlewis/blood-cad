@@ -1,10 +1,9 @@
 namespace urdf
 
-/// Symmetric inertia tensor in kg*m^2 stored as the six independent components:
-/// diagonal moments `ixx`, `iyy`, `izz` and products of inertia
-/// `ixy = integral(x*y dm)`, `ixz = integral(x*z dm)`, `iyz = integral(y*z dm)`.
-/// The physical inertia matrix is `to_matrix()` = `[[ixx, -ixy, -ixz], [-ixy, iyy, -iyz],
-/// [-ixz, -iyz, izz]]`; `rotate`, `to_matrix` and the diagnostics all use that matrix.
+/// Symmetric inertia tensor in kg*m^2 stored as the six entries of the inertia matrix:
+/// diagonal moments `ixx`, `iyy`, `izz` and off-diagonal entries `ixy`, `ixz`, `iyz`.
+/// `to_matrix()` copies the six entries directly; `rotate`, `shift_by_offset`, diagnostics,
+/// URDF XML and MJCF all use this matrix-entry convention (matching gmlewis/urdf).
 @derive(Copy, Show)
 pub struct Inertia {
     pub ixx: f64
@@ -25,7 +24,7 @@ pub fn Inertia.diagonal(ixx: f64, iyy: f64, izz: f64) -> Inertia {
     Inertia { ixx, ixy: 0.0, ixz: 0.0, iyy, iyz: 0.0, izz }
 }
 
-/// Tensor from all six components (`ixy`, `ixz`, `iyz` are products of inertia).
+/// Tensor from all six inertia-matrix entries (`ixy`, `ixz`, `iyz` are off-diagonals).
 pub fn Inertia.new(
     ixx: f64, ixy: f64, ixz: f64, iyy: f64, iyz: f64, izz: f64,
 ) -> Inertia {
@@ -56,32 +55,32 @@ pub fn Inertia.scale(a: Inertia, f: f64) -> Inertia {
     }
 }
 
-/// Physical 3x3 inertia matrix (off-diagonal matrix entries are the negated products).
+/// Physical 3x3 inertia matrix (entries stored directly).
 pub fn Inertia.to_matrix(a: Inertia) -> geom.Mat3 {
     geom.Mat3.new(
-        a.ixx, -a.ixy, -a.ixz,
-        -a.ixy, a.iyy, -a.iyz,
-        -a.ixz, -a.iyz, a.izz,
+        a.ixx, a.ixy, a.ixz,
+        a.ixy, a.iyy, a.iyz,
+        a.ixz, a.iyz, a.izz,
     )
 }
 
 /// Inertia expressed in a frame rotated by `r`: `R * I * R^T`.
 pub fn Inertia.rotate(a: Inertia, r: geom.Mat3) -> Inertia {
     let m = geom.Mat3.rotate_tensor(r, a.to_matrix())
-    Inertia.new(m.m00, -m.m01, -m.m02, m.m11, -m.m12, m.m22)
+    Inertia.new(m.m00, m.m01, m.m02, m.m11, m.m12, m.m22)
 }
 
 /// Builds a tensor from a physical inertia matrix, symmetrizing the off-diagonals.
 pub fn Inertia.from_matrix(m: geom.Mat3) -> Inertia {
     Inertia.new(
-        m.m00, -0.5 * (m.m01 + m.m10), -0.5 * (m.m02 + m.m20),
-        m.m11, -0.5 * (m.m12 + m.m21), m.m22,
+        m.m00, 0.5 * (m.m01 + m.m10), 0.5 * (m.m02 + m.m20),
+        m.m11, 0.5 * (m.m12 + m.m21), m.m22,
     )
 }
 
-/// Parallel-axis shift of a tensor from the center of mass: diagonal moments gain
-/// `m * (dy^2 + dz^2)` etc. and products change by `Ixy -= m dx dy`, `Ixz -= m dx dz`,
-/// `Iyz -= m dy dz` (MoonBit `Inertia::shift_by_offset` convention).
+/// Parallel-axis shift of a tensor from the center of mass: diagonal entries gain
+/// `m * (dy^2 + dz^2)` etc. and off-diagonals change by `Ixy -= m dx dy`, `Ixz -= m dx dz`,
+/// `Iyz -= m dy dz` (gmlewis/urdf `Inertia::shift_by_offset` convention).
 pub fn Inertia.shift_by_offset(a: Inertia, mass: f64, dx: f64, dy: f64, dz: f64) -> Inertia {
     Inertia {
         ixx: a.ixx + mass * (dy * dy + dz * dz)
@@ -290,7 +289,7 @@ fn Inertial.from_triangles_scaled(
     let dzz = szz - vol * cz * cz
     let tr = dxx + dyy + dzz
     let inertia = Inertia.new(
-        rho * (tr - dxx), rho * dxy, rho * dxz, rho * (tr - dyy), rho * dyz, rho * (tr - dzz),
+        rho * (tr - dxx), -rho * dxy, -rho * dxz, rho * (tr - dyy), -rho * dyz, rho * (tr - dzz),
     )
     Inertial {
         origin: Origin.new(geom.Vec3 { x: cx, y: cy, z: cz }, geom.Vec3.zero())

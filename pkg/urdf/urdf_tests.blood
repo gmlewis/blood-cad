@@ -274,11 +274,11 @@ test "geometry density returns analytic inertial or none for mesh" {
     }
 }
 
-test "inertia matrix has negated off-diagonals and rotates as R I R^T" {
+test "inertia matrix copies off-diagonals and rotates as R I R^T" {
     let inertia = Inertia.new(2.0, 0.3, -0.4, 3.0, 0.5, 4.0)
     let j = inertia.to_matrix()
-    assert approx(j.m01, -0.3, 0.0) && approx(j.m02, 0.4, 0.0) && approx(j.m12, -0.5, 0.0)
-    assert approx(j.m10, -0.3, 0.0) && approx(j.m11, 3.0, 0.0) && approx(j.m22, 4.0, 0.0)
+    assert approx(j.m01, 0.3, 0.0) && approx(j.m02, -0.4, 0.0) && approx(j.m12, 0.5, 0.0)
+    assert approx(j.m10, 0.3, 0.0) && approx(j.m11, 3.0, 0.0) && approx(j.m22, 4.0, 0.0)
     let r = geom.Mat3.rotation_z_deg(30.0)
     let rotated = inertia.rotate(r)
     let expected = geom.Mat3.rotate_tensor(r, j)
@@ -291,7 +291,7 @@ test "inertia matrix has negated off-diagonals and rotates as R I R^T" {
     let mixed = diag.rotate(geom.Mat3.rotation_z_deg(45.0))
     assert approx(mixed.ixx, 1.5, 1.0e-12)
     assert approx(mixed.iyy, 1.5, 1.0e-12)
-    assert approx(mixed.ixy, 0.5, 1.0e-12)
+    assert approx(mixed.ixy, -0.5, 1.0e-12)
     assert approx(mixed.izz, 3.0, 1.0e-12)
 }
 
@@ -885,7 +885,7 @@ test "mjcf export handles meshes colors and non-diagonal inertia" {
     let mjcf = r.to_mjcf_string(false)
     assert mjcf.contains("<asset>\n    <mesh name=\"gear\" file=\"meshes/gear.stl\" scale=\"0.001 0.001 0.001\"/>\n  </asset>")
     assert mjcf.contains("<geom name=\"body_visual_0\" type=\"mesh\" mesh=\"gear\" pos=\"0.01 0 0\" quat=\"1 0 0 0\" contype=\"0\" conaffinity=\"0\" rgba=\"0.2 0.4 0.6 1\"/>")
-    assert mjcf.contains("<inertial pos=\"0 0 0\" mass=\"2\" fullinertia=\"1 2 3 -0.1 -0.2 -0.3\"/>")
+    assert mjcf.contains("<inertial pos=\"0 0 0\" mass=\"2\" fullinertia=\"1 2 3 0.1 0.2 0.3\"/>")
     assert !mjcf.contains("<actuator>")
 }
 
@@ -903,4 +903,24 @@ test "mjcf export skips fixed joints and emits slide joints" {
     assert mjcf.contains("<body name=\"rail\" pos=\"0 0 0.05\" quat=\"0.707106781 0 0 0.707106781\">")
     assert !mjcf.contains("<joint name=\"mount\"")
     assert mjcf.contains("<joint name=\"slide\" type=\"slide\" axis=\"1 0 0\" range=\"0 0.2\"/>")
+}
+
+test "skew-rotated box inertia stays physical under the matrix-entry convention" {
+    let box = Inertial.from_box(0.4, 0.3, 0.2, 2.5).inertia
+    let r = geom.Mat3.from_axis_angle_deg(geom.Vec3 { x: 1.0, y: 2.0, z: 3.0 }, 37.0)
+    let skew = box.rotate(r)
+    let m = geom.Mat3.rotation_z_deg(45.0)
+    let rotated = box.rotate(m)
+    assert approx(rotated.ixy, 0.5 * (box.ixx - box.iyy), 1.0e-12)
+    let robot = Robot.new("skew").add_link(
+        Link.new("l").with_inertial(Inertial.new(2.5, skew)),
+    )
+    let msgs = diag_messages(robot)
+    assert !has_message(msgs, "non-physical inertia")
+    // A tensor with an impossible off-diagonal is still flagged.
+    let bad = Inertia.new(1.0, 2.0, 0.0, 1.0, 0.0, 1.0)
+    let bad_robot = Robot.new("bad").add_link(
+        Link.new("l").with_inertial(Inertial.new(1.0, bad)),
+    )
+    assert has_message(diag_messages(bad_robot), "non-physical inertia")
 }

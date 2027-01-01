@@ -21,7 +21,8 @@ cleanup() {
 trap cleanup EXIT
 
 blood check
-blood test pkg/geom pkg/sketch pkg/urdf pkg/brep pkg/cad pkg/components pkg/view
+blood lint
+blood test pkg/geom pkg/sketch pkg/urdf pkg/brep pkg/cad pkg/components pkg/view pkg/cli
 
 echo "== examples"
 blood run bracket.main -- --info --step "$tmp/bracket.step" --svg "$tmp/bracket.svg"
@@ -29,6 +30,35 @@ blood run flange.main -- --step "$tmp/flange.step" --bom "$tmp/bom.csv" --mass
 blood run planetary.main -- --info --step "$tmp/planetary.step"
 blood run robot_arm.main -- --urdf "$tmp/arm.urdf" --analyze --inspect-json > "$tmp/arm.json"
 grep -q "shoulder_joint" "$tmp/arm.json"
+blood run robot_arm.main -- --step "$tmp/arm.step"
+grep -q "FILE_NAME('base.step'" "$tmp/arm.step"
+! grep -q "blood-cad assembly" "$tmp/arm.step"
+blood run ./examples/tree-repair -- --info --step "$tmp/tree.step" --3mf > "$tmp/tree.txt"
+test -f "$tmp/tree.3mf"
+[ "$(head -c 2 "$tmp/tree.3mf")" = "PK" ]
+
+echo "== cli contract"
+./run-example.sh --list | grep -q "tree-repair"
+./run-example.sh tree-repair --step "$tmp/wrap.step" --3mf
+[ "$(head -c 2 "$tmp/wrap.3mf")" = "PK" ]
+BLOOD_CAD_NO_OPEN=1 blood run ./examples/tree-repair -- --view "$tmp/view.step"
+grep -q "ISO-10303-21" "$tmp/view.step"
+TMPDIR="$tmp" blood run bracket.main -- --headless | grep -q "Generated"
+test -f "$tmp/bracket.step"
+blood run flange.main -- --step "$tmp/flange3mf.step" --3mf
+[ "$(head -c 2 "$tmp/flange3mf.3mf")" = "PK" ]
+blood run flange.main -- -o "$tmp/flange-o.3mf"
+[ "$(head -c 2 "$tmp/flange-o.3mf")" = "PK" ]
+! grep -q "ISO-10303-21" "$tmp/flange-o.3mf"
+blood run bracket.main -- --svg-sheet "$tmp/bracket-sheet.svg"
+test -s "$tmp/bracket-sheet.svg"
+if blood run bracket.main -- --bogus --json-errors 2> "$tmp/err.json"; then
+    echo "expected usage failure" >&2; exit 1
+fi
+grep -q "gmlewis/cad/error@1" "$tmp/err.json"
+if blood run bracket.main -- --view --headless 2> /dev/null; then
+    echo "expected --view/--headless conflict" >&2; exit 1
+fi
 
 echo "== studios"
 blood run gearbox_studio.main -- --info

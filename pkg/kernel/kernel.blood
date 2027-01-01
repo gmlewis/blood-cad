@@ -27,7 +27,7 @@ pub extern service Solidcore {
     fn bc_asm_render(sess: u64, mut out: [u8]) -> u64 = "bc_asm_render"
     fn bc_asm_free(sess: u64) -> i32 = "bc_asm_free"
     fn bc_revolve(
-        types: [u8], data: [f64], starts: [u32], counts: [u32],
+        types: [u8], data: [f64], roles: [u8], starts: [u32], counts: [u32],
         origin: [f64], x_axis: [f64], y_axis: [f64],
         axis_pt: [f64], axis_dir: [f64], angle_deg: f64, cap: u32,
     ) -> u64 = "bc_revolve"

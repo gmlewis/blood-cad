@@ -35,9 +35,9 @@ by a native B-rep kernel bridge to [SolidCore](https://github.com/tangency-labs/
 | Blood ≥ 0.0.26 | `blood --version`; PATH setup per Blood docs |
 | Clang 16+ | Blood native build prerequisite |
 | Rust ≥ 1.88 (1.100.1 pinned by SolidCore) | builds the kernel bridge and the GPUI shim from the public `gmlewis/blood-gpui` dependency |
-| SolidCraft checkout | at `../storytold/solidcraft` relative to this repo (or set `SOLIDCORE_ROOT`), providing `solidcore/` |
+| SolidCraft checkout | at `../storytold/solidcraft` relative to this repo (or edit `kernel/Cargo.toml` paths to match a different `SOLIDCORE_ROOT`), providing `solidcore/` |
 | Linux GUI packages (Linux only) | `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libxcb1-dev`, `libwayland-dev`, `libvulkan-dev` (or a GPU driver), `libfontconfig-dev`, `libfreetype-dev`; gpui uses Wayland when `WAYLAND_DISPLAY` is set, then X11 when `DISPLAY` is set, otherwise runs headless |
-| `solidcraft-cli` (optional) | GPU PNG snapshots (`--png`); SolidCraft MCP tools also work |
+| `solidcraft-cli` (optional) | GPU PNG snapshots and 3MF export (`--png`, `--3mf`); SolidCraft MCP tools also work |
 | `rsvg-convert` (optional) | SVG → PNG conversion for the built-in SVG renderer |
 
 No Python is used anywhere in this repository.
@@ -53,8 +53,9 @@ blood check
 ```
 
 `kernel/` is a Rust `staticlib` crate that depends on the SolidCore crates via relative paths
-(`../../../storytold/solidcraft/solidcore/crates/*`). `scripts/build-kernel.sh` accepts
-`SOLIDCORE_ROOT=/path/to/solidcraft/solidcore` when your checkout lives elsewhere.
+(`../../../storytold/solidcraft/solidcore/crates/*`). `scripts/build-kernel.sh` validates
+`SOLIDCORE_ROOT=/path/to/solidcraft/solidcore` when set, but Cargo still reads the relative
+paths in `kernel/Cargo.toml`; edit that file when your checkout lives elsewhere.
 
 `tools/gearbox_studio` and `tools/actuator_studio` depend on the public
 https://github.com/gmlewis/blood-gpui repository through `.Git { url, rev }` in their
@@ -91,23 +92,45 @@ blood run actuator_studio.main -- --motor nema17 --kind cycloidal --export-blood
 blood run act_demo.main -- --step /tmp/act.step --exploded /tmp/act-exploded.step --info
 ```
 
-Every CLI-backed design (`cadcli.run_component` / `cadcli.run_design`) accepts:
+`blood run` requires `--` before program options. Either pass it explicitly or use the example
+wrapper (`./run-example.sh tree-repair --3mf`, or `blood run ./examples/tree-repair -- --3mf`).
+
+```sh
+blood run ./examples/tree-repair -- --info --3mf /tmp/tree.3mf
+blood run ./examples/tree-repair -- --view              # writes designs/tree_repair.step and opens SolidCraft
+blood run ./examples/tree-repair -- --headless          # writes /tmp/tree_repair.step, never opens a GUI
+./run-example.sh --list                                 # lists bracket, flange, planetary, robot_arm, tree-repair
+./run-example.sh tree-repair --3mf /tmp/tree.3mf        # wrapper accepts options before or after the example
+```
+
+Shared flags (`cadcli.run_component` and `cadcli.run_design`):
 
 | Flag | Result |
 | --- | --- |
-| `-o, --out <path>` | format by extension: `.step` `.stl` `.svg` `.json` `.urdf` `.csv` `.png` |
-| `--step <path>` | assembled STEP (ISO 10303-21, AP242); multi-link components export a product hierarchy |
-| `--assembly-step <path>` | explicit multi-product assembly STEP with `NEXT_ASSEMBLY_USAGE_OCCURRENCE` placements |
+| `-o, --out <path>` | output by extension: `.step .stl .3mf .svg .png`; components also accept `.json .urdf .csv` |
+| `--step <path>` | STEP (ISO 10303-21); multi-link components export a product hierarchy |
+| `--stl [<path>]` | tessellated ASCII STL (default: sibling of STEP, else `<name>.stl`) |
+| `--3mf [<path>]` | 3MF via `solidcraft-cli` (default: sibling of STEP, else `<name>.3mf`) |
+| `--svg [<path>]` / `--sheet [<path>]` | built-in SVG preview / four-view sheet (`--svg-sheet` alias) |
+| `--png [<path>]` | PNG via `solidcraft-cli`; `--png-view <name>` and `--size <px>` control the view |
+| `--view [<path>]` | write STEP (default `designs/<name>.step`) and open it in SolidCraft |
+| `--headless`, `--no-open` | never launch SolidCraft; a bare run writes `/tmp/<name>.step` |
+| `--chord <mm>` / `--deflection <mm>` | tessellation chord tolerance (default 0.2) |
+| `--json-errors` | emit errors as `gmlewis/cad/error@1` JSON on stderr |
+| `--info` | bounds and volume (raw designs) or summary + inspection JSON (components) |
+| `--verbose`, `--release`, `--` | compatibility flags and option terminator |
+| `--help` | usage text |
+
+Component-only flags (`cadcli.run_component`):
+
+| Flag | Result |
+| --- | --- |
+| `--assembly-step <path>` | multi-product assembly STEP with `NEXT_ASSEMBLY_USAGE_OCCURRENCE` placements |
 | `--exploded <path>` | exploded STEP (scale 1.0) |
-| `--stl <path>` | tessellated ASCII STL |
-| `--svg <path>` / `--svg-sheet <path>` | built-in SVG preview / four-view sheet |
-| `--png <path>` | isometric PNG via `solidcraft-cli` |
 | `--urdf <path>` | URDF XML |
 | `--bom <path\|- >` | bill-of-materials CSV (`-` prints to stdout) |
-| `--inspect-json`, `--analyze`, `--mass`, `--info` | structured/printed reports |
-| `--print-parts <dir>` | one world-posed STEP per link |
-| `--chord <mm>`, `--view <name>`, `--size <px>` | tessellation and preview controls |
-| `--help` | usage text |
+| `--inspect-json`, `--analyze`, `--mass` | structured/printed reports |
+| `--posed-parts <dir>` / `--print-parts <dir>` | one STEP per link into `<dir>` |
 
 Generated studio packages are written under `designs/` (a workspace member pattern) and run as
 `blood run <package_name>.main -- <flags>`.
@@ -129,8 +152,8 @@ pkg/cli/                 cadcli: run_component / run_design command-line runner
 tools/gearbox_studio/    native GPUI gearbox designer + CLI + Blood code generator
 tools/actuator_studio/   native GPUI motorized actuator designer + CLI + Blood code generator
 package.lock             pins the public gmlewis/blood-gpui GPUI dependency
-examples/                bracket, flange, planetary, robot_arm
-designs/                 generated Blood design packages (git-ignored)
+examples/                bracket, flange, planetary, robot_arm, tree-repair + run-example.sh
+designs/                 generated Blood design packages and --view artifacts (git-ignored)
 skills/                  agent skills: blood-cad, modeling, visualizing, debugging, iterating, urdf
 scripts/                 build-kernel.sh, build-gpui.sh, test-all.sh (fast gate), test-full.sh (CI-only full suite)
 ```
@@ -308,9 +331,9 @@ template): the output package calls `components` builders and `cadcli.run_compon
 ## Testing
 
 ```sh
-./scripts/test-all.sh     # fast gate (< 5 s): blood check + core unit tests (geom, sketch, urdf, view, brep, cad)
-./scripts/test-full.sh    # full suite (CI-only): builds missing kernel/GPUI shims, all tests, examples, studios + GUI binaries, generated designs
-blood test pkg/geom pkg/sketch pkg/urdf pkg/brep pkg/cad pkg/components pkg/view
+./scripts/test-all.sh     # fast gate: blood check + blood lint + core unit tests (geom, sketch, urdf, view, brep, cad, cli)
+./scripts/test-full.sh    # full suite (CI-only): builds missing kernel/GPUI shims, all tests, CLI contract, examples, studios + GUI binaries, generated designs
+blood test pkg/geom pkg/sketch pkg/urdf pkg/brep pkg/cad pkg/components pkg/view pkg/cli
 blood test pkg/components  # long gear/gearbox/actuator tests (run in scripts/test-full.sh)
 blood check pkg/brep      # or any package
 ```

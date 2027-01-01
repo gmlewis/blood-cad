@@ -10,7 +10,7 @@ Three independent paths, from highest fidelity to zero dependencies:
 | Path | Tool | Output | When |
 | --- | --- | --- | --- |
 | GPU snapshot | `solidcraft-cli snapshot` or MCP `solidcraft` tools | PNG | best quality, colours, sections, transparency, labels |
-| Built-in SVG | `pkg/view` via `--svg` / `--svg-sheet`, or `view.render_*` | SVG (→ PNG with `rsvg-convert`/browser) | no SolidCraft needed, instant, deterministic |
+| Built-in SVG | `pkg/view` via `--svg` / `--sheet` (`--svg-sheet` alias), or `view.render_*` | SVG (→ PNG with `rsvg-convert`/browser) | no SolidCraft needed, instant, deterministic |
 | Mesh | `--stl <path>` | ASCII STL | slicers, external viewers, quick checks |
 
 ## 1. Export STEP then snapshot with SolidCraft CLI
@@ -43,7 +43,7 @@ From inside a design program, `--png out.png` runs `solidcraft-cli snapshot` for
 No external tools, pure Blood: tessellates with the kernel and paints flat-shaded polygons.
 
 ```sh
-blood run bracket.main -- --svg /tmp/bracket.svg --svg-sheet /tmp/bracket-sheet.svg
+blood run bracket.main -- --svg /tmp/bracket.svg --sheet /tmp/bracket-sheet.svg
 rsvg-convert -w 600 /tmp/bracket-sheet.svg -o /tmp/bracket-sheet.png   # or open the SVG directly
 ```
 
@@ -67,7 +67,8 @@ Lower `chord_mm` = finer triangles (e.g. `0.1` for photos, `0.5` for quick looks
 
 ```sh
 blood run flange.main -- --stl /tmp/flange.stl --chord 0.1
-blood run flange.main -- --info            # node count, bounds, volume
+blood run bracket.main -- --info            # node count, bounds, volume (raw designs)
+blood run flange.main -- --info            # component summary + inspection JSON
 blood run flange.main -- --mass            # mass + center of mass
 blood run robot_arm.main -- --analyze      # static gravity torques and safety factors
 blood run robot_arm.main -- --inspect-json # structured summary of links/joints/BOM
@@ -82,7 +83,7 @@ Mesh access in code: `brep.Mesh { positions: Vec<f64>, indices: Vec<u32> }` with
 - **top** / **front** / **right**: check symmetry, bolt pattern alignment, hole positions, stack heights.
 - **exploded** (`--exploded file.step`): inspect how sub-components assemble along mates.
 - **section** (`--section z=…` with SolidCraft): verify internal bores, wall thickness, gear meshing.
-- **four-view sheet** (`--svg-sheet`): fast sanity check of all projections at once.
+- **four-view sheet** (`--sheet` / `--svg-sheet`): fast sanity check of all projections at once.
 
 Always validate what you see with at least one number (volume, bounds, hole count, mass); a
 wrong colour or a hidden interior feature is easy to miss in a single render.

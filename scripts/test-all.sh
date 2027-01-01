@@ -14,4 +14,5 @@ if [ ! -f pkg/kernel/vendor/lib/libbloodcad_kernel.a ]; then
 fi
 
 blood check
-blood test pkg/geom pkg/sketch pkg/urdf pkg/view pkg/brep pkg/cad
+blood lint
+blood test pkg/geom pkg/sketch pkg/urdf pkg/view pkg/brep pkg/cad pkg/cli

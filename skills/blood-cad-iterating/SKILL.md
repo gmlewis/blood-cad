@@ -46,7 +46,7 @@ are Blood values, recompiled on `blood run` (incremental, fast).
 | Inertia | `comp.combined_inertial().inertia` (kg·m², centroidal) |
 | Mesh watertightness hint | `mesh.triangle_count()`, bounds from `mesh.positions` |
 | STEP round trip | `let t = node.to_step_text()?; brep.Shape.imported_step(t).volume_mm3()?` |
-| URDF validity | `comp.to_robot().diagnostics().is_empty()` |
+| URDF validity | `comp.to_robot().has_errors()` (warnings are non-fatal) |
 | Static torque margin | `comp.analyze().warnings.is_empty()` / `.text` |
 | BOM total | `comp.bom().total_cost_usd`, `.unassigned` |
 | Inspect JSON | `comp.inspect_json()` (schema `blood-cad/inspect@1`) |

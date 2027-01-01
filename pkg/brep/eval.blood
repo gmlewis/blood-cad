@@ -145,7 +145,7 @@ fn eval_shape(move shape: Shape) -> u64 needs { kernel.Solidcore } fails { kerne
             let enc = encode_profile(profile)
             kernel.require_handle(
                 kernel.Solidcore.bc_revolve(
-                    enc.types, enc.data, enc.starts, enc.counts,
+                    enc.types, enc.data, enc.roles, enc.starts, enc.counts,
                     plane_origin(plane), plane_x_axis(plane), plane_y_axis(plane),
                     [axis_point.x, axis_point.y, axis_point.z],
                     [axis_dir.x, axis_dir.y, axis_dir.z],
@@ -167,18 +167,17 @@ fn eval_shape(move shape: Shape) -> u64 needs { kernel.Solidcore } fails { kerne
         Shape.ImportedStep { text } => {
             let bytes = std.bytes.of_str(text)
             let imp = kernel.require_handle(kernel.Solidcore.bc_step_import(bytes), "step import")?
+            defer kernel.Solidcore.bc_import_free(imp)
             let count = kernel.Solidcore.bc_import_count(imp)
             if count == 0 {
-                kernel.Solidcore.bc_import_free(imp)
                 fail kernel.Error.new("step import: no solids found")
             }
             let first = kernel.require_handle(kernel.Solidcore.bc_import_take(imp, 0), "step import take")?
             let acc = first
-            for i in 1..count {
-                let h = kernel.require_handle(kernel.Solidcore.bc_import_take(imp, i), "step import take")?
+            for _ in 1..count {
+                let h = kernel.require_handle(kernel.Solidcore.bc_import_take(imp, 0), "step import take")?
                 acc = kernel.require_handle(kernel.Solidcore.bc_boolean(acc, h, 0), "step import union")?
             }
-            kernel.Solidcore.bc_import_free(imp)
             acc
         }
         Shape.Union { nodes } => eval_union(nodes)?

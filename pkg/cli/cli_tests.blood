@@ -1,0 +1,221 @@
+namespace cadcli
+
+test "derived path replaces the step stem or falls back to the default name" {
+    assert derived_path("/tmp/part.step", "demo", ".3mf") == "/tmp/part.3mf"
+    assert derived_path("part.step", "demo", ".stl") == "part.stl"
+    assert derived_path("", "demo", ".png") == "demo.png"
+    assert derived_path("/tmp/a/b.step", "demo", "-sheet.svg") == "/tmp/a/b-sheet.svg"
+}
+
+test "design args: bare --3mf derives default path" {
+    let args: Vec<str> = ["--3mf"]
+    match parse_cli_args(args, "tree_repair", true) {
+        ParseOutcome.Ok { plan } => assert plan.threemf_path == "tree_repair.3mf"
+        _ => assert false
+    }
+}
+
+test "design args: --3mf inline form parsed" {
+    let args: Vec<str> = ["--3mf=out.3mf"]
+    match parse_cli_args(args, "tree_repair", true) {
+        ParseOutcome.Ok { plan } => assert plan.threemf_path == "out.3mf"
+        _ => assert false
+    }
+}
+
+test "design args: bare --3mf derives sibling of --step regardless of order" {
+    let before: Vec<str> = ["--3mf", "--step", "/tmp/a.step"]
+    match parse_cli_args(before, "demo", true) {
+        ParseOutcome.Ok { plan } => assert plan.threemf_path == "/tmp/a.3mf"
+        _ => assert false
+    }
+    let after: Vec<str> = ["--step", "/tmp/a.step", "--3mf"]
+    match parse_cli_args(after, "demo", true) {
+        ParseOutcome.Ok { plan } => assert plan.threemf_path == "/tmp/a.3mf"
+        _ => assert false
+    }
+}
+
+test "design args: optional --stl --png --svg --sheet derive sibling paths" {
+    let args: Vec<str> = ["--step", "/tmp/x.step", "--stl", "--png", "--svg", "--sheet"]
+    match parse_cli_args(args, "demo", true) {
+        ParseOutcome.Ok { plan } => {
+            assert plan.stl_path == "/tmp/x.stl"
+            assert plan.png_path == "/tmp/x.png"
+            assert plan.svg_path == "/tmp/x.svg"
+            assert plan.sheet_path == "/tmp/x-sheet.svg"
+        }
+        _ => assert false
+    }
+}
+
+test "design args: --svg-sheet is an alias for --sheet" {
+    let args: Vec<str> = ["--svg-sheet", "/tmp/sheet.svg"]
+    match parse_cli_args(args, "demo", true) {
+        ParseOutcome.Ok { plan } => assert plan.sheet_path == "/tmp/sheet.svg"
+        _ => assert false
+    }
+}
+
+test "component args: -o x.3mf routes to 3MF not STEP" {
+    let args: Vec<str> = ["-o", "/tmp/part.3mf"]
+    match parse_cli_args(args, "flange", false) {
+        ParseOutcome.Ok { plan } => {
+            assert plan.threemf_path == "/tmp/part.3mf"
+            assert plan.step_path == ""
+        }
+        _ => assert false
+    }
+}
+
+test "component args: --3mf bare derives default and explicit path overrides" {
+    let bare: Vec<str> = ["--3mf"]
+    match parse_cli_args(bare, "flange", false) {
+        ParseOutcome.Ok { plan } => assert plan.threemf_path == "flange.3mf"
+        _ => assert false
+    }
+    let explicit: Vec<str> = ["--3mf", "/tmp/f.3mf"]
+    match parse_cli_args(explicit, "flange", false) {
+        ParseOutcome.Ok { plan } => assert plan.threemf_path == "/tmp/f.3mf"
+        _ => assert false
+    }
+}
+
+test "args: repeated -o different kinds allowed, duplicate kind with different path rejected" {
+    let ok: Vec<str> = ["-o", "/tmp/a.stl", "-o", "/tmp/b.3mf"]
+    match parse_cli_args(ok, "demo", false) {
+        ParseOutcome.Ok { plan } => {
+            assert plan.stl_path == "/tmp/a.stl"
+            assert plan.threemf_path == "/tmp/b.3mf"
+        }
+        _ => assert false
+    }
+    let dup: Vec<str> = ["-o", "/tmp/a.stl", "-o", "/tmp/b.stl"]
+    match parse_cli_args(dup, "demo", false) {
+        ParseOutcome.Usage { message } => assert message.contains("conflicting outputs")
+        _ => assert false
+    }
+}
+
+test "args: --step rejects non-step extensions" {
+    let args: Vec<str> = ["--step", "out.3mf"]
+    match parse_cli_args(args, "demo", true) {
+        ParseOutcome.Usage { message } => assert message.contains("--step expects a STEP path")
+        _ => assert false
+    }
+}
+
+test "args: --view optional path, default artifact, and conflicts" {
+    let bare: Vec<str> = ["--view"]
+    match parse_cli_args(bare, "demo", true) {
+        ParseOutcome.Ok { plan } => {
+            assert plan.view_requested
+            assert plan.view_path == "designs/demo.step"
+        }
+        _ => assert false
+    }
+    let explicit: Vec<str> = ["--view", "/tmp/view.step"]
+    match parse_cli_args(explicit, "demo", true) {
+        ParseOutcome.Ok { plan } => assert plan.view_path == "/tmp/view.step"
+        _ => assert false
+    }
+    let headless: Vec<str> = ["--view", "--headless"]
+    match parse_cli_args(headless, "demo", true) {
+        ParseOutcome.Runtime { message } => assert message.contains("--headless")
+        _ => assert false
+    }
+    let with_out: Vec<str> = ["--view", "/tmp/view.step", "-o", "/tmp/out.step"]
+    match parse_cli_args(with_out, "demo", true) {
+        ParseOutcome.Runtime { message } => assert message.contains("-o/--out")
+        _ => assert false
+    }
+}
+
+test "args: --headless and --no-open set headless" {
+    let a: Vec<str> = ["--headless"]
+    match parse_cli_args(a, "demo", true) {
+        ParseOutcome.Ok { plan } => assert plan.headless
+        _ => assert false
+    }
+    let b: Vec<str> = ["--no-open"]
+    match parse_cli_args(b, "demo", true) {
+        ParseOutcome.Ok { plan } => assert plan.headless
+        _ => assert false
+    }
+}
+
+test "args: -- terminator stops parsing" {
+    let args: Vec<str> = ["--info", "--", "--3mf"]
+    match parse_cli_args(args, "demo", true) {
+        ParseOutcome.Ok { plan } => {
+            assert plan.info
+            assert plan.threemf_path == ""
+        }
+        _ => assert false
+    }
+}
+
+test "args: invalid numeric values are usage errors" {
+    let a: Vec<str> = ["--chord", "abc"]
+    match parse_cli_args(a, "demo", true) {
+        ParseOutcome.Usage { message } => assert message.contains("--chord")
+        _ => assert false
+    }
+    let b: Vec<str> = ["--chord", "-1"]
+    match parse_cli_args(b, "demo", true) {
+        ParseOutcome.Usage { message } => assert message.contains("positive")
+        _ => assert false
+    }
+    let c: Vec<str> = ["--size", "0"]
+    match parse_cli_args(c, "demo", true) {
+        ParseOutcome.Usage { message } => assert message.contains("--size")
+        _ => assert false
+    }
+}
+
+test "args: --png-view and --size configure PNG rendering" {
+    let args: Vec<str> = ["--png-view", "front", "--size", "512"]
+    match parse_cli_args(args, "demo", true) {
+        ParseOutcome.Ok { plan } => {
+            assert plan.png_view == "front"
+            assert plan.size == 512
+        }
+        _ => assert false
+    }
+}
+
+test "args: component-only flags rejected for raw designs" {
+    let args: Vec<str> = ["--bom", "out.csv"]
+    match parse_cli_args(args, "demo", true) {
+        ParseOutcome.Usage { message } => assert message.contains("not supported for raw")
+        _ => assert false
+    }
+}
+
+test "args: --json-errors and --verbose parse" {
+    let args: Vec<str> = ["--json-errors", "--verbose", "--release"]
+    match parse_cli_args(args, "demo", true) {
+        ParseOutcome.Ok { plan } => {
+            assert plan.json_errors
+            assert plan.verbose
+            assert plan.release
+        }
+        _ => assert false
+    }
+}
+
+test "help text lists every supported flag" {
+    let h = help_text("demo", "desc", "demo")
+    for flag in ["--out", "--step", "--assembly-step", "--exploded", "--stl", "--3mf", "--svg",
+        "--sheet", "--svg-sheet", "--png", "--png-view", "--size", "--chord", "--view",
+        "--headless", "--no-open", "--urdf", "--bom", "--inspect-json", "--analyze", "--mass",
+        "--info", "--posed-parts", "--print-parts", "--json-errors", "--help"] {
+        assert h.contains(flag)
+    }
+    let d = design_help("demo", "desc", "demo")
+    for flag in ["--out", "--step", "--stl", "--3mf", "--svg", "--sheet", "--svg-sheet", "--png",
+        "--png-view", "--size", "--chord", "--view", "--headless", "--no-open", "--info",
+        "--json-errors", "--help"] {
+        assert d.contains(flag)
+    }
+}

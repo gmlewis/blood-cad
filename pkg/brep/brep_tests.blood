@@ -153,3 +153,29 @@ test "assembly step export has product structure" {
         assert std.f64.abs(v - 64.0) < 1.0e-6
     }
 }
+
+test "multi-solid step import preserves every solid" {
+    provide { kernel.Solidcore } {
+        let d = Design.new("multi")
+            .add(Shape.box(10.0, 10.0, 10.0).with_name("a"))
+            .add(Shape.box(10.0, 10.0, 10.0).with_name("b").translate(20.0, 0.0, 0.0))
+            .add(Shape.box(10.0, 10.0, 10.0).with_name("c").translate(40.0, 0.0, 0.0))
+        let text = d.to_step_text()?
+        let back = Shape.imported_step(text).with_name("reimport")
+        let v = back.volume_mm3()?
+        assert std.f64.abs(v - 3000.0) < 1.0e-3
+    }
+}
+
+test "revolve preserves profile holes" {
+    provide { kernel.Solidcore } {
+        let outer = sketch.Loop2.rect(10.0, 10.0).translate(20.0, 0.0)
+        let hole = sketch.Loop2.rect(2.0, 6.0).translate(24.0, 2.0)
+        let prof = sketch.Profile2D.new(outer).add_hole(hole)
+        let ring = Shape.revolved_z(prof, 360.0).with_name("grooved_ring")
+        let v = ring.volume_mm3()?
+        let expected = std.f64.PI * (30.0 * 30.0 - 20.0 * 20.0) * 10.0 -
+            std.f64.PI * (26.0 * 26.0 - 24.0 * 24.0) * 6.0
+        assert std.f64.abs(v - expected) / expected < 1.0e-4
+    }
+}

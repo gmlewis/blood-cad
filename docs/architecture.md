@@ -61,7 +61,7 @@ inspection JSON, static torque analysis, and summary/assembly-plan text.
 
 ### `components` — mechanical library
 Involute gear and cycloidal disk outline generators (`gears.blood`), stub-tooth harmonic
-geometry (`harmonic_geometry.blood`), the six coaxial gearbox builders (`gearboxes.blood`,
+geometry (`harmonic-geometry.blood`), the six coaxial gearbox builders (`gearboxes.blood`,
 including herringbone lofted gears and full cycloidal/harmonic mechanisms), two-piece snap
 cartridges (`cartridge.blood`), motor presets (`motors.blood`), `StageSpec` + recommendation
 search (`stages.blood`), and the motorized actuator assembler (`actuator.blood`).

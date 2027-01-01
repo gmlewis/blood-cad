@@ -1,3 +1,4 @@
+.DS_Store
 __pycache__
 *.o
 *.a
@@ -11,6 +12,11 @@ designs/*
 *.stp
 *.stl
 *.3mf
+*.svg
+*.png
+*.urdf
+*.gltf
+!assets/*.png
 *.sc
 *.md
 !AGENTS.md

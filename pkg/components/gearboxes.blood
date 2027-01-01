@@ -217,8 +217,10 @@ pub fn planetary_problems(p: PlanetaryParams) -> Vec<str> {
     if p.planet_teeth < 6 || p.planet_teeth > 120 { out.push("planet_teeth out of range 6..120") }
     if p.planet_count < 1 || p.planet_count > 8 { out.push("planet_count out of range 1..8") }
     if p.gear_length_mm < 1.0 || p.gear_length_mm > 200.0 { out.push("gear_length_mm out of range 1..200") }
-    if (p.sun_teeth + p.planet_teeth) % p.planet_count != 0 {
-        out.push("sun_teeth + planet_teeth must be divisible by planet_count for even spacing")
+    if p.planet_count >= 1 {
+        if (p.sun_teeth + p.planet_teeth) % p.planet_count != 0 {
+            out.push("sun_teeth + planet_teeth must be divisible by planet_count for even spacing")
+        }
     }
     out
 }
@@ -374,8 +376,10 @@ pub fn stepped_problems(p: SteppedParams) -> Vec<str> {
     if p.module_mm < 0.2 || p.module_mm > 8.0 { out.push("module_mm out of range 0.2..8") }
     if p.sun_teeth < 6 || p.planet_sun_teeth < 6 || p.planet_ring_teeth < 6 { out.push("tooth counts must be at least 6") }
     if p.planet_count < 1 || p.planet_count > 8 { out.push("planet_count out of range 1..8") }
-    if (p.sun_teeth + p.planet_sun_teeth) % p.planet_count != 0 {
-        out.push("sun_teeth + planet_sun_teeth must be divisible by planet_count")
+    if p.planet_count >= 1 {
+        if (p.sun_teeth + p.planet_sun_teeth) % p.planet_count != 0 {
+            out.push("sun_teeth + planet_sun_teeth must be divisible by planet_count")
+        }
     }
     out
 }
@@ -540,8 +544,10 @@ pub fn wolfrom_problems(p: WolfromParams) -> Vec<str> {
     if p.module_mm < 0.2 || p.module_mm > 8.0 { out.push("module_mm out of range 0.2..8") }
     if p.sun_teeth < 6 || p.planet_teeth < 6 { out.push("tooth counts must be at least 6") }
     if p.ring_diff == 0 { out.push("ring_diff must be non-zero") }
-    if p.ring_diff.abs() % p.planet_count.to_i64() != 0 {
-        out.push("ring_diff must be a non-zero multiple of planet_count")
+    if p.planet_count >= 1 {
+        if p.ring_diff.abs() % p.planet_count.to_i64() != 0 {
+            out.push("ring_diff must be a non-zero multiple of planet_count")
+        }
     }
     if p.planet_count < 2 || p.planet_count > 6 { out.push("planet_count out of range 2..6") }
     out

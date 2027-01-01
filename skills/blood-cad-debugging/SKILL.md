@@ -36,7 +36,8 @@ values; `@derive(Copy)` on small value structs (`geom.*`, `sketch.Seg2`, urdf li
 ## 2. Setup and linking
 
 - **`SolidCore crates not found`** (build-kernel.sh): the bridge expects a SolidCraft checkout at
-  `../storytold/solidcraft` relative to this repo (or `SOLIDCORE_ROOT=/path/to/solidcraft/solidcore`).
+  `../storytold/solidcraft` relative to this repo; `SOLIDCORE_ROOT` is validated by the script but
+  Cargo still reads the relative paths in `kernel/Cargo.toml` (edit that file for other locations).
 - **`native link failed … Undefined symbols: _bc_*`** or missing `libbloodcad_kernel.a`: run
   `./scripts/build-kernel.sh`; it builds `kernel/` with Cargo (release) and copies the static
   library to `pkg/kernel/vendor/lib/libbloodcad_kernel.a`.
@@ -44,7 +45,7 @@ values; `@derive(Copy)` on small value structs (`geom.*`, `sketch.Seg2`, urdf li
   need Rust ≥ 1.88 (solidcore pins 1.100.1). Only the first build is slow (several minutes).
 - **`blood test` refuses with `native link inputs could not be proved`** is just a caching note;
   tests still run.
-- **Missing SolidCraft CLI for `--png`**: install SolidCraft or use `--svg` / `--step`.
+- **Missing SolidCraft CLI for `--png` / `--3mf`**: install SolidCraft or use `--svg` / `--step` / `--stl`.
 
 ## 3. Kernel geometry refusals
 
@@ -105,8 +106,8 @@ for d in diags {
 
 - Structural errors: duplicate link/joint names, missing parent/child link, self-loop, multiple
   parents, cycle, disconnected link, zero joint axis, missing/invalid limits, invalid mimic.
-- Warnings: non-positive mass, non-physical inertia (must be positive definite and satisfy the
-  principal triangle inequality), invalid geometry.
+- Errors include invalid geometry; warnings are non-positive mass and non-physical inertia (must
+  be positive definite and satisfy the principal triangle inequality).
 - A fixed joint between two links whose frames coincide with zero offset is fine; if expected
   links appear at the origin, check `parent_mate` exists in the component where `attach` is
   called (`get_mate`) — a missing mate silently falls back to the component origin mate.
@@ -114,6 +115,6 @@ for d in diags {
 ## 6. When stuck, reduce
 
 Build the smallest failing program: a single shape, one feature, one assertion. Print
-`kern.last_error()` after a raw FFI failure, or call `brep` query functions separately
+`kernel.last_error()` after a raw FFI failure, or call `brep` query functions separately
 (`bounds`, `mass_properties`, `tessellate`) to see which stage refuses. Then add features back one
 at a time.

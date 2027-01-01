@@ -10,12 +10,13 @@ debugging, iterating and URDF in detail.
 ./scripts/build-gpui.sh                   # fetch/build public blood-gpui shim -> pkg/kernel/vendor/lib/libgpui_shim.a
 blood check                               # workspace typecheck
 blood test pkg/<name>                     # targeted tests (fast)
-./scripts/test-all.sh                     # fast gate (< 5 s): check + core unit tests
-./scripts/test-full.sh                    # full suite (CI-only): all tests, examples, studios + GUI binaries
-blood run <pkg>.main -- <flags>           # run an example, tool, or generated design
+./scripts/test-all.sh                     # fast gate: check + lint + core unit tests
+./scripts/test-full.sh                    # full suite (CI-only): all tests, CLI contract, examples, studios + GUI binaries
+blood run <pkg>.main -- <flags>           # run an example, tool, or generated design (`--` is required before flags)
+./run-example.sh <example> [flags]        # wrapper for examples (options may precede the example; --list)
 blood run gearbox_studio.main             # native GPUI Gearbox Studio (no args or --gui)
 blood run actuator_studio.main            # native GPUI Actuator Studio (no args or --gui)
-blood lint                                # style advice (not gating)
+blood lint                                # gating: keep at 0 findings
 ```
 
 ## Rules
@@ -63,7 +64,7 @@ blood lint                                # style advice (not gating)
 | `tools/gearbox_studio` | `gearbox_studio` | native GPUI gearbox designer + CLI / Blood code generator |
 | `tools/actuator_studio` | `actuator_studio` | native GPUI actuator designer + CLI / Blood code generator |
 | `package.lock` | — | pins the public `gmlewis/blood-gpui` (`gpui`) dependency |
-| `examples/*` | `bracket`, `flange`, `planetary`, `robot_arm` | runnable demos |
+| `examples/*` | `bracket`, `flange`, `planetary`, `robot_arm`, `tree-repair` | runnable demos (+ `examples/run-example.sh`) |
 | `kernel/` | Rust crate `bloodcad_kernel` | SolidCore bridge (`bc_*` C ABI) |
 
 ## Geometry notes

@@ -25,7 +25,7 @@ Related skills (same folder as this file):
 | Kernel bridge (Rust) | `kernel/` → `pkg/kernel/vendor/lib/libbloodcad_kernel.a` (build: `./scripts/build-kernel.sh`) |
 | Blood packages | `pkg/geom`, `pkg/sketch`, `pkg/kernel`, `pkg/brep`, `pkg/urdf`, `pkg/cad`, `pkg/components`, `pkg/view`, `pkg/cli` |
 | CLIs | `tools/gearbox_studio`, `tools/actuator_studio` |
-| Examples | `examples/bracket`, `examples/flange`, `examples/planetary`, `examples/robot_arm` |
+| Examples | `examples/bracket`, `examples/flange`, `examples/planetary`, `examples/robot_arm`, `examples/tree-repair` |
 | SolidCraft (optional) | `solidcraft-cli` on `PATH` for GPU PNG snapshots; MCP `solidcraft` tools when available |
 
 Prerequisites: Blood 0.0.26 (`blood --version`), Rust 1.88+ (pinned 1.100.1) and a SolidCraft
@@ -49,12 +49,16 @@ blood test pkg/cad pkg/components       # unit + integration tests
 blood check                             # whole workspace
 ```
 
-Every CLI-backed design (`cadcli.run_component` / `cadcli.run_design`) accepts a common set of
-flags: `-o/--out <path>`, `--step`, `--assembly-step`, `--stl`, `--svg`, `--svg-sheet`, `--png`,
-`--urdf`, `--bom <path|- >`, `--inspect-json`, `--analyze`, `--mass`, `--info`,
-`--print-parts <dir>`, `--exploded`, `--chord <mm>`, `--view <iso|front|top|...>`, `--help`.
-`--step` writes a flat STEP for single-link designs and an AP242 product hierarchy when the
-component has multiple links; `--assembly-step` always writes the multi-product assembly.
+Every CLI-backed design (`cadcli.run_component` / `cadcli.run_design`) accepts shared flags
+`-o/--out <path>`, `--step`, `--stl [path]`, `--3mf [path]`, `--svg [path]`,
+`--sheet`/`--svg-sheet [path]`, `--png [path]`, `--png-view <name>`, `--size <px>`,
+`--chord <mm>`/`--deflection <mm>`, `--view [path]` (open in SolidCraft), `--headless`/`--no-open`,
+`--json-errors`, `--info`, `--help`. `blood run` requires `--` before program options; use
+`./run-example.sh <example> [flags]` as a convenience wrapper. Component-only flags:
+`--assembly-step`, `--exploded`, `--urdf`, `--bom <path|- >`, `--inspect-json`, `--analyze`,
+`--mass`, `--posed-parts <dir>`, `--print-parts <dir>`. `--step` writes a flat STEP for
+single-link designs and an AP242 product hierarchy when the component has multiple links;
+`--assembly-step` always writes the multi-product assembly.
 
 ## Choose your layer
 

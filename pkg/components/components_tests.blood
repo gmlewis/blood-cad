@@ -234,3 +234,12 @@ test "snap cartridge covers stepped and wolfrom stages" {
         assert snap_cartridge(StageSpec.Planetary(PlanetaryParams.new())).is_none()
     }
 }
+
+test "planet_count zero is reported instead of trapping" {
+    let p = PlanetaryParams.new().with_planet_count(0)
+    assert planetary_problems(p).len() > 0
+    let s = SteppedParams.new().with_planet_count(0)
+    assert stepped_problems(s).len() > 0
+    let w = WolfromParams.new().with_planet_count(0)
+    assert wolfrom_problems(w).len() > 0
+}

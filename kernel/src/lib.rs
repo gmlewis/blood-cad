@@ -465,6 +465,7 @@ pub unsafe extern "C" fn bc_extrude(
 pub unsafe extern "C" fn bc_revolve(
     types: *const u8, types_len: usize,
     data: *const f64, data_len: usize,
+    roles: *const u8, roles_len: usize,
     starts: *const u32, starts_len: usize,
     counts: *const u32, counts_len: usize,
     origin: *const f64, origin_len: usize,
@@ -476,9 +477,7 @@ pub unsafe extern "C" fn bc_revolve(
     cap: u32,
 ) -> u64 {
     let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
-    // Decode into a single region; only outer and hole loops are accepted.
-    let roles: Vec<u8> = vec![0u8; starts_len];
-    let regions = match decode_regions(types, types_len, data, data_len, roles.as_ptr(), roles.len(), starts, starts_len, counts, counts_len) {
+    let regions = match decode_regions(types, types_len, data, data_len, roles, roles_len, starts, starts_len, counts, counts_len) {
         Ok(r) => r,
         Err(e) => return fail(&mut st, e),
     };
@@ -507,22 +506,53 @@ pub unsafe extern "C" fn bc_revolve(
         x: solidcore_record::Vec3::new(x[0], x[1], x[2]),
         y: solidcore_record::Vec3::new(y[0], y[1], y[2]),
     };
-    let mut curves: Vec<SweepCurve> = Vec::new();
-    for region in &regions[..1] {
-        for seg in region.outer.segs.iter().chain(region.holes.iter().flat_map(|h| h.segs.iter())) {
+    let angle_rad = angle_deg * PI / 180.0;
+    let mut result: Option<solidcore_ops::Body> = None;
+    for region in &regions {
+        let mut curves: Vec<SweepCurve> = Vec::new();
+        for seg in &region.outer.segs {
             match SweepCurve::from_seg2(seg, &plane) {
                 Some(c) => curves.push(c),
                 None => return fail(&mut st, "revolve: invalid profile segment".to_string()),
             }
         }
+        let mut body = match revolve(&curves, axis_pt, axis_dir, angle_rad, cap != 0) {
+            Ok(b) => b,
+            Err(e) => return fail(&mut st, format!("revolve: {e}")),
+        };
+        for hole in &region.holes {
+            let mut hcurves: Vec<SweepCurve> = Vec::new();
+            for seg in &hole.segs {
+                match SweepCurve::from_seg2(seg, &plane) {
+                    Some(c) => hcurves.push(c),
+                    None => return fail(&mut st, "revolve: invalid hole segment".to_string()),
+                }
+            }
+            let hbody = match revolve(&hcurves, axis_pt, axis_dir, angle_rad, cap != 0) {
+                Ok(b) => b,
+                Err(e) => return fail(&mut st, format!("revolve hole: {e}")),
+            };
+            body = match boolean(body, hbody, BooleanOp::Subtract) {
+                Ok(Some(b)) => b,
+                Ok(None) => return fail(&mut st, "revolve: hole subtraction produced an empty body".to_string()),
+                Err(e) => return fail(&mut st, format!("revolve hole: {e}")),
+            };
+        }
+        result = match result {
+            None => Some(body),
+            Some(prev) => match boolean(prev, body, BooleanOp::Union) {
+                Ok(Some(b)) => Some(b),
+                Ok(None) => return fail(&mut st, "revolve: union produced an empty body".to_string()),
+                Err(e) => return fail(&mut st, format!("revolve union: {e}")),
+            },
+        };
     }
-    let angle_rad = angle_deg * PI / 180.0;
-    match revolve(&curves, axis_pt, axis_dir, angle_rad, cap != 0) {
-        Ok(b) => {
+    match result {
+        Some(b) => {
             set_ok(&mut st);
             st.put_body(b)
         }
-        Err(e) => fail(&mut st, format!("revolve: {e}")),
+        None => fail(&mut st, "revolve: profile has no loops".to_string()),
     }
 }
 
@@ -1213,7 +1243,7 @@ pub extern "C" fn bc_import_take(imp: u64, index: u32) -> u64 {
     if (index as usize) >= list.len() {
         return fail(&mut st, format!("import index {index} out of range"));
     }
-    let body = list.swap_remove(index as usize);
+    let body = list.remove(index as usize);
     set_ok(&mut st);
     st.put_body(body)
 }
@@ -1312,14 +1342,14 @@ pub unsafe extern "C" fn bc_loft(
 // ---------------------------------------------------------------------------------------------
 // STEP assembly export (AP242 product structure with placed child products)
 
-fn asm_render(st: &State, sess: u64) -> Result<String, String> {
+fn asm_render(st: &State, sess: u64, file_name: &str, description: &str) -> Result<String, String> {
     let session = st.asms.get(&sess).ok_or_else(|| format!("invalid assembly session {sess}"))?;
     if session.products.is_empty() {
         return Err("assembly session has no products".to_string());
     }
     let mut header = solidcore_step::write::product::Header::default();
-    header.file_name = "assembly.step".to_string();
-    header.description = "blood-cad assembly".to_string();
+    header.file_name = file_name.to_string();
+    header.description = description.to_string();
     header.originating_system = "blood-cad".to_string();
     header.preprocessor_version = "blood-cad".to_string();
     let products: Vec<solidcore_step::write::product::ExportProduct> = session
@@ -1477,11 +1507,13 @@ pub unsafe extern "C" fn bc_asm_write(
     description: *const u8, description_len: usize,
 ) -> i64 {
     let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
-    let text = match asm_render(&st, sess) {
+    let path = str_arg(path, path_len);
+    let file_name = str_arg(file_name, file_name_len);
+    let description = str_arg(description, description_len);
+    let text = match asm_render(&st, sess, &file_name, &description) {
         Ok(t) => t,
         Err(e) => return err0(&mut st, e) as i64,
     };
-    let path = str_arg(path, path_len);
     match std::fs::write(&path, text.as_bytes()) {
         Ok(()) => {
             set_ok(&mut st);
@@ -1495,7 +1527,7 @@ pub unsafe extern "C" fn bc_asm_write(
 #[no_mangle]
 pub unsafe extern "C" fn bc_asm_render(sess: u64, out: *mut u8, out_len: usize) -> u64 {
     let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
-    let text = match asm_render(&st, sess) {
+    let text = match asm_render(&st, sess, "assembly.step", "blood-cad assembly") {
         Ok(t) => t,
         Err(e) => {
             st.last_error = e;
