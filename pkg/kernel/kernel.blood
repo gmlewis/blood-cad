@@ -4,7 +4,6 @@ namespace kernel
 pub extern service Solidcore {
     fn bc_last_error_copy(mut out: [u8]) -> u64 = "bc_last_error_copy"
     fn bc_body_free(h: u64) -> i32 = "bc_body_free"
-    fn bc_body_copy(h: u64) -> u64 = "bc_body_copy"
     fn bc_box(ox: f64, oy: f64, oz: f64, sx: f64, sy: f64, sz: f64) -> u64 = "bc_box"
     fn bc_cylinder(cx: f64, cy: f64, cz: f64, radius: f64, height: f64) -> u64 = "bc_cylinder"
     fn bc_cone(cx: f64, cy: f64, cz: f64, r_base: f64, r_top: f64, height: f64) -> u64 = "bc_cone"

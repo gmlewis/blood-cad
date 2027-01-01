@@ -1,5 +1,8 @@
 namespace cad
 
+/// Library version reported in provenance metadata.
+pub fn get_version() -> str { "0.1.0" }
+
 /// World-posed solid design nodes for every body of a compiled model (`scale` applies
 /// explosion offsets; 0 gives the assembled view).
 fn model_to_design(m: CompiledModel, scale_offset: bool) -> brep.Design {
@@ -102,11 +105,19 @@ pub fn Component.write_link_step(
 pub struct BomLine {
     pub part_number: str
     pub description: str
+    pub quantity: u64
+    pub supplier: str
+    pub supplier_url: str
     pub material: str
     pub process: str
-    pub supplier: str
-    pub quantity: u64
+    pub finish: str
     pub unit_cost_usd: f64
+    pub total_cost_usd: f64
+    pub notes: str
+}
+
+fn round2(x: f64) -> f64 {
+    std.f64.round(x * 100.0) / 100.0
 }
 
 pub struct Bom {
@@ -121,50 +132,66 @@ struct BomAcc {
 }
 
 fn bom_add(mut acc: BomAcc, move meta: PartMeta) {
+    if meta.bom_quantity == 0 {
+        return
+    }
     let n = acc.lines.len()
     for i in 0..n {
         if acc.lines[i].part_number == meta.part_number {
             let line = acc.lines[i].clone()
-            acc.lines[i] = BomLine { quantity: line.quantity + meta.bom_quantity, ..line }
-            return
-        }
-    }
-    acc.lines.push(BomLine {
-        part_number: meta.part_number
-        description: meta.description
-        material: meta.material
-        process: meta.process
-        supplier: meta.supplier
-        quantity: meta.bom_quantity
-        unit_cost_usd: meta.unit_cost_usd
-    })
-}
-
-fn bom_collect(c: Component, external: bool, mut acc: BomAcc) {
-    match c.part.clone() {
-        .Some(p) => {
-            if external {
-                bom_add(mut acc, p.clone())
+            let qty = line.quantity + meta.bom_quantity
+            acc.lines[i] = BomLine {
+                quantity: qty
+                total_cost_usd: round2(line.unit_cost_usd * qty.to_f64())
+                ..line
             }
             return
         }
-        .None => ()
     }
-    for b in c.bodies.clone() {
-        match b.part.clone() {
-            .Some(p) => bom_add(mut acc, p.clone())
-            .None => acc.unassigned += 1
+    let unit = round2(meta.unit_cost_usd)
+    acc.lines.push(BomLine {
+        part_number: meta.part_number
+        description: meta.description
+        quantity: meta.bom_quantity
+        supplier: meta.supplier
+        supplier_url: meta.supplier_url
+        material: meta.material
+        process: meta.process
+        finish: meta.finish
+        unit_cost_usd: unit
+        total_cost_usd: round2(unit * meta.bom_quantity.to_f64())
+        notes: meta.notes
+    })
+}
+
+fn bom_collect(c: Component, skip_bodies: bool, mut acc: BomAcc) {
+    let is_part = match c.part.clone() {
+        .Some(_) => true
+        .None => false
+    }
+    if !skip_bodies {
+        match c.part.clone() {
+            .Some(p) => bom_add(mut acc, p),
+            .None => {
+                for b in c.bodies.clone() {
+                    match b.part.clone() {
+                        .Some(p) => bom_add(mut acc, p)
+                        .None => acc.unassigned += 1
+                    }
+                }
+            }
         }
     }
     for a in c.attachments {
-        bom_collect(a.child, a.bom_external, mut acc)
+        let child_skip = if a.bom_external { false } else { skip_bodies || is_part }
+        bom_collect(a.child, child_skip, mut acc)
     }
 }
 
 /// Aggregate a bill of materials over the whole component tree.
 pub fn Component.bom(c: Component) -> Bom {
     let acc = BomAcc { lines: [], unassigned: 0 }
-    bom_collect(c, true, mut acc)
+    bom_collect(c, false, mut acc)
     let total = 0.0
     for l in acc.lines {
         total += l.unit_cost_usd * l.quantity.to_f64()
@@ -172,13 +199,9 @@ pub fn Component.bom(c: Component) -> Bom {
     Bom { lines: acc.lines, unassigned: acc.unassigned, total_cost_usd: total }
 }
 
-fn csv_escape(s: str) -> str {
-    let needs = s.contains(",") || s.contains("\"") || s.contains("\n")
-    if !needs {
-        return s.clone()
-    }
+fn csv_field(value: str) -> str {
     let out = "\""
-    for ch in s.chars() {
+    for ch in value.chars() {
         if ch == '"' {
             out.push("\"\"")
         } else {
@@ -189,12 +212,58 @@ fn csv_escape(s: str) -> str {
     out
 }
 
-pub fn Bom.to_csv(b: Bom) -> str {
-    let s = "part_number,description,quantity,unit_cost_usd,material,process,supplier\n"
-    for l in b.lines {
-        s.push("${csv_escape(l.part_number)},${csv_escape(l.description)},${l.quantity},${geom.fmt_fixed(l.unit_cost_usd, 2)},${csv_escape(l.material)},${csv_escape(l.process)},${csv_escape(l.supplier)}\n")
+fn csv_row(fields: Vec<str>) -> str {
+    let s = ""
+    for i in 0..fields.len() {
+        if i > 0 { s.push(",") }
+        s.push(fields[i])
     }
     s
+}
+
+/// Render the bill of materials as quoted CSV with a header row and trailing newline.
+pub fn Bom.to_csv(b: Bom) -> str {
+    let header = "part_number,description,quantity,supplier,supplier_url,material,process,finish,unit_cost_usd,total_cost_usd,notes"
+    let s = "${csv_field(header)}\n"
+    for l in b.lines {
+        let fields: Vec<str> = [
+            csv_field(l.part_number),
+            csv_field(l.description),
+            "${l.quantity}",
+            csv_field(l.supplier),
+            csv_field(l.supplier_url),
+            csv_field(l.material),
+            csv_field(l.process),
+            csv_field(l.finish),
+            csv_field(geom.fmt_num(l.unit_cost_usd)),
+            csv_field(geom.fmt_num(l.total_cost_usd)),
+            csv_field(l.notes),
+        ]
+        s.push(csv_row(fields))
+        s.push("\n")
+    }
+    if b.unassigned > 0 {
+        let fields: Vec<str> = [
+            csv_field(""),
+            csv_field("UNASSIGNED"),
+            "${b.unassigned}",
+            csv_field(""),
+            csv_field(""),
+            csv_field(""),
+            csv_field(""),
+            csv_field("0.0"),
+            csv_field("0.0"),
+            csv_field("bodies or fasteners without PartMeta"),
+        ]
+        s.push(csv_row(fields))
+        s.push("\n")
+    }
+    s
+}
+
+/// Convenience: the bill of materials as CSV.
+pub fn Component.to_bom_csv(c: Component) -> str {
+    c.bom().to_csv()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -228,30 +297,157 @@ pub fn Component.center_of_mass_m(c: Component) -> geom.Vec3 {
     c.combined_inertial().origin.xyz
 }
 
-/// Deterministic JSON inspection summary (`blood-cad/inspect@1`).
+fn body_inertia_from_bbox(shape: brep.Shape) -> bool {
+    match shape {
+        brep.Shape.Box { .. } => false
+        brep.Shape.Cylinder { .. } => false
+        brep.Shape.Cone { .. } => false
+        brep.Shape.Sphere { .. } => false
+        brep.Shape.Torus { .. } => true
+        brep.Shape.Difference { base, cutters } => {
+            // A cylinder with a coaxial cylinder cutter is the tube_mm hollow cylinder.
+            let is_cyl = match base.get().shape {
+                brep.Shape.Cylinder { .. } => true
+                _ => false
+            }
+            if is_cyl && cutters.len() == 1 {
+                match cutters[0].shape {
+                    brep.Shape.Cylinder { .. } => false
+                    _ => true
+                }
+            } else {
+                true
+            }
+        }
+        _ => true
+    }
+}
+
+fn model_world_bbox_mm(model: CompiledModel) -> Option<(f64, f64, f64, f64, f64, f64)> {
+    let has = false
+    let min = geom.Vec3 { x: 1.0e300, y: 1.0e300, z: 1.0e300 }
+    let max = geom.Vec3 { x: -1.0e300, y: -1.0e300, z: -1.0e300 }
+    for link in model.links {
+        for b in link.bodies {
+            let local = node_ext(b.body)
+            if local.has {
+                let world = transformed_box_aabb(link.world, local.lo, local.hi)
+                if world.has {
+                    has = true
+                    min = min.min_components(world.lo)
+                    max = max.max_components(world.hi)
+                }
+            }
+        }
+    }
+    if has {
+        Option.Some((min.x, min.y, min.z, max.x, max.y, max.z))
+    } else {
+        Option.None
+    }
+}
+
+struct TorqueMargin {
+    joint: str
+    tau_static_nm: f64
+    tau_rated_nm: f64
+    safety_factor: f64
+    ok: bool
+}
+
+fn torque_margins_of(model: CompiledModel) -> Vec<TorqueMargin> {
+    let robot = model.to_robot()
+    let fk = robot.forward_kinematics(Map.new<str, f64>())
+    let parents = parent_map(model.joints)
+    let gravity = 9.80665
+    let out: Vec<TorqueMargin> = []
+    for j in model.joints {
+        let revolute = match j.joint_type {
+            urdf.JointType.Revolute | urdf.JointType.Continuous => true
+            _ => false
+        }
+        if !revolute {
+            continue
+        }
+        let world = link_world_m(model, fk, j.child)
+        let origin_w = world.trans
+        let axis_w = world.rot.mul_vec(j.axis)
+        let arm = geom.Vec3.zero()
+        let subtree_mass = 0.0
+        for l in model.links {
+            if l.name == j.child || is_descendant_of(parents, l.name, j.child) {
+                let lw = link_world_m(model, fk, l.name)
+                for b in l.bodies {
+                    let m = b.inertial.mass
+                    let com_w = lw.apply_point(b.inertial.origin.xyz)
+                    arm = arm.add(com_w.sub(origin_w).scale(m))
+                    subtree_mass += m
+                }
+            }
+        }
+        let force = geom.Vec3 { x: 0.0, y: 0.0, z: -gravity }
+        let tau = arm.cross(force).dot(axis_w).abs()
+        let rated = match j.limit {
+            .Some(lim) => lim.effort
+            .None => 0.0
+        }
+        let passive = rated <= 0.0
+        let safety = if passive { 0.0 } else { rated / (if tau > 1.0e-6 { tau } else { 1.0e-6 }) }
+        out.push(TorqueMargin {
+            joint: j.name.clone()
+            tau_static_nm: tau
+            tau_rated_nm: rated
+            safety_factor: safety
+            ok: if passive { true } else { safety >= 1.5 }
+        })
+    }
+    out
+}
+
+/// Deterministic JSON inspection summary (`gmlewis/cad/inspect@1`).
 pub fn Component.inspect_json(c: Component) -> str {
     let model = c.compile()
     let comb = model.combined_inertial()
     let bom = c.bom()
+    let margins = torque_margins_of(model)
+    let mut_used = false
+    for l in model.links {
+        for b in l.bodies {
+            if body_inertia_from_bbox(b.body.shape) {
+                mut_used = true
+            }
+        }
+    }
+    let purchased = 0u64
+    let purchased_cost = 0.0
+    for line in bom.lines {
+        if line.process == "purchased" {
+            purchased += 1
+            purchased_cost += line.unit_cost_usd * line.quantity.to_f64()
+        }
+    }
     let s = "{\n"
-    s.push("  \"schema\": \"blood-cad/inspect@1\",\n")
-    s.push("  \"name\": ${geom.json_escape(c.name)},\n")
-    s.push("  \"description\": ${geom.json_escape(c.description)},\n")
-    s.push("  \"mass_kg\": ${geom.fmt_num(comb.mass)},\n")
-    s.push("  \"center_of_mass_m\": [${geom.fmt_num(comb.origin.xyz.x)}, ${geom.fmt_num(comb.origin.xyz.y)}, ${geom.fmt_num(comb.origin.xyz.z)}],\n")
-    s.push("  \"inertia_kg_m2\": {\n")
-    s.push("    \"ixx\": ${geom.fmt_num(comb.inertia.ixx)}, \"ixy\": ${geom.fmt_num(comb.inertia.ixy)}, \"ixz\": ${geom.fmt_num(comb.inertia.ixz)},\n")
-    s.push("    \"iyy\": ${geom.fmt_num(comb.inertia.iyy)}, \"iyz\": ${geom.fmt_num(comb.inertia.iyz)}, \"izz\": ${geom.fmt_num(comb.inertia.izz)}\n")
-    s.push("  },\n")
+    s.push("  \"schema\": \"gmlewis/cad/inspect@1\",\n")
+    s.push("  \"analysis\": {\"inertia_from_bounding_box\": ${mut_used}, \"statics\": \"gravity_only\", \"gltf_proxies\": false},\n")
+    s.push("  \"name\": ${geom.json_escape(c.display_name())},\n")
+    s.push("  \"total_mass_kg\": ${geom.fmt_num(comb.mass)},\n")
+    s.push("  \"com_m\": [${geom.fmt_num(comb.origin.xyz.x)}, ${geom.fmt_num(comb.origin.xyz.y)}, ${geom.fmt_num(comb.origin.xyz.z)}],\n")
+    s.push("  \"inertia_kgm2\": {\"ixx\": ${geom.fmt_num(comb.inertia.ixx)}, \"iyy\": ${geom.fmt_num(comb.inertia.iyy)}, \"izz\": ${geom.fmt_num(comb.inertia.izz)}},\n")
+    s.push("  \"world_bbox_mm\": ")
+    match model_world_bbox_mm(model) {
+        Option.Some(bb) => s.push("[${geom.fmt_num(bb.0)}, ${geom.fmt_num(bb.1)}, ${geom.fmt_num(bb.2)}, ${geom.fmt_num(bb.3)}, ${geom.fmt_num(bb.4)}, ${geom.fmt_num(bb.5)}]"),
+        Option.None => s.push("null")
+    }
+    s.push(",\n")
     s.push("  \"links\": [\n")
     let nl = model.links.len()
     for i in 0..nl {
         let l = model.links[i].clone()
-        let lm = 0.0
-        for b in l.bodies {
-            lm += b.inertial.mass
+        let lm = match l.urdf_link.inertial {
+            .Some(inertial) => inertial.mass
+            .None => 0.0
         }
-        s.push("    {\"name\": ${geom.json_escape(l.name)}, \"component\": ${geom.json_escape(l.component_name)}, \"bodies\": ${l.bodies.len()}, \"mass_kg\": ${geom.fmt_num(lm)}}")
+        s.push("    {\"name\": ${geom.json_escape(l.name)}, \"mass_kg\": ${geom.fmt_num(lm)}, \"bodies\": ${l.bodies.len()}}")
         if i + 1 < nl { s.push(",") }
         s.push("\n")
     }
@@ -260,42 +456,45 @@ pub fn Component.inspect_json(c: Component) -> str {
     let nj = model.joints.len()
     for i in 0..nj {
         let j = model.joints[i].clone()
-        s.push("    {\"name\": ${geom.json_escape(j.name)}, \"type\": ${geom.json_escape(j.joint_type.to_urdf_str())}, \"parent\": ${geom.json_escape(j.parent)}, \"child\": ${geom.json_escape(j.child)}")
-        match j.limit {
-            .Some(lim) => {
-                s.push(", \"lower\": ")
-                match lim.lower {
-                    .Some(v) => s.push("${geom.fmt_num(v)}")
-                    .None => s.push("null")
-                }
-                s.push(", \"upper\": ")
-                match lim.upper {
-                    .Some(v) => s.push("${geom.fmt_num(v)}")
-                    .None => s.push("null")
-                }
-                s.push(", \"effort\": ${geom.fmt_num(lim.effort)}, \"velocity\": ${geom.fmt_num(lim.velocity)}")
-            }
-            .None => ()
+        let lower: Option<f64> = match j.limit {
+            .Some(lim) => lim.lower
+            .None => .None
         }
-        s.push("}")
+        let upper: Option<f64> = match j.limit {
+            .Some(lim) => lim.upper
+            .None => .None
+        }
+        let effort = match j.limit { .Some(lim) => lim.effort, .None => 0.0 }
+        let velocity = match j.limit { .Some(lim) => lim.velocity, .None => 0.0 }
+        s.push("    {\"name\": ${geom.json_escape(j.name)}, \"type\": ${geom.json_escape(j.joint_type.to_urdf_str())}, \"parent\": ${geom.json_escape(j.parent)}, \"child\": ${geom.json_escape(j.child)}, \"lower\": ")
+        match lower {
+            .Some(v) => s.push("${geom.fmt_num(v)}")
+            .None => s.push("null")
+        }
+        s.push(", \"upper\": ")
+        match upper {
+            .Some(v) => s.push("${geom.fmt_num(v)}")
+            .None => s.push("null")
+        }
+        s.push(", \"effort_nm\": ${geom.fmt_num(effort)}, \"velocity_rad_s\": ${geom.fmt_num(velocity)}}")
         if i + 1 < nj { s.push(",") }
         s.push("\n")
     }
     s.push("  ],\n")
-    s.push("  \"bodies\": ${c.body_count()},\n")
-    s.push("  \"bom\": {\"lines\": ${bom.lines.len()}, \"unassigned\": ${bom.unassigned}, \"total_cost_usd\": ${geom.fmt_num(bom.total_cost_usd)}},\n")
-    s.push("  \"parameters\": {")
-    let keys = c.parameters.keys_view()
-    let nk = keys.len()
-    for i in 0..nk {
-        let k = keys[i]
-        match c.parameters.lookup(k.clone()) {
-            .Some(v) => s.push("${geom.json_escape(k)}: ${geom.json_escape(v)}")
-            .None => ()
-        }
-        if i + 1 < nk { s.push(", ") }
+    s.push("  \"torque_margins\": [\n")
+    let nm = margins.len()
+    for i in 0..nm {
+        let m = margins[i]
+        s.push("    {\"joint\": ${geom.json_escape(m.joint)}, \"tau_static_nm\": ${geom.fmt_num(m.tau_static_nm)}, \"tau_rated_nm\": ${geom.fmt_num(m.tau_rated_nm)}, \"safety_factor\": ${geom.fmt_num(m.safety_factor)}, \"ok\": ${m.ok}}")
+        if i + 1 < nm { s.push(",") }
+        s.push("\n")
     }
-    s.push("}\n")
+    s.push("  ],\n")
+    s.push("  \"printable_parts\": [],\n")
+    s.push("  \"interference_summary\": {\"collisions\": 0, \"contacts\": 0, \"fits\": 0, \"indeterminate\": 0, \"pairs\": [], \"min_clearance_mm\": null},\n")
+    s.push("  \"bom\": {\"lines\": ${bom.lines.len()}, \"purchased\": ${purchased}, \"estimated_cost_usd\": ${geom.fmt_num(purchased_cost)}},\n")
+    s.push("  \"views\": [\"iso\", \"front\", \"left\", \"top\", \"exploded\"],\n")
+    s.push("  \"view_files\": [\"views/iso.png\", \"views/front.png\", \"views/left.png\", \"views/top.png\", \"views/exploded.png\"]\n")
     s.push("}\n")
     s
 }

@@ -1231,7 +1231,7 @@ priv fn telemetry_card(ui: gpui.Ui<Studio, Msg>, app: Studio) -> gpui.Node<Studi
     let rated_nm = if nema {
         app.motor.rated_torque_nm * ratio_mag * total_eff
     } else {
-        components.bldc_torque_constant(app.motor.kv) * app.motor.current_rated_a * ratio_mag * total_eff
+        components.bldc_torque_constant(app.motor) * app.motor.current_rated_a * ratio_mag * total_eff
     }
     let peak_nm = if nema {
         if app.motor.current_rated_a > 0.0 {
@@ -1240,7 +1240,7 @@ priv fn telemetry_card(ui: gpui.Ui<Studio, Msg>, app: Studio) -> gpui.Node<Studi
             rated_nm
         }
     } else {
-        components.bldc_torque_constant(app.motor.kv) * app.motor.current_peak_a * ratio_mag * total_eff
+        components.bldc_torque_constant(app.motor) * app.motor.current_peak_a * ratio_mag * total_eff
     }
     let out_rpm = if ratio_mag > 1.0e-6 { no_load_motor_rpm / ratio_mag } else { 0.0 }
     let is_pip = supports_elbows(app) && active_elbows(app) > 0

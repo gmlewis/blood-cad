@@ -82,7 +82,7 @@ pub enum Geometry {
     Box { sx: f64, sy: f64, sz: f64 }
     Cylinder { radius: f64, length: f64 }
     Sphere { radius: f64 }
-    Mesh { filename: str, scale: geom.Vec3 }
+    Mesh { filename: str, scale: Option<geom.Vec3> }
 }
 
 /// Box with full side lengths in meters.
@@ -113,12 +113,32 @@ pub fn Geometry.sphere_mm(radius_mm: f64) -> Geometry {
 
 /// Triangle-mesh reference: `filename` (URI or path) and per-axis `scale` applied on load.
 pub fn Geometry.mesh(move filename: str, scale: geom.Vec3) -> Geometry {
-    Geometry.Mesh { filename, scale }
+    Geometry.Mesh { filename, scale: Option.Some(scale) }
+}
+
+/// Triangle-mesh reference with no scale attribute.
+pub fn Geometry.mesh_unscaled(move filename: str) -> Geometry {
+    Geometry.Mesh { filename, scale: Option.None }
 }
 
 /// Mesh reference for a mesh authored in millimeters (scale 0.001 on every axis).
 pub fn Geometry.mesh_mm(move filename: str) -> Geometry {
-    Geometry.Mesh { filename, scale: geom.Vec3 { x: 0.001, y: 0.001, z: 0.001 } }
+    Geometry.Mesh {
+        filename
+        scale: Option.Some(geom.Vec3 { x: 0.001, y: 0.001, z: 0.001 })
+    }
+}
+
+/// An extension XML element preserved verbatim for round-tripping.
+pub struct RawXmlNode {
+    pub tag: str
+    pub attrs: Vec<(str, str)>
+    pub text: str
+    pub children: Vec<RawXmlNode>
+}
+
+pub fn RawXmlNode.new(move tag: str) -> RawXmlNode {
+    RawXmlNode { tag, attrs: [], text: "", children: [] }
 }
 
 /// Surface material: a name plus an optional linear RGBA color and/or texture filename.

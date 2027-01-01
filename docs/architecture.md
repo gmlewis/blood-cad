@@ -71,8 +71,16 @@ Orthographic projection with configurable yaw/pitch, back-face culling, painter'
 Lambert shading on `brep.Mesh`; single view, four-view sheet, or file writers.
 
 ### `cli` — command-line runner
-`run_component` and `run_design` parse flags, print reports, export files, optionally invoke
-`solidcraft-cli snapshot` for PNG, and return exit codes (0 ok, 1 failure, 2 usage).
+`options.blood` parses flags into an `OutputPlan` (optional-value flags with derived sibling
+defaults, `=` inline values, repeatable `-o` routing, conflict checks, `--json-errors`).
+`run_component` and `run_design` print reports, write STEP/STL/3MF/glTF/Blender-Python/SVG output
+natively from the kernel mesh (`threemf.blood` writes shell-separated 3MF XML plus provenance
+into a deflated ZIP), optionally invoke `solidcraft-cli snapshot` for PNG, and return exit codes
+(0 ok/help, 1 failure/conflict, 2 usage). With no output flags STEP goes to stdout; file outputs
+report `wrote <path>: N bytes` on stderr.
+
+The kernel emits STEP `FILE_SCHEMA` AP242 (`AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF`),
+while the MoonBit sibling emits AP214 `AUTOMOTIVE_DESIGN`; tests assert the kernel's actual schema.
 
 ### `tools/*` — studios
 `gearbox_studio` and `actuator_studio` provide native GPUI desktop windows (`gui.blood`,

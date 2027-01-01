@@ -98,10 +98,11 @@ pub fn harmonic_spline_space_loop(
     sketch.Loop2.polygon(pts)
 }
 
-/// Closed CCW circular-spline / dynamic-spline inner loop computed from the module,
-/// tooth count and derived root/tip radii shared with the cup harmonic layout.
+/// Closed CCW circular-spline inner loop computed from the module, tooth count and derived
+/// root/tip radii shared with the cup harmonic layout. `spline_teeth` already includes the
+/// tooth difference over the flexspline, so the tooth spaces follow the spline pitch.
 pub fn harmonic_circular_spline_loop(
-    module_mm: f64, spline_teeth: u64, tooth_diff: u64, pressure_angle_deg: f64,
+    module_mm: f64, spline_teeth: u64, pressure_angle_deg: f64,
     tolerance_mm: f64,
 ) -> sketch.Loop2 {
     let z = std.f64.max(spline_teeth.to_f64(), 6.0)
@@ -110,7 +111,6 @@ pub fn harmonic_circular_spline_loop(
     let dedendum = 1.0 * module_mm
     let tip_r = pitch_r - addendum + tolerance_mm
     let root_r = pitch_r + dedendum
-    let _ = tooth_diff
     harmonic_spline_space_loop(spline_teeth, pitch_r, tip_r, root_r, addendum, dedendum, pressure_angle_deg)
 }
 

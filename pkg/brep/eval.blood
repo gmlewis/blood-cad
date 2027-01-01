@@ -108,6 +108,14 @@ fn eval_shape(move shape: Shape) -> u64 needs { kernel.Solidcore } fails { kerne
                 "cylinder",
             )?
         }
+        Shape.CylinderBetween { p0, p1, diameter } => {
+            kernel.require_handle(
+                kernel.Solidcore.bc_cylinder_between(
+                    p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, diameter * 0.5,
+                ),
+                "cylinder_between",
+            )?
+        }
         Shape.Cone { base_diameter, top_diameter, height } => {
             if std.f64.abs(base_diameter - top_diameter) < 1.0e-9 {
                 kernel.require_handle(
@@ -364,12 +372,17 @@ pub fn Design.write_step(d: Design, path: str) -> i32 needs { kernel.Solidcore }
     bytes.to_i32()
 }
 
+/// Union bounding box over all nodes. An empty design returns zero bounds; STEP export of an
+/// empty design fails with `design has no nodes`.
 pub fn Design.bounds(d: Design) -> Bounds needs { kernel.Solidcore } fails { kernel.Error } {
+    let n = d.nodes.len()
+    if n == 0 {
+        return Bounds { min: geom.Vec3.zero(), max: geom.Vec3.zero() }
+    }
     let out = Bounds {
         min: geom.Vec3 { x: 1.0e300, y: 1.0e300, z: 1.0e300 }
         max: geom.Vec3 { x: -1.0e300, y: -1.0e300, z: -1.0e300 }
     }
-    let n = d.nodes.len()
     for i in 0..n {
         let node = d.nodes[i].clone()
         let h = eval_node(node.clone())?
@@ -441,17 +454,18 @@ pub fn Mesh.to_stl_ascii(m: Mesh, name: str) -> str {
     s
 }
 
-/// Write an ASCII STL file for the node.
+/// Write a binary STL file for the node.
 pub fn SceneNode.write_stl(node: SceneNode, path: str, chord_mm: f64) -> i32 needs { kernel.Solidcore, std.sys.Fs } fails { kernel.Error, std.sys.IoError } {
     let m = node.tessellate(chord_mm)?
     let name = if node.name.is_empty() { "part" } else { node.name.clone() }
-    std.sys.Fs.write(path, std.bytes.of_str(m.to_stl_ascii(name)))?
+    std.sys.Fs.write(path, m.to_stl_binary(name))?
     0
 }
 
+/// Write a binary STL file for the design.
 pub fn Design.write_stl(d: Design, path: str, chord_mm: f64) -> i32 needs { kernel.Solidcore, std.sys.Fs } fails { kernel.Error, std.sys.IoError } {
     let m = d.tessellate(chord_mm)?
-    std.sys.Fs.write(path, std.bytes.of_str(m.to_stl_ascii(d.name)))?
+    std.sys.Fs.write(path, m.to_stl_binary(d.name))?
     0
 }
 

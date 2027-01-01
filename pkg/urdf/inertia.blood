@@ -194,6 +194,42 @@ pub fn Inertial.from_sphere_density(radius: f64, density: geom.Density) -> Inert
     Inertial.from_sphere(radius, mass)
 }
 
+/// Inertial properties of a solid cone frustum centered on Z (base at `-height/2`, top at
+/// `+height/2`), computed analytically from circular cross-section integrals.
+pub fn Inertial.from_cone_frustum_density(
+    base_radius: f64, top_radius: f64, height: f64, density: geom.Density,
+) -> Inertial {
+    let r1 = std.f64.max(base_radius, 0.0)
+    let r2 = std.f64.max(top_radius, 0.0)
+    let h = std.f64.max(height, 0.0)
+    let rho = density.kg_per_m3
+    if h <= 1.0e-12 || rho <= 0.0 {
+        return Inertial.new(0.0, Inertia.zero())
+    }
+    let a = r1
+    let b = (r2 - r1) / h
+    let sum = r1 * r1 + r1 * r2 + r2 * r2
+    let vol = std.f64.PI * h * sum / 3.0
+    let mass = vol * rho
+    let int_r2 = a * a * h + a * b * h * h + b * b * h * h * h / 3.0
+    let int_z_r2 = a * a * h * h / 2.0 + 2.0 * a * b * h * h * h / 3.0 + b * b * h * h * h * h / 4.0
+    let int_r4 = a * a * a * a * h + 2.0 * a * a * a * b * h * h +
+        2.0 * a * a * b * b * h * h * h + a * b * b * b * h * h * h * h +
+        b * b * b * b * h * h * h * h * h / 5.0
+    let int_z2_r2 = a * a * h * h * h / 3.0 + a * b * h * h * h * h / 2.0 +
+        b * b * h * h * h * h * h / 5.0
+    let zc_from_base = if int_r2 > 1.0e-18 { int_z_r2 / int_r2 } else { 0.0 }
+    let izz = rho * std.f64.PI * int_r4 / 2.0
+    let ix_base = rho * std.f64.PI * (int_z2_r2 + int_r4 / 4.0)
+    let ixx = ix_base - mass * zc_from_base * zc_from_base
+    let z_offset = zc_from_base - h * 0.5
+    Inertial {
+        origin: Origin { xyz: geom.Vec3 { x: 0.0, y: 0.0, z: z_offset }, rpy: geom.Vec3.zero() }
+        mass
+        inertia: Inertia.diagonal(std.f64.max(ixx, 0.0), std.f64.max(ixx, 0.0), std.f64.max(izz, 0.0))
+    }
+}
+
 /// Analytic inertial for a box, cylinder or sphere; `None` for a mesh (use
 /// `from_triangles_density` with the mesh triangles).
 pub fn Inertial.from_geometry_density(

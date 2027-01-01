@@ -19,6 +19,8 @@ pub struct CompiledModel {
     pub joints: Vec<urdf.Joint>
     pub transmissions: Vec<urdf.Transmission>
     pub loops: Vec<urdf.LoopConstraint>
+    pub mates: Map<str, MateConnector>
+    pub warnings: Vec<str>
 }
 
 struct LinkDraft {
@@ -34,6 +36,8 @@ struct CompileState {
     joints: Vec<urdf.Joint>
     transmissions: Vec<urdf.Transmission>
     loops: Vec<urdf.LoopConstraint>
+    mates: Map<str, MateConnector>
+    warnings: Vec<str>
     component_name: str
 }
 
@@ -92,6 +96,63 @@ fn mate_of(c: Component, name: str) -> MateConnector {
     }
 }
 
+fn resolve_mate(c: Component, name: str, role: str, mut st: CompileState) -> MateConnector {
+    match c.mates.lookup(name) {
+        .Some(m) => m
+        .None => {
+            st.warnings.push("missing ${role} mate '${name}' on component '${c.name}' (using origin)")
+            origin_mate()
+        }
+    }
+}
+
+fn explode_displacement(
+    a: Attachment, parent_mate: MateConnector, comp_world: geom.Transform, scale: f64,
+) -> geom.Vec3 {
+    match a.explode {
+        .Some(ExplodeSpec.AlongMate { distance_mm, order }) => {
+            let axis0 = parent_mate.axis.normalize()
+            let axis = if a.spec.flip_axis { axis0.neg() } else { axis0 }
+            let world_axis = comp_world.apply_dir(axis)
+            world_axis.scale(distance_mm * order.to_f64() * scale)
+        }
+        .Some(ExplodeSpec.AlongMateLocal { distance_mm, order }) => {
+            let axis0 = parent_mate.placement.apply_dir(parent_mate.axis.normalize())
+            let axis = if a.spec.flip_axis { axis0.neg() } else { axis0 }
+            let world_axis = comp_world.apply_dir(axis)
+            world_axis.scale(distance_mm * order.to_f64() * scale)
+        }
+        .Some(ExplodeSpec.OffsetMm { dx, dy, dz, order }) => {
+            let world = comp_world.apply_dir(geom.Vec3 { x: dx, y: dy, z: dz })
+            world.scale(order.to_f64() * scale)
+        }
+        .None => geom.Vec3.zero()
+    }
+}
+
+fn qualify_merged_body(move b: BodyPart, child_name: str) -> BodyPart {
+    let qualified = if b.name == child_name || b.name.starts_with("${child_name}_") ||
+        b.name.starts_with("${child_name}/") {
+        b.name.clone()
+    } else if child_name.ends_with("_${b.name}") || child_name.ends_with("/${b.name}") {
+        child_name.clone()
+    } else {
+        "${child_name}_${b.name}"
+    }
+    let group: Option<str> = match b.part_group.clone() {
+        Option.Some(g) => {
+            if g == child_name || g.starts_with("${child_name}_") || g.starts_with("${child_name}/") {
+                Option.Some(g)
+            } else {
+                Option.Some("${child_name}_${g}")
+            }
+        }
+        Option.None => Option.None
+    }
+    let body = b.body.with_name(qualified.clone())
+    BodyPart { name: qualified, body, part_group: group, ..b }
+}
+
 fn find_link_index(st: CompileState, name: str) -> Option<u64> {
     let n = st.links.len()
     for i in 0..n {
@@ -117,33 +178,48 @@ fn flatten(
     for l in c.loops {
         st.loops.push(l.clone())
     }
+    let comp_world = parent_world.compose(frame_in_link)
     let n_att = c.attachments.len()
     for k in 0..n_att {
         let a = c.attachments[k].clone()
-        let parent_mate_local = mate_of(c, a.parent_mate)
-        let parent_mate_in_link = parent_mate_local.transformed(frame_in_link)
-        let child_mate = mate_of(a.child, a.child_mate)
+        let parent_mate_local = resolve_mate(c, a.parent_mate, "parent", mut st)
+        let parent_mate_in_link = parent_mate_local.clone().transformed(frame_in_link)
+        let child_mate = resolve_mate(a.child, a.child_mate, "child", mut st)
         // Child component frame in the current link frame.
         let t_child_in_link = snap_mates(parent_mate_in_link, child_mate, a.spec.offset_mm, a.spec.angle_deg, a.spec.flip_axis)
         // Explosion displacement for this attachment, in world coordinates.
-        let explode_parent_local = match a.explode {
-            .Some(ExplodeSpec.AlongMate { distance_mm, .. }) => {
-                parent_mate_in_link.direction().scale(distance_mm * explode_scale)
-            }
-            .Some(ExplodeSpec.OffsetMm { dx, dy, dz, .. }) => geom.Vec3 { x: dx * explode_scale, y: dy * explode_scale, z: dz * explode_scale }
-            .None => geom.Vec3.zero()
-        }
-        let explode_world = parent_explode_world.add(parent_world.apply_dir(explode_parent_local))
+        let explode_delta = explode_displacement(a, parent_mate_local, comp_world, explode_scale)
+        let explode_world = parent_explode_world.add(explode_delta)
         match a.spec.kind {
             ConnectionKind.MergeRigid => {
-                // Fold child bodies into the current link.
+                // Fold child bodies into the current link with qualified names.
                 let existing = st.links[link_index].bodies.clone()
                 let bodies = a.child.bodies.clone()
                 let nb = bodies.len()
+                let child_name = a.child.name.clone()
                 for i in 0..nb {
-                    existing.push(bodies[i].clone().transform_by_mm(t_child_in_link))
+                    let transformed = bodies[i].clone().transform_by_mm(t_child_in_link)
+                    existing.push(qualify_merged_body(transformed, child_name))
                 }
                 st.links[link_index].bodies = existing
+                // Merge child mates into the current link (qualified, and unqualified when free).
+                let mate_names: Vec<str> = []
+                let kv = a.child.mates.keys_view()
+                for mi in 0..kv.len() {
+                    mate_names.push(kv[mi].clone())
+                }
+                for mname in move mate_names {
+                    match a.child.mates.lookup(mname.clone()) {
+                        .Some(m) => {
+                            let rebased = m.transformed(t_child_in_link)
+                            st.mates.insert("${a.child.name}.${mname}", rebased.clone())
+                            if !st.mates.contains(mname.clone()) {
+                                st.mates.insert(mname, rebased)
+                            }
+                        }
+                        .None => ()
+                    }
+                }
                 // Recurse into the child's attachments in the child's frame mapped into this link.
                 let composed = frame_in_link.compose(t_child_in_link)
                 flatten(a.child, composed, parent_world, link_index, explode_world, explode_scale, mut st)
@@ -219,9 +295,6 @@ fn flatten(
 // ---------------------------------------------------------------------------------------------
 // Approximate shape extents for URDF visuals/collisions
 
-// ---------------------------------------------------------------------------------------------
-// Approximate shape extents for URDF visuals/collisions
-
 @derive(Copy)
 struct Ext {
     has: bool
@@ -276,6 +349,11 @@ fn shape_local_aabb(shape: brep.Shape) -> Ext {
                 geom.Vec3 { x: -r, y: -r, z: -height * 0.5 },
                 geom.Vec3 { x: r, y: r, z: height * 0.5 },
             )
+        }
+        brep.Shape.CylinderBetween { p0, p1, diameter } => {
+            let r = diameter * 0.5
+            ext_some(p0.min_components(p1).scale(1.0).sub(geom.Vec3 { x: r, y: r, z: r }),
+                p0.max_components(p1).add(geom.Vec3 { x: r, y: r, z: r }))
         }
         brep.Shape.Cone { base_diameter, top_diameter, height } => {
             let r = std.f64.max(base_diameter, top_diameter) * 0.5
@@ -411,15 +489,14 @@ fn body_origin(b: BodyPart) -> urdf.Origin {
 }
 
 fn build_urdf_link(draft: LinkDraft) -> urdf.Link {
-    let inertial = if draft.bodies.is_empty() {
-        urdf.Inertial.from_sphere_density(0.001, geom.Density.pla())
-    } else {
-        let list: Vec<urdf.Inertial> = []
-        for b in draft.bodies {
-            list.push(b.inertial)
-        }
-        urdf.Inertial.combine(list)
+    if draft.bodies.is_empty() {
+        return urdf.Link.new(draft.name.clone())
     }
+    let list: Vec<urdf.Inertial> = []
+    for b in draft.bodies {
+        list.push(b.inertial)
+    }
+    let inertial = urdf.Inertial.combine(list)
     let mut_link = urdf.Link.new(draft.name.clone()).with_inertial(inertial)
     let n = draft.bodies.len()
     for i in 0..n {
@@ -433,6 +510,18 @@ fn build_urdf_link(draft: LinkDraft) -> urdf.Link {
     mut_link
 }
 
+fn copy_mates(m: Map<str, MateConnector>) -> Map<str, MateConnector> {
+    let out = Map.new<str, MateConnector>()
+    let names = m.keys_view()
+    for i in 0..names.len() {
+        match m.lookup(names[i]) {
+            .Some(v) => out.insert(names[i].clone(), v.clone())
+            .None => ()
+        }
+    }
+    out
+}
+
 /// Compile the component tree into links, joints and transmissions at zero pose.
 pub fn Component.compile(c: Component) -> CompiledModel {
     let root_name = if c.name.is_empty() { "root" } else { c.name.clone() }
@@ -441,6 +530,8 @@ pub fn Component.compile(c: Component) -> CompiledModel {
         joints: []
         transmissions: []
         loops: []
+        mates: copy_mates(c.mates)
+        warnings: []
         component_name: c.name.clone()
     }
     st.links.push(LinkDraft {
@@ -470,6 +561,8 @@ pub fn Component.compile(c: Component) -> CompiledModel {
         joints: st.joints
         transmissions: st.transmissions
         loops: st.loops
+        mates: st.mates
+        warnings: st.warnings
     }
 }
 
@@ -481,6 +574,8 @@ pub fn Component.compile_exploded(c: Component, scale: f64) -> CompiledModel {
         joints: []
         transmissions: []
         loops: []
+        mates: copy_mates(c.mates)
+        warnings: []
         component_name: c.name.clone()
     }
     st.links.push(LinkDraft {
@@ -510,6 +605,8 @@ pub fn Component.compile_exploded(c: Component, scale: f64) -> CompiledModel {
         joints: st.joints
         transmissions: st.transmissions
         loops: st.loops
+        mates: st.mates
+        warnings: st.warnings
     }
 }
 
@@ -531,8 +628,9 @@ pub fn CompiledModel.to_robot(m: CompiledModel) -> urdf.Robot {
     robot
 }
 
-/// Build the URDF robot for this component.
+/// Build the URDF robot for this component; `robot_name` (or the component name) names the
+/// exported robot while the root link keeps the component name.
 pub fn Component.to_robot(c: Component) -> urdf.Robot {
-    c.compile().to_robot()
+    c.compile().to_robot().with_name(c.display_name())
 }
 

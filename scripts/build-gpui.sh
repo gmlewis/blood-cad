@@ -17,10 +17,7 @@ if [ -z "$cache_dir" ] || [ ! -d "$cache_dir" ]; then
     echo "build-gpui.sh: could not locate the cached gpui package (run: blood pkg lock)" >&2
     exit 1
 fi
-# Blood links libgpui_shim from this package-relative lib_dir; the archive is
-# installed via pkg/kernel/vendor/lib instead, and the empty dir silences the
-# linker's missing search-path warning without changing the package tree hash.
-mkdir -p "$cache_dir/native/gpui_shim/target/release" 2>/dev/null || true
+# The fetched package cache stays untouched; all Cargo output goes to kernel/target.
 
 target_dir="$repo/kernel/target/gpui-shim"
 if ! (cd "$cache_dir/native/gpui_shim" && CARGO_TARGET_DIR="$target_dir" cargo build --release --locked); then

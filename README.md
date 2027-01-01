@@ -35,9 +35,9 @@ by a native B-rep kernel bridge to [SolidCore](https://github.com/tangency-labs/
 | Blood ≥ 0.0.26 | `blood --version`; PATH setup per Blood docs |
 | Clang 16+ | Blood native build prerequisite |
 | Rust ≥ 1.88 (1.100.1 pinned by SolidCore) | builds the kernel bridge and the GPUI shim from the public `gmlewis/blood-gpui` dependency |
-| SolidCraft checkout | at `../storytold/solidcraft` relative to this repo (or edit `kernel/Cargo.toml` paths to match a different `SOLIDCORE_ROOT`), providing `solidcore/` |
+| SolidCraft checkout | at `../storytold/solidcraft` relative to this repo (or set `SOLIDCORE_ROOT=/path/to/solidcraft/solidcore`), providing `solidcore/` |
 | Linux GUI packages (Linux only) | `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libxcb1-dev`, `libwayland-dev`, `libvulkan-dev` (or a GPU driver), `libfontconfig-dev`, `libfreetype-dev`; gpui uses Wayland when `WAYLAND_DISPLAY` is set, then X11 when `DISPLAY` is set, otherwise runs headless |
-| `solidcraft-cli` (optional) | GPU PNG snapshots and 3MF export (`--png`, `--3mf`); SolidCraft MCP tools also work |
+| `solidcraft-cli` (optional) | GPU PNG snapshots (`--png`); SolidCraft MCP tools also work. STL and 3MF are written natively |
 | `rsvg-convert` (optional) | SVG → PNG conversion for the built-in SVG renderer |
 
 No Python is used anywhere in this repository.
@@ -53,9 +53,10 @@ blood check
 ```
 
 `kernel/` is a Rust `staticlib` crate that depends on the SolidCore crates via relative paths
-(`../../../storytold/solidcraft/solidcore/crates/*`). `scripts/build-kernel.sh` validates
-`SOLIDCORE_ROOT=/path/to/solidcraft/solidcore` when set, but Cargo still reads the relative
-paths in `kernel/Cargo.toml`; edit that file when your checkout lives elsewhere.
+(`../../../storytold/solidcraft/solidcore/crates/*`). Set
+`SOLIDCORE_ROOT=/path/to/solidcraft/solidcore` to build against another checkout:
+`scripts/build-kernel.sh` generates a scratch manifest with absolute paths and builds it into
+`kernel/target/` without editing `kernel/Cargo.toml`.
 
 `tools/gearbox_studio` and `tools/actuator_studio` depend on the public
 https://github.com/gmlewis/blood-gpui repository through `.Git { url, rev }` in their
@@ -97,7 +98,7 @@ wrapper (`./run-example.sh tree-repair --3mf`, or `blood run ./examples/tree-rep
 
 ```sh
 blood run ./examples/tree-repair -- --info --3mf /tmp/tree.3mf
-blood run ./examples/tree-repair -- --view              # writes designs/tree_repair.step and opens SolidCraft
+blood run ./examples/tree-repair -- --view              # writes _build/solidcraft-view/<name>.step and opens SolidCraft
 blood run ./examples/tree-repair -- --headless          # writes /tmp/tree_repair.step, never opens a GUI
 ./run-example.sh --list                                 # lists bracket, flange, planetary, robot_arm, tree-repair
 ./run-example.sh tree-repair --3mf /tmp/tree.3mf        # wrapper accepts options before or after the example
@@ -107,30 +108,43 @@ Shared flags (`cadcli.run_component` and `cadcli.run_design`):
 
 | Flag | Result |
 | --- | --- |
-| `-o, --out <path>` | output by extension: `.step .stl .3mf .svg .png`; components also accept `.json .urdf .csv` |
-| `--step <path>` | STEP (ISO 10303-21); multi-link components export a product hierarchy |
-| `--stl [<path>]` | tessellated ASCII STL (default: sibling of STEP, else `<name>.stl`) |
-| `--3mf [<path>]` | 3MF via `solidcraft-cli` (default: sibling of STEP, else `<name>.3mf`) |
+| `--name <text>` | component/design name; also drives derived default paths |
+| `-o, --out <path>` | output by extension: `.step .stl .3mf .png .gltf .py .svg`; components also accept `.json .urdf .csv` |
+| `--step <path>` | flat STEP (ISO 10303-21) written to `<path>` (`-` prints to stdout); refuses foreign extensions |
+| `--bake <path>` / `--eval <path>` | flat evaluated STEP (alias pair) |
+| `--stl [<path>]` | binary STL (`84 + 50*n` bytes; alias `-stl`; default: sibling of STEP, else `<name>.stl`) |
+| `--3mf [<path>]` | native 3MF archive with shell-separated objects, `<metadata>` and `Metadata/provenance.json` (`gmlewis/cad/mesh-provenance@1`; alias `-3mf`) |
 | `--svg [<path>]` / `--sheet [<path>]` | built-in SVG preview / four-view sheet (`--svg-sheet` alias) |
-| `--png [<path>]` | PNG via `solidcraft-cli`; `--png-view <name>` and `--size <px>` control the view |
-| `--view [<path>]` | write STEP (default `designs/<name>.step`) and open it in SolidCraft |
-| `--headless`, `--no-open` | never launch SolidCraft; a bare run writes `/tmp/<name>.step` |
-| `--chord <mm>` / `--deflection <mm>` | tessellation chord tolerance (default 0.2) |
-| `--json-errors` | emit errors as `gmlewis/cad/error@1` JSON on stderr |
+| `--png [<path>]` | PNG via `solidcraft-cli`; `--png-view <name>` and `--size <px>` control the view (alias `-png`) |
+| `--view [<path>]` | write STEP (default `_build/solidcraft-view/<name>.step`) and open it in SolidCraft |
+| `--headless`, `--no-open` | never launch SolidCraft; a bare run writes `/tmp/<name>.step` and prints `Generated <path>` |
+| `--gltf <path>` | Z-up glTF 2.0 JSON with embedded base64 POSITION/NORMAL buffers |
+| `--bpy <path>` / `--blender <path>` | self-contained Blender Python script |
+| `--chord <mm>` / `--deflection <mm>` | tessellation chord tolerance (default 0.01) |
+| `--json-errors` | emit errors as one `gmlewis/cad/error@1` JSON line (`code: cli_error`) on stderr |
 | `--info` | bounds and volume (raw designs) or summary + inspection JSON (components) |
-| `--verbose`, `--release`, `--` | compatibility flags and option terminator |
+| `--verbose`, `--release`, `--no-connectors`, `--` | compatibility flags and option terminator |
 | `--help` | usage text |
+
+With no output options the STEP document is written to **stdout**. File outputs report
+`wrote <path>: N bytes` on stderr. Exit codes: 0 success/help, 1 runtime/validation/conflict,
+2 usage errors. `--step` writes a flat design; use `--assembly` for the product hierarchy.
 
 Component-only flags (`cadcli.run_component`):
 
 | Flag | Result |
 | --- | --- |
-| `--assembly-step <path>` | multi-product assembly STEP with `NEXT_ASSEMBLY_USAGE_OCCURRENCE` placements |
-| `--exploded <path>` | exploded STEP (scale 1.0) |
-| `--urdf <path>` | URDF XML |
-| `--bom <path\|- >` | bill-of-materials CSV (`-` prints to stdout) |
-| `--inspect-json`, `--analyze`, `--mass` | structured/printed reports |
+| `--assembly <path>`, `--assembly-step <path>` | multi-product assembly STEP with `NEXT_ASSEMBLY_USAGE_OCCURRENCE` placements |
+| `--assembly-instanced <path>` | assembly STEP (currently same product hierarchy as `--assembly`) |
+| `--exploded <path>` | exploded STEP (scale 1.0; honors `AlongMate`, `AlongMateLocal`, `OffsetMm` and `order`) |
+| `--urdf <path>`, `-u <path>` | URDF XML |
+| `--bom <path\|->` | quoted bill-of-materials CSV (`-` prints to stdout) |
+| `--plan <path\|->` | ordered assembly plan (`-` prints to stdout) |
+| `--inspect-json`, `--analyze`, `--mass` | structured/printed reports (`gmlewis/cad/inspect@1`) |
 | `--posed-parts <dir>` / `--print-parts <dir>` | one STEP per link into `<dir>` |
+
+`--print-parts` currently writes the same world-posed per-link STEP files as `--posed-parts`;
+standalone print-bed-oriented parts land with the build-package work.
 
 Generated studio packages are written under `designs/` (a workspace member pattern) and run as
 `blood run <package_name>.main -- <flags>`.

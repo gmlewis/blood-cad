@@ -11,7 +11,7 @@ Three independent paths, from highest fidelity to zero dependencies:
 | --- | --- | --- | --- |
 | GPU snapshot | `solidcraft-cli snapshot` or MCP `solidcraft` tools | PNG | best quality, colours, sections, transparency, labels |
 | Built-in SVG | `pkg/view` via `--svg` / `--sheet` (`--svg-sheet` alias), or `view.render_*` | SVG (→ PNG with `rsvg-convert`/browser) | no SolidCraft needed, instant, deterministic |
-| Mesh | `--stl <path>` | ASCII STL | slicers, external viewers, quick checks |
+| Mesh | `--stl [path]` / `--3mf [path]` | binary STL / 3MF archive | slicers, external viewers, quick checks |
 
 ## 1. Export STEP then snapshot with SolidCraft CLI
 
@@ -75,7 +75,8 @@ blood run robot_arm.main -- --inspect-json # structured summary of links/joints/
 ```
 
 Mesh access in code: `brep.Mesh { positions: Vec<f64>, indices: Vec<u32> }` with
-`.vertex_count()`, `.triangle_count()`, `.vertex(i)`, `.to_stl_ascii(name)`.
+`.vertex_count()`, `.triangle_count()`, `.vertex(i)`, `.to_stl_binary(name)` (and
+`.to_stl_ascii(name)`, `.to_gltf(name)`, `.to_blender_python(name)`).
 
 ## Choosing a view
 

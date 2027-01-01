@@ -3,14 +3,21 @@ namespace cad
 /// How a child attachment is displaced in exploded views.
 @derive(Copy)
 pub enum ExplodeSpec {
-    /// Move along the parent mate's axis by `distance_mm`.
+    /// Move along the parent mate's axis (in the parent component frame) by
+    /// `distance_mm * order`.
     AlongMate { distance_mm: f64, order: u64 }
-    /// Move by an explicit offset in the parent link frame.
+    /// Move along the parent mate's placement-rotated axis by `distance_mm * order`.
+    AlongMateLocal { distance_mm: f64, order: u64 }
+    /// Move by an explicit offset in the parent component frame, scaled by `order`.
     OffsetMm { dx: f64, dy: f64, dz: f64, order: u64 }
 }
 
 pub fn ExplodeSpec.along_mate(distance_mm: f64, order: u64) -> ExplodeSpec {
     ExplodeSpec.AlongMate { distance_mm, order }
+}
+
+pub fn ExplodeSpec.along_mate_local(distance_mm: f64, order: u64) -> ExplodeSpec {
+    ExplodeSpec.AlongMateLocal { distance_mm, order }
 }
 
 pub fn ExplodeSpec.offset_mm(dx: f64, dy: f64, dz: f64, order: u64) -> ExplodeSpec {
@@ -78,6 +85,10 @@ pub fn Component.with_description(move c: Component, move description: str) -> C
 
 pub fn Component.with_robot_name(move c: Component, move robot_name: str) -> Component {
     Component { robot_name: .Some(robot_name), ..c }
+}
+
+pub fn Component.with_name(move c: Component, move name: str) -> Component {
+    Component { name, ..c }
 }
 
 pub fn Component.with_param(move c: Component, move key: str, move value: str) -> Component {

@@ -107,7 +107,7 @@ pub fn stage_height_estimate(s: StageSpec) -> f64 {
 fn stage_outer_radius_estimate(s: StageSpec) -> f64 {
     match s {
         StageSpec.Planetary(p) => gear_pitch_radius(p.module_mm, planetary_ring_teeth(p)) + 1.25 * p.module_mm + std.f64.max(2.6 * p.module_mm, 4.0),
-        StageSpec.Stepped(p) => gear_pitch_radius(p.module_mm, umax(stepped_fixed_ring_teeth(p), stepped_output_ring_teeth(p))) + 1.25 * p.module_mm + std.f64.max(2.6 * p.module_mm, 4.0),
+        StageSpec.Stepped(p) => gear_pitch_radius(p.module_mm, stepped_fixed_ring_teeth(p)) + 1.25 * p.module_mm + std.f64.max(2.6 * p.module_mm, 4.0),
         StageSpec.Wolfrom(p) => gear_pitch_radius(p.module_mm, umax(wolfrom_ring1_teeth(p), wolfrom_ring2_teeth(p))) + 1.25 * p.module_mm + std.f64.max(2.6 * p.module_mm, 4.0),
         StageSpec.Cycloidal(p) => p.pin_circle_radius_mm + p.ring_pin_radius_mm + std.f64.max(6.0, 2.0 * p.ring_pin_radius_mm),
         StageSpec.Harmonic(p) => gear_pitch_radius(p.module_mm, p.flex_teeth + p.tooth_diff) + p.module_mm + p.outer_wall_mm,

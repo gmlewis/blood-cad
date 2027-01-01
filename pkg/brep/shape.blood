@@ -75,6 +75,8 @@ pub enum Shape {
     Box { size: geom.Vec3 }
     /// Right circular cylinder along Z, centered on the origin (`z` from `-height/2` to `+height/2`).
     Cylinder { diameter: f64, height: f64 }
+    /// Right circular cylinder whose base circle is centered at `p0` and whose axis points to `p1`.
+    CylinderBetween { p0: geom.Vec3, p1: geom.Vec3, diameter: f64 }
     /// Frustum along Z, centered on the origin (base at `-height/2`, top at `+height/2`).
     Cone { base_diameter: f64, top_diameter: f64, height: f64 }
     /// Sphere centered on the origin.
@@ -129,6 +131,11 @@ pub fn Shape.box(sx: f64, sy: f64, sz: f64) -> Shape {
 
 pub fn Shape.cylinder(diameter: f64, height: f64) -> Shape {
     Shape.Cylinder { diameter, height }
+}
+
+/// Cylinder of `diameter` whose axis runs from `p0` to `p1`.
+pub fn Shape.cylinder_between(p0: geom.Vec3, p1: geom.Vec3, diameter: f64) -> Shape {
+    Shape.CylinderBetween { p0, p1, diameter }
 }
 
 pub fn Shape.cone(base_diameter: f64, top_diameter: f64, height: f64) -> Shape {
@@ -427,6 +434,10 @@ pub fn Design.new(move name: str) -> Design {
 
 pub fn Design.with_description(move d: Design, move description: str) -> Design {
     Design { description, ..d }
+}
+
+pub fn Design.with_name(move d: Design, move name: str) -> Design {
+    Design { name, ..d }
 }
 
 pub fn Design.add(move d: Design, move node: SceneNode) -> Design {

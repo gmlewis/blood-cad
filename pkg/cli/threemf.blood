@@ -1,0 +1,400 @@
+namespace cadcli
+
+// Native 3MF writer: tessellated mesh -> shell-separated model XML + provenance metadata -> ZIP.
+
+const MODEL_NS: str = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
+const RELS_NS: str = "http://schemas.openxmlformats.org/package/2006/relationships"
+const TYPES_NS: str = "http://schemas.openxmlformats.org/package/2006/content-types"
+
+fn quantize5(v: f64) -> i64 {
+    let scaled = v * 100000.0
+    let rounded = if scaled >= 0.0 {
+        (scaled + 0.5).to_i64()
+    } else {
+        (scaled - 0.5).to_i64()
+    }
+    if rounded == 0 { 0i64 } else { rounded }
+}
+
+fn fmt_quantized(q: i64) -> str {
+    if q == 0 {
+        return "0"
+    }
+    let neg = q < 0
+    let absq = if neg { -q } else { q }
+    let int_part = absq / 100000
+    let frac0 = absq % 100000
+    let prefix = if neg { "-" } else { "" }
+    if frac0 == 0 {
+        return "${prefix}${int_part}"
+    }
+    let frac = frac0
+    let digits = 5u64
+    while frac % 10 == 0 && digits > 0 {
+        frac = frac / 10
+        digits -= 1
+    }
+    let frac_str = "${frac}"
+    let s = "${prefix}${int_part}."
+    for _ in 0..(digits - frac_str.len()) {
+        s.push("0")
+    }
+    s.push(frac_str)
+    s
+}
+
+fn uf_find(mut parent: Vec<u64>, start: u64) -> u64 {
+    let x = start
+    while parent[x] != x {
+        parent[x] = parent[parent[x]]
+        x = parent[x]
+    }
+    x
+}
+
+struct QuantMesh {
+    xs: Vec<i64>
+    ys: Vec<i64>
+    zs: Vec<i64>
+    v1: Vec<u32>
+    v2: Vec<u32>
+    v3: Vec<u32>
+}
+
+fn quantize_mesh(m: brep.Mesh) -> QuantMesh {
+    let index = Map.new<str, u64>()
+    let xs: Vec<i64> = []
+    let ys: Vec<i64> = []
+    let zs: Vec<i64> = []
+    let v1: Vec<u32> = []
+    let v2: Vec<u32> = []
+    let v3: Vec<u32> = []
+    let tri = m.triangle_count()
+    for k in 0..tri {
+        let i0 = m.indices[k * 3].to_u64()
+        let i1 = m.indices[k * 3 + 1].to_u64()
+        let i2 = m.indices[k * 3 + 2].to_u64()
+        let pts = [m.vertex(i0), m.vertex(i1), m.vertex(i2)]
+        let idx: Vec<u32> = []
+        for p in pts {
+            let qx = quantize5(p.x)
+            let qy = quantize5(p.y)
+            let qz = quantize5(p.z)
+            let key = "${qx},${qy},${qz}"
+            match index.lookup(key.clone()) {
+                .Some(i) => idx.push(i.to_u32())
+                .None => {
+                    let i = xs.len()
+                    index.insert(key, i)
+                    xs.push(qx)
+                    ys.push(qy)
+                    zs.push(qz)
+                    idx.push(i.to_u32())
+                }
+            }
+        }
+        if idx[0] != idx[1] && idx[1] != idx[2] && idx[2] != idx[0] {
+            v1.push(idx[0])
+            v2.push(idx[1])
+            v3.push(idx[2])
+        }
+    }
+    QuantMesh { xs, ys, zs, v1, v2, v3 }
+}
+
+fn shell_metrics(q: QuantMesh, tris: Vec<u64>) -> (f64, i64, i64, i64, i64, i64, i64) {
+    let vol6 = 0.0
+    let x0 = 9223372036854775807i64
+    let x1 = -9223372036854775807i64
+    let y0 = 9223372036854775807i64
+    let y1 = -9223372036854775807i64
+    let z0 = 9223372036854775807i64
+    let z1 = -9223372036854775807i64
+    for t in tris {
+        let a = q.v1[t].to_u64()
+        let b = q.v2[t].to_u64()
+        let c = q.v3[t].to_u64()
+        let ax = q.xs[a].to_f64()
+        let ay = q.ys[a].to_f64()
+        let az = q.zs[a].to_f64()
+        let bx = q.xs[b].to_f64()
+        let by = q.ys[b].to_f64()
+        let bz = q.zs[b].to_f64()
+        let cx = q.xs[c].to_f64()
+        let cy = q.ys[c].to_f64()
+        let cz = q.zs[c].to_f64()
+        vol6 += ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx)
+        for v in [a, b, c] {
+            if q.xs[v] < x0 { x0 = q.xs[v] }
+            if q.xs[v] > x1 { x1 = q.xs[v] }
+            if q.ys[v] < y0 { y0 = q.ys[v] }
+            if q.ys[v] > y1 { y1 = q.ys[v] }
+            if q.zs[v] < z0 { z0 = q.zs[v] }
+            if q.zs[v] > z1 { z1 = q.zs[v] }
+        }
+    }
+    (vol6, x0, x1, y0, y1, z0, z1)
+}
+
+fn shell_xml(mut sb: str, q: QuantMesh, tris: Vec<u64>, model_name: str) {
+    let n_verts = q.xs.len()
+    let local_id: Vec<i64> = Vec.filled(n_verts, -1i64)
+    let stamp: Vec<i64> = Vec.filled(n_verts, -1i64)
+    let local_verts: Vec<u64> = []
+    let lt1: Vec<u64> = []
+    let lt2: Vec<u64> = []
+    let lt3: Vec<u64> = []
+    for t in tris {
+        let vs = [q.v1[t].to_u64(), q.v2[t].to_u64(), q.v3[t].to_u64()]
+        for gv in vs {
+            if stamp[gv] != 1 {
+                stamp[gv] = 1
+                local_id[gv] = local_verts.len().to_i64()
+                local_verts.push(gv)
+            }
+        }
+        lt1.push(local_id[vs[0]].to_u64())
+        lt2.push(local_id[vs[1]].to_u64())
+        lt3.push(local_id[vs[2]].to_u64())
+    }
+    sb.push("      <mesh>\n        <vertices>\n")
+    for gv in local_verts {
+        sb.push("          <vertex x=\"${fmt_quantized(q.xs[gv])}\" y=\"${fmt_quantized(q.ys[gv])}\" z=\"${fmt_quantized(q.zs[gv])}\"/>\n")
+    }
+    sb.push("        </vertices>\n        <triangles>\n")
+    for k in 0..lt1.len() {
+        sb.push("          <triangle v1=\"${lt1[k]}\" v2=\"${lt2[k]}\" v3=\"${lt3[k]}\"/>\n")
+    }
+    sb.push("        </triangles>\n      </mesh>\n")
+    let _ = model_name
+}
+
+fn build_model_xml(m: brep.Mesh, model_name: str, command: str, chord_mm: f64) -> (str, u64) {
+    let q = quantize_mesh(m)
+    let n_verts = q.xs.len()
+    let n_tris = q.v1.len()
+    let parent: Vec<u64> = []
+    for i in 0..n_verts {
+        parent.push(i)
+    }
+    for t in 0..n_tris {
+        let r1 = uf_find(mut parent, q.v1[t].to_u64())
+        let r2 = uf_find(mut parent, q.v2[t].to_u64())
+        let r3 = uf_find(mut parent, q.v3[t].to_u64())
+        if r1 != r2 { parent[r2] = r1 }
+        if r1 != r3 { parent[r3] = r1 }
+    }
+    let root_shell = Map.new<u64, u64>()
+    let raw_shells: Vec<Vec<u64>> = []
+    for t in 0..n_tris {
+        let r = uf_find(mut parent, q.v1[t].to_u64())
+        match root_shell.lookup(r) {
+            .Some(si) => raw_shells[si].push(t),
+            .None => {
+                let si = raw_shells.len()
+                root_shell.insert(r, si)
+                raw_shells.push([t])
+            }
+        }
+    }
+    let pos_shells: Vec<Vec<u64>> = []
+    let pos_vols: Vec<f64> = []
+    let pos_bb: Vec<(i64, i64, i64, i64, i64, i64)> = []
+    let neg_shells: Vec<Vec<u64>> = []
+    let neg_bb: Vec<(i64, i64, i64, i64, i64, i64)> = []
+    for arr in raw_shells {
+        let (vol6, x0, x1, y0, y1, z0, z1) = shell_metrics(q, arr)
+        if vol6 < 0.0 {
+            neg_shells.push(arr.clone())
+            neg_bb.push((x0, x1, y0, y1, z0, z1))
+        } else {
+            pos_shells.push(arr.clone())
+            pos_vols.push(vol6)
+            pos_bb.push((x0, x1, y0, y1, z0, z1))
+        }
+    }
+    let shells: Vec<Vec<u64>> = if pos_shells.is_empty() {
+        raw_shells_placeholder(q, n_tris, mut parent, mut root_shell)
+    } else {
+        for ni in 0..neg_shells.len() {
+            let (nx0, nx1, ny0, ny1, nz0, nz1) = neg_bb[ni]
+            let best = -1i64
+            let best_vol = 1.0e300
+            for pi in 0..pos_shells.len() {
+                let (px0, px1, py0, py1, pz0, pz1) = pos_bb[pi]
+                if nx0 >= px0 - 2 && nx1 <= px1 + 2 && ny0 >= py0 - 2 && ny1 <= py1 + 2 &&
+                    nz0 >= pz0 - 2 && nz1 <= pz1 + 2 && pos_vols[pi] < best_vol {
+                    best = pi.to_i64()
+                    best_vol = pos_vols[pi]
+                }
+            }
+            if best < 0 {
+                let max_v = -1.0
+                for pi in 0..pos_shells.len() {
+                    if pos_vols[pi] > max_v {
+                        max_v = pos_vols[pi]
+                        best = pi.to_i64()
+                    }
+                }
+            }
+            if best >= 0 {
+                let bi = best.to_u64()
+                for t in neg_shells[ni].clone() {
+                    pos_shells[bi].push(t)
+                }
+            }
+        }
+        pos_shells
+    }
+    let sorted_shells = shells
+    sorted_shells.sort_by { a, b =>
+        if a.len() > b.len() { .Greater } else if a.len() < b.len() { .Less } else { .Equal }
+    }
+    let sb = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+    sb.push("<model unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"${MODEL_NS}\">\n")
+    sb.push("  <metadata name=\"Title\">${geom.xml_escape(model_name)}</metadata>\n")
+    let version = cad.get_version()
+    sb.push("  <metadata name=\"Application\">gmlewis/cad ${geom.xml_escape(version)} / step-to-3mf (blood-cad native)</metadata>\n")
+    sb.push("  <metadata name=\"Blood:Version\">${geom.xml_escape(version)}</metadata>\n")
+    if command != "" {
+        sb.push("  <metadata name=\"Description\">${geom.xml_escape(command)}</metadata>\n")
+    }
+    sb.push("  <resources>\n")
+    if sorted_shells.len() <= 1 {
+        sb.push("    <object id=\"1\" type=\"model\" name=\"${geom.xml_escape(model_name)}\">\n")
+        if sorted_shells.len() == 1 {
+            shell_xml(mut sb, q, sorted_shells[0].clone(), model_name)
+        } else {
+            sb.push("      <mesh>\n        <vertices>\n        </vertices>\n        <triangles>\n        </triangles>\n      </mesh>\n")
+        }
+        sb.push("    </object>\n  </resources>\n  <build>\n    <item objectid=\"1\"/>\n  </build>\n</model>\n")
+    } else {
+        for si in 0..sorted_shells.len() {
+            let oid = si + 1
+            sb.push("    <object id=\"${oid}\" type=\"model\" name=\"${geom.xml_escape(model_name)}_part_${oid}\">\n")
+            shell_xml(mut sb, q, sorted_shells[si].clone(), model_name)
+            sb.push("    </object>\n")
+        }
+        let asm_id = sorted_shells.len() + 1
+        sb.push("    <object id=\"${asm_id}\" type=\"model\" name=\"${geom.xml_escape(model_name)}\">\n")
+        sb.push("      <components>\n")
+        for si in 0..sorted_shells.len() {
+            sb.push("        <component objectid=\"${si + 1}\"/>\n")
+        }
+        sb.push("      </components>\n    </object>\n  </resources>\n  <build>\n    <item objectid=\"${asm_id}\"/>\n  </build>\n</model>\n")
+    }
+    let _ = chord_mm
+    (sb, n_tris)
+}
+
+fn raw_shells_placeholder(
+    q: QuantMesh, n_tris: u64, mut parent: Vec<u64>, mut root_shell: Map<u64, u64>,
+) -> Vec<Vec<u64>> {
+    let _ = q
+    let shells: Vec<Vec<u64>> = []
+    for t in 0..n_tris {
+        let r = uf_find(mut parent, q.v1[t].to_u64())
+        match root_shell.lookup(r) {
+            .Some(si) => shells[si].push(t),
+            .None => {
+                let si = shells.len()
+                root_shell.insert(r, si)
+                shells.push([t])
+            }
+        }
+    }
+    shells
+}
+
+fn crc32(data: [u8]) -> u32 {
+    let c = 0xffffffffu32
+    for b in data {
+        c = c ^ b.to_u32()
+        for _ in 0..8 {
+            let mask = if (c & 1u32) != 0u32 { 0xedb88320u32 } else { 0u32 }
+            c = (c >> 1) ^ mask
+        }
+    }
+    c ^ 0xffffffffu32
+}
+
+struct ZipSrc {
+    name: str
+    data: Vec<u8>
+}
+
+fn build_zip(entries: Vec<ZipSrc>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let central: Vec<u8> = []
+    let count = entries.len().to_u16()
+    for e in entries {
+        let crc = crc32(e.data)
+        let uncomp = e.data.len()
+        let comp = std.compress.deflate.deflate_level(e.data, 1u8)
+        let comp_len = comp.len()
+        let name_bytes = std.bytes.of_str(e.name)
+        let offset = out.len().to_u32()
+        out.push_u32_le(0x04034b50u32)
+        out.push_u16_le(20u16)
+        out.push_u16_le(0u16)
+        out.push_u16_le(8u16)
+        out.push_u16_le(0u16)
+        out.push_u16_le(0x0021u16)
+        out.push_u32_le(crc)
+        out.push_u32_le(comp_len.to_u32())
+        out.push_u32_le(uncomp.to_u32())
+        out.push_u16_le(name_bytes.len().to_u16())
+        out.push_u16_le(0u16)
+        out.push_str(e.name)
+        out.push_bytes(comp)
+        central.push_u32_le(0x02014b50u32)
+        central.push_u16_le(20u16)
+        central.push_u16_le(20u16)
+        central.push_u16_le(0u16)
+        central.push_u16_le(8u16)
+        central.push_u16_le(0u16)
+        central.push_u16_le(0x0021u16)
+        central.push_u32_le(crc)
+        central.push_u32_le(comp_len.to_u32())
+        central.push_u32_le(uncomp.to_u32())
+        central.push_u16_le(name_bytes.len().to_u16())
+        central.push_u16_le(0u16)
+        central.push_u16_le(0u16)
+        central.push_u16_le(0u16)
+        central.push_u16_le(0u16)
+        central.push_u32_le(0u32)
+        central.push_u32_le(offset)
+        central.push_str(e.name)
+    }
+    let cd_offset = out.len().to_u32()
+    let cd_size = central.len().to_u32()
+    out.push_bytes(central)
+    out.push_u32_le(0x06054b50u32)
+    out.push_u16_le(0u16)
+    out.push_u16_le(0u16)
+    out.push_u16_le(count)
+    out.push_u16_le(count)
+    out.push_u32_le(cd_size)
+    out.push_u32_le(cd_offset)
+    out.push_u16_le(0u16)
+    out
+}
+
+/// Write a 3MF archive for a tessellated mesh with sibling metadata and provenance files.
+pub fn write_threemf_mesh(
+    m: brep.Mesh, path: str, model_name: str, command: str, chord_mm: f64,
+) -> Vec<u8> {
+    let (model_xml, _ntris) = build_model_xml(m, model_name, command, chord_mm)
+    let content_types = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Types xmlns=\"${TYPES_NS}\">\n  <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\n  <Default Extension=\"model\" ContentType=\"application/vnd.ms-package.3dmanufacturing-3dmodel+xml\"/>\n  <Default Extension=\"json\" ContentType=\"application/json\"/>\n</Types>\n"
+    let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Relationships xmlns=\"${RELS_NS}\">\n  <Relationship Target=\"/3D/3dmodel.model\" Id=\"rel0\" Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel\"/>\n</Relationships>\n"
+    let version = cad.get_version()
+    let provenance = "{\n  \"schema\": \"gmlewis/cad/mesh-provenance@1\",\n  \"schema_version\": 1,\n  \"source_step\": \"\",\n  \"version\": \"${geom.json_escape(version)}\",\n  \"command\": \"${geom.json_escape(command)}\",\n  \"mesh_export\": {\n    \"tool\": \"blood-cad native\",\n    \"quality\": \"deflection=${geom.fmt_num(chord_mm)}mm\",\n    \"lay_on_print_faces\": false\n  }\n}\n"
+    let _ = path
+    let entries: Vec<ZipSrc> = [
+        ZipSrc { name: "[Content_Types].xml", data: std.bytes.of_str(content_types) },
+        ZipSrc { name: "_rels/.rels", data: std.bytes.of_str(rels) },
+        ZipSrc { name: "3D/3dmodel.model", data: std.bytes.of_str(model_xml) },
+        ZipSrc { name: "Metadata/provenance.json", data: std.bytes.of_str(provenance) },
+    ]
+    build_zip(entries)
+}

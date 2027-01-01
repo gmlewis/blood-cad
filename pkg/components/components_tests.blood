@@ -46,13 +46,56 @@ test "gearbox ratio formulas match defaults" {
     assert std.f64.abs(flat_harmonic_ratio(f) - 30.0) < 1.0e-12
 }
 
-test "derived cycloidal dimensions follow studio rules" {
+test "cycloidal defaults match sibling parameters" {
     let p = CycloidalParams.new()
-    assert std.f64.abs(cycloidal_output_pin_circle_radius(p) - 42.0 * 0.56) < 1.0e-12
-    assert std.f64.abs(cycloidal_output_pin_radius(p) - 42.0 * 0.072) < 1.0e-12
-    let er = cycloidal_eccentric_bearing_radius(p)
+    assert std.f64.abs(p.output_pin_circle_radius_mm - 24.0) < 1.0e-12
+    assert std.f64.abs(p.output_pin_radius_mm - 3.0) < 1.0e-12
+    assert std.f64.abs(p.eccentric_bearing_outer_radius_mm - 11.0) < 1.0e-12
+    assert std.f64.abs(p.input_bore_radius_mm - 4.1) < 1.0e-12
+    assert std.f64.abs(p.outer_wall_mm - 6.0) < 1.0e-12
+    assert p.samples_per_lobe == 16
+    assert std.f64.abs(cycloidal_output_pin_circle_radius(p) - 24.0) < 1.0e-12
+    assert std.f64.abs(cycloidal_output_pin_radius(p) - 3.0) < 1.0e-12
+    assert std.f64.abs(cycloidal_eccentric_bearing_radius(p) - 11.0) < 1.0e-12
+    assert std.f64.abs(cycloidal_input_bore_radius(p) - 4.1) < 1.0e-12
+    // Zero values fall back to derived studio rules.
+    let z = CycloidalParams.new()
+        .with_output_pin_circle_radius(0.0)
+        .with_output_pin_radius(0.0)
+        .with_eccentric_bearing_radius(0.0)
+        .with_input_bore_radius(0.0)
+    assert std.f64.abs(cycloidal_output_pin_circle_radius(z) - 42.0 * 0.56) < 1.0e-12
+    assert std.f64.abs(cycloidal_output_pin_radius(z) - 42.0 * 0.072) < 1.0e-12
+    let er = cycloidal_eccentric_bearing_radius(z)
     assert er >= 6.0 && er <= 42.0 * 0.56 - 42.0 * 0.072 - 1.5 - 2.0
-    assert std.f64.abs(cycloidal_input_bore_radius(p) - er * 0.45) < 1.0e-12
+    assert std.f64.abs(cycloidal_input_bore_radius(z) - er * 0.45) < 1.0e-12
+}
+
+test "gearbox parameter defaults and fluent setters match sibling" {
+    let s = SteppedParams.new()
+    assert s.num_elbows == 0
+    assert std.f64.abs(s.tier1_length_mm - 8.0) < 1.0e-12
+    let s2 = s.with_tier1_length(10.0).with_tier2_length(12.0).with_gap(2.0)
+        .with_pressure_angle(25.0).with_backlash(0.1)
+    assert std.f64.abs(s2.tier1_length_mm - 10.0) < 1.0e-12
+    assert std.f64.abs(s2.tier2_length_mm - 12.0) < 1.0e-12
+    assert std.f64.abs(s2.gap_mm - 2.0) < 1.0e-12
+    assert std.f64.abs(s2.pressure_angle_deg - 25.0) < 1.0e-12
+    assert std.f64.abs(s2.backlash_mm - 0.1) < 1.0e-12
+    let w = WolfromParams.new()
+    assert w.num_elbows == 0
+    let w2 = w.with_fixed_length(9.0).with_output_length(11.0).with_gap(1.5)
+        .with_pressure_angle(22.0).with_backlash(0.09)
+    assert std.f64.abs(w2.fixed_length_mm - 9.0) < 1.0e-12
+    assert std.f64.abs(w2.output_length_mm - 11.0) < 1.0e-12
+    assert std.f64.abs(w2.gap_mm - 1.5) < 1.0e-12
+    assert std.f64.abs(w2.backlash_mm - 0.09) < 1.0e-12
+    let f = FlatHarmonicParams.new()
+    assert std.f64.abs(f.ring_length_mm - 7.0) < 1.0e-12
+    assert f.deformed
+    let h = HarmonicParams.new()
+    assert h.deformed
+    assert !h.with_deformed(false).deformed
 }
 
 test "goal ratio parser accepts common formats" {
@@ -82,12 +125,32 @@ test "motor presets and aliases" {
     assert motor_preset("nema17").is_some()
     assert motor_preset("NEMA17").is_some()
     assert motor_preset("17").is_some()
-    assert motor_preset("a12").is_some()
-    assert motor_preset("a12_8318_100kv").is_some()
+    let a12 = motor_preset("a12") ?? nema_preset_dummy()
+    assert a12.name == "A12-8318-100KV"
+    assert (motor_preset("a12_8318_100kv") ?? nema_preset_dummy()).name == "A12-8318-100KV"
+    assert (motor_preset("a12 8318 100kv") ?? nema_preset_dummy()).name == "A12-8318-100KV"
     assert motor_preset("no-such-motor").is_none()
     let m = motor_preset("5010_360kv") ?? a12_preset()
     assert std.f64.abs(m.rated_torque_nm - (8.27 / 360.0) * 15.0) < 1.0e-12
     assert motor_presets().len() == 14
+    assert bldc_presets().len() == 5
+    assert bldc_preset_names().len() == 5
+    assert bldc_preset("a12").is_some()
+    assert std.f64.abs(bldc_torque_constant(m) - 8.27 / 360.0) < 1.0e-12
+    assert std.f64.abs(bldc_rated_torque(m) - (8.27 / 360.0) * 15.0) < 1.0e-12
+    let n17 = motor_preset("nema17") ?? a12_preset()
+    assert n17.designation == "NEMA17"
+    assert nema_frame_dims("NEMA17").is_some()
+    assert nema_frame_dims("bogus").is_none()
+    match nema_frame_dims("nema17") {
+        .Some(d) => {
+            assert std.f64.abs(d.0 - 22.0) < 1.0e-9
+            assert std.f64.abs(d.1 - 31.0) < 1.0e-9
+            assert std.f64.abs(d.2 - 3.384) < 1.0e-9
+            assert std.f64.abs(d.3 - 5.0) < 1.0e-9
+        }
+        .None => assert false
+    }
     let n17 = motor_preset("nema17") ?? a12_preset()
     assert std.f64.abs(n17.face_mm - 42.3) < 1.0e-9
     assert std.f64.abs(n17.bolt_spacing_mm - 31.0) < 1.0e-9
@@ -200,7 +263,7 @@ test "motorized actuator covers hubs, motors, fasteners and diagnostics" {
 
 test "snap cartridge covers stepped and wolfrom stages" {
     provide { kernel.Solidcore } {
-        let s = snap_cartridge(StageSpec.Stepped(SteppedParams.new()))
+        let s = snap_cartridge(StageSpec.Stepped(SteppedParams.new()))?
         assert s.is_some()
         match s {
             .Some(cart) => {
@@ -217,7 +280,7 @@ test "snap cartridge covers stepped and wolfrom stages" {
             }
             .None => assert false
         }
-        let w = snap_cartridge(StageSpec.Wolfrom(WolfromParams.new()))
+        let w = snap_cartridge(StageSpec.Wolfrom(WolfromParams.new()))?
         assert w.is_some()
         match w {
             .Some(cart) => {
@@ -231,7 +294,45 @@ test "snap cartridge covers stepped and wolfrom stages" {
             }
             .None => assert false
         }
-        assert snap_cartridge(StageSpec.Planetary(PlanetaryParams.new())).is_none()
+        assert snap_cartridge(StageSpec.Planetary(PlanetaryParams.new()))?.is_none()
+    }
+}
+
+fn nema_preset_dummy() -> MotorPreset {
+    MotorPreset {
+        name: ""
+        designation: ""
+        kind: MotorKind.Bldc
+        diameter_mm: 0.0
+        face_mm: 0.0
+        body_length_mm: 0.0
+        shaft_diameter_mm: 0.0
+        shaft_length_mm: 0.0
+        kv: 0.0
+        pole_pairs: 0
+        voltage_v: 0.0
+        current_rated_a: 0.0
+        current_peak_a: 0.0
+        rated_torque_nm: 0.0
+        max_rad_s: 0.0
+        mass_g: 0.0
+        cost_usd: 0.0
+        bolt_circle_mm: 0.0
+        mount_hole_mm: 0.0
+        bolt_spacing_mm: 0.0
+        pilot_diameter_mm: 0.0
+        pilot_length_mm: 0.0
+        bearing: ""
+        driver: ""
+    }
+}
+
+test "harmonic descriptions print decimal ratios" {
+    provide { kernel.Solidcore } {
+        let h = harmonic_gearbox(HarmonicParams.new().with_flex_teeth(50).with_tooth_diff(4))
+        assert h.description.contains("ratio 12.5")
+        let f = flat_harmonic_gearbox(FlatHarmonicParams.new().with_flex_teeth(50).with_tooth_diff(4))
+        assert f.description.contains("ratio 12.5")
     }
 }
 
@@ -242,4 +343,20 @@ test "planet_count zero is reported instead of trapping" {
     assert stepped_problems(s).len() > 0
     let w = WolfromParams.new().with_planet_count(0)
     assert wolfrom_problems(w).len() > 0
+}
+
+test "recommend_motorized_stages wraps the goal search and labels" {
+    let found = recommend_motorized_stages(85.0, default_stage_specs(), 5, 0.1, 2.0)
+    assert found.len() > 0
+    let has_wolfrom = false
+    for r in found {
+        assert std.f64.abs(r.total_ratio - 85.0) / 85.0 <= 0.1001
+        if r.label() == "Wolfrom 85.0" {
+            has_wolfrom = true
+        }
+    }
+    assert has_wolfrom
+    assert recommend_motorized_stages(1.0, default_stage_specs(), 5, 0.1, 2.0).is_empty()
+    let capped = recommend_motorized_stages(85.0, default_stage_specs(), 1, 0.1, 2.0)
+    assert capped.len() > 0
 }

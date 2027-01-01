@@ -1,0 +1,36 @@
+namespace view
+
+test "right view matches the right sheet panel and standard views differ" {
+    let right = ViewConfig.right()
+    assert std.f64.abs(right.yaw_deg + 90.0) < 1.0e-12
+    assert std.f64.abs(right.pitch_deg) < 1.0e-12
+    assert ViewConfig.front().yaw_deg == 0.0 && ViewConfig.front().pitch_deg == 0.0
+    assert ViewConfig.top().pitch_deg > 89.0
+    assert ViewConfig.iso().yaw_deg < 0.0
+}
+
+test "render_mesh_svg draws shaded polygons for a mesh" {
+    let mesh = brep.Mesh {
+        positions: [0.0, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0],
+        indices: [0, 1, 2],
+    }
+    let svg = render_mesh_svg(mesh, ViewConfig.front())
+    assert svg.contains("<svg xmlns=")
+    assert svg.contains("<polygon points=")
+    assert svg.contains("</svg>")
+}
+
+test "four-view sheet labels every panel and places four groups" {
+    provide { kernel.Solidcore } {
+        let d = brep.Design.new("block").add(brep.Shape.box(20.0, 12.0, 8.0).with_name("b"))
+        let svg = render_design_sheet_svg(d, 0.5)?
+        for label in ["Isometric", "Front", "Top", "Right"] {
+            assert svg.contains(">${label}</text>")
+        }
+        assert svg.contains("translate(0,0)")
+        assert svg.contains("translate(480,0)")
+        assert svg.contains("translate(0,480)")
+        assert svg.contains("translate(480,480)")
+        assert svg.contains("<polygon points=")
+    }
+}

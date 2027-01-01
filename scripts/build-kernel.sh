@@ -22,13 +22,45 @@ if [ ! -d "$crates/solidcore-ops" ]; then
     exit 1
 fi
 
-cd "$repo/kernel"
-if [ -n "${SOLIDCORE_ROOT:-}" ]; then
-    echo "Using SolidCore at $SOLIDCORE_ROOT (Cargo.toml paths are relative; edit kernel/Cargo.toml to match a non-default location)" >&2
-fi
 export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-15.0}
-cargo build --release
+
+if [ -n "${SOLIDCORE_ROOT:-}" ]; then
+    # Cargo path dependencies are fixed in kernel/Cargo.toml; generate an equivalent manifest
+    # pointing at SOLIDCORE_ROOT in a scratch directory so the checked-in manifest stays portable.
+    crates_abs=$(CDPATH= cd -- "$crates" && pwd)
+    manifest_dir=$(mktemp -d "${TMPDIR:-/tmp}/bloodcad-kernel-manifest.XXXXXX")
+    trap 'rm -rf "$manifest_dir"' EXIT
+    cat > "$manifest_dir/Cargo.toml" <<EOF
+[package]
+name = "bloodcad_kernel"
+version = "0.1.0"
+edition = "2021"
+description = "C ABI bridge from blood-cad to the SolidCore B-rep kernel"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "bloodcad_kernel"
+crate-type = ["staticlib"]
+path = "$repo/kernel/src/lib.rs"
+
+[dependencies]
+solidcore-ops = { path = "$crates_abs/solidcore-ops", features = ["all-fixes"] }
+solidcore-step = { path = "$crates_abs/solidcore-step" }
+solidcore-tess = { path = "$crates_abs/solidcore-tess" }
+solidcore-record = { path = "$crates_abs/solidcore-record" }
+
+[profile.release]
+opt-level = 3
+debug = false
+panic = "abort"
+EOF
+    CARGO_TARGET_DIR="$repo/kernel/target" cargo build --release --manifest-path "$manifest_dir/Cargo.toml"
+else
+    cd "$repo/kernel"
+    cargo build --release
+fi
 
 mkdir -p "$repo/pkg/kernel/vendor/lib"
-cp target/release/libbloodcad_kernel.a "$repo/pkg/kernel/vendor/lib/libbloodcad_kernel.a"
+cp "$repo/kernel/target/release/libbloodcad_kernel.a" "$repo/pkg/kernel/vendor/lib/libbloodcad_kernel.a"
 echo "Installed $repo/pkg/kernel/vendor/lib/libbloodcad_kernel.a"

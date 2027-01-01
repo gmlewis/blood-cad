@@ -36,7 +36,7 @@ checkout at `../storytold/solidcraft` relative to this repo so `kernel/` builds 
 ## The 60-second loop
 
 ```sh
-# 1. run a design (default writes <name>.step in cwd)
+# 1. run a design (no output flags prints STEP to stdout)
 blood run bracket.main -- --info --step /tmp/bracket.step --svg /tmp/bracket.svg
 
 # 2. look at it
@@ -50,15 +50,19 @@ blood check                             # whole workspace
 ```
 
 Every CLI-backed design (`cadcli.run_component` / `cadcli.run_design`) accepts shared flags
-`-o/--out <path>`, `--step`, `--stl [path]`, `--3mf [path]`, `--svg [path]`,
-`--sheet`/`--svg-sheet [path]`, `--png [path]`, `--png-view <name>`, `--size <px>`,
-`--chord <mm>`/`--deflection <mm>`, `--view [path]` (open in SolidCraft), `--headless`/`--no-open`,
-`--json-errors`, `--info`, `--help`. `blood run` requires `--` before program options; use
-`./run-example.sh <example> [flags]` as a convenience wrapper. Component-only flags:
-`--assembly-step`, `--exploded`, `--urdf`, `--bom <path|- >`, `--inspect-json`, `--analyze`,
-`--mass`, `--posed-parts <dir>`, `--print-parts <dir>`. `--step` writes a flat STEP for
-single-link designs and an AP242 product hierarchy when the component has multiple links;
-`--assembly-step` always writes the multi-product assembly.
+`--name <text>`, `-o/--out <path>`, `--step <path>`, `--bake`/`--eval <path>`,
+`--stl [path]` (alias `-stl`, binary STL), `--3mf [path]` (alias `-3mf`, native 3MF with
+provenance), `--svg [path]`, `--sheet`/`--svg-sheet [path]`, `--png [path]` (alias `-png`),
+`--png-view <name>`, `--size <px>`, `--chord <mm>`/`--deflection <mm>` (default 0.01),
+`--gltf <path>`, `--bpy`/`--blender <path>`, `--view [path]` (default
+`_build/solidcraft-view/<name>.step`, open in SolidCraft), `--headless`/`--no-open`,
+`--json-errors`, `--info`, `--help`. With no output flags STEP is written to stdout; file
+outputs report `wrote <path>: N bytes` on stderr. `blood run` requires `--` before program
+options; use `./run-example.sh <example> [flags]` as a convenience wrapper. Component-only
+flags: `--assembly`/`--assembly-step`, `--assembly-instanced`, `--exploded`, `--urdf`/`-u`,
+`--bom <path|->`, `--plan <path|->`, `--inspect-json`, `--analyze`, `--mass`,
+`--posed-parts <dir>`, `--print-parts <dir>`. `--step` writes a flat design STEP; `--assembly`
+writes the AP242 multi-product hierarchy.
 
 ## Choose your layer
 

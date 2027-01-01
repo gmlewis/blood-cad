@@ -94,8 +94,9 @@ Key rules (see `blood-cad-debugging` when something lands at the origin):
 | URDF XML | `comp.to_urdf_xml()`; CLI `--urdf out.urdf` |
 | Robot model | `comp.to_robot()` |
 | Validate structure | `comp.to_robot().diagnostics()` |
-| STEP assembly | `comp.write_step(path)` (multi-link components export AP242 product hierarchy); CLI `--step` |
-| Multi-product STEP | `comp.write_assembly_step(path)` / `comp.to_assembly_step()`; CLI `--assembly-step` |
+| Flat STEP | `comp.to_design().write_step(path)`; CLI `--step` |
+| STEP assembly | `comp.write_step(path)` (multi-link components export AP242 product hierarchy) |
+| Multi-product STEP | `comp.write_assembly_step(path)` / `comp.to_assembly_step()`; CLI `--assembly` |
 | Exploded STEP | `comp.write_step_exploded(path, scale)`; CLI `--exploded` |
 | Posed STEP | `comp.write_step_posed(path, positions)` |
 | Per-link STEP | CLI `--print-parts dir` |
@@ -105,6 +106,7 @@ Key rules (see `blood-cad-debugging` when something lands at the origin):
 | BOM CSV | `comp.bom().to_csv()`; CLI `--bom file.csv` |
 | Assembly plan | `comp.assembly_plan_text()` |
 
-`analysis` at zero pose uses gravity 9.81 m/s²; revolute/continuous joints report torque about
-their axis from the subtree mass below them. Orient links horizontally relative to a horizontal
-hinge axis to see meaningful gravity torques.
+`analysis` at zero pose uses gravity 9.81 m/s², and `inspect_json()` torque margins use
+9.80665 m/s² (passive joints with zero effort report safety factor 0 and `ok` true); revolute and
+continuous joints report torque about their axis from the subtree mass below them. Orient links
+horizontally relative to a horizontal hinge axis to see meaningful gravity torques.

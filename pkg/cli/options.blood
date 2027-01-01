@@ -2,6 +2,7 @@ namespace cadcli
 
 /// Resolved command-line plan shared by the component and raw-design runners.
 pub struct OutputPlan {
+    pub name: str
     pub chord: f64
     pub png_view: str
     pub size: u64
@@ -11,15 +12,20 @@ pub struct OutputPlan {
     pub info: bool
     pub step_path: str
     pub assembly_step_path: str
+    pub assembly_instanced_path: str
     pub exploded_path: str
+    pub bake_path: str
     pub stl_path: str
     pub threemf_path: str
     pub urdf_path: str
     pub bom_path: str
+    pub plan_path: str
     pub inspect_json_path: str
     pub svg_path: str
     pub sheet_path: str
     pub png_path: str
+    pub gltf_path: str
+    pub bpy_path: str
     pub posed_parts_dir: str
     pub print_parts_dir: str
     pub view_requested: bool
@@ -29,6 +35,7 @@ pub struct OutputPlan {
     pub release: bool
     pub json_errors: bool
     pub out_requested: bool
+    pub no_step_output: bool
 }
 
 pub enum ParseOutcome {
@@ -70,10 +77,31 @@ fn expand_inline(args: Vec<str>) -> Vec<str> {
     out
 }
 
+fn is_negative_number_token(s: str) -> bool {
+    if s.len() < 2 || !s.starts_with("-") {
+        return false
+    }
+    let ch = s.byte(1)
+    (ch >= 48u8 && ch <= 57u8) || ch == 46u8
+}
+
+fn option_like(s: str) -> bool {
+    s.starts_with("-") && s != "-" && !is_negative_number_token(s)
+}
+
 fn optional_value(args: Vec<str>, i: u64) -> bool {
     if i + 1 < args.len() {
         let next = args[i + 1]
         !next.starts_with("-")
+    } else {
+        false
+    }
+}
+
+fn numeric_value_ok(args: Vec<str>, i: u64) -> bool {
+    if i + 1 < args.len() {
+        let next = args[i + 1]
+        !next.starts_with("-") || is_negative_number_token(next)
     } else {
         false
     }
@@ -108,59 +136,72 @@ pub fn derived_path(step_path: str, default_name: str, tail: str) -> str {
     }
 }
 
-fn out_kind(path: str, is_design: bool) -> str {
-    if ends_with_ci(path, ".stl") {
-        "stl"
-    } else if ends_with_ci(path, ".3mf") {
-        "3mf"
-    } else if ends_with_ci(path, ".svg") {
-        "svg"
-    } else if ends_with_ci(path, ".png") {
-        "png"
-    } else if ends_with_ci(path, ".json") {
-        if is_design { "design_unsupported" } else { "json" }
-    } else if ends_with_ci(path, ".urdf") {
-        if is_design { "design_unsupported" } else { "urdf" }
-    } else if ends_with_ci(path, ".csv") {
-        if is_design { "design_unsupported" } else { "csv" }
-    } else if ends_with_ci(path, ".gltf") || ends_with_ci(path, ".blend") || ends_with_ci(path, ".py") {
-        "unsupported"
-    } else {
-        "step"
+fn normalize_out_path(path: str) -> str {
+    let p = path.clone()
+    while p.starts_with("./") {
+        p = p[2..].clone()
     }
+    p
 }
 
-fn foreign_step_extension(path: str) -> bool {
-    ends_with_ci(path, ".stl") || ends_with_ci(path, ".3mf") || ends_with_ci(path, ".png") ||
-    ends_with_ci(path, ".svg") || ends_with_ci(path, ".urdf") || ends_with_ci(path, ".json") ||
-    ends_with_ci(path, ".csv") || ends_with_ci(path, ".gltf") || ends_with_ci(path, ".blend") ||
-    ends_with_ci(path, ".py")
-}
-
-fn duplicate_output_error(kinds: Vec<str>, paths: Vec<str>, kind: str, path: str) -> Option<str> {
+fn dup_error(kinds: Vec<str>, paths: Vec<str>, label: str, kind: str, path: str) -> Option<str> {
     let i = 0
     while i < kinds.len() {
-        if kinds[i] == kind && paths[i] != path {
-            return Option.Some("conflicting outputs of the same kind: '${paths[i]}' and '$path'")
+        if kinds[i] == kind {
+            if normalize_out_path(paths[i].clone()) != normalize_out_path(path) {
+                return Option.Some("${label} output already requested as ${paths[i]} (got ${path}); give each output kind at most one path")
+            }
+            return Option.None
         }
         i += 1
     }
     Option.None
 }
 
+fn out_ext(path: str) -> str {
+    let slashes = path.split("/")
+    let base = if slashes.len() > 0 { slashes[slashes.len() - 1].clone() } else { path.clone() }
+    let dots = base.split(".")
+    if dots.len() > 1 { std.text.ascii_lower_str(dots[dots.len() - 1].clone()) } else { "" }
+}
+
+fn foreign_step_extension(path: str) -> bool {
+    let ext = out_ext(path)
+    ext == "stl" || ext == "3mf" || ext == "png" || ext == "svg" || ext == "urdf" ||
+    ext == "json" || ext == "csv" || ext == "gltf" || ext == "blend" || ext == "py"
+}
+
 fn component_only(flag: str) -> bool {
     flag == "--inspect-json" || flag == "--analyze" || flag == "--mass" || flag == "--urdf" ||
-    flag == "--bom" || flag == "--assembly-step" || flag == "--exploded" ||
-    flag == "--print-parts" || flag == "--posed-parts"
+    flag == "-u" || flag == "--bom" || flag == "--assembly" || flag == "--assembly-step" ||
+    flag == "--assembly-instanced" || flag == "--exploded" || flag == "--print-parts" ||
+    flag == "--posed-parts" || flag == "--plan" || flag == "--report" || flag == "--control" ||
+    flag == "--pins" || flag == "--package" || flag == "-b" || flag == "--bundle" ||
+    flag == "--check" || flag == "--audit" || flag == "--holes" || flag == "--collisions"
+}
+
+fn flag_path_hint(opt: str) -> str {
+    if opt == "--bake" || opt == "--eval" { "baked.step" }
+    else if opt == "--package" || opt == "-b" || opt == "--bundle" || opt == "--print-parts" || opt == "--posed-parts" { "out_dir" }
+    else if opt == "--gltf" { "out.gltf" }
+    else if opt == "--urdf" || opt == "-u" { "out.urdf" }
+    else if opt == "--blend" || opt == "--bpy" || opt == "--blender" { "out.py" }
+    else if opt == "--assembly" || opt == "--assembly-step" || opt == "--assembly-instanced" { "out.step" }
+    else if opt == "--bom" || opt == "--pins" { "out.csv" }
+    else if opt == "--plan" || opt == "--report" { "out.txt" }
+    else if opt == "--control" { "out.yaml" }
+    else if opt == "--rl-task" { "out.json" }
+    else if opt == "--detail" || opt == "--assembly-detail" { "fully-modeled" }
+    else if opt == "--threads" { "4" }
+    else { "out.step" }
 }
 
 /// Parse command-line arguments without touching the kernel or filesystem.
 /// `is_design` selects the raw `brep.Design` runner flag set.
 pub fn parse_cli_args(args: Vec<str>, default_name: str, is_design: bool) -> ParseOutcome {
     let tokens = expand_inline(args)
-    let chord = 0.2
-    let chord_set = false
-    let deflection_set = false
+    let name = default_name.clone()
+    let chord = 0.01
     let png_view = "iso"
     let size = 800
     let do_inspect = false
@@ -169,15 +210,20 @@ pub fn parse_cli_args(args: Vec<str>, default_name: str, is_design: bool) -> Par
     let do_info = false
     let step_path = ""
     let assembly_step_path = ""
+    let assembly_instanced_path = ""
     let exploded_path = ""
+    let bake_path = ""
     let stl_path = ""
     let threemf_path = ""
     let urdf_path = ""
     let bom_path = ""
+    let plan_path = ""
     let inspect_json_path = ""
     let svg_path = ""
     let sheet_path = ""
     let png_path = ""
+    let gltf_path = ""
+    let bpy_path = ""
     let posed_parts_dir = ""
     let print_parts_dir = ""
     let stl_requested = false
@@ -193,32 +239,29 @@ pub fn parse_cli_args(args: Vec<str>, default_name: str, is_design: bool) -> Par
     let release = false
     let json_errors = false
     let out_requested = false
+    let no_step_output = false
     let out_kinds: Vec<str> = []
     let out_paths: Vec<str> = []
     let i = 0
     while i < tokens.len() {
         let a = tokens[i]
-        if a == "-h" || a == "--help" {
-            return ParseOutcome.Help
-        } else if a == "--" {
+        if a == "--" {
             break
-        } else if a == "--inspect-json" {
+        } else if a == "-h" || a == "--help" {
+            return ParseOutcome.Help
+        } else if a == "--name" {
+            if !(i + 1 < tokens.len()) || option_like(tokens[i + 1]) {
+                return ParseOutcome.Usage { message: "--name needs a value" }
+            }
+            name = tokens[i + 1].clone()
+            i += 2
+        } else if a == "--inspect-json" || a == "--analyze" || a == "--mass" {
             if is_design {
                 return ParseOutcome.Usage { message: "option '$a' is not supported for raw brep.Design examples" }
             }
-            do_inspect = true
-            i += 1
-        } else if a == "--analyze" {
-            if is_design {
-                return ParseOutcome.Usage { message: "option '$a' is not supported for raw brep.Design examples" }
-            }
-            do_analyze = true
-            i += 1
-        } else if a == "--mass" {
-            if is_design {
-                return ParseOutcome.Usage { message: "option '$a' is not supported for raw brep.Design examples" }
-            }
-            do_mass = true
+            if a == "--inspect-json" { do_inspect = true }
+            if a == "--analyze" { do_analyze = true }
+            if a == "--mass" { do_mass = true }
             i += 1
         } else if a == "--info" {
             do_info = true
@@ -226,10 +269,10 @@ pub fn parse_cli_args(args: Vec<str>, default_name: str, is_design: bool) -> Par
         } else if a == "--verbose" {
             verbose = true
             i += 1
-        } else if a == "--release" || a == "--no-connectors" {
-            if a == "--release" {
-                release = true
-            }
+        } else if a == "--release" {
+            release = true
+            i += 1
+        } else if a == "--no-connectors" {
             i += 1
         } else if a == "--json-errors" {
             json_errors = true
@@ -240,7 +283,11 @@ pub fn parse_cli_args(args: Vec<str>, default_name: str, is_design: bool) -> Par
         } else if a == "--view" {
             view_requested = true
             if optional_value(tokens, i) {
-                view_path = tokens[i + 1].clone()
+                let p = tokens[i + 1].clone()
+                if view_explicit && normalize_out_path(view_path) != normalize_out_path(p) {
+                    return ParseOutcome.Usage { message: "view output already requested as ${view_path} (got ${p})" }
+                }
+                view_path = p
                 view_explicit = true
                 i += 2
             } else {
@@ -263,34 +310,54 @@ pub fn parse_cli_args(args: Vec<str>, default_name: str, is_design: bool) -> Par
             size = parsed
             i += 2
         } else if a == "--chord" || a == "--deflection" {
-            if !(i + 1 < tokens.len()) {
-                return ParseOutcome.Usage { message: "$a expects a number" }
+            if !numeric_value_ok(tokens, i) {
+                return ParseOutcome.Usage { message: "${a} needs a value in millimeters" }
             }
-            let parsed = std.num.parse_f64(tokens[i + 1]) ?? 0.0
+            let v = tokens[i + 1].clone()
+            let parsed = std.num.parse_f64(v) ?? 0.0
             if !(parsed > 0.0) {
-                return ParseOutcome.Usage { message: "$a expects a positive number" }
+                return ParseOutcome.Usage { message: "${a} must be a positive number (got ${v})" }
             }
             chord = parsed
-            if a == "--chord" {
-                chord_set = true
-            } else {
-                deflection_set = true
-            }
             i += 2
-        } else if a == "-o" || a == "--out" {
-            if !(i + 1 < tokens.len()) {
-                return ParseOutcome.Usage { message: "$a expects a path" }
+        } else if a == "-o" || a == "--out" || a == "--step" {
+            if !(i + 1 < tokens.len()) || option_like(tokens[i + 1]) {
+                return ParseOutcome.Usage { message: "${a} needs a path, e.g. ${a} out.step" }
             }
             let p = tokens[i + 1].clone()
-            let kind = out_kind(p, is_design)
-            if kind == "unsupported" {
-                return ParseOutcome.Usage { message: "output format not supported yet for '$p'" }
+            let kind = if a == "--step" { "step" } else {
+                let ext = out_ext(p)
+                if ext == "stl" { "stl" }
+                else if ext == "3mf" { "3mf" }
+                else if ext == "png" { "png" }
+                else if ext == "gltf" { "gltf" }
+                else if ext == "urdf" { if is_design { "design_unsupported" } else { "urdf" } }
+                else if ext == "blend" { "blend" }
+                else if ext == "py" { "py" }
+                else if ext == "svg" { "svg" }
+                else if ext == "json" { if is_design { "design_unsupported" } else { "json" } }
+                else if ext == "csv" { if is_design { "design_unsupported" } else { "csv" } }
+                else { "step" }
             }
             if kind == "design_unsupported" {
                 return ParseOutcome.Usage { message: "output extension not supported for raw brep.Design examples: '$p'" }
             }
-            let dup = duplicate_output_error(out_kinds, out_paths, kind, p)
-            match dup {
+            if a == "--step" && foreign_step_extension(p) {
+                return ParseOutcome.Usage { message: "--step wants a STEP file, but ${p} ends in .${out_ext(p)}; use -o ${p} to let the extension choose the output" }
+            }
+            let label = if kind == "step" { "STEP" }
+                else if kind == "stl" { "STL" }
+                else if kind == "3mf" { "3MF" }
+                else if kind == "png" { "PNG" }
+                else if kind == "gltf" { ".gltf" }
+                else if kind == "urdf" { ".urdf" }
+                else if kind == "blend" { ".blend" }
+                else if kind == "py" { ".py" }
+                else if kind == "svg" { "SVG" }
+                else if kind == "json" { "JSON" }
+                else if kind == "csv" { "CSV" }
+                else { "STEP" }
+            match dup_error(out_kinds, out_paths, label, kind, p) {
                 Option.Some(message) => return ParseOutcome.Usage { message }
                 Option.None => ()
             }
@@ -301,109 +368,143 @@ pub fn parse_cli_args(args: Vec<str>, default_name: str, is_design: bool) -> Par
                 step_path = p
             } else if kind == "stl" {
                 stl_path = p
+                stl_requested = true
             } else if kind == "3mf" {
                 threemf_path = p
+                threemf_requested = true
             } else if kind == "svg" {
                 svg_path = p
+                svg_requested = true
             } else if kind == "png" {
                 png_path = p
-            } else if kind == "json" {
-                inspect_json_path = p
+                png_requested = true
+            } else if kind == "gltf" {
+                gltf_path = p
+                no_step_output = true
             } else if kind == "urdf" {
                 urdf_path = p
+                no_step_output = true
+            } else if kind == "py" {
+                bpy_path = p
+                no_step_output = true
+            } else if kind == "blend" {
+                bpy_path = p
+                no_step_output = true
+            } else if kind == "json" {
+                inspect_json_path = p
             } else if kind == "csv" {
                 bom_path = p
             }
             i += 2
-        } else if a == "--step" {
-            if !(i + 1 < tokens.len()) {
-                return ParseOutcome.Usage { message: "--step expects a path" }
+        } else if a == "--bake" || a == "--eval" {
+            if !(i + 1 < tokens.len()) || option_like(tokens[i + 1]) {
+                return ParseOutcome.Usage { message: "${a} needs a path, e.g. ${a} ${flag_path_hint(a)}" }
             }
             let p = tokens[i + 1].clone()
-            if foreign_step_extension(p) {
-                return ParseOutcome.Usage { message: "--step expects a STEP path (got '$p')" }
-            }
-            let dup = duplicate_output_error(out_kinds, out_paths, "step", p)
-            match dup {
+            let label = if a == "--bake" { "baked STEP" } else { "evaluated STEP" }
+            match dup_error(out_kinds, out_paths, label, "bake", p) {
                 Option.Some(message) => return ParseOutcome.Usage { message }
                 Option.None => ()
             }
-            out_kinds.push("step")
+            out_kinds.push("bake")
             out_paths.push(p.clone())
-            step_path = p
+            bake_path = p
+            out_requested = true
             i += 2
-        } else if a == "--assembly-step" {
+        } else if a == "--check" || a == "--audit" || a == "--holes" || a == "--collisions" {
             if is_design {
                 return ParseOutcome.Usage { message: "option '$a' is not supported for raw brep.Design examples" }
             }
-            if !(i + 1 < tokens.len()) {
-                return ParseOutcome.Usage { message: "$a expects a path" }
-            }
-            let p = tokens[i + 1].clone()
-            let dup = duplicate_output_error(out_kinds, out_paths, "assembly", p)
-            match dup {
-                Option.Some(message) => return ParseOutcome.Usage { message }
-                Option.None => ()
-            }
-            out_kinds.push("assembly")
-            out_paths.push(p.clone())
-            assembly_step_path = p
-            i += 2
-        } else if a == "--exploded" {
+            return ParseOutcome.Runtime { message: "${a} is not implemented yet" }
+        } else if a == "--assembly" || a == "--assembly-step" || a == "--assembly-instanced" ||
+            a == "--exploded" ||
+            a == "--urdf" || a == "-u" || a == "--bom" || a == "--plan" || a == "--report" ||
+            a == "--control" || a == "--pins" || a == "--posed-parts" || a == "--print-parts" ||
+            a == "--package" || a == "-b" || a == "--bundle" || a == "--gltf" ||
+            a == "--bpy" || a == "--blender" || a == "--rl-task" {
             if is_design {
-                return ParseOutcome.Usage { message: "option '$a' is not supported for raw brep.Design examples" }
+                let design_allowed = a == "--gltf" || a == "--bpy" || a == "--blender"
+                if !design_allowed {
+                    return ParseOutcome.Usage { message: "option '$a' is not supported for raw brep.Design examples" }
+                }
             }
-            if !(i + 1 < tokens.len()) {
-                return ParseOutcome.Usage { message: "$a expects a path" }
+            if !(i + 1 < tokens.len()) || option_like(tokens[i + 1]) {
+                return ParseOutcome.Usage { message: "${a} needs a path, e.g. ${a} ${flag_path_hint(a)}" }
             }
             let p = tokens[i + 1].clone()
-            let dup = duplicate_output_error(out_kinds, out_paths, "exploded", p)
-            match dup {
-                Option.Some(message) => return ParseOutcome.Usage { message }
-                Option.None => ()
+            if a == "--assembly" || a == "--assembly-step" {
+                assembly_step_path = p
+            } else if a == "--assembly-instanced" {
+                assembly_instanced_path = p
+            } else if a == "--exploded" {
+                exploded_path = p
+            } else if a == "--urdf" || a == "-u" {
+                urdf_path = p
+                no_step_output = true
+            } else if a == "--bom" {
+                bom_path = p
+            } else if a == "--plan" {
+                plan_path = p
+            } else if a == "--report" {
+                return ParseOutcome.Runtime { message: "--report is not implemented yet" }
+            } else if a == "--control" {
+                return ParseOutcome.Runtime { message: "--control is not implemented yet" }
+            } else if a == "--pins" {
+                return ParseOutcome.Runtime { message: "--pins is not implemented yet" }
+            } else if a == "--posed-parts" {
+                posed_parts_dir = p
+            } else if a == "--print-parts" {
+                print_parts_dir = p
+            } else if a == "--package" {
+                return ParseOutcome.Runtime { message: "--package is not implemented yet" }
+            } else if a == "-b" || a == "--bundle" {
+                return ParseOutcome.Runtime { message: "--bundle is not implemented yet" }
+            } else if a == "--gltf" {
+                gltf_path = p
+                no_step_output = true
+            } else if a == "--bpy" || a == "--blender" {
+                bpy_path = p
+                no_step_output = true
+            } else if a == "--rl-task" {
+                return ParseOutcome.Runtime { message: "--rl-task is not implemented yet" }
             }
-            out_kinds.push("exploded")
-            out_paths.push(p.clone())
-            exploded_path = p
+            out_requested = true
             i += 2
-        } else if a == "--stl" {
+        } else if a == "--stl" || a == "-stl" {
             stl_requested = true
             if optional_value(tokens, i) {
-                stl_path = tokens[i + 1].clone()
+                let p = tokens[i + 1].clone()
+                match dup_error(out_kinds, out_paths, "STL", "stl", p) {
+                    Option.Some(message) => return ParseOutcome.Usage { message }
+                    Option.None => ()
+                }
+                out_kinds.push("stl")
+                out_paths.push(p.clone())
+                stl_path = p
                 i += 2
             } else {
                 i += 1
             }
-        } else if a == "--3mf" {
+        } else if a == "--3mf" || a == "-3mf" {
             threemf_requested = true
             if optional_value(tokens, i) {
-                threemf_path = tokens[i + 1].clone()
+                let p = tokens[i + 1].clone()
+                match dup_error(out_kinds, out_paths, "3MF", "3mf", p) {
+                    Option.Some(message) => return ParseOutcome.Usage { message }
+                    Option.None => ()
+                }
+                out_kinds.push("3mf")
+                out_paths.push(p.clone())
+                threemf_path = p
                 i += 2
             } else {
                 i += 1
             }
-        } else if a == "--urdf" {
-            if is_design {
-                return ParseOutcome.Usage { message: "option '$a' is not supported for raw brep.Design examples" }
-            }
-            if !(i + 1 < tokens.len()) {
-                return ParseOutcome.Usage { message: "$a expects a path" }
-            }
-            urdf_path = tokens[i + 1].clone()
-            i += 2
-        } else if a == "--bom" {
-            if is_design {
-                return ParseOutcome.Usage { message: "option '$a' is not supported for raw brep.Design examples" }
-            }
-            if !(i + 1 < tokens.len()) {
-                return ParseOutcome.Usage { message: "$a expects a path ('-' for stdout)" }
-            }
-            bom_path = tokens[i + 1].clone()
-            i += 2
         } else if a == "--svg" {
             svg_requested = true
             if optional_value(tokens, i) {
-                svg_path = tokens[i + 1].clone()
+                let p = tokens[i + 1].clone()
+                svg_path = p
                 i += 2
             } else {
                 i += 1
@@ -411,77 +512,83 @@ pub fn parse_cli_args(args: Vec<str>, default_name: str, is_design: bool) -> Par
         } else if a == "--sheet" || a == "--svg-sheet" {
             sheet_requested = true
             if optional_value(tokens, i) {
-                sheet_path = tokens[i + 1].clone()
+                let p = tokens[i + 1].clone()
+                sheet_path = p
                 i += 2
             } else {
                 i += 1
             }
-        } else if a == "--png" {
+        } else if a == "--png" || a == "-png" {
             png_requested = true
             if optional_value(tokens, i) {
-                png_path = tokens[i + 1].clone()
+                let p = tokens[i + 1].clone()
+                match dup_error(out_kinds, out_paths, "PNG", "png", p) {
+                    Option.Some(message) => return ParseOutcome.Usage { message }
+                    Option.None => ()
+                }
+                out_kinds.push("png")
+                out_paths.push(p.clone())
+                png_path = p
                 i += 2
             } else {
                 i += 1
             }
-        } else if a == "--posed-parts" {
-            if is_design {
-                return ParseOutcome.Usage { message: "option '$a' is not supported for raw brep.Design examples" }
-            }
-            if !(i + 1 < tokens.len()) {
-                return ParseOutcome.Usage { message: "$a expects a directory" }
-            }
-            posed_parts_dir = tokens[i + 1].clone()
-            i += 2
-        } else if a == "--print-parts" {
-            if is_design {
-                return ParseOutcome.Usage { message: "option '$a' is not supported for raw brep.Design examples" }
-            }
-            if !(i + 1 < tokens.len()) {
-                return ParseOutcome.Usage { message: "$a expects a directory" }
-            }
-            print_parts_dir = tokens[i + 1].clone()
-            i += 2
         } else if component_only(a) {
             return ParseOutcome.Usage { message: "option '$a' is not supported for raw brep.Design examples" }
         } else {
-            return ParseOutcome.Usage { message: "unknown option '$a'" }
+            return ParseOutcome.Usage { message: "unknown flag '$a' (run --help to list flags)" }
         }
-        let _ = chord_set
-        let _ = deflection_set
     }
-    // Resolve derived output paths from the final STEP path.
-    if stl_requested && stl_path == "" {
-        stl_path = derived_path(step_path, default_name, ".stl")
-    }
-    if threemf_requested && threemf_path == "" {
-        threemf_path = derived_path(step_path, default_name, ".3mf")
-    }
-    if svg_requested && svg_path == "" {
-        svg_path = derived_path(step_path, default_name, ".svg")
-    }
-    if sheet_requested && sheet_path == "" {
-        sheet_path = derived_path(step_path, default_name, "-sheet.svg")
-    }
-    if png_requested && png_path == "" {
-        png_path = derived_path(step_path, default_name, ".png")
-    }
-    // Resolve --view and conflict rules.
+    // Resolve conflicts and derived output paths from the final STEP path (or --view path).
     if view_requested && headless {
-        return ParseOutcome.Runtime { message: "--view cannot be combined with --headless/--no-open" }
+        return ParseOutcome.Runtime { message: "--headless and --view are mutually exclusive: --headless never raises the SolidCraft GUI, --view opens it." }
     }
-    if view_requested && view_explicit && out_requested {
-        return ParseOutcome.Runtime { message: "--view <path> cannot be combined with -o/--out" }
+    if view_requested && no_step_output {
+        return ParseOutcome.Runtime { message: "--view cannot be combined with --gltf, --urdf, --blend, or --bpy." }
+    }
+    if view_requested && view_explicit && step_path != "" {
+        return ParseOutcome.Runtime { message: "use either --view <path> or -o <path>, not both." }
+    }
+    let derived_requested = stl_requested || threemf_requested || png_requested
+    if derived_requested && no_step_output {
+        return ParseOutcome.Runtime { message: "--stl, --3mf, and --png need a STEP file, which --gltf, --urdf, --blend, and --bpy replace." }
     }
     if view_requested && view_path == "" {
         if step_path != "" {
             view_path = step_path.clone()
+            step_path = ""
         } else {
-            view_path = "designs/${default_name}.step"
+            view_path = "_build/solidcraft-view/${name}.step"
         }
+    }
+    let sibling_base = if step_path != "" { step_path.clone() } else if view_requested { view_path.clone() } else { "" }
+    if stl_requested && stl_path == "" {
+        stl_path = derived_path(sibling_base, name, ".stl")
+    }
+    if threemf_requested && threemf_path == "" {
+        threemf_path = derived_path(sibling_base, name, ".3mf")
+    }
+    if svg_requested && svg_path == "" {
+        svg_path = derived_path(sibling_base, name, ".svg")
+    }
+    if sheet_requested && sheet_path == "" {
+        sheet_path = derived_path(sibling_base, name, "-sheet.svg")
+    }
+    if png_requested && png_path == "" {
+        png_path = derived_path(sibling_base, name, ".png")
+    }
+    let other_output = step_path != "" || assembly_step_path != "" || assembly_instanced_path != "" ||
+        exploded_path != "" || bake_path != "" || stl_requested || threemf_requested ||
+        png_requested || svg_requested || sheet_requested || urdf_path != "" ||
+        bom_path != "" || plan_path != "" || gltf_path != "" || bpy_path != "" ||
+        print_parts_dir != "" || posed_parts_dir != "" || inspect_json_path != "" ||
+        do_inspect || do_analyze || do_mass || do_info
+    if headless && !view_requested && step_path == "" && !no_step_output && !other_output {
+        step_path = "/tmp/${name}.step"
     }
     ParseOutcome.Ok {
         plan: OutputPlan {
+            name: name.clone(),
             chord,
             png_view: png_view.clone(),
             size,
@@ -491,15 +598,20 @@ pub fn parse_cli_args(args: Vec<str>, default_name: str, is_design: bool) -> Par
             info: do_info,
             step_path: step_path.clone(),
             assembly_step_path: assembly_step_path.clone(),
+            assembly_instanced_path: assembly_instanced_path.clone(),
             exploded_path: exploded_path.clone(),
+            bake_path: bake_path.clone(),
             stl_path: stl_path.clone(),
             threemf_path: threemf_path.clone(),
             urdf_path: urdf_path.clone(),
             bom_path: bom_path.clone(),
+            plan_path: plan_path.clone(),
             inspect_json_path: inspect_json_path.clone(),
             svg_path: svg_path.clone(),
             sheet_path: sheet_path.clone(),
             png_path: png_path.clone(),
+            gltf_path: gltf_path.clone(),
+            bpy_path: bpy_path.clone(),
             posed_parts_dir: posed_parts_dir.clone(),
             print_parts_dir: print_parts_dir.clone(),
             view_requested,
@@ -509,6 +621,7 @@ pub fn parse_cli_args(args: Vec<str>, default_name: str, is_design: bool) -> Par
             release,
             json_errors,
             out_requested,
+            no_step_output,
         }
     }
 }

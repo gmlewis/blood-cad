@@ -151,22 +151,6 @@ pub extern "C" fn bc_body_free(h: u64) -> i32 {
     if st.bodies.remove(&h).is_some() { 1 } else { 0 }
 }
 
-#[no_mangle]
-pub extern "C" fn bc_body_copy(h: u64) -> u64 {
-    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
-    let copy = match st.bodies.get(&h) {
-        Some(b) => b.copy(),
-        None => return fail(&mut st, format!("invalid body handle {h}")),
-    };
-    match copy {
-        Ok(b) => {
-            set_ok(&mut st);
-            st.put_body(b)
-        }
-        Err(e) => fail(&mut st, format!("copy failed: {e}")),
-    }
-}
-
 // ---------------------------------------------------------------------------------------------
 // Primitives
 
@@ -654,10 +638,9 @@ unsafe fn slice_mut<'a, T>(ptr: *mut T, len: usize) -> &'a mut [T] {
     }
 }
 
-/// Write mass properties (unit density) into 15 values:
-/// `[volume, area, cx, cy, cz, ixx, iyy, izz, ixy, ixz, iyz, ixx_c, ...]` — actually
-/// `[volume, area, cx, cy, cz, t00..t22]` where `t` is the 3x3 centroidal inertia tensor (row
-/// major, off-diagonals = -products) = 14 values.
+/// Write mass properties at unit density into 14 values:
+/// `[volume, area, cx, cy, cz, t00..t22]` where `t` is the 3x3 centroidal inertia tensor
+/// (row major, off-diagonals = `-products`).
 #[no_mangle]
 pub unsafe extern "C" fn bc_mass(h: u64, out: *mut f64, out_len: usize) -> i32 {
     let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
@@ -739,7 +722,18 @@ pub extern "C" fn bc_tessellate(h: u64, chord: f64) -> u64 {
         Ok(p) => p,
         Err(e) => return fail(&mut st, format!("tessellate plan: {e}")),
     };
-    let (mesh, _refused) = plan.evaluate();
+    let (mesh, refused) = plan.evaluate();
+    if let Some(first) = refused.first() {
+        return fail(
+            &mut st,
+            format!(
+                "tessellate: {} face(s) refused (face {}: {})",
+                refused.len(),
+                first.face,
+                first.reason
+            ),
+        );
+    }
     let mut positions = Vec::with_capacity(mesh.positions.len() * 3);
     for p in &mesh.positions {
         positions.push(p.x);
@@ -984,37 +978,68 @@ pub unsafe extern "C" fn bc_shell(
     if selector != 0 {
         for (i, face) in record.faces.iter().enumerate() {
             let mut hit = false;
+            let mut planar: Option<([f64; 3], [f64; 3])> = None;
             match &face.surface {
                 RSurface::Plane { origin, u_axis, v_axis } => {
                     let fnorm = normalize3(cross3(*u_axis, *v_axis));
+                    planar = Some((fnorm, *origin));
                     if selector == 1 {
                         hit = dot3(fnorm, n).abs() >= 1.0 - 1.0e-4 && on_plane(*origin, n, pt, tol);
-                    } else if selector == 4 {
-                        let inside = |p: [f64; 3]| {
-                            (p[0] - pt[0]).abs() <= ax.abs() + tol
-                                && (p[1] - pt[1]).abs() <= ay.abs() + tol
-                                && (p[2] - pt[2]).abs() <= az.abs() + tol
-                        };
-                        hit = inside(*origin);
                     }
                 }
                 RSurface::PlaneThrough { origin, u_point, v_point } => {
                     let fnorm = normalize3(cross3(sub3(*u_point, *origin), sub3(*v_point, *origin)));
+                    planar = Some((fnorm, *origin));
                     if selector == 1 {
                         hit = dot3(fnorm, n).abs() >= 1.0 - 1.0e-4 && on_plane(*origin, n, pt, tol);
                     }
                 }
                 _ => {}
             }
-            if !hit && selector == 3 {
-                // Approximate via the face's first vertex.
-                if let Some(loop0) = face.loops.first() {
-                    if let solidcore_record::brep::Loop::Edges { edges } = loop0 {
-                        if let Some(u) = edges.first() {
+            if selector == 3 || selector == 4 {
+                let mut any = false;
+                let mut lo = [f64::MAX; 3];
+                let mut hi = [f64::MIN; 3];
+                for lp in &face.loops {
+                    if let solidcore_record::brep::Loop::Edges { edges } = lp {
+                        for u in edges {
                             if let Some(edge) = record.edges.get(u.edge as usize) {
-                                if let Some(v) = record.vertices.get(edge.vertices[0] as usize) {
-                                    hit = dist3(v.point, pt) <= tol;
+                                for vi in edge.vertices {
+                                    if let Some(v) = record.vertices.get(vi as usize) {
+                                        any = true;
+                                        for k in 0..3 {
+                                            lo[k] = lo[k].min(v.point[k]);
+                                            hi[k] = hi[k].max(v.point[k]);
+                                        }
+                                        if selector == 3 && dist3(v.point, pt) <= tol {
+                                            hit = true;
+                                        }
+                                    }
                                 }
+                            }
+                        }
+                    }
+                }
+                if selector == 3 && !hit && any {
+                    if let Some((fnorm, origin)) = planar {
+                        if dot3(sub3(pt, origin), fnorm).abs() <= tol {
+                            hit = (0..3).all(|k| pt[k] >= lo[k] - tol && pt[k] <= hi[k] + tol);
+                        }
+                    }
+                }
+                if selector == 4 && !hit && any {
+                    let half = [ax.abs(), ay.abs(), az.abs()];
+                    let overlap = (0..3)
+                        .all(|k| lo[k] <= pt[k] + half[k] + tol && hi[k] >= pt[k] - half[k] - tol);
+                    if overlap {
+                        match planar {
+                            Some((fnorm, origin)) => {
+                                hit = dot3(sub3(pt, origin), fnorm).abs() <= tol;
+                            }
+                            None => {
+                                hit = (0..3).all(|k| {
+                                    pt[k] >= lo[k] - tol && pt[k] <= hi[k] + tol
+                                });
                             }
                         }
                     }

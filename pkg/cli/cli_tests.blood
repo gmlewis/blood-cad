@@ -92,7 +92,17 @@ test "args: repeated -o different kinds allowed, duplicate kind with different p
     }
     let dup: Vec<str> = ["-o", "/tmp/a.stl", "-o", "/tmp/b.stl"]
     match parse_cli_args(dup, "demo", false) {
-        ParseOutcome.Usage { message } => assert message.contains("conflicting outputs")
+        ParseOutcome.Usage { message } => assert message.contains("output already requested")
+        _ => assert false
+    }
+    let same: Vec<str> = ["-o", "/tmp/a.stl", "-o", "./tmp/a.stl"]
+    match parse_cli_args(same, "demo", false) {
+        ParseOutcome.Usage { message } => assert message.contains("already requested")
+        _ => assert false
+    }
+    let repeat_same: Vec<str> = ["-o", "/tmp/a.stl", "-o", "/tmp/a.stl"]
+    match parse_cli_args(repeat_same, "demo", false) {
+        ParseOutcome.Ok { plan } => assert plan.stl_path == "/tmp/a.stl"
         _ => assert false
     }
 }
@@ -100,7 +110,7 @@ test "args: repeated -o different kinds allowed, duplicate kind with different p
 test "args: --step rejects non-step extensions" {
     let args: Vec<str> = ["--step", "out.3mf"]
     match parse_cli_args(args, "demo", true) {
-        ParseOutcome.Usage { message } => assert message.contains("--step expects a STEP path")
+        ParseOutcome.Usage { message } => assert message.contains("--step wants a STEP file")
         _ => assert false
     }
 }
@@ -110,7 +120,7 @@ test "args: --view optional path, default artifact, and conflicts" {
     match parse_cli_args(bare, "demo", true) {
         ParseOutcome.Ok { plan } => {
             assert plan.view_requested
-            assert plan.view_path == "designs/demo.step"
+            assert plan.view_path == "_build/solidcraft-view/demo.step"
         }
         _ => assert false
     }
@@ -126,7 +136,20 @@ test "args: --view optional path, default artifact, and conflicts" {
     }
     let with_out: Vec<str> = ["--view", "/tmp/view.step", "-o", "/tmp/out.step"]
     match parse_cli_args(with_out, "demo", true) {
-        ParseOutcome.Runtime { message } => assert message.contains("-o/--out")
+        ParseOutcome.Runtime { message } => assert message.contains("not both")
+        _ => assert false
+    }
+    let with_gltf: Vec<str> = ["--view", "--gltf", "/tmp/a.gltf"]
+    match parse_cli_args(with_gltf, "demo", true) {
+        ParseOutcome.Runtime { message } => assert message.contains("--view cannot be combined")
+        _ => assert false
+    }
+    let step_view: Vec<str> = ["--step", "/tmp/v.step", "--view"]
+    match parse_cli_args(step_view, "demo", true) {
+        ParseOutcome.Ok { plan } => {
+            assert plan.view_path == "/tmp/v.step"
+            assert plan.step_path == ""
+        }
         _ => assert false
     }
 }
@@ -204,18 +227,166 @@ test "args: --json-errors and --verbose parse" {
     }
 }
 
+test "args: default deflection is 0.01 mm" {
+    let args: Vec<str> = []
+    match parse_cli_args(args, "demo", false) {
+        ParseOutcome.Ok { plan } => assert std.f64.abs(plan.chord - 0.01) < 1.0e-12
+        _ => assert false
+    }
+}
+
+test "args: --deflection and --chord validate numbers" {
+    let ok: Vec<str> = ["--deflection", "0.05"]
+    match parse_cli_args(ok, "demo", false) {
+        ParseOutcome.Ok { plan } => assert std.f64.abs(plan.chord - 0.05) < 1.0e-12
+        _ => assert false
+    }
+    let zero: Vec<str> = ["--deflection", "0"]
+    match parse_cli_args(zero, "demo", false) {
+        ParseOutcome.Usage { message } => assert message.contains("--deflection must be a positive number")
+        _ => assert false
+    }
+    let missing: Vec<str> = ["--deflection"]
+    match parse_cli_args(missing, "demo", false) {
+        ParseOutcome.Usage { message } => assert message.contains("needs a value in millimeters")
+        _ => assert false
+    }
+}
+
+test "args: --name names the component and drives derived defaults" {
+    let args: Vec<str> = ["--name", "gearbox", "--3mf"]
+    match parse_cli_args(args, "demo", false) {
+        ParseOutcome.Ok { plan } => {
+            assert plan.name == "gearbox"
+            assert plan.threemf_path == "gearbox.3mf"
+        }
+        _ => assert false
+    }
+}
+
+test "args: short aliases -stl -3mf -png -u parse" {
+    let args: Vec<str> = ["-stl", "-3mf", "-png"]
+    match parse_cli_args(args, "demo", false) {
+        ParseOutcome.Ok { plan } => {
+            assert plan.stl_path == "demo.stl"
+            assert plan.threemf_path == "demo.3mf"
+            assert plan.png_path == "demo.png"
+        }
+        _ => assert false
+    }
+    let urdf: Vec<str> = ["-u", "/tmp/r.urdf"]
+    match parse_cli_args(urdf, "demo", false) {
+        ParseOutcome.Ok { plan } => {
+            assert plan.urdf_path == "/tmp/r.urdf"
+            assert plan.no_step_output
+        }
+        _ => assert false
+    }
+}
+
+test "args: --bake --eval --plan --gltf --bpy parse" {
+    let bake: Vec<str> = ["--bake", "/tmp/baked.step", "--plan", "/tmp/plan.txt"]
+    match parse_cli_args(bake, "demo", false) {
+        ParseOutcome.Ok { plan } => {
+            assert plan.bake_path == "/tmp/baked.step"
+            assert plan.plan_path == "/tmp/plan.txt"
+            assert !plan.no_step_output
+        }
+        _ => assert false
+    }
+    let eval: Vec<str> = ["--eval=/tmp/e.step"]
+    match parse_cli_args(eval, "demo", false) {
+        ParseOutcome.Ok { plan } => assert plan.bake_path == "/tmp/e.step"
+        _ => assert false
+    }
+    let gltf: Vec<str> = ["--gltf", "/tmp/m.gltf", "--bpy", "/tmp/m.py"]
+    match parse_cli_args(gltf, "demo", true) {
+        ParseOutcome.Ok { plan } => {
+            assert plan.gltf_path == "/tmp/m.gltf"
+            assert plan.bpy_path == "/tmp/m.py"
+            assert plan.no_step_output
+        }
+        _ => assert false
+    }
+    let conflict: Vec<str> = ["--gltf", "/tmp/m.gltf", "--3mf"]
+    match parse_cli_args(conflict, "demo", true) {
+        ParseOutcome.Runtime { message } => assert message.contains("need a STEP file")
+        _ => assert false
+    }
+}
+
+test "args: headless bare run targets /tmp step and print flags suppress it" {
+    let bare: Vec<str> = ["--headless"]
+    match parse_cli_args(bare, "demo", true) {
+        ParseOutcome.Ok { plan } => assert plan.step_path == "/tmp/demo.step"
+        _ => assert false
+    }
+    let info: Vec<str> = ["--headless", "--info"]
+    match parse_cli_args(info, "demo", true) {
+        ParseOutcome.Ok { plan } => assert plan.step_path == ""
+        _ => assert false
+    }
+}
+
+test "args: unknown flag and missing values are usage errors" {
+    let unknown: Vec<str> = ["--bogus"]
+    match parse_cli_args(unknown, "demo", false) {
+        ParseOutcome.Usage { message } => assert message.contains("unknown flag '--bogus'")
+        _ => assert false
+    }
+    let missing_name: Vec<str> = ["--name"]
+    match parse_cli_args(missing_name, "demo", false) {
+        ParseOutcome.Usage { message } => assert message.contains("--name needs a value")
+        _ => assert false
+    }
+    let missing_out: Vec<str> = ["--out"]
+    match parse_cli_args(missing_out, "demo", false) {
+        ParseOutcome.Usage { message } => assert message.contains("--out needs a path")
+        _ => assert false
+    }
+}
+
 test "help text lists every supported flag" {
     let h = help_text("demo", "desc", "demo")
-    for flag in ["--out", "--step", "--assembly-step", "--exploded", "--stl", "--3mf", "--svg",
-        "--sheet", "--svg-sheet", "--png", "--png-view", "--size", "--chord", "--view",
-        "--headless", "--no-open", "--urdf", "--bom", "--inspect-json", "--analyze", "--mass",
-        "--info", "--posed-parts", "--print-parts", "--json-errors", "--help"] {
+    for flag in ["--name", "--out", "--step", "--bake", "--eval", "--assembly", "--assembly-step",
+        "--assembly-instanced", "--exploded", "--stl", "--3mf", "--svg", "--sheet", "--svg-sheet",
+        "--png", "--png-view", "--size", "--chord", "--deflection", "--view", "--headless",
+        "--no-open", "--gltf", "--urdf", "--bpy", "--blender", "--bom", "--plan", "--inspect-json",
+        "--analyze", "--mass", "--info", "--posed-parts", "--print-parts", "--verbose",
+        "--release", "--json-errors", "--help"] {
         assert h.contains(flag)
     }
     let d = design_help("demo", "desc", "demo")
-    for flag in ["--out", "--step", "--stl", "--3mf", "--svg", "--sheet", "--svg-sheet", "--png",
-        "--png-view", "--size", "--chord", "--view", "--headless", "--no-open", "--info",
-        "--json-errors", "--help"] {
+    for flag in ["--name", "--out", "--step", "--bake", "--eval", "--stl", "--3mf", "--svg",
+        "--sheet", "--svg-sheet", "--png", "--png-view", "--size", "--chord", "--deflection",
+        "--view", "--headless", "--no-open", "--gltf", "--bpy", "--info", "--json-errors",
+        "--help"] {
         assert d.contains(flag)
+    }
+}
+
+test "3mf model xml emits metadata, title and triangles" {
+    provide { kernel.Solidcore } {
+        let mesh = brep.Shape.box(10.0, 20.0, 30.0).with_name("box").tessellate(0.5)?
+        let (xml, tris) = build_model_xml(mesh, "box", "demo --3mf", 0.5)
+        assert tris == 12
+        assert xml.contains("<metadata name=\"Title\">box</metadata>")
+        assert xml.contains("<metadata name=\"Description\">demo --3mf</metadata>")
+        assert xml.contains("<triangle v1=")
+        assert xml.contains("unit=\"millimeter\"")
+    }
+}
+
+test "3mf archive is a zip with model and provenance entries" {
+    provide { kernel.Solidcore } {
+        let mesh = brep.Shape.box(10.0, 10.0, 10.0).with_name("cube").tessellate(0.5)?
+        let bytes = write_threemf_mesh(mesh, "/tmp/unused.3mf", "cube", "demo --3mf", 0.5)
+        assert bytes.len() > 200
+        assert bytes[0] == 0x50u8 && bytes[1] == 0x4bu8
+        let text = std.text.from_utf8_lossy(bytes[..])
+        assert text.contains("[Content_Types].xml")
+        assert text.contains("3D/3dmodel.model")
+        assert text.contains("Metadata/provenance.json")
+        assert text.contains("_rels/.rels")
     }
 }

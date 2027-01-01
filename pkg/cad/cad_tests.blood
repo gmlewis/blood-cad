@@ -62,7 +62,7 @@ test "component compile builds links, joints and URDF" {
     assert bom.unassigned == 1
     assert std.f64.abs(bom.total_cost_usd - 2.5) < 1.0e-9
     let json = comp.inspect_json()
-    assert json.contains("\"schema\": \"blood-cad/inspect@1\"")
+    assert json.contains("\"schema\": \"gmlewis/cad/inspect@1\"")
     assert json.contains("\"joints\"")
     assert comp.total_mass_kg() > 0.0
     let design = comp.to_design()
@@ -85,4 +85,234 @@ test "component step export via kernel" {
         assert rep.total_mass_kg > 0.0
         assert rep.text.contains("joints:")
     }
+}
+
+test "cone body inertia matches analytic frustum and cylinder limit" {
+    let cyl = BodyPart.cone_mm("cyl", 20.0, 20.0, 30.0)
+    let ref = BodyPart.cylinder_mm("cyl", 20.0, 30.0)
+    assert std.f64.abs(cyl.inertial.mass - ref.inertial.mass) / ref.inertial.mass < 1.0e-9
+    assert std.f64.abs(cyl.inertial.inertia.ixx - ref.inertial.inertia.ixx) / ref.inertial.inertia.ixx < 1.0e-9
+    assert std.f64.abs(cyl.inertial.inertia.izz - ref.inertial.inertia.izz) / ref.inertial.inertia.izz < 1.0e-9
+    assert std.f64.abs(cyl.inertial.origin.xyz.z) < 1.0e-12
+    // Solid cone (base 20, apex 0, height 30): centroid at -h/4 in centered coordinates.
+    let cone = BodyPart.cone_mm("cone", 20.0, 0.0, 30.0)
+    let m = cone.inertial.mass
+    let vol = std.f64.PI * 0.01 * 0.01 * 0.03 / 3.0
+    assert std.f64.abs(m - vol * 2700.0) / m < 1.0e-9
+    assert std.f64.abs(cone.inertial.origin.xyz.z + 0.0075) < 1.0e-9
+    assert std.f64.abs(cone.inertial.inertia.izz - 0.3 * m * 0.01 * 0.01) / cone.inertial.inertia.izz < 1.0e-9
+    let ix = 3.0 * m * (4.0 * 0.01 * 0.01 + 0.03 * 0.03) / 80.0
+    assert std.f64.abs(cone.inertial.inertia.ixx - ix) / ix < 1.0e-9
+}
+
+test "extruded profile inertia matches an analytic box prism" {
+    let outer: Vec<geom.Vec2> = [
+        geom.Vec2 { x: -20.0, y: -15.0 },
+        geom.Vec2 { x: 20.0, y: -15.0 },
+        geom.Vec2 { x: 20.0, y: 15.0 },
+        geom.Vec2 { x: -20.0, y: 15.0 },
+    ]
+    let holes: Vec<Vec<geom.Vec2>> = []
+    let part = BodyPart.extruded_profile_mm("plate", outer, 10.0, holes)
+    let box = BodyPart.box_mm("plate", 40.0, 30.0, 10.0)
+    assert std.f64.abs(part.inertial.mass - box.inertial.mass) / box.inertial.mass < 1.0e-9
+    assert std.f64.abs(part.inertial.inertia.ixx - box.inertial.inertia.ixx) / box.inertial.inertia.ixx < 1.0e-9
+    assert std.f64.abs(part.inertial.inertia.iyy - box.inertial.inertia.iyy) / box.inertial.inertia.iyy < 1.0e-9
+    assert std.f64.abs(part.inertial.inertia.izz - box.inertial.inertia.izz) / box.inertial.inertia.izz < 1.0e-9
+    // Off-center square with hole: centroid shifts and hole removes mass.
+    let off: Vec<geom.Vec2> = [
+        geom.Vec2 { x: 0.0, y: 0.0 },
+        geom.Vec2 { x: 40.0, y: 0.0 },
+        geom.Vec2 { x: 40.0, y: 40.0 },
+        geom.Vec2 { x: 0.0, y: 40.0 },
+    ]
+    let hole: Vec<geom.Vec2> = [
+        geom.Vec2 { x: 10.0, y: 10.0 },
+        geom.Vec2 { x: 30.0, y: 10.0 },
+        geom.Vec2 { x: 30.0, y: 30.0 },
+        geom.Vec2 { x: 10.0, y: 30.0 },
+    ]
+    let holed = BodyPart.extruded_profile_mm("frame", off, 10.0, [hole])
+    let expect_mass = 2700.0 * (1600.0 - 400.0) * 10.0 * 1.0e-9
+    assert std.f64.abs(holed.inertial.mass - expect_mass) / expect_mass < 1.0e-9
+    assert std.f64.abs(holed.inertial.origin.xyz.x - 0.02) < 1.0e-9
+    assert std.f64.abs(holed.inertial.origin.xyz.y - 0.02) < 1.0e-9
+}
+
+fn explode_box_delta(spec: ExplodeSpec) -> geom.Vec3 {
+    let base = Component.new("base")
+        .add_body(BodyPart.box_mm("base_body", 10.0, 10.0, 10.0))
+        .add_mate_mm_deg("pivot", 50.0, 0.0, 0.0, 0.0, 0.0, -90.0, geom.Vec3.unit_x())
+    let child = Component.new("child")
+        .add_body(BodyPart.box_mm("block", 10.0, 10.0, 10.0))
+    let comp = base.attach_exploded("child_joint", "pivot", child, "origin", JointSpec.fixed(), spec)
+    let a = comp.to_design()
+    let e = comp.to_exploded_design(1.0)
+    let pa = geom.Vec3.zero()
+    let pe = geom.Vec3.zero()
+    for n in a.nodes {
+        if n.name == "child_block" { pa = n.placement.trans }
+    }
+    for n in e.nodes {
+        if n.name == "child_block" { pe = n.placement.trans }
+    }
+    pe.sub(pa)
+}
+
+test "exploded views use parent-frame axis, local axis, order and offsets" {
+    let d1 = explode_box_delta(ExplodeSpec.along_mate(10.0, 1))
+    assert std.f64.abs(d1.x - 10.0) < 1.0e-9 && std.f64.abs(d1.y) < 1.0e-9
+    let dlocal = explode_box_delta(ExplodeSpec.along_mate_local(10.0, 1))
+    assert std.f64.abs(dlocal.x) < 1.0e-9 && std.f64.abs(dlocal.y + 10.0) < 1.0e-9
+    let d3 = explode_box_delta(ExplodeSpec.along_mate(10.0, 3))
+    assert std.f64.abs(d3.x - 30.0) < 1.0e-9
+    let doff = explode_box_delta(ExplodeSpec.offset_mm(5.0, 0.0, 20.0, 2))
+    assert std.f64.abs(doff.x - 10.0) < 1.0e-9 && std.f64.abs(doff.z - 40.0) < 1.0e-9
+}
+
+test "robot_name names the robot but keeps the root link name" {
+    let comp = Component.new("base")
+        .add_body(BodyPart.box_mm("body", 10.0, 10.0, 10.0))
+        .with_robot_name("arm_robot")
+    let robot = comp.to_robot()
+    assert robot.name == "arm_robot"
+    assert robot.links[0].name == "base"
+}
+
+test "empty component link has no fake inertial" {
+    let model = Component.new("empty").compile()
+    assert model.links.len() == 1
+    assert model.links[0].urdf_link.inertial.is_none()
+}
+
+test "merge rigid qualifies child bodies, part groups and mates" {
+    let child = Component.new("insert")
+        .add_body(BodyPart.box_mm("block", 10.0, 10.0, 10.0)
+            .with_part(PartMeta.new("INSERT-BLOCK").with_bom_quantity(1))
+            .with_part_group("group_a"))
+        .add_mate_mm_deg("pin", 0.0, 0.0, 5.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    let comp = Component.new("base")
+        .add_body(BodyPart.box_mm("plate", 30.0, 30.0, 4.0))
+        .add_mate_mm_deg("mount", 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+        .attach("merge", "mount", child, "origin", JointSpec.merge_rigid())
+    let model = comp.compile()
+    assert model.links.len() == 1
+    let names: Vec<str> = []
+    for b in model.links[0].bodies {
+        names.push(b.name.clone())
+        if b.name == "insert_block" {
+            match b.part_group {
+                .Some(g) => assert g == "insert_group_a"
+                .None => assert false
+            }
+        }
+    }
+    assert names.contains("insert_block")
+    assert model.mates.contains("insert.pin")
+    assert model.mates.contains("pin")
+}
+
+test "missing mate is reported as a warning" {
+    let child = Component.new("child").add_body(BodyPart.box_mm("block", 5.0, 5.0, 5.0))
+    let comp = Component.new("base")
+        .add_body(BodyPart.box_mm("plate", 20.0, 20.0, 4.0))
+        .attach("join", "does_not_exist", child, "origin", JointSpec.fixed())
+    let model = comp.compile()
+    assert model.warnings.len() == 1
+    assert model.warnings[0].contains("missing parent mate 'does_not_exist'")
+}
+
+test "inspect json declares gmlewis/cad/inspect@1 schema first with required keys" {
+    let base = Component.new("base")
+        .add_body(BodyPart.box_mm("plate", 40.0, 30.0, 6.0))
+        .add_mate_mm_deg("hinge", 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    let arm = Component.new("arm")
+        .add_body(BodyPart.box_mm("link", 8.0, 30.0, 4.0).at(0.0, 15.0, 2.0))
+        .add_mate_mm_deg("pivot", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    let comp = base.attach("shoulder", "hinge", arm, "pivot", JointSpec.revolute_deg(-90.0, 90.0, 5.0, 2.0))
+    let json = comp.inspect_json()
+    assert json.starts_with("{\n  \"schema\": \"gmlewis/cad/inspect@1\"")
+    let keys = ["schema", "analysis", "name", "total_mass_kg", "com_m", "inertia_kgm2",
+        "world_bbox_mm", "links", "joints", "torque_margins", "printable_parts",
+        "interference_summary", "bom", "views", "view_files"]
+    let prev: u64 = 0
+    for k in keys {
+        let needle = "\"${k}\":"
+        let at = json.find(needle) ?? 0
+        assert at >= prev
+        prev = at
+    }
+    assert json.contains("\"effort_nm\": 0, \"velocity_rad_s\": 0") == false
+    assert json.contains("\"effort_nm\": 5, \"velocity_rad_s\": 2")
+    assert json.contains("\"torque_margins\"")
+    assert json.contains("\"joint\": \"shoulder\"")
+    assert json.contains("\"tau_rated_nm\": 5")
+    assert json.contains("\"world_bbox_mm\": [")
+    assert json.contains("\"views\": [\"iso\", \"front\", \"left\", \"top\", \"exploded\"]")
+    assert json.contains("\"bom\": {\"lines\":")
+    assert json.contains("\"purchased\":")
+    // Fixed joints report null limits and zero effort.
+    let fixed = Component.new("f").add_body(BodyPart.box_mm("b", 10.0, 10.0, 10.0))
+    let fj = fixed.inspect_json()
+    assert fj.contains("\"joints\": [\n  ],")
+    // Analysis flags: boxes are closed-form, extruded profiles are not, tubes are.
+    let boxes = Component.new("boxes").add_body(BodyPart.box_mm("b", 10.0, 10.0, 10.0))
+    assert boxes.inspect_json().contains("\"inertia_from_bounding_box\": false")
+    let profiled = boxes.clone().add_body(BodyPart.extruded_profile_mm("p", [
+        geom.Vec2 { x: 0.0, y: 0.0 }, geom.Vec2 { x: 10.0, y: 0.0 },
+        geom.Vec2 { x: 10.0, y: 10.0 }, geom.Vec2 { x: 0.0, y: 10.0 },
+    ], 3.0, []))
+    assert profiled.inspect_json().contains("\"inertia_from_bounding_box\": true")
+    let tubed = boxes.clone().add_body(BodyPart.tube_mm("t", 20.0, 12.0, 30.0))
+    assert tubed.inspect_json().contains("\"inertia_from_bounding_box\": false")
+}
+
+test "inspect torque margins mark passive joints ok with zero safety" {
+    let base = Component.new("base")
+        .add_body(BodyPart.box_mm("plate", 20.0, 20.0, 4.0))
+        .add_mate_mm_deg("hinge", 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, geom.Vec3.unit_y())
+    let arm = Component.new("arm")
+        .add_body(BodyPart.box_mm("link", 40.0, 4.0, 4.0).at(20.0, 0.0, 2.0))
+        .add_mate_mm_deg("pivot", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_y())
+    let passive = base.clone().attach("j", "hinge", arm.clone(), "pivot", JointSpec.revolute_deg(0.0, 0.0, 0.0, 0.0))
+    assert passive.inspect_json().contains("\"tau_rated_nm\": 0, \"safety_factor\": 0, \"ok\": true")
+    let rated = base.attach("j", "hinge", arm, "pivot", JointSpec.revolute_deg(-90.0, 90.0, 100.0, 2.0))
+    let json = rated.inspect_json()
+    assert json.contains("\"ok\": true")
+    assert !json.contains("\"safety_factor\": 0,")
+}
+
+test "bom csv matches sibling quoted format and aggregates" {
+    let comp = Component.new("root")
+        .add_body(BodyPart.box_mm("plate", 20.0, 20.0, 4.0)
+            .with_part(PartMeta.new("PLATE-1")
+                .with_description("plate, 20mm")
+                .with_material("6061-T6")
+                .with_process("CNC")
+                .with_cost_usd(2.0)))
+        .add_body(BodyPart.box_mm("plain", 5.0, 5.0, 5.0))
+        .add_body(BodyPart.box_mm("plate2", 20.0, 20.0, 4.0)
+            .with_part(PartMeta.new("PLATE-1").with_description("plate, 20mm")
+                .with_material("6061-T6").with_process("CNC").with_cost_usd(2.0)))
+    let csv = comp.to_bom_csv()
+    assert csv.starts_with("\"part_number,description,quantity,supplier,supplier_url,material,process,finish,unit_cost_usd,total_cost_usd,notes\"\n")
+    assert csv.contains("\"PLATE-1\",\"plate, 20mm\",2,\"\",\"\",\"6061-T6\",\"CNC\",\"\",\"2\",\"4\",\"\"\n")
+    assert csv.contains("\"\",\"UNASSIGNED\",1,\"\",\"\",\"\",\"\",\"0.0\",\"0.0\",\"bodies or fasteners without PartMeta\"\n")
+}
+
+test "bom skips internal children but counts external children of a part component" {
+    let rotor = Component.new("rotor").add_body(BodyPart.box_mm("r", 5.0, 5.0, 5.0))
+    let motor = Component.new("motor")
+        .add_body(BodyPart.box_mm("m", 20.0, 20.0, 20.0))
+        .with_part(PartMeta.new("MOTOR-1").with_cost_usd(10.0))
+        .attach_internal("rotor_joint", "origin", rotor, "origin", JointSpec.fixed())
+    let external = Component.new("ext").add_body(BodyPart.box_mm("e", 5.0, 5.0, 5.0)
+        .with_part(PartMeta.new("EXT-1").with_cost_usd(1.5)))
+    let root = Component.new("root")
+        .attach("motor_mount", "origin", motor, "origin", JointSpec.fixed())
+        .attach("ext_mount", "origin", external, "origin", JointSpec.fixed())
+    let bom = root.bom()
+    assert bom.lines.len() == 2
+    assert bom.unassigned == 0
+    assert std.f64.abs(bom.total_cost_usd - 11.5) < 1.0e-9
 }

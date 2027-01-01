@@ -4,6 +4,7 @@ __pycache__
 *.a
 /exports/
 /*.app
+_build/
 kernel/target/
 pkg/kernel/vendor/
 designs/*
@@ -16,8 +17,6 @@ designs/*
 *.png
 *.urdf
 *.gltf
-!assets/*.png
+*.blend
 *.sc
-*.md
-!AGENTS.md
-!README.md
+!assets/*.png

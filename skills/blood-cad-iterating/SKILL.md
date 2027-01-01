@@ -49,7 +49,7 @@ are Blood values, recompiled on `blood run` (incremental, fast).
 | URDF validity | `comp.to_robot().has_errors()` (warnings are non-fatal) |
 | Static torque margin | `comp.analyze().warnings.is_empty()` / `.text` |
 | BOM total | `comp.bom().total_cost_usd`, `.unassigned` |
-| Inspect JSON | `comp.inspect_json()` (schema `blood-cad/inspect@1`) |
+| Inspect JSON | `comp.inspect_json()` (schema `gmlewis/cad/inspect@1`) |
 
 Write these as `test "…"` blocks in `<package>_tests.blood` so every change re-checks them.
 

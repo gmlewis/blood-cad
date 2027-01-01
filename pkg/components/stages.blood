@@ -149,11 +149,8 @@ pub struct StageRecommendation {
 }
 
 pub fn StageRecommendation.label(r: StageRecommendation) -> str {
-    if r.stages > 1 {
-        "${r.spec.display_name()} ${geom.fmt_fixed(r.total_ratio, 1)} (2 stages)"
-    } else {
-        "${r.spec.display_name()} ${geom.fmt_fixed(r.ratio, 1)}"
-    }
+    let value = if r.stages > 1 { r.total_ratio } else { r.ratio }
+    "${r.spec.display_name()} ${geom.fmt_fixed(value, 1)}"
 }
 
 fn bracket_to_u64(x: f64) -> u64 {
@@ -349,6 +346,29 @@ pub fn recommend_stages(goal: f64, bases: Vec<StageSpec>, within: f64) -> Vec<St
 /// Recommend stages near `goal` using the default stage specs for all six topologies.
 pub fn recommend_default(goal: f64) -> Vec<StageRecommendation> {
     recommend_stages(goal, default_stage_specs(), 0.10)
+}
+
+/// Sibling-shaped recommendation entry point: search `bases` for reductions within `within`
+/// of `goal_ratio`, keeping at most `max_per_kind` candidates per topology.
+pub fn recommend_motorized_stages(
+    goal_ratio: f64, bases: Vec<StageSpec>, max_per_kind: u64, within: f64, motor_shaft_radius: f64,
+) -> Vec<StageRecommendation> {
+    let _ = motor_shaft_radius
+    let all = recommend_stages(goal_ratio, bases, within)
+    if max_per_kind == 0 {
+        return all
+    }
+    let out: Vec<StageRecommendation> = []
+    let counts = Map.new<str, u64>()
+    for r in move all {
+        let kind = r.spec.kind()
+        let used = counts.lookup(kind.clone()) ?? 0
+        if used < max_per_kind {
+            counts.insert(kind, used + 1)
+            out.push(r)
+        }
+    }
+    out
 }
 
 fn imax(a: i64, b: i64) -> i64 { if a > b { a } else { b } }

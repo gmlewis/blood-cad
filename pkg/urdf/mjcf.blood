@@ -90,7 +90,11 @@ fn collect_meshes(r: Robot) -> (Vec<str>, Map<str, geom.Vec3>) {
         for k in 0..l.visuals.len() {
             if l.visuals[k].geometry is Geometry.Mesh { filename, scale } {
                 if !scales.contains(filename.clone()) {
-                    scales.insert(filename.clone(), scale)
+                    let sc = match scale {
+                        Option.Some(s) => s
+                        Option.None => geom.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+                    }
+                    scales.insert(filename.clone(), sc)
                     files.push(filename.clone())
                 }
             }
@@ -98,7 +102,11 @@ fn collect_meshes(r: Robot) -> (Vec<str>, Map<str, geom.Vec3>) {
         for k in 0..l.collisions.len() {
             if l.collisions[k].geometry is Geometry.Mesh { filename, scale } {
                 if !scales.contains(filename.clone()) {
-                    scales.insert(filename.clone(), scale)
+                    let sc = match scale {
+                        Option.Some(s) => s
+                        Option.None => geom.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+                    }
+                    scales.insert(filename.clone(), sc)
                     files.push(filename.clone())
                 }
             }

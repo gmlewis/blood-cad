@@ -43,8 +43,9 @@ pub fn ViewConfig.top() -> ViewConfig {
     ViewConfig.new().with_angles(0.0, 89.9)
 }
 
+/// Right side view: camera on the -Y side with +X to the right (matches the sheet panel).
 pub fn ViewConfig.right() -> ViewConfig {
-    ViewConfig.new().with_angles(90.0, 0.0)
+    ViewConfig.new().with_angles(-90.0, 0.0)
 }
 
 pub fn ViewConfig.with_color(move c: ViewConfig, color: geom.Rgb) -> ViewConfig {
@@ -180,12 +181,11 @@ pub fn render_design_sheet_svg(d: brep.Design, chord_mm: f64) -> str needs { ker
     let h: u64 = 480
     let s = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"${w * 2}\" height=\"${h * 2}\" viewBox=\"0 0 ${w * 2} ${h * 2}\">\n"
     s.push("<rect width=\"100%\" height=\"100%\" fill=\"#f4f5f7\"/>\n")
-    let cfg = ViewConfig.new().with_size(w, h)
     let panels: Vec<(str, ViewConfig)> = [
-        ("isometric", cfg.clone()),
-        ("front", cfg.clone().with_angles(0.0, 0.0)),
-        ("top", cfg.clone().with_angles(0.0, 89.9)),
-        ("right", cfg.clone().with_angles(-90.0, 0.0)),
+        ("Isometric", ViewConfig.new().with_size(w, h)),
+        ("Front", ViewConfig.front().with_size(w, h)),
+        ("Top", ViewConfig.top().with_size(w, h)),
+        ("Right", ViewConfig.right().with_size(w, h)),
     ]
     for i in 0..4 {
         let p = panels[i]
@@ -198,8 +198,8 @@ pub fn render_design_sheet_svg(d: brep.Design, chord_mm: f64) -> str needs { ker
         let end = body.find("</svg>") ?? body.len()
         s.push("<g transform=\"translate($x,$y)\">\n")
         s.push(body[start..end].clone())
+        s.push("<text x=\"12\" y=\"24\" font-family=\"sans-serif\" font-size=\"16\" fill=\"#30343a\">${p.0}</text>\n")
         s.push("</g>\n")
-        let _ = p.0
     }
     s.push("</svg>\n")
     s

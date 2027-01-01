@@ -7,11 +7,19 @@ pub struct Link {
     pub inertial: Option<Inertial>
     pub visuals: Vec<Visual>
     pub collisions: Vec<Collision>
+    pub extra: Vec<RawXmlNode>
 }
 
 /// Empty link with no inertial, visuals or collisions.
 pub fn Link.new(move name: str) -> Link {
-    Link { name, inertial: Option.None, visuals: [], collisions: [] }
+    Link { name, inertial: Option.None, visuals: [], collisions: [], extra: [] }
+}
+
+/// Append an extra XML node preserved verbatim.
+pub fn Link.add_extra(move l: Link, move node: RawXmlNode) -> Link {
+    let extra = l.extra
+    extra.push(node)
+    Link { extra, ..l }
 }
 
 /// Attach mass properties.
@@ -51,6 +59,7 @@ pub struct Robot {
     pub joints: Vec<Joint>
     pub transmissions: Vec<Transmission>
     pub loop_constraints: Vec<LoopConstraint>
+    pub extra: Vec<RawXmlNode>
 }
 
 /// Empty robot with the given name.
@@ -64,12 +73,25 @@ pub fn Robot.new(move name: str) -> Robot {
         joints: []
         transmissions: []
         loop_constraints: []
+        extra: []
     }
+}
+
+/// Append an extra XML node preserved verbatim.
+pub fn Robot.add_extra(move r: Robot, move node: RawXmlNode) -> Robot {
+    let extra = r.extra
+    extra.push(node)
+    Robot { extra, ..r }
 }
 
 /// Set the `<robot version="...">` attribute.
 pub fn Robot.with_version(move r: Robot, move version: str) -> Robot {
     Robot { version: Option.Some(version), ..r }
+}
+
+/// Set the robot name.
+pub fn Robot.with_name(move r: Robot, move name: str) -> Robot {
+    Robot { name, ..r }
 }
 
 /// Set the documentation comment emitted above `<robot>`.

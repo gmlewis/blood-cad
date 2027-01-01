@@ -1,25 +1,36 @@
 namespace cadcli
 
 pub fn help_text(prog: str, description: str, default_name: str) -> str {
-    let s = "$prog - $description\n\n"
-    s.push("Usage: $prog [options]\n\n")
+    let head = if description.is_empty() { prog.clone() } else { "${prog}: ${description}" }
+    let s = "${head}\n\n"
+    s.push("Usage:\n  ${prog} [options]\n\n")
     s.push("Options:\n")
-    s.push("  -o, --out <path>       Write output by extension: .step .stl .3mf .svg .png .json .urdf .csv\n")
-    s.push("  --step <path>          Write assembled STEP (ISO 10303-21, AP242)\n")
-    s.push("  --assembly-step <path> Write multi-product assembly STEP\n")
+    s.push("  --name <text>           component name (default: ${default_name})\n")
+    s.push("  -o, --out <path>       Write output by extension: .step .stl .3mf .svg .png .json .urdf .csv .gltf .py\n")
+    s.push("  --step <path>          Write flat STEP document (ISO 10303-21) to <path> ('-' for stdout)\n")
+    s.push("  --bake <path>          Write flat evaluated STEP to <path>\n")
+    s.push("  --eval <path>          Alias of --bake (write evaluated STEP to <path>)\n")
+    s.push("  --assembly <path>      Write hierarchical assembly STEP to <path> (alias: --assembly-step)\n")
+    s.push("  --assembly-step <path> Alias of --assembly\n")
+    s.push("  --assembly-instanced <path> Write instanced hierarchical assembly STEP to <path>\n")
     s.push("  --exploded <path>      Write exploded STEP (scale 1.0)\n")
-    s.push("  --stl [<path>]         Write tessellated ASCII STL (default: sibling of STEP or <name>.stl)\n")
-    s.push("  --3mf [<path>]         Write 3MF via solidcraft-cli (default: sibling of STEP or <name>.3mf)\n")
+    s.push("  --stl [<path>]         Write binary STL (default: sibling of STEP or <name>.stl; alias: -stl)\n")
+    s.push("  --3mf [<path>]         Write 3MF (default: sibling of STEP or <name>.3mf; alias: -3mf)\n")
     s.push("  --svg [<path>]         Write isometric SVG preview\n")
     s.push("  --sheet [<path>]       Write four-view SVG sheet (alias: --svg-sheet)\n")
-    s.push("  --png [<path>]         Render PNG via solidcraft-cli\n")
+    s.push("  --png [<path>]         Render four-view PNG via solidcraft-cli\n")
     s.push("  --png-view <name>      View for --png: iso, front, top, bottom, left, right (default iso)\n")
     s.push("  --size <px>            PNG size in pixels (default 800)\n")
-    s.push("  --chord <mm>           Tessellation chord tolerance (default 0.2; alias: --deflection)\n")
-    s.push("  --view [<path>]        Write STEP and open it in SolidCraft\n")
+    s.push("  --chord <mm>           Tessellation chord tolerance (default 0.01; alias: --deflection)\n")
+    s.push("  --deflection <mm>      STL/3MF tessellation deflection override (default: 0.01)\n")
+    s.push("  --view [<path>]        Write STEP and open it in SolidCraft (default: _build/solidcraft-view/<name>.step)\n")
     s.push("  --headless, --no-open  Never launch SolidCraft; bare run writes /tmp/<name>.step\n")
-    s.push("  --urdf <path>          Write URDF XML\n")
+    s.push("  --gltf <path>          Write Z-up glTF 2.0 to <path>\n")
+    s.push("  --urdf <path>          Write URDF XML (alias: -u)\n")
+    s.push("  --bpy <path>           Write a Blender Python script to <path> (alias: --blender)\n")
+    s.push("  --blender <path>       Alias of --bpy\n")
     s.push("  --bom <path|->         Write bill of materials CSV ('-' for stdout)\n")
+    s.push("  --plan <path|->        Write ordered assembly plan ('-' for stdout)\n")
     s.push("  --inspect-json         Print the inspection JSON summary\n")
     s.push("  --analyze              Print static mass and torque analysis\n")
     s.push("  --mass                 Print total mass and center of mass\n")
@@ -28,42 +39,50 @@ pub fn help_text(prog: str, description: str, default_name: str) -> str {
     s.push("  --print-parts <dir>    Write one STEP per link into <dir>\n")
     s.push("  --verbose              Accepted for compatibility\n")
     s.push("  --release              Accepted for compatibility\n")
+    s.push("  --no-connectors        Accepted for compatibility\n")
     s.push("  --json-errors          Emit errors as gmlewis/cad/error@1 JSON on stderr\n")
     s.push("  --                     Ignore remaining arguments\n")
     s.push("  -h, --help             Show this help\n")
     s.push("\nPass program options after `--`: blood run <entry> -- [options] ...\n")
-    s.push("With no output options the design is written to $default_name.step.\n")
+    s.push("With no output options the STEP document is written to stdout.\n")
     s
 }
 
 pub fn design_help(prog: str, description: str, default_name: str) -> str {
-    let s = "$prog - $description\n\n"
-    s.push("Usage: $prog [options]\n\n")
+    let head = if description.is_empty() { prog.clone() } else { "${prog}: ${description}" }
+    let s = "${head}\n\n"
+    s.push("Usage:\n  ${prog} [options]\n\n")
     s.push("Options:\n")
-    s.push("  -o, --out <path>       Write output by extension: .step .stl .3mf .svg .png\n")
-    s.push("  --step <path>          Write STEP\n")
-    s.push("  --stl [<path>]         Write tessellated ASCII STL (default: sibling of STEP or <name>.stl)\n")
-    s.push("  --3mf [<path>]         Write 3MF via solidcraft-cli (default: sibling of STEP or <name>.3mf)\n")
+    s.push("  --name <text>           design name (default: ${default_name})\n")
+    s.push("  -o, --out <path>       Write output by extension: .step .stl .3mf .svg .png .gltf .py\n")
+    s.push("  --step <path>          Write STEP document to <path> ('-' for stdout)\n")
+    s.push("  --bake <path>          Write evaluated STEP to <path>\n")
+    s.push("  --eval <path>          Alias of --bake (write evaluated STEP to <path>)\n")
+    s.push("  --stl [<path>]         Write binary STL (default: sibling of STEP or <name>.stl; alias: -stl)\n")
+    s.push("  --3mf [<path>]         Write 3MF (default: sibling of STEP or <name>.3mf; alias: -3mf)\n")
     s.push("  --svg [<path>]         Write isometric SVG preview\n")
     s.push("  --sheet [<path>]       Write four-view SVG sheet (alias: --svg-sheet)\n")
     s.push("  --png [<path>]         Render PNG via solidcraft-cli\n")
     s.push("  --png-view <name>      View for --png: iso, front, top, bottom, left, right (default iso)\n")
     s.push("  --size <px>            PNG size in pixels (default 800)\n")
-    s.push("  --chord <mm>           Tessellation chord tolerance (default 0.2; alias: --deflection)\n")
-    s.push("  --view [<path>]        Write STEP and open it in SolidCraft\n")
+    s.push("  --chord <mm>           Tessellation chord tolerance (default 0.01; alias: --deflection)\n")
+    s.push("  --deflection <mm>      STL/3MF tessellation deflection override (default: 0.01)\n")
+    s.push("  --view [<path>]        Write STEP and open it in SolidCraft (default: _build/solidcraft-view/<name>.step)\n")
     s.push("  --headless, --no-open  Never launch SolidCraft; bare run writes /tmp/<name>.step\n")
+    s.push("  --gltf <path>          Write Z-up glTF 2.0 to <path>\n")
+    s.push("  --bpy <path>           Write a Blender Python script to <path> (alias: --blender)\n")
+    s.push("  --blender <path>       Alias of --bpy\n")
     s.push("  --info                 Print bounds and volume\n")
     s.push("  --verbose              Accepted for compatibility\n")
     s.push("  --release              Accepted for compatibility\n")
+    s.push("  --no-connectors        Accepted for compatibility\n")
     s.push("  --json-errors          Emit errors as gmlewis/cad/error@1 JSON on stderr\n")
     s.push("  --                     Ignore remaining arguments\n")
     s.push("  -h, --help             Show this help\n")
     s.push("\nPass program options after `--`: blood run <entry> -- [options] ...\n")
-    s.push("With no output options the design is written to $default_name.step.\n")
+    s.push("With no output options the STEP document is written to stdout.\n")
     s
 }
-
-fn has_value(args: Vec<str>, i: u64) -> bool { i + 1 < args.len() }
 
 fn eprint_line(text: str) -> () needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln(text)
@@ -78,11 +97,10 @@ fn args_have(args: Vec<str>, flag: str) -> bool {
     false
 }
 
-fn emit_error(json_errors: bool, code: str, message: str) -> () needs { std.sys.Stdio } {
+fn emit_error(json_errors: bool, message: str) -> () needs { std.sys.Stdio } {
     if json_errors {
-        std.sys.Stdio.eprintln("{\"schema\":\"gmlewis/cad/error@1\",\"code\":\"${code}\",\"message\":${geom.json_escape(message)}}")
-    } else if code == "usage" {
-        std.sys.Stdio.eprintln("usage error: $message")
+        let folded = message.replace("\n", " ").trim()
+        std.sys.Stdio.eprintln("{\"schema\":\"gmlewis/cad/error@1\",\"code\":\"cli_error\",\"message\":${geom.json_escape(folded)}}")
     } else {
         std.sys.Stdio.eprintln("error: $message")
     }
@@ -103,10 +121,38 @@ fn tmp_dir() -> str needs { std.sys.Env } {
 fn ensure_dir_for_file(path: str) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
     let dir = dir_prefix(path)
     if dir != "" && dir != "/" {
-        if !(std.sys.Fs.exists(dir)?) { 
+        if !(std.sys.Fs.exists(dir)?) {
             std.sys.Fs.make_dir_all(dir)?
         }
     }
+}
+
+fn file_size(path: str) -> u64 needs { std.sys.Fs } {
+    let data: Vec<u8> = try {
+        std.sys.Fs.read(path)?
+    } catch {
+        std.sys.IoError { .. } => []
+    }
+    data.len()
+}
+
+fn write_text_output(path: str, text: str) -> () needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if path == "-" {
+        std.sys.Stdio.write_out(text)?
+        return
+    }
+    ensure_dir_for_file(path)?
+    let data = std.bytes.of_str(text)
+    let n = data.len()
+    std.sys.Fs.write(path, data)?
+    std.sys.Stdio.eprintln("wrote ${path}: ${n} bytes")
+}
+
+fn write_bytes_output(path: str, data: Vec<u8>) -> () needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    ensure_dir_for_file(path)?
+    let n = data.len()
+    std.sys.Fs.write(path, data)?
+    std.sys.Stdio.eprintln("wrote ${path}: ${n} bytes")
 }
 
 fn open_in_solidcraft(path: str) -> bool needs { std.sys.Host } {
@@ -133,41 +179,68 @@ fn open_in_solidcraft(path: str) -> bool needs { std.sys.Host } {
     }
 }
 
-fn write_three_mf(
-    d: brep.Design, path: str, default_name: str, mut errors: Vec<str>,
-) -> () needs { std.sys.Host, kernel.Solidcore } {
-    let tmp = "${tmp_dir()}blood-cad-${default_name}-3mf.step"
-    let ok = try {
-        let _ = d.write_step(tmp)?
-        true
-    } catch {
-        kernel.Error { message } => {
-            errors.push("step export for 3MF failed: $message")
-            false
-        }
+// ---------------------------------------------------------------------------------------------
+// Writers
+
+fn write_design_step(d: brep.Design, path: str) -> () needs { kernel.Solidcore, std.sys.Fs, std.sys.Stdio } fails { kernel.Error, std.sys.IoError } {
+    if path == "-" {
+        write_text_output("-", d.to_step_text()?)?
+        return
     }
-    if !ok { return }
-    let cmd = std.sys.argv_command([
-        "solidcraft-cli", "run", "--in", tmp, "--out", path.clone(), "--quiet",
-    ])
-    try {
-        let _ = std.sys.Process.run(cmd)?
-    } catch {
-        std.sys.IoError { .. } => {
-            errors.push("could not run solidcraft-cli (install SolidCraft, or use --step / --stl)")
-        }
-        std.sys.Nonzero { .. } => {
-            errors.push("solidcraft-cli 3MF export failed for $path")
-        }
+    ensure_dir_for_file(path)?
+    let n = d.write_step(path)?
+    std.sys.Stdio.eprintln("wrote ${path}: ${n} bytes")
+}
+
+fn write_component_step(comp: cad.Component, path: str) -> () needs { kernel.Solidcore, std.sys.Fs, std.sys.Stdio } fails { kernel.Error, std.sys.IoError } {
+    write_design_step(comp.to_design(), path)?
+}
+
+fn write_component_assembly(comp: cad.Component, path: str) -> () needs { kernel.Solidcore, std.sys.Fs, std.sys.Stdio } fails { kernel.Error, std.sys.IoError } {
+    if path == "-" {
+        write_text_output("-", comp.to_assembly_step()?)?
+        return
     }
+    ensure_dir_for_file(path)?
+    let n = comp.write_assembly_step(path)?
+    std.sys.Stdio.eprintln("wrote ${path}: ${n} bytes")
+}
+
+fn write_design_stl(d: brep.Design, path: str, chord: f64) -> () needs { kernel.Solidcore, std.sys.Fs, std.sys.Stdio } fails { kernel.Error, std.sys.IoError } {
+    ensure_dir_for_file(path)?
+    let _ = d.write_stl(path, chord)?
+    std.sys.Stdio.eprintln("wrote ${path}: ${file_size(path)} bytes")
+}
+
+fn write_design_threemf(
+    d: brep.Design, path: str, model_name: str, command: str, chord: f64,
+) -> () needs { kernel.Solidcore, std.sys.Fs, std.sys.Stdio } fails { kernel.Error, std.sys.IoError } {
+    let mesh = d.tessellate(chord)?
+    let bytes = write_threemf_mesh(mesh, path, model_name, command, chord)
+    write_bytes_output(path, bytes)?
+}
+
+fn write_design_gltf(
+    d: brep.Design, path: str, name: str, chord: f64,
+) -> () needs { kernel.Solidcore, std.sys.Fs, std.sys.Stdio } fails { kernel.Error, std.sys.IoError } {
+    let text = d.to_gltf(name, chord)?
+    write_text_output(path, text)?
+}
+
+fn write_design_bpy(
+    d: brep.Design, path: str, name: str, chord: f64,
+) -> () needs { kernel.Solidcore, std.sys.Fs, std.sys.Stdio } fails { kernel.Error, std.sys.IoError } {
+    let text = d.to_blender_python(name, chord)?
+    write_text_output(path, text)?
 }
 
 fn render_png_component(
     comp: cad.Component, png_path: str, view: str, size: u64, default_name: str, mut err: Vec<str>,
-) -> () needs { std.sys.Host, kernel.Solidcore } {
+) -> () needs { std.sys.Host, kernel.Solidcore } fails { std.sys.IoError } {
+    ensure_dir_for_file(png_path)?
     let tmp = "${tmp_dir()}blood-cad-${default_name}-${view}.step"
     let ok = try {
-        let _ = comp.write_step(tmp)?
+        let _ = comp.to_design().write_step(tmp)?
         true
     } catch {
         kernel.Error { message } => {
@@ -182,15 +255,17 @@ fn render_png_component(
     ])
     try {
         let _ = std.sys.Process.run(cmd)?
+        std.sys.Stdio.eprintln("wrote ${png_path}: ${file_size(png_path)} bytes")
     } catch {
-        std.sys.IoError { .. } => err.push("could not run solidcraft-cli (install SolidCraft, or use --step / --stl)"),
+        std.sys.IoError { .. } => err.push("could not run solidcraft-cli (install SolidCraft, or use --svg / --step)"),
         std.sys.Nonzero { .. } => err.push("solidcraft-cli snapshot failed for $png_path")
     }
 }
 
 fn render_png_design(
     d: brep.Design, png_path: str, view: str, size: u64, default_name: str, mut err: Vec<str>,
-) -> () needs { std.sys.Host, kernel.Solidcore } {
+) -> () needs { std.sys.Host, kernel.Solidcore } fails { std.sys.IoError } {
+    ensure_dir_for_file(png_path)?
     let tmp = "${tmp_dir()}blood-cad-${default_name}-${view}.step"
     let ok = try {
         let _ = d.write_step(tmp)?
@@ -208,6 +283,7 @@ fn render_png_design(
     ])
     try {
         let _ = std.sys.Process.run(cmd)?
+        std.sys.Stdio.eprintln("wrote ${png_path}: ${file_size(png_path)} bytes")
     } catch {
         std.sys.IoError { .. } => err.push("could not run solidcraft-cli (install SolidCraft, or use --svg / --step)"),
         std.sys.Nonzero { .. } => err.push("solidcraft-cli snapshot failed for $png_path")
@@ -221,15 +297,25 @@ fn plan_has_prints(plan: OutputPlan, is_design: bool) -> bool {
 }
 
 fn plan_has_outputs(plan: OutputPlan) -> bool {
-    plan.step_path != "" || plan.assembly_step_path != "" || plan.exploded_path != "" ||
-    plan.stl_path != "" || plan.threemf_path != "" || plan.urdf_path != "" || plan.bom_path != "" ||
-    plan.inspect_json_path != "" || plan.svg_path != "" || plan.sheet_path != "" ||
-    plan.png_path != "" || plan.posed_parts_dir != "" || plan.print_parts_dir != "" ||
+    plan.step_path != "" || plan.assembly_step_path != "" || plan.assembly_instanced_path != "" ||
+    plan.exploded_path != "" || plan.bake_path != "" || plan.stl_path != "" ||
+    plan.threemf_path != "" || plan.urdf_path != "" || plan.bom_path != "" ||
+    plan.plan_path != "" || plan.inspect_json_path != "" || plan.svg_path != "" ||
+    plan.sheet_path != "" || plan.png_path != "" || plan.gltf_path != "" ||
+    plan.bpy_path != "" || plan.posed_parts_dir != "" || plan.print_parts_dir != "" ||
     plan.view_requested
 }
 
+fn headless_step_target(plan: OutputPlan) -> str needs { std.sys.Env } {
+    if plan.headless && plan.step_path == "/tmp/${plan.name}.step" {
+        "${tmp_dir()}${plan.name}.step"
+    } else {
+        plan.step_path.clone()
+    }
+}
+
 fn run_inner(
-    comp: cad.Component, prog: str, description: str, default_name: str, args: Vec<str>,
+    raw_comp: cad.Component, prog: str, description: str, default_name: str, args: Vec<str>,
 ) -> u8 needs { std.sys.Host, kernel.Solidcore } fails { IoFail, std.sys.IoError, kernel.Error } {
     let plan = match parse_cli_args(args, default_name, false) {
         ParseOutcome.Ok { plan } => plan
@@ -244,6 +330,9 @@ fn run_inner(
             return 0
         }
     }
+    let comp = raw_comp.clone().with_name(plan.name.clone())
+    let joined_args = std.text.join(args, " ")
+    let command = "${prog} ${joined_args}"
     if plan.inspect_json {
         std.sys.Stdio.write_out(comp.inspect_json())?
     }
@@ -259,99 +348,107 @@ fn run_inner(
         std.sys.Stdio.write_out(comp.inspect_json())?
     }
     let errors: Vec<str> = []
-    let wrote = false
     let chord = plan.chord
-    if plan.step_path != "" {
-        let _ = comp.write_step(plan.step_path)?
-        wrote = true
+    let step_path = headless_step_target(plan)
+    if step_path != "" {
+        write_component_step(comp, step_path)?
+    }
+    if plan.bake_path != "" {
+        write_component_step(comp, plan.bake_path)?
     }
     if plan.assembly_step_path != "" {
-        let _ = comp.write_assembly_step(plan.assembly_step_path)?
-        wrote = true
+        write_component_assembly(comp, plan.assembly_step_path)?
+    }
+    if plan.assembly_instanced_path != "" {
+        write_component_assembly(comp, plan.assembly_instanced_path)?
     }
     if plan.exploded_path != "" {
-        let _ = comp.to_exploded_design(1.0).write_step(plan.exploded_path)?
-        wrote = true
+        write_design_step(comp.to_exploded_design(1.0), plan.exploded_path)?
     }
     if plan.stl_path != "" {
-        let _ = comp.to_design().write_stl(plan.stl_path, chord)?
-        wrote = true
+        write_design_stl(comp.to_design(), plan.stl_path, chord)?
     }
     if plan.urdf_path != "" {
-        std.sys.Fs.write(plan.urdf_path, std.bytes.of_str(comp.to_urdf_xml()))?
-        wrote = true
+        write_text_output(plan.urdf_path, comp.to_urdf_xml())?
     }
     if plan.bom_path != "" {
-        if plan.bom_path == "-" {
-            std.sys.Stdio.write_out(comp.bom().to_csv())?
-        } else {
-            std.sys.Fs.write(plan.bom_path, std.bytes.of_str(comp.bom().to_csv()))?
-        }
-        wrote = true
+        write_text_output(plan.bom_path, comp.bom().to_csv())?
+    }
+    if plan.plan_path != "" {
+        write_text_output(plan.plan_path, comp.assembly_plan_text())?
     }
     if plan.inspect_json_path != "" {
-        std.sys.Fs.write(plan.inspect_json_path, std.bytes.of_str(comp.inspect_json()))?
-        wrote = true
+        write_text_output(plan.inspect_json_path, comp.inspect_json())?
     }
     if plan.svg_path != "" {
         let svg = view.render_design_svg(comp.to_design(), view.ViewConfig.iso(), chord)?
-        std.sys.Fs.write(plan.svg_path, std.bytes.of_str(svg))?
-        wrote = true
+        write_text_output(plan.svg_path, svg)?
     }
     if plan.sheet_path != "" {
-        view.write_design_sheet_svg(comp.to_design(), plan.sheet_path, chord)?
-        wrote = true
+        let svg = view.render_design_sheet_svg(comp.to_design(), chord)?
+        write_text_output(plan.sheet_path, svg)?
     }
     if plan.png_path != "" {
-        render_png_component(comp, plan.png_path, plan.png_view, plan.size, default_name, mut errors)
-        wrote = true
+        render_png_component(comp, plan.png_path, plan.png_view, plan.size, plan.name, mut errors)?
     }
     if plan.threemf_path != "" {
-        write_three_mf(comp.to_design(), plan.threemf_path, default_name, mut errors)
-        wrote = true
+        write_design_threemf(comp.to_design(), plan.threemf_path, plan.name, command, chord)?
+    }
+    if plan.gltf_path != "" {
+        write_design_gltf(comp.to_design(), plan.gltf_path, plan.name, chord)?
+    }
+    if plan.bpy_path != "" {
+        write_design_bpy(comp.to_design(), plan.bpy_path, plan.name, chord)?
     }
     if plan.posed_parts_dir != "" {
         std.sys.Fs.make_dir_all(plan.posed_parts_dir)?
         let model = comp.compile()
         for l in model.links {
             let p = std.path.join(plan.posed_parts_dir, "${l.name}.step")
-            let _ = comp.write_link_step(l.name, p)?
+            let n = comp.write_link_step(l.name, p)?
+            std.sys.Stdio.eprintln("wrote ${p}: ${n} bytes")
         }
-        wrote = true
     }
     if plan.print_parts_dir != "" {
         std.sys.Fs.make_dir_all(plan.print_parts_dir)?
         let model = comp.compile()
         for l in model.links {
             let p = std.path.join(plan.print_parts_dir, "${l.name}.step")
-            let _ = comp.write_link_step(l.name, p)?
+            let n = comp.write_link_step(l.name, p)?
+            std.sys.Stdio.eprintln("wrote ${p}: ${n} bytes")
         }
-        wrote = true
     }
     if plan.view_requested {
         ensure_dir_for_file(plan.view_path)?
-        let _ = comp.write_step(plan.view_path)?
+        write_design_step(comp.to_design(), plan.view_path)?
         if !open_in_solidcraft(plan.view_path) {
             errors.push("could not open '${plan.view_path}' in SolidCraft (install SolidCraft or set BLOOD_CAD_NO_OPEN=1 to skip)")
         }
-        wrote = true
     }
     if errors.len() > 0 {
         for e in errors {
-            emit_error(plan.json_errors, "validation", e)
+            emit_error(plan.json_errors, e)
         }
         return 1
     }
-    if plan.headless && !plan_has_outputs(plan) && !plan_has_prints(plan, false) {
-        let p = "${tmp_dir()}${default_name}.step"
-        let _ = comp.to_design().write_step(p)?
-        std.sys.Stdio.write_out("Generated ${p}\n")?
-        return 0
+    if plan.headless {
+        if step_path != "" {
+            if plan.inspect_json {
+                std.sys.Stdio.eprintln("Generated ${step_path}")
+            } else {
+                std.sys.Stdio.write_out("Generated ${step_path}\n")?
+            }
+        }
+        if plan.bake_path != "" {
+            if plan.inspect_json {
+                std.sys.Stdio.eprintln("Generated ${plan.bake_path}")
+            } else {
+                std.sys.Stdio.write_out("Generated ${plan.bake_path}\n")?
+            }
+        }
     }
-    if !wrote && !plan_has_prints(plan, false) {
-        let p = "${default_name}.step"
-        let _ = comp.to_design().write_step(p)?
-        eprint_line("wrote $p")
+    if !plan_has_outputs(plan) && !plan_has_prints(plan, false) {
+        std.sys.Stdio.write_out(comp.to_design().to_step_text()?)?
     }
     0
 }
@@ -365,19 +462,19 @@ pub fn run_component(
         run_inner(comp, prog, description, default_name, args)?
     } catch {
         IoFail.Usage { message } => {
-            emit_error(json_errors, "usage", message)
+            emit_error(json_errors, message)
             2
         }
         IoFail.Runtime { message } => {
-            emit_error(json_errors, "runtime", message)
+            emit_error(json_errors, message)
             1
         }
         std.sys.IoError { path, .. } => {
-            emit_error(json_errors, "io", "I/O failure on '$path'")
+            emit_error(json_errors, "I/O failure on '${path}'")
             1
         }
         kernel.Error { message } => {
-            emit_error(json_errors, "kernel", message)
+            emit_error(json_errors, message)
             1
         }
     }
@@ -385,7 +482,7 @@ pub fn run_component(
 }
 
 fn run_design_inner(
-    d: brep.Design, prog: str, description: str, default_name: str, args: Vec<str>,
+    raw_d: brep.Design, prog: str, description: str, default_name: str, args: Vec<str>,
 ) -> u8 needs { std.sys.Host, kernel.Solidcore } fails { IoFail, std.sys.IoError, kernel.Error } {
     let plan = match parse_cli_args(args, default_name, true) {
         ParseOutcome.Ok { plan } => plan
@@ -400,6 +497,9 @@ fn run_design_inner(
             return 0
         }
     }
+    let d = raw_d.clone().with_name(plan.name.clone())
+    let joined_args = std.text.join(args, " ")
+    let command = "${prog} ${joined_args}"
     let chord = plan.chord
     if plan.info {
         let b = d.bounds()?
@@ -408,60 +508,64 @@ fn run_design_inner(
         std.sys.Stdio.write_out("${d.name}: ${d.nodes.len()} node(s)\nbounds: ${geom.fmt_fixed(size.x, 2)} x ${geom.fmt_fixed(size.y, 2)} x ${geom.fmt_fixed(size.z, 2)} mm\nvolume: ${geom.fmt_fixed(vol, 1)} mm^3\n")?
     }
     let errors: Vec<str> = []
-    let wrote = false
-    if plan.step_path != "" {
-        let _ = d.write_step(plan.step_path)?
-        wrote = true
+    let step_path = headless_step_target(plan)
+    if step_path != "" {
+        write_design_step(d, step_path)?
+    }
+    if plan.bake_path != "" {
+        write_design_step(d, plan.bake_path)?
     }
     if plan.stl_path != "" {
-        let _ = d.write_stl(plan.stl_path, chord)?
-        wrote = true
+        write_design_stl(d, plan.stl_path, chord)?
     }
     if plan.threemf_path != "" {
-        write_three_mf(d, plan.threemf_path, default_name, mut errors)
-        wrote = true
+        write_design_threemf(d, plan.threemf_path, plan.name, command, chord)?
     }
     if plan.svg_path != "" {
-        view.write_design_svg(d, plan.svg_path, view.ViewConfig.iso(), chord)?
-        wrote = true
+        let svg = view.render_design_svg(d, view.ViewConfig.iso(), chord)?
+        write_text_output(plan.svg_path, svg)?
     }
     if plan.sheet_path != "" {
-        view.write_design_sheet_svg(d, plan.sheet_path, chord)?
-        wrote = true
+        let svg = view.render_design_sheet_svg(d, chord)?
+        write_text_output(plan.sheet_path, svg)?
     }
     if plan.png_path != "" {
-        render_png_design(d, plan.png_path, plan.png_view, plan.size, default_name, mut errors)
-        wrote = true
+        render_png_design(d, plan.png_path, plan.png_view, plan.size, plan.name, mut errors)?
+    }
+    if plan.gltf_path != "" {
+        write_design_gltf(d, plan.gltf_path, plan.name, chord)?
+    }
+    if plan.bpy_path != "" {
+        write_design_bpy(d, plan.bpy_path, plan.name, chord)?
     }
     if plan.view_requested {
         ensure_dir_for_file(plan.view_path)?
-        let _ = d.write_step(plan.view_path)?
+        write_design_step(d, plan.view_path)?
         if !open_in_solidcraft(plan.view_path) {
             errors.push("could not open '${plan.view_path}' in SolidCraft (install SolidCraft or set BLOOD_CAD_NO_OPEN=1 to skip)")
         }
-        wrote = true
     }
     if errors.len() > 0 {
         for e in errors {
-            emit_error(plan.json_errors, "validation", e)
+            emit_error(plan.json_errors, e)
         }
         return 1
     }
-    if plan.headless && !plan_has_outputs(plan) && !plan_has_prints(plan, true) {
-        let p = "${tmp_dir()}${default_name}.step"
-        let _ = d.write_step(p)?
-        std.sys.Stdio.write_out("Generated ${p}\n")?
-        return 0
+    if plan.headless {
+        if step_path != "" {
+            std.sys.Stdio.write_out("Generated ${step_path}\n")?
+        }
+        if plan.bake_path != "" {
+            std.sys.Stdio.write_out("Generated ${plan.bake_path}\n")?
+        }
     }
-    if !wrote && !plan_has_prints(plan, true) {
-        let p = "${default_name}.step"
-        let _ = d.write_step(p)?
-        eprint_line("wrote $p")
+    if !plan_has_outputs(plan) && !plan_has_prints(plan, true) {
+        std.sys.Stdio.write_out(d.to_step_text()?)?
     }
     0
 }
 
-/// Run a raw `brep.Design` from the command line (STEP/STL/3MF/SVG/PNG output).
+/// Run a raw `brep.Design` from the command line (STEP/STL/3MF/SVG/PNG/glTF output).
 pub fn run_design(
     d: brep.Design, prog: str, description: str, default_name: str, args: Vec<str>,
 ) -> u8 needs { std.sys.Host, kernel.Solidcore } {
@@ -470,19 +574,19 @@ pub fn run_design(
         run_design_inner(d, prog, description, default_name, args)?
     } catch {
         IoFail.Usage { message } => {
-            emit_error(json_errors, "usage", message)
+            emit_error(json_errors, message)
             2
         }
         IoFail.Runtime { message } => {
-            emit_error(json_errors, "runtime", message)
+            emit_error(json_errors, message)
             1
         }
         std.sys.IoError { path, .. } => {
-            emit_error(json_errors, "io", "I/O failure on '$path'")
+            emit_error(json_errors, "I/O failure on '${path}'")
             1
         }
         kernel.Error { message } => {
-            emit_error(json_errors, "kernel", message)
+            emit_error(json_errors, message)
             1
         }
     }

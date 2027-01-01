@@ -179,3 +179,48 @@ test "revolve preserves profile holes" {
         assert std.f64.abs(v - expected) / expected < 1.0e-4
     }
 }
+
+test "cylinder between arbitrary endpoints matches analytic volume" {
+    provide { kernel.Solidcore } {
+        let p0 = geom.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+        let p1 = geom.Vec3 { x: 10.0, y: 10.0, z: 10.0 }
+        let c = Shape.cylinder_between(p0, p1, 4.0).with_name("strut")
+        let len = std.f64.sqrt(300.0)
+        let expected = std.f64.PI * 4.0 * len
+        let v = c.volume_mm3()?
+        assert std.f64.abs(v - expected) / expected < 1.0e-4
+        let b = c.bounds()?
+        let lateral = 2.0 * std.f64.sqrt(2.0 / 3.0)
+        assert std.f64.abs(b.max.z - (10.0 + lateral)) < 1.0e-5
+        assert std.f64.abs(b.min.x + lateral) < 1.0e-5
+    }
+}
+
+test "shell near_point and in_box select the top face" {
+    provide { kernel.Solidcore } {
+        let box = Shape.box(40.0, 30.0, 20.0).with_name("box")
+        let cup = box.clone().shell(2.0, FaceSelector.near_point(geom.Vec3 { x: 0.0, y: 0.0, z: 10.0 }, 0.5))
+        let v = cup.volume_mm3()?
+        assert v > 6000.0 && v < 9000.0
+        let cup2 = box.shell(2.0, FaceSelector.in_box(geom.Vec3 { x: 0.0, y: 0.0, z: 10.0 }, geom.Vec3 { x: 5.0, y: 5.0, z: 0.5 }))
+        let v2 = cup2.volume_mm3()?
+        assert std.f64.abs(v2 - v) / v < 1.0e-6
+    }
+}
+
+test "empty design contract: zero bounds, empty mesh, STEP export fails" {
+    provide { kernel.Solidcore } {
+        let d = Design.new("empty")
+        let b = d.bounds()?
+        assert b.min.x == 0.0 && b.max.x == 0.0 && b.max.z == 0.0
+        assert std.f64.abs(d.total_volume_mm3()?) < 1.0e-12
+        let m = d.tessellate(0.1)?
+        assert m.triangle_count() == 0
+        try {
+            let _ = d.to_step_text()?
+            assert false
+        } catch {
+            kernel.Error { message } => assert message.contains("design has no nodes")
+        }
+    }
+}

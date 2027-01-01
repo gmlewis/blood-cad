@@ -1,0 +1,211 @@
+namespace brep
+
+// ---------------------------------------------------------------------------------------------
+// Binary STL, glTF 2.0 and Blender Python writers
+
+fn push_f32_le(mut out: Vec<u8>, v: f64) {
+    let bits = std.f32.to_bits(std.f64.to_f32(v))
+    out.push_u32_le(bits)
+}
+
+fn triangle_normal(a: geom.Vec3, b: geom.Vec3, c: geom.Vec3) -> geom.Vec3 {
+    let n = b.sub(a).cross(c.sub(a))
+    let l = n.length()
+    if l < 1.0e-12 {
+        geom.Vec3 { x: 0.0, y: 0.0, z: 1.0 }
+    } else {
+        n.scale(1.0 / l)
+    }
+}
+
+/// Binary STL bytes: 80-byte header, `u32` triangle count, then 50 bytes per triangle.
+pub fn Mesh.to_stl_binary(m: Mesh, name: str) -> Vec<u8> {
+    let n = m.triangle_count()
+    let out: Vec<u8> = Vec.with_capacity(84 + n * 50)
+    let header = if name.is_empty() { "binary stl" } else { "binary stl: ${name}" }
+    let hb = std.bytes.of_str(header)
+    let hlen = if hb.len() > 80 { 80 } else { hb.len() }
+    for i in 0..hlen {
+        out.push(hb[i])
+    }
+    for _ in 0..(80 - hlen) {
+        out.push(0u8)
+    }
+    out.push_u32_le(n.to_u32())
+    for k in 0..n {
+        let a = m.vertex(m.indices[k * 3].to_u64())
+        let b = m.vertex(m.indices[k * 3 + 1].to_u64())
+        let c = m.vertex(m.indices[k * 3 + 2].to_u64())
+        let nrm = triangle_normal(a, b, c)
+        push_f32_le(mut out, nrm.x)
+        push_f32_le(mut out, nrm.y)
+        push_f32_le(mut out, nrm.z)
+        push_f32_le(mut out, a.x)
+        push_f32_le(mut out, a.y)
+        push_f32_le(mut out, a.z)
+        push_f32_le(mut out, b.x)
+        push_f32_le(mut out, b.y)
+        push_f32_le(mut out, b.z)
+        push_f32_le(mut out, c.x)
+        push_f32_le(mut out, c.y)
+        push_f32_le(mut out, c.z)
+        out.push_u16_le(0u16)
+    }
+    out
+}
+
+pub fn Mesh.to_stl_binary_len(m: Mesh) -> u64 {
+    84 + m.triangle_count() * 50
+}
+
+fn base64_encode(data: [u8]) -> str {
+    let table = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    let out = ""
+    let n = data.len()
+    let i: u64 = 0
+    while i < n {
+        let b0 = data[i].to_u32()
+        let has1 = i + 1 < n
+        let has2 = i + 2 < n
+        let b1 = if has1 { data[i + 1].to_u32() } else { 0u32 }
+        let b2 = if has2 { data[i + 2].to_u32() } else { 0u32 }
+        let triple = (b0 << 16) | (b1 << 8) | b2
+        out.push_scalar(table.byte(((triple >> 18) & 63u32).to_u64()).to_u32())
+        out.push_scalar(table.byte(((triple >> 12) & 63u32).to_u64()).to_u32())
+        if has1 {
+            out.push_scalar(table.byte(((triple >> 6) & 63u32).to_u64()).to_u32())
+        } else {
+            out.push_scalar(61u32)
+        }
+        if has2 {
+            out.push_scalar(table.byte((triple & 63u32).to_u64()).to_u32())
+        } else {
+            out.push_scalar(61u32)
+        }
+        i += 3
+    }
+    out
+}
+
+fn json_str(s: str) -> str {
+    geom.json_escape(s)
+}
+
+/// glTF 2.0 JSON of a triangle mesh with embedded base64 POSITION and NORMAL accessors.
+pub fn Mesh.to_gltf(m: Mesh, name: str) -> str {
+    let tri = m.triangle_count()
+    let vert_count = tri * 3
+    let pos_bytes = vert_count * 12
+    let total_bytes = pos_bytes * 2
+    let bin: Vec<u8> = Vec.with_capacity(total_bytes)
+    let min_x = 1.0e300
+    let min_y = 1.0e300
+    let min_z = 1.0e300
+    let max_x = -1.0e300
+    let max_y = -1.0e300
+    let max_z = -1.0e300
+    let nmin_x = 1.0e300
+    let nmin_y = 1.0e300
+    let nmin_z = 1.0e300
+    let nmax_x = -1.0e300
+    let nmax_y = -1.0e300
+    let nmax_z = -1.0e300
+    let normals: Vec<geom.Vec3> = []
+    for k in 0..tri {
+        let a = m.vertex(m.indices[k * 3].to_u64())
+        let b = m.vertex(m.indices[k * 3 + 1].to_u64())
+        let c = m.vertex(m.indices[k * 3 + 2].to_u64())
+        let nrm = triangle_normal(a, b, c)
+        normals.push(nrm)
+        if nrm.x < nmin_x { nmin_x = nrm.x }
+        if nrm.x > nmax_x { nmax_x = nrm.x }
+        if nrm.y < nmin_y { nmin_y = nrm.y }
+        if nrm.y > nmax_y { nmax_y = nrm.y }
+        if nrm.z < nmin_z { nmin_z = nrm.z }
+        if nrm.z > nmax_z { nmax_z = nrm.z }
+        for v in [a, b, c] {
+            if v.x < min_x { min_x = v.x }
+            if v.x > max_x { max_x = v.x }
+            if v.y < min_y { min_y = v.y }
+            if v.y > max_y { max_y = v.y }
+            if v.z < min_z { min_z = v.z }
+            if v.z > max_z { max_z = v.z }
+            push_f32_le(mut bin, v.x)
+            push_f32_le(mut bin, v.y)
+            push_f32_le(mut bin, v.z)
+        }
+    }
+    for nrm in normals {
+        push_f32_le(mut bin, nrm.x)
+        push_f32_le(mut bin, nrm.y)
+        push_f32_le(mut bin, nrm.z)
+    }
+    let b64 = base64_encode(bin)
+    let nm = json_str(name)
+    let s = "{\n"
+    s.push("  \"asset\": {\"version\": \"2.0\", \"generator\": \"blood-cad\"},\n")
+    s.push("  \"scene\": 0,\n")
+    s.push("  \"scenes\": [{\"nodes\": [0]}],\n")
+    s.push("  \"nodes\": [{\"mesh\": 0, \"name\": ${nm}}],\n")
+    s.push("  \"materials\": [{\"name\": ${nm}, \"pbrMetallicRoughness\": {\"baseColorFactor\": [0.75, 0.77, 0.8, 1], \"metallicFactor\": 0.2, \"roughnessFactor\": 0.45}}],\n")
+    s.push("  \"meshes\": [{\"name\": ${nm}, \"primitives\": [{\"attributes\": {\"POSITION\": 0, \"NORMAL\": 1}, \"material\": 0, \"mode\": 4}]}],\n")
+    s.push("  \"buffers\": [{\"byteLength\": ${total_bytes}, \"uri\": \"data:application/octet-stream;base64,${b64}\"}],\n")
+    s.push("  \"bufferViews\": [\n")
+    s.push("    {\"buffer\": 0, \"byteOffset\": 0, \"byteLength\": ${pos_bytes}, \"target\": 34962},\n")
+    s.push("    {\"buffer\": 0, \"byteOffset\": ${pos_bytes}, \"byteLength\": ${pos_bytes}, \"target\": 34962}\n")
+    s.push("  ],\n")
+    s.push("  \"accessors\": [\n")
+    s.push("    {\"bufferView\": 0, \"componentType\": 5126, \"count\": ${vert_count}, \"type\": \"VEC3\", \"min\": [${geom.fmt_num(min_x)}, ${geom.fmt_num(min_y)}, ${geom.fmt_num(min_z)}], \"max\": [${geom.fmt_num(max_x)}, ${geom.fmt_num(max_y)}, ${geom.fmt_num(max_z)}]},\n")
+    s.push("    {\"bufferView\": 1, \"componentType\": 5126, \"count\": ${vert_count}, \"type\": \"VEC3\", \"min\": [${geom.fmt_num(nmin_x)}, ${geom.fmt_num(nmin_y)}, ${geom.fmt_num(nmin_z)}], \"max\": [${geom.fmt_num(nmax_x)}, ${geom.fmt_num(nmax_y)}, ${geom.fmt_num(nmax_z)}]}\n")
+    s.push("  ]\n")
+    s.push("}\n")
+    s
+}
+
+fn py_quote(s: str) -> str {
+    let out = "\""
+    for ch in s.chars() {
+        if ch == '"' { out.push("\\\"") }
+        else if ch == '\\' { out.push("\\\\") }
+        else if ch == '\n' { out.push("\\n") }
+        else { out.push_scalar(ch) }
+    }
+    out.push("\"")
+    out
+}
+
+/// Self-contained Blender Python script that builds a mesh from the tessellated triangles.
+pub fn Mesh.to_blender_python(m: Mesh, name: str) -> str {
+    let s = "import bpy\n\n"
+    s.push("name = ${py_quote(name)}\n")
+    s.push("verts = [\n")
+    let vc = m.vertex_count()
+    for i in 0..vc {
+        let v = m.vertex(i)
+        s.push("  (${geom.fmt_num(v.x)}, ${geom.fmt_num(v.y)}, ${geom.fmt_num(v.z)}),\n")
+    }
+    s.push("]\nfaces = [\n")
+    let tc = m.triangle_count()
+    for k in 0..tc {
+        s.push("  (${m.indices[k * 3]}, ${m.indices[k * 3 + 1]}, ${m.indices[k * 3 + 2]}),\n")
+    }
+    s.push("]\n")
+    s.push("mesh = bpy.data.meshes.new(name)\n")
+    s.push("mesh.from_pydata(verts, [], faces)\n")
+    s.push("mesh.update()\n")
+    s.push("obj = bpy.data.objects.new(name, mesh)\n")
+    s.push("bpy.context.collection.objects.link(obj)\n")
+    s
+}
+
+pub fn Design.to_gltf(d: Design, name: str, chord_mm: f64) -> str needs { kernel.Solidcore } fails { kernel.Error } {
+    let mesh = d.tessellate(chord_mm)?
+    mesh.to_gltf(name)
+}
+
+pub fn Design.to_blender_python(
+    d: Design, name: str, chord_mm: f64,
+) -> str needs { kernel.Solidcore } fails { kernel.Error } {
+    let mesh = d.tessellate(chord_mm)?
+    mesh.to_blender_python(name)
+}

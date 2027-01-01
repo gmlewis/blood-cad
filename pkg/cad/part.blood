@@ -227,13 +227,61 @@ pub fn BodyPart.cone_mm(
 ) -> BodyPart {
     let density = geom.Density.aluminum_6061()
     let body = brep.Shape.cone(base_diameter_mm, top_diameter_mm, height_mm).with_name(name.clone())
-    let d = std.f64.max(base_diameter_mm, top_diameter_mm) / 1000.0
-    let raw = urdf.Inertial.from_box_density(d, d, height_mm / 1000.0, density)
-    let inertial = urdf.Inertial { origin: raw.origin, mass: raw.mass * 0.6, inertia: raw.inertia.scale(0.6) }
+    let inertial = urdf.Inertial.from_cone_frustum_density(
+        base_diameter_mm * 0.0005, top_diameter_mm * 0.0005, height_mm / 1000.0, density,
+    )
     BodyPart { name, body, density, inertial, part: .None, part_group: .None }
 }
 
+@derive(Copy)
+struct PolyMoments {
+    area: f64
+    cx: f64
+    cy: f64
+    ix2: f64
+    iy2: f64
+    ixy: f64
+}
+
+fn polygon_moments(pts: Vec<geom.Vec2>) -> PolyMoments {
+    let n = pts.len()
+    if n < 3 {
+        return PolyMoments { area: 0.0, cx: 0.0, cy: 0.0, ix2: 0.0, iy2: 0.0, ixy: 0.0 }
+    }
+    let sum_c = 0.0
+    let sum_cx = 0.0
+    let sum_cy = 0.0
+    let sum_xx = 0.0
+    let sum_yy = 0.0
+    let sum_xy = 0.0
+    for i in 0..n {
+        let a = pts[i]
+        let b = pts[(i + 1) % n]
+        let c = a.x * b.y - b.x * a.y
+        sum_c += c
+        sum_cx += (a.x + b.x) * c
+        sum_cy += (a.y + b.y) * c
+        sum_xx += (a.x * a.x + a.x * b.x + b.x * b.x) * c
+        sum_yy += (a.y * a.y + a.y * b.y + b.y * b.y) * c
+        sum_xy += (2.0 * a.x * a.y + a.x * b.y + b.x * a.y + 2.0 * b.x * b.y) * c
+    }
+    let signed = sum_c * 0.5
+    if std.f64.abs(signed) < 1.0e-15 {
+        return PolyMoments { area: 0.0, cx: 0.0, cy: 0.0, ix2: 0.0, iy2: 0.0, ixy: 0.0 }
+    }
+    let sign = if signed < 0.0 { -1.0 } else { 1.0 }
+    PolyMoments {
+        area: std.f64.abs(signed)
+        cx: sum_cx / (6.0 * signed)
+        cy: sum_cy / (6.0 * signed)
+        ix2: sign * sum_xx / 12.0
+        iy2: sign * sum_yy / 12.0
+        ixy: sign * sum_xy / 24.0
+    }
+}
+
 /// Extrude a polygon outline (with optional polygon holes) by `height_mm`, centered on Z.
+/// Mass, centroid and inertia are computed analytically from the polygon integrals.
 pub fn BodyPart.extruded_profile_mm(
     move name: str,
     outer: Vec<geom.Vec2>,
@@ -248,29 +296,40 @@ pub fn BodyPart.extruded_profile_mm(
     }
     let shape = brep.Shape.extruded_between(mut_profile, geom.Plane.XY, -height_mm * 0.5, height_mm * 0.5)
     let body = shape.with_name(name.clone())
-    // Bounding-box prism inertia approximation.
-    let (x0, y0, x1, y1) = profile_bounds(outer)
-    let inertial = urdf.Inertial.from_box_density(
-        std.f64.max(x1 - x0, 1.0) / 1000.0,
-        std.f64.max(y1 - y0, 1.0) / 1000.0,
-        height_mm / 1000.0,
-        density,
-    )
-    BodyPart { name, body, density, inertial, part: .None, part_group: .None }
-}
-
-fn profile_bounds(pts: Vec<geom.Vec2>) -> (f64, f64, f64, f64) {
-    let min_x = 1.0e300
-    let min_y = 1.0e300
-    let max_x = -1.0e300
-    let max_y = -1.0e300
-    for p in pts {
-        if p.x < min_x { min_x = p.x }
-        if p.y < min_y { min_y = p.y }
-        if p.x > max_x { max_x = p.x }
-        if p.y > max_y { max_y = p.y }
+    let om = polygon_moments(outer)
+    let area_total = om.area
+    let mx = om.area * om.cx
+    let my = om.area * om.cy
+    let ix2 = om.ix2
+    let iy2 = om.iy2
+    let ixy = om.ixy
+    for i in 0..n {
+        let hm = polygon_moments(holes[i].clone())
+        area_total -= hm.area
+        mx -= hm.area * hm.cx
+        my -= hm.area * hm.cy
+        ix2 -= hm.ix2
+        iy2 -= hm.iy2
+        ixy -= hm.ixy
     }
-    (min_x, min_y, max_x, max_y)
+    let xc = if area_total > 1.0e-12 { mx / area_total } else { 0.0 }
+    let yc = if area_total > 1.0e-12 { my / area_total } else { 0.0 }
+    let x2c = std.f64.max(ix2 - area_total * xc * xc, 0.0)
+    let y2c = std.f64.max(iy2 - area_total * yc * yc, 0.0)
+    let xyc = ixy - area_total * xc * yc
+    let h = height_mm
+    let rho = density.kg_per_m3
+    let mass = rho * area_total * h * 1.0e-9
+    let i_x = rho * h * y2c * 1.0e-15 + mass * h * h * 1.0e-6 / 12.0
+    let i_y = rho * h * x2c * 1.0e-15 + mass * h * h * 1.0e-6 / 12.0
+    let i_z = rho * h * (x2c + y2c) * 1.0e-15
+    let i_xy = -rho * h * xyc * 1.0e-15
+    let inertial = urdf.Inertial {
+        origin: urdf.Origin.from_mm_deg(xc, yc, 0.0, 0.0, 0.0, 0.0)
+        mass
+        inertia: urdf.Inertia.new(i_x, i_xy, 0.0, i_y, 0.0, i_z)
+    }
+    BodyPart { name, body, density, inertial, part: .None, part_group: .None }
 }
 
 fn sketch_bounds_xy(s: sketch.Sketch2D) -> (f64, f64, f64, f64) {

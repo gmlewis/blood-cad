@@ -291,7 +291,15 @@ fn write_design_step(d: brep.Design, path: str, mut err: Vec<str>) -> () needs {
 
 fn write_cartridge_dir(s: State, dir_path: str, mut err: Vec<str>) -> () needs { std.sys.Host, kernel.Solidcore } {
     let spec = state_spec(s)
-    match components.snap_cartridge(spec) {
+    let cart_result: Option<components.SnapCartridge> = try {
+        components.snap_cartridge(spec)?
+    } catch {
+        components.CartridgeError.MissingBody { name } => {
+            err.push("missing cartridge source body '$name'")
+            Option.None
+        }
+    }
+    match cart_result {
         .Some(cart) => {
             let d0 = dir_path.trim()
             let dir = if d0.ends_with("/") && d0.len() > 1 { d0[..d0.len() - 1].clone() } else { d0.clone() }

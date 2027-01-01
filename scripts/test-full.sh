@@ -31,20 +31,43 @@ blood run planetary.main -- --info --step "$tmp/planetary.step"
 blood run robot_arm.main -- --urdf "$tmp/arm.urdf" --analyze --inspect-json > "$tmp/arm.json"
 grep -q "shoulder_joint" "$tmp/arm.json"
 blood run robot_arm.main -- --step "$tmp/arm.step"
-grep -q "FILE_NAME('base.step'" "$tmp/arm.step"
+grep -q "FILE_NAME('robot_arm.step'" "$tmp/arm.step"
 ! grep -q "blood-cad assembly" "$tmp/arm.step"
+blood run robot_arm.main -- --assembly "$tmp/arm-asm.step"
+grep -q "NEXT_ASSEMBLY_USAGE_OCCURRENCE" "$tmp/arm-asm.step"
+blood run robot_arm.main -- -u "$tmp/arm-short.urdf"
+grep -q "<robot" "$tmp/arm-short.urdf"
+blood run flange.main -- --plan - > "$tmp/plan.txt"
+grep -q "Assembly plan for flange" "$tmp/plan.txt"
 blood run ./examples/tree-repair -- --info --step "$tmp/tree.step" --3mf > "$tmp/tree.txt"
 test -f "$tmp/tree.3mf"
 [ "$(head -c 2 "$tmp/tree.3mf")" = "PK" ]
+if command -v unzip >/dev/null 2>&1; then
+    unzip -t "$tmp/tree.3mf" > /dev/null
+    unzip -p "$tmp/tree.3mf" 3D/3dmodel.model | grep -q "<metadata name=\"Title\">"
+    unzip -p "$tmp/tree.3mf" Metadata/provenance.json | grep -q "mesh-provenance@1"
+fi
 
 echo "== cli contract"
 ./run-example.sh --list | grep -q "tree-repair"
+./run-example.sh --list | grep -q "bracket"
 ./run-example.sh tree-repair --step "$tmp/wrap.step" --3mf
 [ "$(head -c 2 "$tmp/wrap.3mf")" = "PK" ]
+./run-example.sh --step "$tmp/wrap2.step" 1
+test -s "$tmp/wrap2.step"
+blood run bracket.main -- > "$tmp/stdout.step"
+grep -q "ISO-10303-21" "$tmp/stdout.step"
 BLOOD_CAD_NO_OPEN=1 blood run ./examples/tree-repair -- --view "$tmp/view.step"
 grep -q "ISO-10303-21" "$tmp/view.step"
 TMPDIR="$tmp" blood run bracket.main -- --headless | grep -q "Generated"
 test -f "$tmp/bracket.step"
+TMPDIR="$tmp" blood run bracket.main -- --name renamed --headless | grep -q "Generated"
+test -f "$tmp/renamed.step"
+blood run bracket.main -- --stl "$tmp/bracket.stl"
+test "$(wc -c < "$tmp/bracket.stl" | tr -d ' ')" -gt 84
+blood run bracket.main -- --gltf "$tmp/bracket.gltf" --bpy "$tmp/bracket.py"
+grep -q '"version": "2.0"' "$tmp/bracket.gltf"
+grep -q "from_pydata" "$tmp/bracket.py"
 blood run flange.main -- --step "$tmp/flange3mf.step" --3mf
 [ "$(head -c 2 "$tmp/flange3mf.3mf")" = "PK" ]
 blood run flange.main -- -o "$tmp/flange-o.3mf"
@@ -56,6 +79,10 @@ if blood run bracket.main -- --bogus --json-errors 2> "$tmp/err.json"; then
     echo "expected usage failure" >&2; exit 1
 fi
 grep -q "gmlewis/cad/error@1" "$tmp/err.json"
+grep -q '"code":"cli_error"' "$tmp/err.json"
+if blood run bracket.main -- --bogus 2> /dev/null; then
+    echo "expected usage failure" >&2; exit 1
+fi
 if blood run bracket.main -- --view --headless 2> /dev/null; then
     echo "expected --view/--headless conflict" >&2; exit 1
 fi

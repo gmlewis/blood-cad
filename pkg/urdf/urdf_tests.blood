@@ -142,10 +142,19 @@ test "geometry mm constructors scale by 0.001" {
     match m {
         Geometry.Mesh { filename, scale } => {
             assert filename == "meshes/part.stl"
-            assert approx(scale.x, 0.001, 1.0e-18)
-            assert approx(scale.y, 0.001, 1.0e-18)
-            assert approx(scale.z, 0.001, 1.0e-18)
+            match scale {
+                Option.Some(s) => {
+                    assert approx(s.x, 0.001, 1.0e-18)
+                    assert approx(s.y, 0.001, 1.0e-18)
+                    assert approx(s.z, 0.001, 1.0e-18)
+                }
+                Option.None => assert false
+            }
         }
+        _ => assert false
+    }
+    match Geometry.mesh_unscaled("meshes/plain.stl") {
+        Geometry.Mesh { filename: _, scale } => assert scale.is_none()
         _ => assert false
     }
 }
@@ -661,7 +670,7 @@ test "diagnostics missing links and self loop" {
     let msgs = diag_messages(r)
     assert has_message(msgs, "missing parent link \"ghost\"")
     assert has_message(msgs, "missing child link \"phantom\"")
-    assert has_message(msgs, "connects a link to itself")
+    assert has_message(msgs, "connects link \"a\" to itself")
     assert r.has_errors()
 }
 
@@ -690,7 +699,7 @@ test "diagnostics cycles multiple parents and disconnected links" {
         .add_link(Link.new("island"))
         .add_joint(Joint.fixed("j", "root", "child"))
     let dmsgs = diag_messages(disconnected)
-    assert has_message(dmsgs, "not reachable from the root link")
+    assert has_message(dmsgs, "robot has multiple root links (for example \"island\")")
     assert !has_message(dmsgs, "link \"child\"")
 }
 
@@ -764,7 +773,7 @@ test "diagnostic severity classification and messages" {
     assert d.severity() == Severity.Error
     assert d.message() == d.msg()
     assert d.message().contains("j") && d.message().contains("x")
-    let w = Diagnostic.NonPositiveMass { link: "l" }
+    let w = Diagnostic.NonPositiveMass { link: "l", mass: 0.0 }
     assert w.severity() == Severity.Warning
 }
 
@@ -820,7 +829,7 @@ test "urdf xml escapes text and serializes optional elements" {
                 .with_dynamics(JointDynamics.new(0.01, 0.02))
         )
     let xml = r.to_urdf_xml()
-    assert xml.contains("<!-- x - - y - - - z-  -->")
+    assert xml.contains("<!-- x - - y - - - z- -->")
     assert xml.contains("<robot name=\"a&amp;b &lt;robot&gt;\">")
     assert xml.contains("<link name=\"empty\"/>\n")
     assert xml.contains("<material name=\"plain\">")
@@ -830,20 +839,20 @@ test "urdf xml escapes text and serializes optional elements" {
     assert xml.contains("<joint name=\"spin\" type=\"continuous\">")
     assert xml.contains("<axis xyz=\"0 0 1\"/>")
     assert xml.contains("<mimic joint=\"spin\" multiplier=\"1\" offset=\"0\"/>")
-    assert xml.contains("<origin") == false
+    assert xml.contains("<origin xyz=\"0 0 0\" rpy=\"0 0 0\"/>")
+    assert xml.contains("<calibration") == false
 }
 
-test "urdf xml omits default-looking optional elements for fixed joints" {
+test "urdf xml emits joint origin and omits axis and limit for fixed joints" {
     let r = Robot.new("simple")
         .add_link(Link.new("a"))
         .add_link(Link.new("b"))
         .add_joint(Joint.fixed("fix", "a", "b"))
     let xml = r.to_urdf_xml()
     assert xml.contains("<robot name=\"simple\">")
-    assert xml.contains("<joint name=\"fix\" type=\"fixed\">\n    <parent link=\"a\"/>\n    <child link=\"b\"/>\n  </joint>")
+    assert xml.contains("<joint name=\"fix\" type=\"fixed\">\n    <origin xyz=\"0 0 0\" rpy=\"0 0 0\"/>\n    <parent link=\"a\"/>\n    <child link=\"b\"/>\n  </joint>")
     assert !xml.contains("<axis")
     assert !xml.contains("<limit")
-    assert !xml.contains("<origin")
     assert !xml.contains("<!--")
 }
 
@@ -923,4 +932,179 @@ test "skew-rotated box inertia stays physical under the matrix-entry convention"
         Link.new("l").with_inertial(Inertial.new(1.0, bad)),
     )
     assert has_message(diag_messages(bad_robot), "non-physical inertia")
+}
+
+test "cone frustum inertia matches cylinder limit and solid cone" {
+    let d = geom.Density.aluminum_6061()
+    let cyl = urdf.Inertial.from_cone_frustum_density(0.01, 0.01, 0.03, d)
+    let ref = urdf.Inertial.from_cylinder_density(0.01, 0.03, d)
+    assert std.f64.abs(cyl.mass - ref.mass) / ref.mass < 1.0e-9
+    assert std.f64.abs(cyl.inertia.ixx - ref.inertia.ixx) / ref.inertia.ixx < 1.0e-9
+    assert std.f64.abs(cyl.inertia.izz - ref.inertia.izz) / ref.inertia.izz < 1.0e-9
+    let cone = urdf.Inertial.from_cone_frustum_density(0.01, 0.0, 0.03, d)
+    assert std.f64.abs(cone.origin.xyz.z + 0.0075) < 1.0e-9
+    assert std.f64.abs(cone.inertia.izz - 0.3 * cone.mass * 0.01 * 0.01) / cone.inertia.izz < 1.0e-9
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sibling parity: XML serialization and diagnostics messages
+
+test "serializes a complete robot deterministically" {
+    let orange = geom.Rgba.new(1.0, 0.6, 0.0, 1.0)
+    let robot = Robot.new("demo")
+        .with_version("1.0")
+        .with_documentation("hello")
+        .add_material(Material.color_only("orange", orange))
+        .add_link(
+            Link.new("base")
+                .with_inertial(Inertial.from_box(1.0, 2.0, 3.0, 6.0))
+                .add_visual(
+                    Visual.new(Geometry.box(1.0, 2.0, 3.0))
+                        .with_name("body")
+                        .with_material(Material.color_only("orange", orange))
+                )
+        )
+        .add_link(Link.new("empty"))
+        .add_joint(Joint.fixed("j", "base", "empty"))
+    let expected = "<?xml version=\"1.0\"?>\n"
+    expected.push("<!-- hello -->\n")
+    expected.push("<robot name=\"demo\" version=\"1.0\">\n")
+    expected.push("  <material name=\"orange\">\n")
+    expected.push("    <color rgba=\"1 0.6 0 1\"/>\n")
+    expected.push("  </material>\n")
+    expected.push("  <link name=\"base\">\n")
+    expected.push("    <inertial>\n")
+    expected.push("      <mass value=\"6\"/>\n")
+    expected.push("      <inertia ixx=\"6.5\" ixy=\"0\" ixz=\"0\" iyy=\"5\" iyz=\"0\" izz=\"2.5\"/>\n")
+    expected.push("    </inertial>\n")
+    expected.push("    <visual name=\"body\">\n")
+    expected.push("      <geometry>\n")
+    expected.push("        <box size=\"1 2 3\"/>\n")
+    expected.push("      </geometry>\n")
+    expected.push("      <material name=\"orange\">\n")
+    expected.push("        <color rgba=\"1 0.6 0 1\"/>\n")
+    expected.push("      </material>\n")
+    expected.push("    </visual>\n")
+    expected.push("  </link>\n")
+    expected.push("  <link name=\"empty\"/>\n")
+    expected.push("  <joint name=\"j\" type=\"fixed\">\n")
+    expected.push("    <origin xyz=\"0 0 0\" rpy=\"0 0 0\"/>\n")
+    expected.push("    <parent link=\"base\"/>\n")
+    expected.push("    <child link=\"empty\"/>\n")
+    expected.push("  </joint>\n")
+    expected.push("</robot>\n")
+    let xml = robot.to_urdf_xml()
+    assert xml == expected
+    assert robot.to_string() == expected
+}
+
+test "serializes meshes limits dynamics calibration safety and mimic" {
+    let robot = Robot.new("r")
+        .add_link(
+            Link.new("a").add_visual(
+                Visual.new(Geometry.mesh("package://pkg/a.gltf", geom.Vec3 { x: 0.001, y: 0.001, z: 0.001 }))
+            )
+        )
+        .add_link(Link.new("b"))
+        .add_joint(
+            Joint.revolute("j", "a", "b", JointLimit.new(Option.Some(-1.0), Option.Some(1.0), 2.0, 3.0))
+                .with_axis(geom.Vec3.unit_z())
+                .with_dynamics(JointDynamics.new(0.1, 0.2))
+                .with_calibration(JointCalibration.new(Option.Some(0.25), Option.Some(-0.25)))
+                .with_safety_controller(SafetyController.new(-0.5, 0.5, 0.0, 1.0))
+                .with_mimic(JointMimic.new("other", 1.0, 0.0))
+        )
+    let xml = robot.to_urdf_xml()
+    assert xml.contains("<mesh filename=\"package://pkg/a.gltf\" scale=\"0.001 0.001 0.001\"/>")
+    assert xml.contains("<limit lower=\"-1\" upper=\"1\" effort=\"2\" velocity=\"3\"/>")
+    assert xml.contains("<dynamics damping=\"0.1\" friction=\"0.2\"/>")
+    assert xml.contains("<calibration rising=\"0.25\" falling=\"-0.25\"/>")
+    assert xml.contains("<safety_controller soft_lower_limit=\"-0.5\" soft_upper_limit=\"0.5\" k_position=\"0\" k_velocity=\"1\"/>")
+    assert xml.contains("<mimic joint=\"other\" multiplier=\"1\" offset=\"0\"/>")
+    assert xml.contains("<axis xyz=\"0 0 1\"/>")
+    // Unscaled meshes omit the scale attribute.
+    let plain = Robot.new("u").add_link(Link.new("l").add_visual(Visual.new(Geometry.mesh_unscaled("a.stl"))))
+    assert plain.to_urdf_xml().contains("<mesh filename=\"a.stl\"/>")
+}
+
+test "serializes transmissions and extra nodes" {
+    let robot = Robot.new("r")
+        .add_link(Link.new("a"))
+        .add_link(Link.new("b"))
+        .add_joint(Joint.fixed("j", "a", "b"))
+        .add_transmission(Transmission.simple("t", "j", "motor", 10.0))
+        .add_extra(RawXmlNode {
+            tag: "gazebo"
+            attrs: [("reference", "a")]
+            text: ""
+            children: [
+                RawXmlNode { tag: "mu1", attrs: [], text: "0.8", children: [] },
+            ]
+        })
+    let xml = robot.to_urdf_xml()
+    assert xml.contains("<type>transmission_interface/SimpleTransmission</type>")
+    assert xml.contains("<mechanicalReduction>10</mechanicalReduction>")
+    assert xml.contains("<gazebo reference=\"a\">")
+    assert xml.contains("<mu1>0.8</mu1>")
+}
+
+test "diagnostics messages match sibling wording and details" {
+    let empty = Robot.new("r").diagnostics()
+    assert empty.len() == 1
+    assert empty[0].message() == "robot \"r\" has no links"
+    let split = Robot.new("split").add_link(Link.new("a")).add_link(Link.new("b")).diagnostics()
+    assert split.len() == 1
+    assert split[0].message() == "robot has multiple root links (for example \"b\")"
+    let self_loop = Robot.new("r")
+        .add_link(Link.new("a"))
+        .add_joint(Joint.fixed("j", "a", "a"))
+        .diagnostics()
+    let found_loop = false
+    for d in self_loop {
+        if d.message() == "joint \"j\" connects link \"a\" to itself" {
+            found_loop = true
+        }
+    }
+    assert found_loop
+    let limits = Robot.new("r")
+        .add_link(Link.new("a"))
+        .add_link(Link.new("b"))
+        .add_joint(Joint.revolute("j", "a", "b", JointLimit.new(Option.Some(1.0), Option.Some(0.0), -1.0, -2.0)))
+        .diagnostics()
+    let details: Vec<str> = []
+    for d in limits {
+        if d.message().contains("invalid limit") {
+            details.push(d.message().clone())
+        }
+    }
+    assert details.len() == 3
+    let joined = std.text.join(details, "\n")
+    assert joined.contains("effort must be finite and non-negative")
+    assert joined.contains("velocity must be finite and non-negative")
+    assert joined.contains("lower exceeds upper")
+    let mimics_robot = Robot.new("r")
+        .add_link(Link.new("a"))
+        .add_link(Link.new("b"))
+        .add_joint(Joint.continuous("j1", "a", "b").with_mimic(JointMimic.new("gone", 1.0, 0.0)))
+        .add_joint(Joint.continuous("j2", "a", "b").with_mimic(JointMimic.new("j3", 1.0, 0.0)))
+        .add_joint(Joint.continuous("j3", "a", "b").with_mimic(JointMimic.new("j2", 1.0, 0.0)))
+    let mmsgs = std.text.join(diag_messages(mimics_robot), "\n")
+    assert mmsgs.contains("unknown target joint gone")
+    assert mmsgs.contains("mimic cycle detected")
+    let phys_robot = Robot.new("r")
+        .add_link(Link.new("bad_geom").add_visual(Visual.new(Geometry.box(0.0, 1.0, 1.0))))
+        .add_link(Link.new("bad_mesh").add_visual(Visual.new(Geometry.mesh_unscaled(""))))
+        .add_link(Link.new("bad_mass").with_inertial(Inertial.new(0.0, Inertia.diagonal(1.0, 1.0, 1.0))))
+        .add_link(Link.new("bad_inertia").with_inertial(Inertial.new(1.0, Inertia.diagonal(1.0, 1.0, 3.0))))
+    let pmsgs = std.text.join(diag_messages(phys_robot), "\n")
+    assert pmsgs.contains("link \"bad_geom\" has invalid geometry: box dimensions must be finite and positive")
+    assert pmsgs.contains("link \"bad_mesh\" has invalid geometry: mesh filename must not be empty")
+    assert pmsgs.contains("link \"bad_mass\" has non-positive mass: 0")
+    assert pmsgs.contains("link \"bad_inertia\" has non-physical inertia: principal triangle inequality violated")
+    assert Severity.all().len() == 3
+    let chain = Robot.new("chain")
+        .add_link(Link.new("a"))
+        .add_link(Link.new("b"))
+        .add_joint(Joint.fixed("j", "a", "b"))
+    assert chain.root_link() == Option.Some("a")
 }

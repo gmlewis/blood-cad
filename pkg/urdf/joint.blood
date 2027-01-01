@@ -91,6 +91,40 @@ pub fn JointDynamics.new(damping: f64, friction: f64) -> JointDynamics {
     JointDynamics { damping, friction }
 }
 
+/// Joint calibration reference positions.
+@derive(Copy, Show, Eq)
+pub struct JointCalibration {
+    pub rising: Option<f64>
+    pub falling: Option<f64>
+}
+
+pub fn JointCalibration.new(rising: Option<f64>, falling: Option<f64>) -> JointCalibration {
+    JointCalibration { rising, falling }
+}
+
+pub fn JointCalibration.with_rising(move c: JointCalibration, rising: f64) -> JointCalibration {
+    JointCalibration { rising: Option.Some(rising), ..c }
+}
+
+pub fn JointCalibration.with_falling(move c: JointCalibration, falling: f64) -> JointCalibration {
+    JointCalibration { falling: Option.Some(falling), ..c }
+}
+
+/// Joint safety controller soft limits and gains.
+@derive(Copy, Show, Eq)
+pub struct SafetyController {
+    pub soft_lower_limit: f64
+    pub soft_upper_limit: f64
+    pub k_position: f64
+    pub k_velocity: f64
+}
+
+pub fn SafetyController.new(
+    soft_lower_limit: f64, soft_upper_limit: f64, k_position: f64, k_velocity: f64,
+) -> SafetyController {
+    SafetyController { soft_lower_limit, soft_upper_limit, k_position, k_velocity }
+}
+
 /// Mimic relationship: this joint follows `joint` as `q = multiplier * q_driver + offset`.
 @derive(Show)
 pub struct JointMimic {
@@ -116,6 +150,9 @@ pub struct Joint {
     pub limit: Option<JointLimit>
     pub dynamics: Option<JointDynamics>
     pub mimic: Option<JointMimic>
+    pub calibration: Option<JointCalibration>
+    pub safety_controller: Option<SafetyController>
+    pub extra: Vec<RawXmlNode>
 }
 
 /// Joint with identity origin, axis +Z and no limit, dynamics or mimic.
@@ -132,7 +169,20 @@ pub fn Joint.new(
         limit: Option.None
         dynamics: Option.None
         mimic: Option.None
+        calibration: Option.None
+        safety_controller: Option.None
+        extra: []
     }
+}
+
+/// Floating (6-DOF) joint.
+pub fn Joint.floating(move name: str, move parent: str, move child: str) -> Joint {
+    Joint.new(name, JointType.Floating, parent, child)
+}
+
+/// Planar (2D translation plus yaw) joint.
+pub fn Joint.planar(move name: str, move parent: str, move child: str) -> Joint {
+    Joint.new(name, JointType.Planar, parent, child)
 }
 
 /// Rigid (`fixed`) joint between `parent` and `child`.
@@ -178,6 +228,23 @@ pub fn Joint.with_dynamics(move j: Joint, dynamics: JointDynamics) -> Joint {
 /// Attach a mimic relationship.
 pub fn Joint.with_mimic(move j: Joint, move mimic: JointMimic) -> Joint {
     Joint { mimic: Option.Some(mimic), ..j }
+}
+
+/// Attach calibration reference positions.
+pub fn Joint.with_calibration(move j: Joint, calibration: JointCalibration) -> Joint {
+    Joint { calibration: Option.Some(calibration), ..j }
+}
+
+/// Attach a safety controller.
+pub fn Joint.with_safety_controller(move j: Joint, controller: SafetyController) -> Joint {
+    Joint { safety_controller: Option.Some(controller), ..j }
+}
+
+/// Append an extra XML node preserved verbatim.
+pub fn Joint.add_extra(move j: Joint, move node: RawXmlNode) -> Joint {
+    let extra = j.extra
+    extra.push(node)
+    Joint { extra, ..j }
 }
 
 /// Mimic `driver_joint` through a gear reduction: `q_this = q_driver / reduction + offset`

@@ -345,7 +345,7 @@ pub fn SteppedParams.new() -> SteppedParams {
         tier1_length_mm: 8.0
         tier2_length_mm: 8.0
         gap_mm: 1.0
-        num_elbows: 4
+        num_elbows: 0
         pressure_angle_deg: 20.0
         backlash_mm: 0.08
         helix_deg: 30.0
@@ -359,10 +359,14 @@ pub fn SteppedParams.with_planet_ring_teeth(move p: SteppedParams, v: u64) -> St
 pub fn SteppedParams.with_planet_count(move p: SteppedParams, v: u64) -> SteppedParams { SteppedParams { planet_count: v, ..p } }
 pub fn SteppedParams.with_num_elbows(move p: SteppedParams, v: u64) -> SteppedParams { SteppedParams { num_elbows: v, ..p } }
 pub fn SteppedParams.with_helix_deg(move p: SteppedParams, v: f64) -> SteppedParams { SteppedParams { helix_deg: v, ..p } }
+pub fn SteppedParams.with_tier1_length(move p: SteppedParams, v: f64) -> SteppedParams { SteppedParams { tier1_length_mm: v, ..p } }
+pub fn SteppedParams.with_tier2_length(move p: SteppedParams, v: f64) -> SteppedParams { SteppedParams { tier2_length_mm: v, ..p } }
+pub fn SteppedParams.with_gap(move p: SteppedParams, v: f64) -> SteppedParams { SteppedParams { gap_mm: v, ..p } }
+pub fn SteppedParams.with_pressure_angle(move p: SteppedParams, v: f64) -> SteppedParams { SteppedParams { pressure_angle_deg: v, ..p } }
+pub fn SteppedParams.with_backlash(move p: SteppedParams, v: f64) -> SteppedParams { SteppedParams { backlash_mm: v, ..p } }
 
+/// Total teeth on the single fixed outer ring of a stepped planetary stage.
 pub fn stepped_fixed_ring_teeth(p: SteppedParams) -> u64 { p.sun_teeth + p.planet_sun_teeth + p.planet_ring_teeth }
-
-pub fn stepped_output_ring_teeth(p: SteppedParams) -> u64 { p.sun_teeth + p.planet_sun_teeth + p.planet_ring_teeth }
 
 pub fn stepped_ratio(p: SteppedParams) -> f64 {
     let zs = p.sun_teeth.to_f64()
@@ -400,7 +404,7 @@ pub fn stepped_gearbox(p: SteppedParams) -> cad.Component needs { kernel.Solidco
     let c2 = (l1 + gap) * 0.5
     let steel = geom.Density.steel_mild()
     let pla = geom.Density.pla()
-    let zr = stepped_output_ring_teeth(p)
+    let zr = stepped_fixed_ring_teeth(p)
     let cd = m * (zs + zp1).to_f64() * 0.5
     let p1_outer = gear_tip_radius(m, zp1)
     let p2_outer = gear_tip_radius(m, zp2)
@@ -498,7 +502,7 @@ pub fn WolfromParams.new() -> WolfromParams {
         fixed_length_mm: 8.0
         output_length_mm: 8.0
         gap_mm: 1.0
-        num_elbows: 4
+        num_elbows: 0
         pressure_angle_deg: 20.0
         backlash_mm: 0.08
         helix_deg: 30.0
@@ -512,6 +516,11 @@ pub fn WolfromParams.with_ring_diff(move p: WolfromParams, v: i64) -> WolfromPar
 pub fn WolfromParams.with_planet_count(move p: WolfromParams, v: u64) -> WolfromParams { WolfromParams { planet_count: v, ..p } }
 pub fn WolfromParams.with_num_elbows(move p: WolfromParams, v: u64) -> WolfromParams { WolfromParams { num_elbows: v, ..p } }
 pub fn WolfromParams.with_helix_deg(move p: WolfromParams, v: f64) -> WolfromParams { WolfromParams { helix_deg: v, ..p } }
+pub fn WolfromParams.with_fixed_length(move p: WolfromParams, v: f64) -> WolfromParams { WolfromParams { fixed_length_mm: v, ..p } }
+pub fn WolfromParams.with_output_length(move p: WolfromParams, v: f64) -> WolfromParams { WolfromParams { output_length_mm: v, ..p } }
+pub fn WolfromParams.with_gap(move p: WolfromParams, v: f64) -> WolfromParams { WolfromParams { gap_mm: v, ..p } }
+pub fn WolfromParams.with_pressure_angle(move p: WolfromParams, v: f64) -> WolfromParams { WolfromParams { pressure_angle_deg: v, ..p } }
+pub fn WolfromParams.with_backlash(move p: WolfromParams, v: f64) -> WolfromParams { WolfromParams { backlash_mm: v, ..p } }
 
 pub fn wolfrom_ring1_teeth(p: WolfromParams) -> u64 { p.sun_teeth + 2 * p.planet_teeth }
 
@@ -677,6 +686,8 @@ pub struct CycloidalParams {
     pub output_pin_radius_mm: f64
     pub eccentric_bearing_outer_radius_mm: f64
     pub input_bore_radius_mm: f64
+    pub outer_wall_mm: f64
+    pub samples_per_lobe: u64
 }
 
 pub fn CycloidalParams.new() -> CycloidalParams {
@@ -689,10 +700,12 @@ pub fn CycloidalParams.new() -> CycloidalParams {
         disk_thickness_mm: 8.0
         gap_mm: 1.0
         output_pin_count: 6
-        output_pin_circle_radius_mm: 0.0
-        output_pin_radius_mm: 0.0
-        eccentric_bearing_outer_radius_mm: 0.0
-        input_bore_radius_mm: 0.0
+        output_pin_circle_radius_mm: 24.0
+        output_pin_radius_mm: 3.0
+        eccentric_bearing_outer_radius_mm: 11.0
+        input_bore_radius_mm: 4.1
+        outer_wall_mm: 6.0
+        samples_per_lobe: 16
     }
 }
 
@@ -708,6 +721,8 @@ pub fn CycloidalParams.with_output_pin_radius(move p: CycloidalParams, v: f64) -
 pub fn CycloidalParams.with_disk_gap(move p: CycloidalParams, v: f64) -> CycloidalParams { CycloidalParams { gap_mm: v, ..p } }
 pub fn CycloidalParams.with_eccentric_bearing_radius(move p: CycloidalParams, v: f64) -> CycloidalParams { CycloidalParams { eccentric_bearing_outer_radius_mm: v, ..p } }
 pub fn CycloidalParams.with_input_bore_radius(move p: CycloidalParams, v: f64) -> CycloidalParams { CycloidalParams { input_bore_radius_mm: v, ..p } }
+pub fn CycloidalParams.with_outer_wall(move p: CycloidalParams, v: f64) -> CycloidalParams { CycloidalParams { outer_wall_mm: v, ..p } }
+pub fn CycloidalParams.with_samples_per_lobe(move p: CycloidalParams, v: u64) -> CycloidalParams { CycloidalParams { samples_per_lobe: v, ..p } }
 
 pub fn cycloidal_ratio(p: CycloidalParams) -> f64 { p.num_lobes.to_f64() }
 
@@ -769,8 +784,9 @@ pub fn cycloidal_gearbox(p: CycloidalParams) -> cad.Component needs { kernel.Sol
         .with_param_f64("ratio", n.to_f64())
     let tol = 0.1
     let ring_inner = r + 0.25 * rp
-    let ring_outer = r + rp + std.f64.max(6.0, 2.0 * rp)
+    let ring_outer = r + rp + std.f64.max(p.outer_wall_mm, 2.0 * rp)
     let disk_hole_r = out_pr + ecc + tol
+    let samples = std.f64.max(std.f64.max(p.samples_per_lobe.to_f64(), 8.0), 4.0).to_u64()
     // Fixed outer ring housing (tube) + N+1 full-stack ring pins on the pin circle.
     let ring = cad.BodyPart.tube_mm("ring", ring_outer * 2.0, ring_inner * 2.0, stack)
         .with_density(pla).with_color(geom.Rgb.gray())
@@ -784,7 +800,7 @@ pub fn cycloidal_gearbox(p: CycloidalParams) -> cad.Component needs { kernel.Sol
     }
     // Phased cycloidal disks (centers offset by e along each disk's phase angle) and
     // their eccentric cams (bored on the input shaft axis so each cam is genuinely eccentric).
-    let disk_outline_base = cycloidal_disk_loop(n, r, rp + tol, ecc, 24)
+    let disk_outline_base = cycloidal_disk_loop(n, r, rp + tol, ecc, samples)
     let cam_outer_r = ecc_r * 0.65
     let cam_outer = if cam_outer_r > in_bore + ecc + 0.8 { cam_outer_r } else { ecc_r - 0.5 }
     for d in 0..disks {
@@ -878,6 +894,7 @@ pub struct HarmonicParams {
     pub backlash_mm: f64
     pub outer_wall_mm: f64
     pub input_bore_radius_mm: f64
+    pub deformed: bool
 }
 
 pub fn HarmonicParams.new() -> HarmonicParams {
@@ -892,6 +909,7 @@ pub fn HarmonicParams.new() -> HarmonicParams {
         backlash_mm: 0.06
         outer_wall_mm: 6.0
         input_bore_radius_mm: 4.1
+        deformed: true
     }
 }
 
@@ -905,6 +923,7 @@ pub fn HarmonicParams.with_pressure_angle(move p: HarmonicParams, v: f64) -> Har
 pub fn HarmonicParams.with_backlash(move p: HarmonicParams, v: f64) -> HarmonicParams { HarmonicParams { backlash_mm: v, ..p } }
 pub fn HarmonicParams.with_outer_wall(move p: HarmonicParams, v: f64) -> HarmonicParams { HarmonicParams { outer_wall_mm: v, ..p } }
 pub fn HarmonicParams.with_input_bore_radius(move p: HarmonicParams, v: f64) -> HarmonicParams { HarmonicParams { input_bore_radius_mm: v, ..p } }
+pub fn HarmonicParams.with_deformed(move p: HarmonicParams, v: bool) -> HarmonicParams { HarmonicParams { deformed: v, ..p } }
 
 pub fn harmonic_ratio(p: HarmonicParams) -> f64 {
     let d = if p.tooth_diff < 1 { 1 } else { p.tooth_diff }
@@ -931,7 +950,7 @@ pub fn harmonic_gearbox(p: HarmonicParams) -> cad.Component needs { kernel.Solid
     let tol = p.backlash_mm
     let outer_wall = std.f64.max(p.outer_wall_mm, 1.0)
     let input_bore = std.f64.max(p.input_bore_radius_mm, 1.0)
-    let deformed = true
+    let deformed = p.deformed
     let flex_pitch = m * zf.to_f64() * 0.5
     let flex_root = flex_pitch - m
     let flex_inner = std.f64.max(flex_root - wall, 2.0)
@@ -944,8 +963,9 @@ pub fn harmonic_gearbox(p: HarmonicParams) -> cad.Component needs { kernel.Solid
     let wg_rad = 0.0
     let steel = geom.Density.steel_mild()
     let pla = geom.Density.pla()
+    let ratio_text = geom.fmt_num(zf.to_f64() / diff.to_f64())
     let comp = cad.Component.new("harmonic")
-        .with_description("Harmonic drive: flexspline ${zf}T, circular spline ${zc}T, ratio ${zf / diff}")
+        .with_description("Harmonic drive: flexspline ${zf}T, circular spline ${zc}T, ratio ${ratio_text}")
         .with_param_f64("module_mm", m)
         .with_param_f64("flex_teeth", zf.to_f64())
         .with_param_f64("tooth_diff", diff.to_f64())
@@ -979,7 +999,7 @@ pub fn harmonic_gearbox(p: HarmonicParams) -> cad.Component needs { kernel.Solid
         comp = comp.add_body(diaphragm)
     }
     // Circular spline: internal stub-tooth ring spanning the tooth band.
-    let cs_inner = harmonic_circular_spline_loop(m, zc, diff, pa, tol)
+    let cs_inner = harmonic_circular_spline_loop(m, zc, pa, tol)
     let cs_profile = sketch.Profile2D.new(sketch.Loop2.circle(geom.Vec2.zero(), circ_outer)).add_hole(cs_inner)
     comp = comp.add_body(extruded_profile_body(
         "circular_spline", cs_profile, teeth_lo, teeth_hi, pla, circ_outer, circ_root,
@@ -1009,6 +1029,7 @@ pub struct FlatHarmonicParams {
     pub backlash_mm: f64
     pub outer_wall_mm: f64
     pub input_bore_radius_mm: f64
+    pub deformed: bool
 }
 
 pub fn FlatHarmonicParams.new() -> FlatHarmonicParams {
@@ -1016,13 +1037,14 @@ pub fn FlatHarmonicParams.new() -> FlatHarmonicParams {
         module_mm: 1.0
         flex_teeth: 60
         tooth_diff: 2
-        ring_length_mm: 10.0
+        ring_length_mm: 7.0
         ring_gap_mm: 1.0
         flex_wall_mm: 1.2
         pressure_angle_deg: 20.0
         backlash_mm: 0.06
         outer_wall_mm: 6.0
         input_bore_radius_mm: 4.1
+        deformed: true
     }
 }
 
@@ -1036,6 +1058,7 @@ pub fn FlatHarmonicParams.with_pressure_angle(move p: FlatHarmonicParams, v: f64
 pub fn FlatHarmonicParams.with_backlash(move p: FlatHarmonicParams, v: f64) -> FlatHarmonicParams { FlatHarmonicParams { backlash_mm: v, ..p } }
 pub fn FlatHarmonicParams.with_outer_wall(move p: FlatHarmonicParams, v: f64) -> FlatHarmonicParams { FlatHarmonicParams { outer_wall_mm: v, ..p } }
 pub fn FlatHarmonicParams.with_input_bore_radius(move p: FlatHarmonicParams, v: f64) -> FlatHarmonicParams { FlatHarmonicParams { input_bore_radius_mm: v, ..p } }
+pub fn FlatHarmonicParams.with_deformed(move p: FlatHarmonicParams, v: bool) -> FlatHarmonicParams { FlatHarmonicParams { deformed: v, ..p } }
 
 pub fn flat_harmonic_ratio(p: FlatHarmonicParams) -> f64 {
     let d = if p.tooth_diff < 1 { 1 } else { p.tooth_diff }
@@ -1062,7 +1085,7 @@ pub fn flat_harmonic_gearbox(p: FlatHarmonicParams) -> cad.Component needs { ker
     let tol = p.backlash_mm
     let outer_wall = std.f64.max(p.outer_wall_mm, 1.0)
     let input_bore = std.f64.max(p.input_bore_radius_mm, 1.0)
-    let deformed = true
+    let deformed = p.deformed
     let flex_pitch = m * zf.to_f64() * 0.5
     let flex_root = flex_pitch - m
     let flex_inner = std.f64.max(flex_root - wall, 2.0)
@@ -1078,14 +1101,15 @@ pub fn flat_harmonic_gearbox(p: FlatHarmonicParams) -> cad.Component needs { ker
     let wg_rad = 0.0
     let pla = geom.Density.pla()
     let steel = geom.Density.steel_mild()
+    let ratio_text = geom.fmt_num(zf.to_f64() / diff.to_f64())
     let comp = cad.Component.new("flat_harmonic")
-        .with_description("Flat harmonic drive: flexspline ${zf}T, circular spline ${zc}T, ratio ${zf / diff}")
+        .with_description("Flat harmonic drive: flexspline ${zf}T, circular spline ${zc}T, ratio ${ratio_text}")
         .with_param_f64("module_mm", m)
         .with_param_f64("flex_teeth", zf.to_f64())
         .with_param_f64("tooth_diff", diff.to_f64())
         .with_param_f64("ratio", zf.to_f64() / diff.to_f64())
     // Fixed circular spline (Zc = Zf + diff).
-    let fixed_inner = harmonic_circular_spline_loop(m, zc, diff, pa, tol)
+    let fixed_inner = harmonic_circular_spline_loop(m, zc, pa, tol)
     let fixed_prof = sketch.Profile2D.new(sketch.Loop2.circle(geom.Vec2.zero(), circ_outer)).add_hole(fixed_inner)
     comp = comp.add_body(extruded_profile_body(
         "ring_fixed", fixed_prof, fixed_lo, fixed_hi, pla, circ_outer, circ_root,

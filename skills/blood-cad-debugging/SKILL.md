@@ -36,8 +36,8 @@ values; `@derive(Copy)` on small value structs (`geom.*`, `sketch.Seg2`, urdf li
 ## 2. Setup and linking
 
 - **`SolidCore crates not found`** (build-kernel.sh): the bridge expects a SolidCraft checkout at
-  `../storytold/solidcraft` relative to this repo; `SOLIDCORE_ROOT` is validated by the script but
-  Cargo still reads the relative paths in `kernel/Cargo.toml` (edit that file for other locations).
+  `../storytold/solidcraft` relative to this repo, or set `SOLIDCORE_ROOT=/path/to/solidcraft/solidcore`
+  (the script generates a scratch manifest with absolute paths).
 - **`native link failed … Undefined symbols: _bc_*`** or missing `libbloodcad_kernel.a`: run
   `./scripts/build-kernel.sh`; it builds `kernel/` with Cargo (release) and copies the static
   library to `pkg/kernel/vendor/lib/libbloodcad_kernel.a`.
@@ -45,7 +45,8 @@ values; `@derive(Copy)` on small value structs (`geom.*`, `sketch.Seg2`, urdf li
   need Rust ≥ 1.88 (solidcore pins 1.100.1). Only the first build is slow (several minutes).
 - **`blood test` refuses with `native link inputs could not be proved`** is just a caching note;
   tests still run.
-- **Missing SolidCraft CLI for `--png` / `--3mf`**: install SolidCraft or use `--svg` / `--step` / `--stl`.
+- **Missing SolidCraft CLI for `--png`**: install SolidCraft or use `--svg` / `--step` / `--stl`
+  (`--stl` and `--3mf` are written natively).
 
 ## 3. Kernel geometry refusals
 
