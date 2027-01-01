@@ -6,9 +6,11 @@ Package {
     name: "cad"
     version: "0.1.0"
     caps: []
+    test_caps: [.Fs]
     deps: [
         Dep { name: "geom" }
         Dep { name: "sketch" }
+        Dep { name: "step" }
         Dep { name: "brep", allow_ffi: true }
         Dep { name: "urdf" }
         Dep { name: "kernel", allow_ffi: true }

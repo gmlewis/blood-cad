@@ -9,6 +9,7 @@ Package {
     deps: [
         Dep { name: "geom" }
         Dep { name: "sketch" }
+        Dep { name: "step" }
         Dep { name: "kernel", allow_ffi: true }
     ]
 }

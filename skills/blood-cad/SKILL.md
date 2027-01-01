@@ -24,7 +24,7 @@ Related skills (same folder as this file):
 | Workspace root | this repository (`blood run ...` from here) |
 | Kernel bridge (Rust) | `kernel/` → `pkg/kernel/vendor/lib/libbloodcad_kernel.a` (build: `./scripts/build-kernel.sh`) |
 | Blood packages | `pkg/geom`, `pkg/sketch`, `pkg/kernel`, `pkg/brep`, `pkg/urdf`, `pkg/cad`, `pkg/components`, `pkg/view`, `pkg/cli` |
-| CLIs | `tools/gearbox_studio`, `tools/actuator_studio` |
+| CLIs | `tools/gearbox_studio`, `tools/actuator_studio`, `tools/validate-urdf`, `tools/step-stats` |
 | Examples | `examples/bracket`, `examples/flange`, `examples/planetary`, `examples/robot_arm`, `examples/tree-repair` |
 | SolidCraft (optional) | `solidcraft-cli` on `PATH` for GPU PNG snapshots; MCP `solidcraft` tools when available |
 

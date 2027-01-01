@@ -197,7 +197,7 @@ pkg/motion/              MotionClip / MotionSample / MotionPartTransform / Quat 
 pkg/common/              shared MateConnector / MateKind / MateGender / MatePair and placement rules
 pkg/brep/                fluent brep.Shape / SceneNode / Design, kernel evaluation, STEP/STL
 pkg/urdf/                Robot/Link/Joint/Inertial/FK/diagnostics/XML parser+writer/MJCF options/ROS 2 bundle
-pkg/step/                  STEP text formatting (step_str, ISO reals), tolerances, entity ids, raw entities
+pkg/step/                  lossless STEP Part-21 parser/repository, ImportedStep query/edit API, text helpers
 pkg/mechanisms/          Ackermann steering, four-bar/five-bar solvers, sweeps, workspaces, belt/lead helpers
 pkg/cad/                 Component, BodyPart, PartMeta, mates, JointSpec, compile, BOM, analysis
 pkg/components/          involute gears, cycloidal disks, 6 gearbox topologies, motors, stages
@@ -205,6 +205,8 @@ pkg/view/                SVG renderer (iso/front/top/right, four-view sheet)
 pkg/cli/                 cadcli: run_component / run_design command-line runner
 tools/gearbox_studio/    native GPUI gearbox designer + CLI + Blood code generator
 tools/actuator_studio/   native GPUI motorized actuator designer + CLI + Blood code generator
+tools/validate-urdf/     structural URDF validator CLI (`xml_syntax`, `links`, `joints`, `topology`)
+tools/step-stats/        parse-only STEP structure introspection (entity/surface counts, point bbox)
 package.lock             pins the public gmlewis/blood-gpui GPUI dependency
 examples/                bracket, flange, planetary, robot_arm, tree-repair + run-example.sh
 designs/                 generated Blood design packages and --view artifacts (git-ignored)
@@ -268,7 +270,14 @@ let report = comp.analyze()
 
 `BodyPart` constructors: `box_mm`, `cylinder_mm`, `tube_mm`, `sphere_mm`, `cone_mm`,
 `extruded_profile_mm`, `extruded_sketch_mm`, `extruded_sketch_centered_mm`, `rect_plate_mm`,
-`round_plate_mm`, `from_node`, `from_node_best_effort`, `imported_step`.
+`round_plate_mm`, `from_node`, `from_node_best_effort`, `imported_step`,
+`imported_step_sourced`, `imported_step_placed`. Imported STEP bodies expose repository queries
+(`is_imported_step`, `imported_step_summary`, `imported_step_products`, `imported_step_colors`,
+`imported_step_dangling_references`, `imported_step_planar_faces`, `imported_step_entity_ids`,
+`imported_step_entity_type_name`, `imported_step_references_from`,
+`imported_step_referrers_of`, `imported_step_text`) and repository edits via
+`edit_imported_step` with `ImportedStepEdit.set_product_name`/`.set_color`/`.set_point`/
+`.set_direction`/`.remove_entity` (also on `Component.edit_imported_step`).
 
 ### Gears, gearboxes and actuators — `components`
 

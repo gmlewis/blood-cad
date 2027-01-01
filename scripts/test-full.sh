@@ -22,7 +22,7 @@ trap cleanup EXIT
 
 blood check
 blood lint
-blood test pkg/geom pkg/sketch pkg/step pkg/collision pkg/motion pkg/common pkg/mechanisms pkg/urdf pkg/brep pkg/cad pkg/components pkg/view pkg/cli templates/starter
+blood test pkg/geom pkg/sketch pkg/step pkg/collision pkg/motion pkg/common pkg/mechanisms pkg/urdf pkg/brep pkg/cad pkg/components pkg/view pkg/cli templates/starter tools/step-stats
 
 echo "== examples"
 blood run bracket.main -- --info --step "$tmp/bracket.step" --svg "$tmp/bracket.svg"
@@ -112,6 +112,9 @@ blood run tools/validate-urdf -- "$tmp/arm.urdf" > "$tmp/validate-urdf.txt"
 grep -q "\[PASS\] xml_syntax" "$tmp/validate-urdf.txt"
 grep -q "^OK$" "$tmp/validate-urdf.txt"
 ./scripts/validate-urdf "$tmp/arm.urdf" | grep -q "^OK$"
+blood run tools/step-stats -- --self-test | grep -q "self-test: ok"
+blood run tools/step-stats -- "$tmp/bracket.step" --json | grep -q '"MANIFOLD_SOLID_BREP": [1-9]'
+blood run tools/step-stats -- "$tmp/bracket.step" | grep -q "bbox_from_points_mm:"
 if blood run flange.main -- --detail chunky 2> /dev/null; then
     echo "expected invalid --detail to fail" >&2; exit 1
 fi

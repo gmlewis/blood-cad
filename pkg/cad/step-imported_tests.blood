@@ -1,0 +1,247 @@
+namespace cad
+
+fn si_vendor_cuboid_step() -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text("pkg/step/testdata/simple-box.step.txt") ?? ""
+}
+
+fn si_ok_body(move r: Result<BodyPart, str>) -> BodyPart {
+    match r {
+        Result.Ok { value } => value
+        Result.Err { error } => {
+            dbg(error.clone())
+            assert false
+            BodyPart.box_mm("fallback", 1.0, 1.0, 1.0)
+        }
+    }
+}
+
+/// Imported STEP body queries repository metadata and faces.
+test "imported STEP body queries repository metadata and faces" {
+    provide { std.sys.Host } {
+        let text = si_vendor_cuboid_step()
+        let body = BodyPart.imported_step_sourced(
+            "board", text, "test", geom.Density.fr4_pcb(),
+        )?
+        assert body.is_imported_step()
+        let summary = match body.imported_step_summary() {
+            Option.Some(value) => value
+            Option.None => {
+                assert false
+                step.StepSummary {
+                    entities: 0
+                    raw_entities: 0
+                    products: 0
+                    solids: 0
+                    shells: 0
+                    faces: 0
+                    edges: 0
+                    vertices: 0
+                    points: 0
+                    colors: 0
+                    dangling_references: 0
+                }
+            }
+        }
+        assert summary.solids == 1
+        assert summary.faces >= 6
+        assert summary.points >= 8
+        assert summary.dangling_references == 0
+        let products = body.imported_step_products()
+        assert products.len() == 1
+        assert products[0].name == "board"
+        assert body.imported_step_entity_type_name(products[0].entity_id) == Option.Some("PRODUCT")
+        assert body.imported_step_references_from(products[0].entity_id).len() >= 0
+        assert body.imported_step_referrers_of(products[0].entity_id).len() >= 1
+        let color_ids = body.imported_step_entity_ids("COLOUR_RGB")
+        assert color_ids.len() == body.imported_step_colors().len()
+        assert body.imported_step_dangling_references().is_empty()
+        let faces = match body.imported_step_planar_faces() {
+            Option.Some(value) => value
+            Option.None => {
+                assert false
+                step.FaceSet { faces: [] }
+            }
+        }
+        assert faces.length() == 6
+        assert faces.aligned_with(geom.Vec3.unit_z(), 1.0e-6).length() == 1
+        let step_text = match body.imported_step_text() {
+            Option.Some(value) => value
+            Option.None => {
+                assert false
+                ""
+            }
+        }
+        assert step_text.contains("PRODUCT('board'")
+        assert step_text.contains("MANIFOLD_SOLID_BREP")
+
+        // Non-imported bodies answer the same queries as absent.
+        let box = BodyPart.box_mm("box", 10.0, 10.0, 10.0)
+        assert !box.is_imported_step()
+        assert box.imported_step_summary().is_none()
+        assert box.imported_step_products().len() == 0
+        assert box.imported_step_colors().len() == 0
+        assert box.imported_step_planar_faces().is_none()
+        assert box.imported_step_text().is_none()
+        assert box.imported_step_entity_ids("PRODUCT").len() == 0
+    }
+}
+
+/// Imported STEP body edits update product, color, and direction.
+test "imported STEP body edits update product, color, and direction" {
+    provide { std.sys.Host } {
+        let text = si_vendor_cuboid_step()
+        let body = BodyPart.imported_step_sourced(
+            "board", text, "test", geom.Density.fr4_pcb(),
+        )?.at(5.0, 0.0, 0.0)
+        let product_id = body.imported_step_products()[0].entity_id
+        let color_id = body.imported_step_colors()[0].entity_id
+        let direction_id = body.imported_step_entity_ids("DIRECTION")[0]
+        let renamed = si_ok_body(body.edit_imported_step(
+            ImportedStepEdit.set_product_name(product_id, "renamed-board"),
+        ))
+        assert renamed.imported_step_products()[0].name == "renamed-board"
+        // The original body is unchanged.
+        assert body.imported_step_products()[0].name == "board"
+        match renamed.imported_step_text() {
+            Option.Some(t) => assert t.contains("PRODUCT('renamed-board'")
+            Option.None => assert false
+        }
+        let recolored = si_ok_body(renamed.edit_imported_step(
+            ImportedStepEdit.set_color(color_id, 0.2, 0.4, 0.6),
+        ))
+        let colors = recolored.imported_step_colors()
+        assert std.f64.abs(colors[0].red - 0.2) < 1.0e-9
+        assert std.f64.abs(colors[0].green - 0.4) < 1.0e-9
+        assert std.f64.abs(colors[0].blue - 0.6) < 1.0e-9
+        let retext = recolored.imported_step_text() ?? ""
+        assert retext.contains("0.2") && retext.contains("0.4") && retext.contains("0.6")
+        let redirected = si_ok_body(recolored.edit_imported_step(
+            ImportedStepEdit.set_direction(direction_id, [0.0, 0.6, 0.8]),
+        ))
+        assert (redirected.imported_step_text() ?? "").contains("(0.0,0.6,0.8)")
+        // Editing preserves placement, name, density and part metadata.
+        assert std.f64.abs(redirected.body.placement.trans.x - 5.0) < 1.0e-12
+        assert redirected.name == "board"
+        // The edited repository reaches the component STEP output: the flat export keeps
+        // the imported entity graph, the edited colour, and the imported solid.
+        provide { kernel.Solidcore } {
+            let comp = Component.new("edited").add_body(recolored)
+            let step_text = comp.to_step_file()?
+            assert step_text.contains("0.2") && step_text.contains("0.4") && step_text.contains("0.6")
+            assert step_text.contains("MANIFOLD_SOLID_BREP")
+            assert step_text.contains("PRODUCT('edited_board'")
+        }
+    }
+}
+
+/// Imported STEP body edits reject bad edits and non-imported bodies.
+test "imported STEP body edits reject bad edits and non-imported bodies" {
+    provide { std.sys.Host } {
+        let text = si_vendor_cuboid_step()
+        let body = BodyPart.imported_step_sourced(
+            "board", text, "test", geom.Density.fr4_pcb(),
+        )?
+        let product_id = body.imported_step_products()[0].entity_id
+        let color_id = body.imported_step_colors()[0].entity_id
+        match body.edit_imported_step(ImportedStepEdit.set_point(999999, [1.0, 2.0, 3.0])) {
+            Result.Err { error } => assert error.contains("does not exist")
+            Result.Ok { .. } => assert false
+        }
+        match body.edit_imported_step(ImportedStepEdit.set_point(color_id, [1.0, 2.0, 3.0])) {
+            Result.Err { error } => assert error.contains("CARTESIAN_POINT")
+            Result.Ok { .. } => assert false
+        }
+        let point_id = body.imported_step_entity_ids("CARTESIAN_POINT")[0]
+        match body.edit_imported_step(ImportedStepEdit.set_point(point_id, [1.0])) {
+            Result.Err { error } => assert error.contains("two or three")
+            Result.Ok { .. } => assert false
+        }
+        match body.edit_imported_step(ImportedStepEdit.remove_entity(product_id)) {
+            Result.Err { error } => assert error.contains("still referenced")
+            Result.Ok { .. } => assert false
+        }
+        let box = BodyPart.box_mm("box", 10.0, 10.0, 10.0)
+        match box.edit_imported_step(ImportedStepEdit.set_product_name(1, "x")) {
+            Result.Err { error } => assert error.contains("not an imported STEP solid")
+            Result.Ok { .. } => assert false
+        }
+    }
+}
+
+/// Imported STEP point edit rebuilds the body box and preserves placement.
+test "imported STEP point edit rebuilds the body box and preserves placement" {
+    let step_src = "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('test'),'2;1');\nFILE_NAME('probe.step','2026-11-19T00:00:00',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n#1=CARTESIAN_POINT('p1',(0.,0.,0.));\n#2=CARTESIAN_POINT('p2',(10.,20.,30.));\n#3=VERTEX_POINT('',#1);\n#4=VERTEX_POINT('',#2);\nENDSEC;\nEND-ISO-10303-21;\n"
+    let body = BodyPart.imported_step_placed(
+        "probe", step_src, "test", geom.Density.g_per_cm3(2.0),
+        5.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    )?.with_part(PartMeta.new("PROBE-1").with_process("purchased"))
+    let orig_local = (body.imported_step_summary() ?? step.StepSummary {
+        entities: 0
+        raw_entities: 0
+        products: 0
+        solids: 0
+        shells: 0
+        faces: 0
+        edges: 0
+        vertices: 0
+        points: 0
+        colors: 0
+        dangling_references: 0
+    }).entities
+    assert orig_local == 4
+    // Placed box: local x 0..10 shifted by 5 => world x 5..15; inertial origin at center.
+    assert std.f64.abs(body.inertial.origin.xyz.x - 0.010) < 1.0e-9
+    assert std.f64.abs(body.inertial.origin.xyz.y - 0.010) < 1.0e-9
+    assert std.f64.abs(body.inertial.origin.xyz.z - 0.015) < 1.0e-9
+    assert body.collisions.len() == 1
+    let edited = si_ok_body(body.edit_imported_step(
+        ImportedStepEdit.set_point(1, [-5.0, -5.0, -5.0]),
+    ))
+    // Local box becomes (-5,-5,-5)..(10,20,30), placed +5 in x: (0..15, -5..20, -5..30).
+    assert std.f64.abs(edited.inertial.origin.xyz.x - 0.0075) < 1.0e-9
+    assert std.f64.abs(edited.inertial.origin.xyz.y - 0.0075) < 1.0e-9
+    assert std.f64.abs(edited.inertial.origin.xyz.z - 0.0125) < 1.0e-9
+    assert edited.inertial.mass > body.inertial.mass
+    assert edited.collisions.len() == 1
+    assert edited.name == "probe"
+    assert std.f64.abs(edited.body.placement.trans.x - body.body.placement.trans.x) < 1.0e-12
+    match edited.part {
+        Option.Some(part) => assert part.part_number == "PROBE-1"
+        Option.None => assert false
+    }
+    assert (edited.imported_step_text() ?? "").contains("(-5.0,-5.0,-5.0)")
+}
+
+/// Component edit imported step updates a named body.
+test "component edit imported step updates a named body" {
+    provide { std.sys.Host } {
+        let text = si_vendor_cuboid_step()
+        let comp = Component.new("assembly")
+            .add_body(BodyPart.box_mm("base", 40.0, 30.0, 10.0))
+            .add_body(BodyPart.imported_step_sourced(
+                "board", text, "test", geom.Density.fr4_pcb(),
+            )?)
+        let color_id = comp.bodies[1].imported_step_colors()[0].entity_id
+        let edited = match comp.clone().edit_imported_step(
+            "board", ImportedStepEdit.set_color(color_id, 0.1, 0.2, 0.3),
+        ) {
+            Result.Ok { value } => value
+            Result.Err { error } => {
+                dbg(error)
+                assert false
+                Component.new("fallback")
+            }
+        }
+        assert edited.bodies.len() == 2
+        assert edited.bodies[1].imported_step_colors()[0].red == 0.1
+        assert comp.bodies[1].imported_step_colors()[0].red != 0.1
+        match comp.clone().edit_imported_step("missing", ImportedStepEdit.remove_entity(1)) {
+            Result.Err { error } => assert error.contains("has no body")
+            Result.Ok { .. } => assert false
+        }
+        match comp.clone().edit_imported_step("base", ImportedStepEdit.set_point(1, [1.0, 2.0, 3.0])) {
+            Result.Err { error } => assert error.contains("not an imported STEP solid")
+            Result.Ok { .. } => assert false
+        }
+    }
+}

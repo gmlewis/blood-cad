@@ -1,0 +1,330 @@
+namespace cad
+
+/// One repository-level edit to an imported STEP body.
+pub enum ImportedStepEdit {
+    /// Rename the `PRODUCT` at `id` (sets both the product name and id).
+    SetProductName { id: i64, name: str }
+    /// Set the `COLOUR_RGB` at `id` to the given red, green, and blue channels (0 to 1).
+    SetColor { id: i64, red: f64, green: f64, blue: f64 }
+    /// Set the `CARTESIAN_POINT` at `id` to two or three coordinates in millimeters.
+    SetPoint { id: i64, coordinates: Vec<f64> }
+    /// Set the `DIRECTION` at `id` to two or three ratios.
+    SetDirection { id: i64, ratios: Vec<f64> }
+    /// Remove the entity at `id` when no other entity references it.
+    RemoveEntity { id: i64 }
+}
+
+pub fn ImportedStepEdit.set_product_name(id: i64, move name: str) -> ImportedStepEdit {
+    ImportedStepEdit.SetProductName { id, name }
+}
+
+pub fn ImportedStepEdit.set_color(id: i64, red: f64, green: f64, blue: f64) -> ImportedStepEdit {
+    ImportedStepEdit.SetColor { id, red, green, blue }
+}
+
+pub fn ImportedStepEdit.set_point(id: i64, move coordinates: Vec<f64>) -> ImportedStepEdit {
+    ImportedStepEdit.SetPoint { id, coordinates }
+}
+
+pub fn ImportedStepEdit.set_direction(id: i64, move ratios: Vec<f64>) -> ImportedStepEdit {
+    ImportedStepEdit.SetDirection { id, ratios }
+}
+
+pub fn ImportedStepEdit.remove_entity(id: i64) -> ImportedStepEdit {
+    ImportedStepEdit.RemoveEntity { id }
+}
+
+/// Axis-aligned world bounding box `(x0, x1, y0, y1, z0, z1)` of a local box placed by
+/// `placement` (rotate the corners, then translate).
+fn placed_box_bounds(
+    local: (f64, f64, f64, f64, f64, f64), placement: geom.Transform,
+) -> (f64, f64, f64, f64, f64, f64) {
+    let (lx0, lx1, ly0, ly1, lz0, lz1) = local
+    let pts: Vec<geom.Vec3> = [
+        geom.Vec3 { x: lx0, y: ly0, z: lz0 }
+        geom.Vec3 { x: lx1, y: ly0, z: lz0 }
+        geom.Vec3 { x: lx1, y: ly1, z: lz0 }
+        geom.Vec3 { x: lx0, y: ly1, z: lz0 }
+        geom.Vec3 { x: lx0, y: ly0, z: lz1 }
+        geom.Vec3 { x: lx1, y: ly0, z: lz1 }
+        geom.Vec3 { x: lx1, y: ly1, z: lz1 }
+        geom.Vec3 { x: lx0, y: ly1, z: lz1 }
+    ]
+    let x0 = 1.0e308
+    let x1 = -1.0e308
+    let y0 = 1.0e308
+    let y1 = -1.0e308
+    let z0 = 1.0e308
+    let z1 = -1.0e308
+    let n = pts.len()
+    for i in 0..n {
+        let g = placement.apply_point(pts[i])
+        if g.x < x0 {
+            x0 = g.x
+        }
+        if g.x > x1 {
+            x1 = g.x
+        }
+        if g.y < y0 {
+            y0 = g.y
+        }
+        if g.y > y1 {
+            y1 = g.y
+        }
+        if g.z < z0 {
+            z0 = g.z
+        }
+        if g.z > z1 {
+            z1 = g.z
+        }
+    }
+    (x0, x1, y0, y1, z0, z1)
+}
+
+fn imported_body_from(
+    move name: str, move imported: step.ImportedStep, density: geom.Density,
+    placement: geom.Transform, color: geom.Rgb, move part: Option<PartMeta>,
+    move part_group: Option<str>, move print_cutters: Vec<brep.SceneNode>,
+) -> BodyPart {
+    let (x0, x1, y0, y1, z0, z1) = placed_box_bounds(imported.bounding_box(), placement)
+    let sx = if x1 - x0 > 1.0e-3 { x1 - x0 } else { 1.0 }
+    let sy = if y1 - y0 > 1.0e-3 { y1 - y0 } else { 1.0 }
+    let sz = if z1 - z0 > 1.0e-3 { z1 - z0 } else { 1.0 }
+    let origin = urdf.Origin.at_mm((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5)
+    let inertial = urdf.Inertial.from_box_density_at(sx / 1000.0, sy / 1000.0, sz / 1000.0, density, origin)
+    let collision = urdf.Collision.new(urdf.Geometry.box_mm(sx, sy, sz))
+        .with_name(name.clone())
+        .with_origin(origin)
+    let node = brep.Shape.imported_step(imported.to_step_file())
+        .with_name(name.clone())
+        .with_color(color)
+        .with_placement(placement)
+    BodyPart {
+        name
+        body: node
+        density
+        inertial
+        part
+        part_group
+        collisions: [collision]
+        print_cutters
+    }
+}
+
+/// Import an exact vendor STEP file as a purchased body. The imported B-Rep is kept verbatim
+/// (rigidly placed by the body's placement); mass and collision come from the imported
+/// repository's bounding box.
+pub fn BodyPart.imported_step(
+    move name: str, move step_text: str, density: geom.Density,
+) -> BodyPart fails { kernel.Error } {
+    BodyPart.imported_step_placed(
+        name, step_text, "", density, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    )?
+}
+
+/// Import a STEP body recording its provenance source string.
+pub fn BodyPart.imported_step_sourced(
+    move name: str, move step_text: str, move source: str, density: geom.Density,
+) -> BodyPart fails { kernel.Error } {
+    BodyPart.imported_step_placed(
+        name, step_text, source, density, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    )?
+}
+
+/// Import a STEP body placed at `(x_mm, y_mm, z_mm)` with Euler rotation
+/// `(rx_deg, ry_deg, rz_deg)`.
+pub fn BodyPart.imported_step_placed(
+    move name: str, move step_text: str, move source: str, density: geom.Density,
+    x_mm: f64, y_mm: f64, z_mm: f64, rx_deg: f64, ry_deg: f64, rz_deg: f64,
+) -> BodyPart fails { kernel.Error } {
+    let parsed = match step.ImportedStep.from_string(step_text, source) {
+        Result.Ok { value } => value,
+        Result.Err { error } => {
+            let suffix = if source.is_empty() { "" } else { " from ${source}" }
+            fail kernel.Error {
+                message: "error: could not import STEP for body '${name}'${suffix}: ${error.message}"
+            }
+        }
+    }
+    let imported = parsed.renamed(name)
+    let placement = geom.Transform.from_euler_deg(rx_deg, ry_deg, rz_deg)
+        .with_translation(x_mm, y_mm, z_mm)
+    imported_body_from(
+        name, imported, density, placement, geom.Rgb.gray(), Option.None, Option.None, [],
+    )
+}
+
+fn imported_step_of(body: BodyPart) -> Option<step.ImportedStep> {
+    match body.body.shape.clone() {
+        brep.Shape.ImportedStep { text } => {
+            match step.ImportedStep.from_string(text, "") {
+                Result.Ok { value } => Option.Some(value)
+                Result.Err { .. } => Option.None
+            }
+        }
+        _ => Option.None
+    }
+}
+
+/// True when this body's shape is an imported STEP solid.
+pub fn BodyPart.is_imported_step(body: BodyPart) -> bool {
+    match body.body.shape {
+        brep.Shape.ImportedStep { .. } => true
+        _ => false
+    }
+}
+
+/// Summary of this body's imported STEP repository, or `None` when the body is not imported.
+pub fn BodyPart.imported_step_summary(body: BodyPart) -> Option<step.StepSummary> {
+    match imported_step_of(body) {
+        Option.Some(imp) => Option.Some(imp.summary())
+        Option.None => Option.None
+    }
+}
+
+/// `PRODUCT` records of this body's imported STEP file, in insertion order.
+pub fn BodyPart.imported_step_products(body: BodyPart) -> Vec<step.StepProductInfo> {
+    match imported_step_of(body) {
+        Option.Some(imp) => imp.products()
+        Option.None => []
+    }
+}
+
+/// `COLOUR_RGB` records of this body's imported STEP file, in insertion order.
+pub fn BodyPart.imported_step_colors(body: BodyPart) -> Vec<step.StepColorInfo> {
+    match imported_step_of(body) {
+        Option.Some(imp) => imp.colors()
+        Option.None => []
+    }
+}
+
+/// Dangling references currently present in this body's imported STEP repository.
+pub fn BodyPart.imported_step_dangling_references(body: BodyPart) -> Vec<step.StepReference> {
+    match imported_step_of(body) {
+        Option.Some(imp) => imp.dangling_references()
+        Option.None => []
+    }
+}
+
+/// Planar faces of this body's imported B-Rep, or `None` when not imported.
+pub fn BodyPart.imported_step_planar_faces(body: BodyPart) -> Option<step.FaceSet> {
+    match imported_step_of(body) {
+        Option.Some(imp) => Option.Some(imp.planar_faces())
+        Option.None => Option.None
+    }
+}
+
+/// Entity ids whose STEP type name equals `type_name`.
+pub fn BodyPart.imported_step_entity_ids(body: BodyPart, type_name: str) -> Vec<i64> {
+    match imported_step_of(body) {
+        Option.Some(imp) => imp.entity_ids_of_type(type_name)
+        Option.None => []
+    }
+}
+
+/// STEP type name of the entity at `id`, or `None` when absent or not imported.
+pub fn BodyPart.imported_step_entity_type_name(body: BodyPart, id: i64) -> Option<str> {
+    match imported_step_of(body) {
+        Option.Some(imp) => imp.entity_type_name(id)
+        Option.None => Option.None
+    }
+}
+
+/// Entity ids referenced by the entity at `id`.
+pub fn BodyPart.imported_step_references_from(body: BodyPart, id: i64) -> Vec<i64> {
+    match imported_step_of(body) {
+        Option.Some(imp) => imp.references_from(id)
+        Option.None => []
+    }
+}
+
+/// Entity ids that reference `id`.
+pub fn BodyPart.imported_step_referrers_of(body: BodyPart, id: i64) -> Vec<i64> {
+    match imported_step_of(body) {
+        Option.Some(imp) => imp.referrers_of(id)
+        Option.None => []
+    }
+}
+
+/// ISO 10303-21 text of this body's current imported STEP repository, or `None`.
+pub fn BodyPart.imported_step_text(body: BodyPart) -> Option<str> {
+    match imported_step_of(body) {
+        Option.Some(imp) => Option.Some(imp.to_step_file())
+        Option.None => Option.None
+    }
+}
+
+/// Placement (millimeters/degrees) of a body node.
+fn body_placement(body: BodyPart) -> geom.Transform {
+    body.body.placement
+}
+
+/// Applies one repository-level edit to an imported STEP body, preserving name, placement,
+/// color, density, part metadata, part group, and print cutters while recomputing bounds,
+/// inertial, and collision.
+pub fn BodyPart.edit_imported_step(
+    body: BodyPart, edit: ImportedStepEdit,
+) -> Result<BodyPart, str> {
+    let imported = match imported_step_of(body) {
+        Option.Some(imp) => imp,
+        Option.None => {
+            return Result.Err { error: "body '${body.name}' is not an imported STEP solid" }
+        }
+    }
+    let edited: Result<step.ImportedStep, step.StepEditError> = match edit {
+        ImportedStepEdit.SetProductName { id, name } => imported.with_product_name(id, name),
+        ImportedStepEdit.SetColor { id, red, green, blue } => {
+            imported.with_color_rgb(id, red, green, blue)
+        }
+        ImportedStepEdit.SetPoint { id, coordinates } => imported.with_cartesian_point(id, coordinates),
+        ImportedStepEdit.SetDirection { id, ratios } => imported.with_direction(id, ratios),
+        ImportedStepEdit.RemoveEntity { id } => imported.without_entity(id),
+    }
+    match edited {
+        Result.Err { error } => Result.Err { error: error.message() },
+        Result.Ok { value: edited_import } => {
+            Result.Ok {
+                value: imported_body_from(
+                    body.name.clone()
+                    edited_import
+                    body.density
+                    body_placement(body)
+                    body.body.color
+                    body.part.clone()
+                    body.part_group.clone()
+                    body.print_cutters.clone()
+                )
+            }
+        }
+    }
+}
+
+/// Applies one repository-level edit to the named body of this component's own bodies.
+pub fn Component.edit_imported_step(
+    move comp: Component, body_name: str, edit: ImportedStepEdit,
+) -> Result<Component, str> {
+    let bodies: Vec<BodyPart> = []
+    let found = false
+    let target = 0u64
+    let n = comp.bodies.len()
+    for i in 0..n {
+        let body = comp.bodies[i].clone()
+        if body.name == body_name {
+            found = true
+            target = i
+            bodies.push(BodyPart.box_mm("placeholder", 1.0, 1.0, 1.0))
+        } else {
+            bodies.push(body)
+        }
+    }
+    if !found {
+        return Result.Err { error: "component '${comp.name}' has no body '${body_name}'" }
+    }
+    match comp.bodies[target].clone().edit_imported_step(edit) {
+        Result.Ok { value: edited } => {
+            bodies[target] = edited
+            Result.Ok { value: Component { bodies, ..comp } }
+        }
+        Result.Err { error } => Result.Err { error }
+    }
+}

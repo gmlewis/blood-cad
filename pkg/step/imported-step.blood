@@ -1,0 +1,1151 @@
+namespace step
+
+/// A parsed STEP file that can be placed as a solid. The imported entity graph is kept
+/// intact; edits return new imports with recomputed bounding boxes.
+pub struct ImportedStep {
+    pub repository: Repository
+    pub min_pt: (f64, f64, f64)
+    pub max_pt: (f64, f64, f64)
+    pub source: str
+    pub text: Option<str>
+}
+
+/// Wrap an already parsed STEP repository. Only points referenced by `VERTEX_POINT`
+/// entities describe geometry; when no vertices exist, every 3D `CARTESIAN_POINT` is used.
+pub fn ImportedStep.from_repository(move repo: Repository, source: str) -> ImportedStep {
+    let vertex_points = Map.new<i64, bool>()
+    let entries = repo.entries
+    let n = entries.len()
+    for i in 0..n {
+        match entries[i].entity {
+            AnyEntity.VertexPoint(v) => {
+                vertex_points.insert(v.vertex_geometry.id.value, true)
+            }
+            _ => ()
+        }
+    }
+    let filter_by_vertices = vertex_points.len() > 0
+    let x0 = 1.0e308
+    let y0 = 1.0e308
+    let z0 = 1.0e308
+    let x1 = -1.0e308
+    let y1 = -1.0e308
+    let z1 = -1.0e308
+    let found = 0u64
+    for i in 0..n {
+        match entries[i].entity {
+            AnyEntity.CartesianPoint(p) => {
+                if p.coordinates.len() >= 3 &&
+                    (!filter_by_vertices || vertex_points.contains(entries[i].id.value)) {
+                    let x = p.coordinates[0]
+                    let y = p.coordinates[1]
+                    let z = p.coordinates[2]
+                    if x < x0 {
+                        x0 = x
+                    }
+                    if x > x1 {
+                        x1 = x
+                    }
+                    if y < y0 {
+                        y0 = y
+                    }
+                    if y > y1 {
+                        y1 = y
+                    }
+                    if z < z0 {
+                        z0 = z
+                    }
+                    if z > z1 {
+                        z1 = z
+                    }
+                    found = found + 1
+                }
+            }
+            _ => ()
+        }
+    }
+    if found == 0 || x0 > x1 || y0 > y1 || z0 > z1 {
+        ImportedStep {
+            repository: repo
+            min_pt: (0.0, 0.0, 0.0)
+            max_pt: (0.0, 0.0, 0.0)
+            source: source.clone()
+            text: Option.None
+        }
+    } else {
+        ImportedStep {
+            repository: repo
+            min_pt: (x0, y0, z0)
+            max_pt: (x1, y1, z1)
+            source: source.clone()
+            text: Option.None
+        }
+    }
+}
+
+/// Parse ISO 10303-21 text into an importable solid.
+pub fn ImportedStep.from_string(
+    text: str, source: str,
+) -> Result<ImportedStep, StepParseErrorInfo> {
+    match parse_repository_from_string_result(text) {
+        ParseRepositoryResult.Ok { repo } => {
+            let imported = ImportedStep.from_repository(repo, source)
+            Result.Ok { value: ImportedStep { text: Option.Some(text.clone()), ..imported } }
+        }
+        ParseRepositoryResult.Err { info } => Result.Err { error: info }
+    }
+}
+
+/// Parse ISO 10303-21 text into an importable solid, failing with the parse info.
+pub fn ImportedStep.parse(text: str, source: str) -> ImportedStep fails { StepParseErrorInfo } {
+    let repo = parse_repository_from_string(text)?
+    let imported = ImportedStep.from_repository(repo, source)
+    ImportedStep { text: Option.Some(text.clone()), ..imported }
+}
+
+/// The bounding box as `(x0, x1, y0, y1, z0, z1)` in millimeters.
+pub fn ImportedStep.bounding_box(s: ImportedStep) -> (f64, f64, f64, f64, f64, f64) {
+    let (x0, y0, z0) = s.min_pt
+    let (x1, y1, z1) = s.max_pt
+    (x0, x1, y0, y1, z0, z1)
+}
+
+/// Largest entity id in the repository, or 0 for an empty one.
+pub fn ImportedStep.max_id(s: ImportedStep) -> i64 {
+    s.repository.max_id()
+}
+
+/// Number of entities in the imported repository.
+pub fn ImportedStep.entity_count(s: ImportedStep) -> u64 {
+    s.repository.len()
+}
+
+fn transform_imported_entity(e: AnyEntity, xform: geom.Transform) -> AnyEntity {
+    match e {
+        AnyEntity.CartesianPoint(p) => {
+            if p.coordinates.len() >= 3 {
+                let v = xform.apply_point(geom.Vec3 {
+                    x: p.coordinates[0]
+                    y: p.coordinates[1]
+                    z: p.coordinates[2]
+                })
+                any_entity_cartesian_point(CartesianPoint.new(
+                    p.name.clone(), [v.x, v.y, v.z],
+                ))
+            } else if p.coordinates.len() == 2 {
+                let v = xform.apply_point(geom.Vec3 { x: p.coordinates[0], y: p.coordinates[1], z: 0.0 })
+                any_entity_cartesian_point(CartesianPoint.new(p.name.clone(), [v.x, v.y]))
+            } else {
+                AnyEntity.CartesianPoint(p.clone())
+            }
+        }
+        AnyEntity.Direction(d) => {
+            if d.ratios.len() >= 3 {
+                let v = xform.apply_dir(geom.Vec3 { x: d.ratios[0], y: d.ratios[1], z: d.ratios[2] })
+                any_entity_direction(Direction.new(d.name.clone(), [v.x, v.y, v.z]))
+            } else if d.ratios.len() == 2 {
+                let v = xform.apply_dir(geom.Vec3 { x: d.ratios[0], y: d.ratios[1], z: 0.0 })
+                any_entity_direction(Direction.new(d.name.clone(), [v.x, v.y]))
+            } else {
+                AnyEntity.Direction(d.clone())
+            }
+        }
+        _ => e.clone()
+    }
+}
+
+fn sr_items(e: AnyEntity) -> Option<Vec<Ref>> {
+    match e {
+        AnyEntity.ShapeRepresentation(r) => Option.Some(r.items.clone())
+        AnyEntity.AdvancedBrepShapeRepresentation(r) => Option.Some(r.items.clone())
+        AnyEntity.CsgShapeRepresentation(r) => Option.Some(r.items.clone())
+        _ => Option.None
+    }
+}
+
+fn sr_with_items(e: AnyEntity, move items: Vec<Ref>) -> AnyEntity {
+    match e {
+        AnyEntity.ShapeRepresentation(r) => AnyEntity.ShapeRepresentation(ShapeRepresentation { items, ..r.clone() }),
+        AnyEntity.AdvancedBrepShapeRepresentation(r) => {
+            AnyEntity.AdvancedBrepShapeRepresentation(AdvancedBrepShapeRepresentation { items, ..r.clone() })
+        }
+        AnyEntity.CsgShapeRepresentation(r) => {
+            AnyEntity.CsgShapeRepresentation(CsgShapeRepresentation { items, ..r.clone() })
+        }
+        _ => e.clone()
+    }
+}
+
+/// Return a copy whose geometry is rigidly placed. The motion is baked into
+/// `CARTESIAN_POINT` and `DIRECTION` entities, and shape-representation placement items
+/// are redirected to fresh identity placements so readers do not apply the motion twice.
+pub fn ImportedStep.transformed(s: ImportedStep, xform: geom.Transform) -> ImportedStep {
+    let baked = Repository.new()
+    let n = s.repository.entries.len()
+    for i in 0..n {
+        let entry = s.repository.entries[i]
+        baked = baked.insert_with_id(entry.id, transform_imported_entity(entry.entity, xform))
+    }
+    baked = baked.set_header(s.repository.get_header())
+    let lookup = Map.new<i64, AnyEntity>()
+    let max_id = 0i64
+    for i in 0..n {
+        lookup.insert(baked.entries[i].id.value, baked.entries[i].entity.clone())
+        if baked.entries[i].id.value > max_id {
+            max_id = baked.entries[i].id.value
+        }
+    }
+    let placement_ids: Vec<i64> = []
+    let seen_pid = Map.new<i64, bool>()
+    for i in 0..n {
+        let entry = baked.entries[i]
+        match sr_items(entry.entity) {
+            Option.Some(items) => {
+                let m = items.len()
+                for j in 0..m {
+                    let pid = items[j].id.value
+                    match lookup.lookup(pid) {
+                        Option.Some(AnyEntity.Axis2Placement3D(_)) => {
+                            if !seen_pid.contains(pid) {
+                                seen_pid.insert(pid, true)
+                                placement_ids.push(pid)
+                            }
+                        }
+                        _ => ()
+                    }
+                }
+            }
+            Option.None => ()
+        }
+    }
+    if placement_ids.len() == 0 {
+        return ImportedStep.from_repository(baked, s.source)
+    }
+    let next_id = max_id + 1
+    let pid_map = Map.new<i64, i64>()
+    let staged: Vec<(EntityId, AnyEntity)> = []
+    let m = placement_ids.len()
+    for i in 0..m {
+        let pid = placement_ids[i]
+        let name = match lookup.lookup(pid) {
+            Option.Some(AnyEntity.Axis2Placement3D(p)) => p.name.clone()
+            _ => ""
+        }
+        let id_origin = next_id
+        let id_z = next_id + 1
+        let id_x = next_id + 2
+        let id_ax = next_id + 3
+        next_id = next_id + 4
+        staged.push((
+            EntityId { value: id_origin },
+            any_entity_cartesian_point(CartesianPoint.new("", [0.0, 0.0, 0.0])),
+        ))
+        staged.push((
+            EntityId { value: id_z },
+            any_entity_direction(Direction.new("", [0.0, 0.0, 1.0])),
+        ))
+        staged.push((
+            EntityId { value: id_x },
+            any_entity_direction(Direction.new("", [1.0, 0.0, 0.0])),
+        ))
+        staged.push((
+            EntityId { value: id_ax },
+            any_entity_axis2_placement_3d(Axis2Placement3D.new(
+                name,
+                Ref { id: EntityId { value: id_origin } },
+                Ref { id: EntityId { value: id_z } },
+                Ref { id: EntityId { value: id_x } },
+            )),
+        ))
+        pid_map.insert(pid, id_ax)
+    }
+    let out = Repository.new()
+    for i in 0..n {
+        let entry = baked.entries[i]
+        let e = match sr_items(entry.entity) {
+            Option.Some(items) => {
+                let mapped: Vec<Ref> = []
+                let k = items.len()
+                for j in 0..k {
+                    match pid_map.lookup(items[j].id.value) {
+                        Option.Some(new_id) => mapped.push(Ref { id: EntityId { value: new_id } }),
+                        Option.None => mapped.push(items[j]),
+                    }
+                }
+                sr_with_items(entry.entity, mapped)
+            }
+            Option.None => entry.entity.clone()
+        }
+        out = out.insert_with_id(entry.id, e)
+    }
+    for i in 0..staged.len() {
+        let (id, entity) = staged[i]
+        out = out.insert_with_id(id, entity.clone())
+    }
+    out = out.set_header(s.repository.get_header())
+    ImportedStep.from_repository(out, s.source)
+}
+
+/// Re-parse this import with every entity id moved up by `delta`.
+pub fn ImportedStep.shifted(s: ImportedStep, delta: i64) -> ImportedStep {
+    if delta <= 0 {
+        return s.clone()
+    }
+    let repo = s.repository.clone().shifted(delta)
+    ImportedStep.from_repository(repo, s.source)
+}
+
+/// Union several imports into one. Inputs must have disjoint entity id ranges.
+pub fn ImportedStep.merge(parts: Vec<ImportedStep>) -> ImportedStep {
+    let min_x = 1.0e308
+    let min_y = 1.0e308
+    let min_z = 1.0e308
+    let max_x = -1.0e308
+    let max_y = -1.0e308
+    let max_z = -1.0e308
+    let repo = Repository.new()
+    let source = ""
+    let n = parts.len()
+    for i in 0..n {
+        let part = parts[i]
+        let m = part.repository.entries.len()
+        for j in 0..m {
+            let entry = part.repository.entries[j]
+            repo = repo.insert_with_id(entry.id, entry.entity.clone())
+        }
+        let (x0, x1, y0, y1, z0, z1) = part.bounding_box()
+        if x0 < min_x {
+            min_x = x0
+        }
+        if y0 < min_y {
+            min_y = y0
+        }
+        if z0 < min_z {
+            min_z = z0
+        }
+        if x1 > max_x {
+            max_x = x1
+        }
+        if y1 > max_y {
+            max_y = y1
+        }
+        if z1 > max_z {
+            max_z = z1
+        }
+        source = if source == "" { part.source.clone() } else { "${source}+${part.source}" }
+    }
+    ImportedStep {
+        repository: repo
+        min_pt: (min_x, min_y, min_z)
+        max_pt: (max_x, max_y, max_z)
+        source
+        text: Option.None
+    }
+}
+
+fn rename_products_in_text(text: str, name: str, count: u64) -> str {
+    let out = ""
+    let n = text.len()
+    let i = 0u64
+    let seg = 0u64
+    let index = 0u64
+    let needle = "PRODUCT("
+    let needle_len = needle.len()
+    let quote = 39u8
+    while i < n {
+        let matched = i + needle_len <= n
+        if matched {
+            for k in 0..needle_len {
+                if text.byte(i + k) != needle.byte(k) {
+                    matched = false
+                    break
+                }
+            }
+        }
+        if !matched {
+            i = i + 1
+            continue
+        }
+        out.push(text[seg..i].clone())
+        out.push("PRODUCT(")
+        i = i + needle_len
+        let ws_start = i
+        while i < n && is_step_ws_byte(text.byte(i)) {
+            i = i + 1
+        }
+        out.push(text[ws_start..i].clone())
+        if i < n && text.byte(i) == quote {
+            index = index + 1
+            for _ in 0..2 {
+                out.push("'")
+                i = i + 1
+                let in_str = true
+                while i < n && in_str {
+                    if text.byte(i) == quote {
+                        if i + 1 < n && text.byte(i + 1) == quote {
+                            i = i + 2
+                            continue
+                        }
+                        in_str = false
+                        i = i + 1
+                        continue
+                    }
+                    i = i + 1
+                }
+                if count > 1 {
+                    out.push("${name}_${index}".replace("'", "''"))
+                } else {
+                    out.push(name.replace("'", "''"))
+                }
+                out.push("'")
+                let ws2 = i
+                while i < n && is_step_ws_byte(text.byte(i)) {
+                    i = i + 1
+                }
+                out.push(text[ws2..i].clone())
+                if i < n && text.byte(i) == 44u8 {
+                    out.push(",")
+                    i = i + 1
+                    let ws3 = i
+                    while i < n && is_step_ws_byte(text.byte(i)) {
+                        i = i + 1
+                    }
+                    out.push(text[ws3..i].clone())
+                } else {
+                    break
+                }
+                if i >= n || text.byte(i) != quote {
+                    break
+                }
+            }
+        }
+        seg = i
+    }
+    out.push(text[seg..n].clone())
+    out
+}
+
+/// Return a copy whose `PRODUCT` entities are renamed to `name` (suffixed `_2`, `_3`, ... when
+/// the file carries several products).
+pub fn ImportedStep.renamed(s: ImportedStep, name: str) -> ImportedStep {
+    let count = 0u64
+    let entries = s.repository.entries
+    let n = entries.len()
+    for i in 0..n {
+        match entries[i].entity {
+            AnyEntity.Product(_) => count = count + 1
+            _ => ()
+        }
+    }
+    if count == 0 {
+        return s.clone()
+    }
+    let out_repo = Repository.new()
+    let index = 0u64
+    for i in 0..n {
+        let entry = entries[i]
+        let replaced = match entry.entity.clone() {
+            AnyEntity.Product(p) => {
+                index = index + 1
+                let pname = if count > 1 { "${name}_${index}" } else { name.clone() }
+                any_entity_product(Product {
+                    name: pname.clone()
+                    id: pname
+                    description: p.description.clone()
+                    frame_of_reference: p.frame_of_reference.clone()
+                })
+            }
+            _ => entry.entity.clone()
+        }
+        out_repo = out_repo.insert_with_id(entry.id, replaced)
+    }
+    out_repo = out_repo.set_header(s.repository.get_header())
+    let text: Option<str> = match s.text {
+        Option.Some(t) => Option.Some(rename_products_in_text(t, name, count))
+        Option.None => Option.None
+    }
+    let base = ImportedStep.from_repository(out_repo, s.source)
+    ImportedStep { text, ..base }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Queries
+
+/// One `PRODUCT` entity in an imported STEP repository.
+pub struct StepProductInfo {
+    pub entity_id: i64
+    pub name: str
+    pub product_id: str
+    pub description: str
+}
+
+/// One `COLOUR_RGB` entity in an imported STEP repository.
+pub struct StepColorInfo {
+    pub entity_id: i64
+    pub name: str
+    pub red: f64
+    pub green: f64
+    pub blue: f64
+}
+
+/// One entity-to-entity reference edge, as integer entity ids.
+@derive(Copy)
+pub struct StepReference {
+    pub from_id: i64
+    pub to_id: i64
+}
+
+/// Counts and metadata describing an imported STEP repository.
+pub struct StepSummary {
+    pub entities: u64
+    pub raw_entities: u64
+    pub products: u64
+    pub solids: u64
+    pub shells: u64
+    pub faces: u64
+    pub edges: u64
+    pub vertices: u64
+    pub points: u64
+    pub colors: u64
+    pub dangling_references: u64
+}
+
+pub fn step_summary_of(repo: Repository) -> StepSummary {
+    let raw_entities = 0u64
+    let products = 0u64
+    let solids = 0u64
+    let shells = 0u64
+    let faces = 0u64
+    let edges = 0u64
+    let vertices = 0u64
+    let points = 0u64
+    let colors = 0u64
+    let n = repo.entries.len()
+    for i in 0..n {
+        match repo.entries[i].entity {
+            AnyEntity.RawEntity(_) => raw_entities = raw_entities + 1
+            AnyEntity.Product(_) => products = products + 1
+            AnyEntity.ManifoldSolidBrep(_) => solids = solids + 1
+            AnyEntity.BrepWithVoids(_) => solids = solids + 1
+            AnyEntity.ClosedShell(_) => shells = shells + 1
+            AnyEntity.OpenShell(_) => shells = shells + 1
+            AnyEntity.AdvancedFace(_) => faces = faces + 1
+            AnyEntity.FaceSurface(_) => faces = faces + 1
+            AnyEntity.EdgeCurve(_) => edges = edges + 1
+            AnyEntity.VertexPoint(_) => vertices = vertices + 1
+            AnyEntity.CartesianPoint(_) => points = points + 1
+            AnyEntity.ColorRgb(_) => colors = colors + 1
+            _ => ()
+        }
+    }
+    StepSummary {
+        entities: repo.len()
+        raw_entities
+        products
+        solids
+        shells
+        faces
+        edges
+        vertices
+        points
+        colors
+        dangling_references: repo.dangling_references().len()
+    }
+}
+
+pub fn step_products_of(repo: Repository) -> Vec<StepProductInfo> {
+    let out: Vec<StepProductInfo> = []
+    let n = repo.entries.len()
+    for i in 0..n {
+        match repo.entries[i].entity {
+            AnyEntity.Product(p) => {
+                out.push(StepProductInfo {
+                    entity_id: repo.entries[i].id.value
+                    name: p.name.clone()
+                    product_id: p.id.clone()
+                    description: p.description.clone()
+                })
+            }
+            _ => ()
+        }
+    }
+    out
+}
+
+pub fn step_colors_of(repo: Repository) -> Vec<StepColorInfo> {
+    let out: Vec<StepColorInfo> = []
+    let n = repo.entries.len()
+    for i in 0..n {
+        match repo.entries[i].entity {
+            AnyEntity.ColorRgb(c) => {
+                out.push(StepColorInfo {
+                    entity_id: repo.entries[i].id.value
+                    name: c.name.clone()
+                    red: c.red
+                    green: c.green
+                    blue: c.blue
+                })
+            }
+            _ => ()
+        }
+    }
+    out
+}
+
+pub fn step_dangling_references_of(repo: Repository) -> Vec<StepReference> {
+    let out: Vec<StepReference> = []
+    let pairs = repo.dangling_references()
+    let n = pairs.len()
+    for i in 0..n {
+        out.push(StepReference { from_id: pairs[i].0.value, to_id: pairs[i].1.value })
+    }
+    out
+}
+
+/// The parsed repository behind an import.
+pub fn ImportedStep.repository(s: ImportedStep) -> Repository {
+    s.repository.clone()
+}
+
+pub fn ImportedStep.summary(s: ImportedStep) -> StepSummary {
+    step_summary_of(s.repository)
+}
+
+pub fn ImportedStep.products(s: ImportedStep) -> Vec<StepProductInfo> {
+    step_products_of(s.repository)
+}
+
+pub fn ImportedStep.colors(s: ImportedStep) -> Vec<StepColorInfo> {
+    step_colors_of(s.repository)
+}
+
+pub fn ImportedStep.dangling_references(s: ImportedStep) -> Vec<StepReference> {
+    step_dangling_references_of(s.repository)
+}
+
+/// Ids of every entity whose serialized STEP type name equals `type_name`.
+pub fn ImportedStep.entity_ids_of_type(s: ImportedStep, type_name: str) -> Vec<i64> {
+    s.repository.entity_ids_of_type(type_name)
+}
+
+/// STEP type name of the entity stored under `id`, or `None` when absent.
+pub fn ImportedStep.entity_type_name(s: ImportedStep, id: i64) -> Option<str> {
+    s.repository.entity_type_name(id)
+}
+
+/// Ids referenced by the entity stored under `id`.
+pub fn ImportedStep.references_from(s: ImportedStep, id: i64) -> Vec<i64> {
+    let ids = s.repository.references_from(EntityId { value: id })
+    let out: Vec<i64> = []
+    let n = ids.len()
+    for i in 0..n {
+        out.push(ids[i].value)
+    }
+    out
+}
+
+/// Ids of entities that reference `id`, in insertion order.
+pub fn ImportedStep.referrers_of(s: ImportedStep, id: i64) -> Vec<i64> {
+    let ids = s.repository.referrers_of(EntityId { value: id })
+    let out: Vec<i64> = []
+    let n = ids.len()
+    for i in 0..n {
+        out.push(ids[i].value)
+    }
+    out
+}
+
+/// Serialize the current imported repository as an ISO 10303-21 STEP file.
+pub fn ImportedStep.to_step_file(s: ImportedStep) -> str {
+    s.repository.to_step_file()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Planar face query
+
+/// One planar B-Rep face in world coordinates.
+pub struct FaceInfo {
+    pub normal: geom.Vec3
+    pub point: geom.Vec3
+    pub area: f64
+    pub u: geom.Vec3
+    pub v: geom.Vec3
+    pub boundary: Vec<geom.Vec3>
+    pub face_id: i64
+    pub surface_id: i64
+}
+
+/// Average of the outer loop vertices, or the plane origin for loops with fewer than three vertices.
+pub fn FaceInfo.center(f: FaceInfo) -> geom.Vec3 {
+    let n = f.boundary.len()
+    if n < 3 {
+        return f.point
+    }
+    let x = 0.0
+    let y = 0.0
+    let z = 0.0
+    for i in 0..n {
+        x = x + f.boundary[i].x
+        y = y + f.boundary[i].y
+        z = z + f.boundary[i].z
+    }
+    let d = n.to_f64()
+    geom.Vec3 { x: x / d, y: y / d, z: z / d }
+}
+
+/// Map a world point into the face frame's 2D coordinates.
+pub fn FaceInfo.local_xy(f: FaceInfo, p: geom.Vec3) -> geom.Vec2 {
+    let d = p.sub(f.point)
+    geom.Vec2 { x: d.dot(f.u), y: d.dot(f.v) }
+}
+
+pub struct FaceSet {
+    pub faces: Vec<FaceInfo>
+}
+
+/// Number of faces held by the set.
+pub fn FaceSet.length(s: FaceSet) -> u64 {
+    s.faces.len()
+}
+
+pub fn FaceSet.is_empty(s: FaceSet) -> bool {
+    s.faces.is_empty()
+}
+
+pub fn FaceSet.to_array(s: FaceSet) -> Vec<FaceInfo> {
+    s.faces.clone()
+}
+
+/// Keep faces whose normal points along `dir` (cosine tolerance `tol`, default 1e-6).
+pub fn FaceSet.aligned_with(s: FaceSet, dir: geom.Vec3, tol: f64) -> FaceSet {
+    let d = dir.normalize()
+    let faces: Vec<FaceInfo> = []
+    let n = s.faces.len()
+    for i in 0..n {
+        if s.faces[i].normal.dot(d) >= 1.0 - tol {
+            faces.push(s.faces[i].clone())
+        }
+    }
+    FaceSet { faces }
+}
+
+/// Order faces by the z coordinate of their plane origin.
+pub fn FaceSet.sort_by_z(s: FaceSet, ascending: bool) -> FaceSet {
+    let faces = s.faces.clone()
+    if ascending {
+        faces.sort_by { a, b =>
+            if a.point.z < b.point.z { .Less }
+            else if a.point.z > b.point.z { .Greater }
+            else { .Equal }
+        }
+    } else {
+        faces.sort_by { a, b =>
+            if b.point.z < a.point.z { .Less }
+            else if b.point.z > a.point.z { .Greater }
+            else { .Equal }
+        }
+    }
+    FaceSet { faces }
+}
+
+/// Return the first face satisfying `pred`.
+pub fn FaceSet.first_matching(s: FaceSet, pred: fn(FaceInfo) -> bool) -> Option<FaceInfo> {
+    let n = s.faces.len()
+    for i in 0..n {
+        if pred(s.faces[i].clone()) {
+            return Option.Some(s.faces[i].clone())
+        }
+    }
+    Option.None
+}
+
+fn face_cart_point(repo: Repository, r: Ref) -> Option<geom.Vec3> {
+    match repo.get(r.id) {
+        Option.Some(AnyEntity.CartesianPoint(p)) => {
+            if p.coordinates.len() >= 3 {
+                Option.Some(geom.Vec3 { x: p.coordinates[0], y: p.coordinates[1], z: p.coordinates[2] })
+            } else {
+                Option.None
+            }
+        }
+        _ => Option.None
+    }
+}
+
+fn face_direction(repo: Repository, r: Ref) -> Option<geom.Vec3> {
+    match repo.get(r.id) {
+        Option.Some(AnyEntity.Direction(d)) => {
+            if d.ratios.len() >= 3 {
+                Option.Some(geom.Vec3 { x: d.ratios[0], y: d.ratios[1], z: d.ratios[2] })
+            } else {
+                Option.None
+            }
+        }
+        _ => Option.None
+    }
+}
+
+fn face_loop_area(pts: Vec<geom.Vec3>) -> f64 {
+    let n = pts.len()
+    if n < 3 {
+        return 0.0
+    }
+    let ax = 0.0
+    let ay = 0.0
+    let az = 0.0
+    for i in 0..n {
+        let p1 = pts[i]
+        let p2 = pts[(i + 1) % n]
+        ax = ax + (p1.y * p2.z - p1.z * p2.y)
+        ay = ay + (p1.z * p2.x - p1.x * p2.z)
+        az = az + (p1.x * p2.y - p1.y * p2.x)
+    }
+    std.f64.sqrt(ax * ax + ay * ay + az * az) / 2.0
+}
+
+fn face_loop_boundary(repo: Repository, face: AdvancedFace) -> (Vec<geom.Vec3>, Option<f64>) {
+    let pts: Vec<geom.Vec3> = []
+    let circle_radius: Option<f64> = Option.None
+    let edge_count = 0u64
+    if face.bounds.len() == 0 {
+        return (pts, Option.None)
+    }
+    let loop_ref: Option<Ref> = match repo.get(face.bounds[0].id) {
+        Option.Some(AnyEntity.FaceOuterBound(b)) => Option.Some(b.bound)
+        Option.Some(AnyEntity.FaceBound(b)) => Option.Some(b.bound)
+        _ => Option.None
+    }
+    match loop_ref {
+        Option.None => ()
+        Option.Some(lr) => match repo.get(lr.id) {
+            Option.Some(AnyEntity.EdgeLoop(lp)) => {
+                let ne = lp.edges.len()
+                for j in 0..ne {
+                    match repo.get(lp.edges[j].id) {
+                        Option.Some(AnyEntity.OrientedEdge(oe)) => match repo.get(oe.edge_element.id) {
+                            Option.Some(AnyEntity.EdgeCurve(ec)) => {
+                                edge_count = edge_count + 1
+                                match repo.get(ec.edge_geometry.id) {
+                                    Option.Some(AnyEntity.Circle(c)) => {
+                                        let parsed_radius: Option<f64> = try {
+                                            Option.Some(std.num.parse_f64(c.radius_literal)?)
+                                        } catch {
+                                            std.Malformed { .. } => Option.None
+                                        }
+                                        circle_radius = parsed_radius
+                                    }
+                                    _ => ()
+                                }
+                                let vref = if oe.orientation { ec.edge_start } else { ec.edge_end }
+                                match repo.get(vref.id) {
+                                    Option.Some(AnyEntity.VertexPoint(vp)) => {
+                                        match face_cart_point(repo, vp.vertex_geometry) {
+                                            Option.Some(p) => pts.push(p)
+                                            Option.None => ()
+                                        }
+                                    }
+                                    _ => ()
+                                }
+                            }
+                            _ => ()
+                        }
+                        _ => ()
+                    }
+                }
+            }
+            _ => ()
+        }
+    }
+    let radius: Option<f64> = if edge_count == 1 { circle_radius } else { Option.None }
+    (pts, radius)
+}
+
+fn planar_face_info(repo: Repository, face_ref: Ref) -> Option<FaceInfo> {
+    let af = match repo.get(face_ref.id) {
+        Option.Some(AnyEntity.AdvancedFace(f)) => f
+        _ => return Option.None
+    }
+    let plane = match repo.get(af.surface.id) {
+        Option.Some(AnyEntity.Plane(p)) => p
+        _ => return Option.None
+    }
+    let a2p = match repo.get(plane.position.id) {
+        Option.Some(AnyEntity.Axis2Placement3D(a)) => a
+        _ => return Option.None
+    }
+    let origin = match face_cart_point(repo, a2p.location) {
+        Option.Some(p) => p
+        Option.None => return Option.None
+    }
+    let axis = match face_direction(repo, a2p.axis) {
+        Option.Some(d) => d.normalize()
+        Option.None => return Option.None
+    }
+    let ref_direction = match face_direction(repo, a2p.ref_direction) {
+        Option.Some(d) => d
+        Option.None => return Option.None
+    }
+    let normal = if af.same_sense { axis } else { axis.neg() }
+    let u = ref_direction.normalize()
+    let v = normal.cross(u).normalize()
+    let (boundary, radius) = face_loop_boundary(repo, af)
+    let mut_area = face_loop_area(boundary)
+    if mut_area < 1.0e-9 {
+        match radius {
+            Option.Some(r) => {
+                mut_area = std.f64.PI * r * r
+            }
+            Option.None => ()
+        }
+    }
+    Option.Some(FaceInfo {
+        normal
+        point: origin
+        area: mut_area
+        u
+        v
+        boundary
+        face_id: face_ref.id.value
+        surface_id: af.surface.id.value
+    })
+}
+
+/// Every planar face of every `MANIFOLD_SOLID_BREP` in a repository.
+pub fn planar_faces_of(repo: Repository) -> Vec<FaceInfo> {
+    let out: Vec<FaceInfo> = []
+    let n = repo.entries.len()
+    for i in 0..n {
+        match repo.entries[i].entity {
+            AnyEntity.ManifoldSolidBrep(brep) => match repo.get(brep.outer.id) {
+                Option.Some(AnyEntity.ClosedShell(shell)) => {
+                    let nf = shell.faces.len()
+                    for j in 0..nf {
+                        match planar_face_info(repo, shell.faces[j]) {
+                            Option.Some(fi) => out.push(fi)
+                            Option.None => ()
+                        }
+                    }
+                }
+                _ => ()
+            },
+            _ => ()
+        }
+    }
+    out
+}
+
+/// Planar faces of the imported B-Rep.
+pub fn ImportedStep.planar_faces(s: ImportedStep) -> FaceSet {
+    FaceSet { faces: planar_faces_of(s.repository) }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Edits
+
+/// Failure of an `ImportedStep` repository edit.
+pub enum StepEditError {
+    EntityNotFound(i64)
+    EntityReferenced(i64, Vec<i64>)
+    WrongEntityKind(i64, str)
+    DanglingReference(i64, i64)
+    InvalidLength(i64, u64)
+}
+
+/// One-line human-readable description of a `StepEditError`.
+pub fn StepEditError.message(e: StepEditError) -> str {
+    match e {
+        StepEditError.EntityNotFound(id) => "entity #${id} does not exist"
+        StepEditError.EntityReferenced(id, referrers) => {
+            let names = ""
+            let n = referrers.len()
+            for i in 0..n {
+                if i > 0 {
+                    names.push(", ")
+                }
+                names.push("#${referrers[i]}")
+            }
+            "entity #${id} is still referenced by ${names}"
+        }
+        StepEditError.WrongEntityKind(id, expected) => "entity #${id} is not a ${expected} entity"
+        StepEditError.DanglingReference(from_id, to_id) => {
+            "edit of #${from_id} would leave a dangling reference to #${to_id}"
+        }
+        StepEditError.InvalidLength(id, length) => {
+            "entity #${id} needs two or three values, got ${length}"
+        }
+    }
+}
+
+fn first_new_dangling(
+    before: Vec<(EntityId, EntityId)>, after: Vec<(EntityId, EntityId)>,
+) -> Option<(i64, i64)> {
+    let m = after.len()
+    let nb = before.len()
+    for i in 0..m {
+        let source = after[i].0.value
+        let target = after[i].1.value
+        let existed = for j in 0..nb {
+            if before[j].0.value == source && before[j].1.value == target {
+                break true
+            }
+        } else {
+            false
+        }
+        if !existed {
+            return Option.Some((source, target))
+        }
+    }
+    Option.None
+}
+
+/// Replace the entity stored under `id`, keeping every other entity, order, header and id.
+pub fn ImportedStep.with_entity(
+    s: ImportedStep, id: i64, entity: AnyEntity,
+) -> Result<ImportedStep, StepEditError> {
+    match s.repository.replace_entity(EntityId { value: id }, entity) {
+        Option.None => Result.Err { error: StepEditError.EntityNotFound(id) }
+        Option.Some(repo) => {
+            match first_new_dangling(
+                s.repository.dangling_references(), repo.dangling_references(),
+            ) {
+                Option.Some((from_id, to_id)) => Result.Err {
+                    error: StepEditError.DanglingReference(from_id, to_id)
+                }
+                Option.None => Result.Ok {
+                    value: ImportedStep.from_repository(repo, s.source)
+                }
+            }
+        }
+    }
+}
+
+/// Replace the `CARTESIAN_POINT` at `id` with new coordinates while keeping its name.
+pub fn ImportedStep.with_cartesian_point(
+    s: ImportedStep, id: i64, coordinates: Vec<f64>,
+) -> Result<ImportedStep, StepEditError> {
+    match s.repository.get(EntityId { value: id }) {
+        Option.None => Result.Err { error: StepEditError.EntityNotFound(id) }
+        Option.Some(AnyEntity.CartesianPoint(p)) => {
+            let length = coordinates.len()
+            if length != 2 && length != 3 {
+                return Result.Err { error: StepEditError.InvalidLength(id, length) }
+            }
+            s.with_entity(
+                id,
+                any_entity_cartesian_point(CartesianPoint.new(p.name.clone(), coordinates.clone())),
+            )
+        }
+        Option.Some(_) => Result.Err {
+            error: StepEditError.WrongEntityKind(id, "CARTESIAN_POINT")
+        }
+    }
+}
+
+/// Replace the `DIRECTION` at `id` with new ratios while keeping its name.
+pub fn ImportedStep.with_direction(
+    s: ImportedStep, id: i64, ratios: Vec<f64>,
+) -> Result<ImportedStep, StepEditError> {
+    match s.repository.get(EntityId { value: id }) {
+        Option.None => Result.Err { error: StepEditError.EntityNotFound(id) }
+        Option.Some(AnyEntity.Direction(d)) => {
+            let length = ratios.len()
+            if length != 2 && length != 3 {
+                return Result.Err { error: StepEditError.InvalidLength(id, length) }
+            }
+            s.with_entity(
+                id,
+                any_entity_direction(Direction.new(d.name.clone(), ratios.clone())),
+            )
+        }
+        Option.Some(_) => Result.Err { error: StepEditError.WrongEntityKind(id, "DIRECTION") }
+    }
+}
+
+/// Replace the `COLOUR_RGB` at `id` with new channel values while keeping its name.
+pub fn ImportedStep.with_color_rgb(
+    s: ImportedStep, id: i64, red: f64, green: f64, blue: f64,
+) -> Result<ImportedStep, StepEditError> {
+    match s.repository.get(EntityId { value: id }) {
+        Option.None => Result.Err { error: StepEditError.EntityNotFound(id) }
+        Option.Some(AnyEntity.ColorRgb(c)) => {
+            s.with_entity(
+                id,
+                any_entity_color_rgb(ColorRgb.new(c.name.clone(), red, green, blue)),
+            )
+        }
+        Option.Some(_) => Result.Err { error: StepEditError.WrongEntityKind(id, "COLOUR_RGB") }
+    }
+}
+
+/// Replace the `PRODUCT` at `id` with a product named `name` (both name and identifier).
+pub fn ImportedStep.with_product_name(
+    s: ImportedStep, id: i64, name: str,
+) -> Result<ImportedStep, StepEditError> {
+    match s.repository.get(EntityId { value: id }) {
+        Option.None => Result.Err { error: StepEditError.EntityNotFound(id) }
+        Option.Some(AnyEntity.Product(p)) => {
+            s.with_entity(
+                id,
+                any_entity_product(Product {
+                    name: name.clone()
+                    id: name.clone()
+                    description: p.description.clone()
+                    frame_of_reference: p.frame_of_reference.clone()
+                }),
+            )
+        }
+        Option.Some(_) => Result.Err { error: StepEditError.WrongEntityKind(id, "PRODUCT") }
+    }
+}
+
+/// Remove the entity stored under `id` when no other entity references it.
+pub fn ImportedStep.without_entity(
+    s: ImportedStep, id: i64,
+) -> Result<ImportedStep, StepEditError> {
+    let eid = EntityId { value: id }
+    match s.repository.get(eid) {
+        Option.None => Result.Err { error: StepEditError.EntityNotFound(id) }
+        Option.Some(_) => {
+            let referrers = s.repository.referrers_of(eid)
+            if !referrers.is_empty() {
+                let ids: Vec<i64> = []
+                let n = referrers.len()
+                for i in 0..n {
+                    ids.push(referrers[i].value)
+                }
+                return Result.Err { error: StepEditError.EntityReferenced(id, ids) }
+            }
+            match s.repository.remove_entity(eid) {
+                Option.None => Result.Err { error: StepEditError.EntityNotFound(id) }
+                Option.Some(repo) => Result.Ok {
+                    value: ImportedStep.from_repository(repo, s.source)
+                }
+            }
+        }
+    }
+}
+
+/// Add `entity` under a fresh entity id (the largest existing id plus one).
+pub fn ImportedStep.with_added_entity(
+    s: ImportedStep, entity: AnyEntity,
+) -> Result<(ImportedStep, i64), StepEditError> {
+    let new_id = s.repository.max_id() + 1
+    let out = Repository.new()
+    out = out.set_header(s.repository.get_header())
+    let n = s.repository.entries.len()
+    for i in 0..n {
+        let entry = s.repository.entries[i]
+        out = out.insert_with_id(entry.id, entry.entity.clone())
+    }
+    out = out.insert_with_id(EntityId { value: new_id }, entity.clone())
+    let refs = entity.references()
+    let m = refs.len()
+    for i in 0..m {
+        if out.get(refs[i]).is_none() {
+            return Result.Err {
+                error: StepEditError.DanglingReference(new_id, refs[i].value)
+            }
+        }
+    }
+    Result.Ok { value: (ImportedStep.from_repository(out, s.source), new_id) }
+}

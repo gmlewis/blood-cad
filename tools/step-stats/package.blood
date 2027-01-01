@@ -1,0 +1,10 @@
+/// Parse-only STEP structure introspection: entity and analytic-surface counts plus a
+/// point-based bounding box.
+Package {
+    name: "step_stats"
+    version: "0.1.0"
+    entry: "step_stats.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio, .Tty]
+    deps: [Dep { name: "geom" }, Dep { name: "step" }]
+    test_caps: [.Fs]
+}

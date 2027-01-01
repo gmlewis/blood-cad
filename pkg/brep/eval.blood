@@ -339,6 +339,9 @@ fn provenance_timestamp(timestamp: Option<str>) -> str {
 }
 
 pub fn Design.to_step_text(d: Design) -> str needs { kernel.Solidcore } fails { kernel.Error } {
+    if d.has_imported_step() {
+        return imported_design_step_text(d)?
+    }
     let sess = kernel.require_handle(kernel.Solidcore.bc_step_session_new(), "step session")?
     defer kernel.Solidcore.bc_step_session_free(sess)
     let n = d.nodes.len()
@@ -375,13 +378,30 @@ pub fn Design.to_step_text(d: Design) -> str needs { kernel.Solidcore } fails { 
     text
 }
 
-pub fn SceneNode.write_step(node: SceneNode, path: str) -> i32 needs { kernel.Solidcore } fails { kernel.Error } {
+pub fn SceneNode.write_step(
+    node: SceneNode, path: str,
+) -> i32 needs { kernel.Solidcore, std.sys.Fs } fails { kernel.Error } {
     let d = Design.new("part").add(node.clone())
     d.write_step(path)?
 }
 
 /// Write a top-level design as one STEP file with each node as a named, colored brep.
-pub fn Design.write_step(d: Design, path: str) -> i32 needs { kernel.Solidcore } fails { kernel.Error } {
+pub fn Design.write_step(
+    d: Design, path: str,
+) -> i32 needs { kernel.Solidcore, std.sys.Fs } fails { kernel.Error } {
+    if d.has_imported_step() {
+        let text = imported_design_step_text(d)?
+        let wrote = try {
+            std.sys.Fs.write(path, std.bytes.of_str(text))?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        if !wrote {
+            fail kernel.Error.new("step write failed: ${path}")
+        }
+        return text.len().to_i32()
+    }
     let sess = kernel.require_handle(kernel.Solidcore.bc_step_session_new(), "step session")?
     defer kernel.Solidcore.bc_step_session_free(sess)
     let n = d.nodes.len()

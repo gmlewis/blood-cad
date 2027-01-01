@@ -1,0 +1,182 @@
+namespace step
+
+/// A STEP string attribute, or the `$` placeholder for an absent value.
+pub enum StringOrDollar {
+    Dollar
+    Str(str)
+}
+
+/// A parenthesized STEP string list, or the `$` placeholder for an absent list.
+pub enum StringListOrDollar {
+    Dollar
+    List(Vec<str>)
+}
+
+/// `FILE_DESCRIPTION` header entity.
+pub struct FileDescription {
+    pub description: Vec<str>
+    pub implementation_level: str
+}
+
+pub fn FileDescription.new(
+    move description: Vec<str>, move implementation_level: str,
+) -> FileDescription {
+    FileDescription { description, implementation_level }
+}
+
+/// `FILE_NAME` header entity.
+pub struct FileName {
+    pub name: StringOrDollar
+    pub time_stamp: StringOrDollar
+    pub author: StringListOrDollar
+    pub organization: StringListOrDollar
+    pub preprocessor_version: StringOrDollar
+    pub originating_system: StringOrDollar
+    pub authorization: StringOrDollar
+}
+
+pub fn FileName.new(
+    move name: StringOrDollar,
+    move time_stamp: StringOrDollar,
+    move author: StringListOrDollar,
+    move organization: StringListOrDollar,
+    move preprocessor_version: StringOrDollar,
+    move originating_system: StringOrDollar,
+    move authorization: StringOrDollar,
+) -> FileName {
+    FileName {
+        name
+        time_stamp
+        author
+        organization
+        preprocessor_version
+        originating_system
+        authorization
+    }
+}
+
+/// `FILE_SCHEMA` header entity.
+pub struct FileSchema {
+    pub schema_identifiers: Vec<str>
+}
+
+pub fn FileSchema.new(move schema_identifiers: Vec<str>) -> FileSchema {
+    FileSchema { schema_identifiers }
+}
+
+/// One statement in a STEP HEADER section.
+pub enum HeaderEntity {
+    FileDescription(FileDescription)
+    FileName(FileName)
+    FileSchema(FileSchema)
+    /// Emitted as a Part 21 `/* ... */` block comment.
+    Comment(str)
+    /// Emitted verbatim.
+    Raw(str)
+}
+
+/// Ordered statements of a STEP HEADER section.
+pub struct HeaderSection {
+    pub entities: Vec<HeaderEntity>
+}
+
+pub fn HeaderSection.empty() -> HeaderSection {
+    HeaderSection { entities: [] }
+}
+
+pub fn HeaderSection.new(move entities: Vec<HeaderEntity>) -> HeaderSection {
+    HeaderSection { entities }
+}
+
+pub fn StringOrDollar.to_step(s: StringOrDollar) -> str {
+    match s {
+        StringOrDollar.Dollar => "$"
+        StringOrDollar.Str(v) => step_str(v)
+    }
+}
+
+pub fn StringListOrDollar.to_step(s: StringListOrDollar) -> str {
+    match s {
+        StringListOrDollar.Dollar => "$"
+        StringListOrDollar.List(values) => step_string_list_to_step(values)
+    }
+}
+
+fn step_string_list_to_step(values: Vec<str>) -> str {
+    let joined = ""
+    let n = values.len()
+    for i in 0..n {
+        if i > 0 {
+            joined.push(",")
+        }
+        joined.push(step_str(values[i]))
+    }
+    "(${joined})"
+}
+
+pub fn FileDescription.to_step(fd: FileDescription) -> str {
+    "FILE_DESCRIPTION(${step_string_list_to_step(fd.description)},${step_str(fd.implementation_level)})"
+}
+
+pub fn FileName.to_step(f: FileName) -> str {
+    "FILE_NAME(${f.name.to_step()},${f.time_stamp.to_step()},${f.author.to_step()},${f.organization.to_step()},${f.preprocessor_version.to_step()},${f.originating_system.to_step()},${f.authorization.to_step()})"
+}
+
+pub fn FileSchema.to_step(fs: FileSchema) -> str {
+    "FILE_SCHEMA(${step_string_list_to_step(fs.schema_identifiers)})"
+}
+
+fn comment_to_step(text: str) -> str {
+    let safe = text.replace("*/", "* /")
+    let lines = safe.split("\n")
+    let body = ""
+    let n = lines.len()
+    for i in 0..n {
+        if i > 0 {
+            body.push("\n")
+        }
+        body.push("  ${lines[i]}")
+    }
+    "/*\n${body}\n*/"
+}
+
+pub fn HeaderEntity.to_step(e: HeaderEntity) -> str {
+    match e {
+        HeaderEntity.FileDescription(fd) => fd.to_step()
+        HeaderEntity.FileName(f) => f.to_step()
+        HeaderEntity.FileSchema(fs) => fs.to_step()
+        HeaderEntity.Comment(text) => comment_to_step(text)
+        HeaderEntity.Raw(s) => s.trim().clone()
+    }
+}
+
+/// Serialize only the statements inside HEADER...ENDSEC; each statement ends with `;` except comments.
+pub fn HeaderSection.to_step_statements(h: HeaderSection) -> str {
+    let out = ""
+    let n = h.entities.len()
+    for i in 0..n {
+        let e = h.entities[i].clone()
+        if i > 0 {
+            out.push("\n")
+        }
+        match e {
+            HeaderEntity.Comment(_) => {
+                out.push(e.to_step())
+            }
+            _ => {
+                out.push("${e.to_step()};")
+            }
+        }
+    }
+    out
+}
+
+/// Serialize the full HEADER section including `HEADER;` and `ENDSEC;` wrapper lines.
+pub fn HeaderSection.to_step_header_section(h: HeaderSection) -> str {
+    let body = h.to_step_statements()
+    if body.is_empty() {
+        "HEADER;\nENDSEC;"
+    } else {
+        "HEADER;\n${body}\nENDSEC;"
+    }
+}

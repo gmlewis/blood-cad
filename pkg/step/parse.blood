@@ -1,0 +1,1605 @@
+namespace step
+
+/// Structured payload of a STEP parse failure. `line`/`col` are 1-based positions in
+/// the comment-stripped source when known; `stmt` is the offending statement text,
+/// verbatim, when the error was raised while parsing one.
+pub struct StepParseErrorInfo {
+    pub message: str
+    pub line: Option<u64>
+    pub col: Option<u64>
+    pub stmt: Option<str>
+}
+
+/// Non-raising result of parsing a STEP string.
+pub enum ParseRepositoryResult {
+    Ok { repo: Repository }
+    Err { info: StepParseErrorInfo }
+}
+
+fn parse_err_plain() -> StepParseErrorInfo {
+    StepParseErrorInfo {
+        message: "parse error"
+        line: Option.None
+        col: Option.None
+        stmt: Option.None
+    }
+}
+
+fn parse_err_msg(msg: str) -> StepParseErrorInfo {
+    StepParseErrorInfo {
+        message: msg.clone()
+        line: Option.None
+        col: Option.None
+        stmt: Option.None
+    }
+}
+
+fn parse_err_at(msg: str, line: u64, col: u64, stmt: str) -> StepParseErrorInfo {
+    StepParseErrorInfo {
+        message: msg.clone()
+        line: Option.Some(line)
+        col: Option.Some(col)
+        stmt: Option.Some(stmt.clone())
+    }
+}
+
+fn cu_at_err(s: str, i: u64) -> u8 {
+    if i >= s.len() {
+        0u8
+    } else {
+        s.byte(i)
+    }
+}
+
+fn find_str(s: str, needle: str) -> Option<u64> {
+    try {
+        Option.Some(s.find(needle)?)
+    } catch {
+        std.NotFound { .. } => Option.None
+    }
+}
+
+fn render_spaces(n: u64) -> str {
+    let out = ""
+    for _ in 0..n {
+        out.push(" ")
+    }
+    out
+}
+
+fn render_caret_line(col1: u64) -> str {
+    let col0 = if col1 <= 1 { 0 } else { col1 - 1 }
+    "  ${render_spaces(col0)}^"
+}
+
+fn caret_col_in_stmt(msg: str, stmt_first_line: str) -> Option<u64> {
+    if stmt_first_line.is_empty() {
+        return Option.None
+    }
+    if msg.contains("missing '='") {
+        if cu_at_err(stmt_first_line, 0) == 35u8 {
+            let digits = 0u64
+            let n = stmt_first_line.len()
+            let i = 1u64
+            while i < n {
+                let ci = cu_at_err(stmt_first_line, i)
+                if ci >= 48u8 && ci <= 57u8 {
+                    digits = digits + 1
+                    i = i + 1
+                    continue
+                }
+                break
+            }
+            if digits > 0 {
+                return Option.Some(2 + digits)
+            }
+        }
+        return Option.Some(1)
+    }
+    if msg.contains("invalid entity id") {
+        return Option.Some(1)
+    }
+    if msg.contains("missing '('") {
+        match find_str(stmt_first_line, "=") {
+            Option.None => return Option.None
+            Option.Some(eq0) => {
+                let n = stmt_first_line.len()
+                let i = eq0 + 1
+                while i < n {
+                    let ci = cu_at_err(stmt_first_line, i)
+                    if ci == 32u8 || ci == 9u8 {
+                        i = i + 1
+                        continue
+                    }
+                    break
+                }
+                while i < n {
+                    let ci = cu_at_err(stmt_first_line, i)
+                    let is_upper = ci >= 65u8 && ci <= 90u8
+                    let is_digit = ci >= 48u8 && ci <= 57u8
+                    let is_us = ci == 95u8
+                    if is_upper || is_digit || is_us {
+                        i = i + 1
+                        continue
+                    }
+                    break
+                }
+                return Option.Some(i + 1)
+            }
+        }
+    }
+    if msg.contains("unterminated") && msg.contains("string") {
+        match find_str(stmt_first_line, "'") {
+            Option.Some(i) => return Option.Some(i + 1)
+            Option.None => return Option.Some(1)
+        }
+    }
+    if msg.contains("unterminated") && msg.contains("comment") {
+        match find_str(stmt_first_line, "/*") {
+            Option.Some(i) => return Option.Some(i + 1)
+            Option.None => return Option.Some(1)
+        }
+    }
+    Option.None
+}
+
+fn step_parse_hint(info: StepParseErrorInfo) -> Option<str> {
+    let msg = info.message
+    if msg.contains("missing '='") {
+        return Option.Some(
+            "In the DATA section, each entity statement looks like `#123=ENTITY_NAME(...);`. Make sure there is an '=' between the id and the entity name.",
+        )
+    }
+    if msg.contains("invalid entity id") {
+        return Option.Some(
+            "Entity ids start with '#' followed by digits, e.g. `#10=...;`. If you see `#10FOO(...)`, you probably missed an '='.",
+        )
+    }
+    if msg.contains("missing '('") {
+        return Option.Some(
+            "After an entity name you should have an argument list in parentheses, e.g. `PLANE(...);` or even `SOME_ENTITY();` if it has no arguments.",
+        )
+    }
+    if msg.contains("unterminated") && msg.contains("string") {
+        return Option.Some(
+            "STEP strings use single quotes, and a literal quote is written by doubling it: `It''s fine`. Make sure the string has a closing `'`.",
+        )
+    }
+    if msg.contains("unterminated") && msg.contains("comment") {
+        return Option.Some(
+            "Block comments must be closed with `*/`. If you intended the characters `/*` inside a string, wrap them in single quotes.",
+        )
+    }
+    Option.None
+}
+
+/// Render a `StepParseErrorInfo` as a human-friendly multi-line string.
+pub fn format_step_parse_error(info: StepParseErrorInfo) -> str {
+    let pos_prefix = ""
+    match info.line {
+        Option.Some(l) => match info.col {
+            Option.Some(c) => {
+                pos_prefix = "@${l}:${c}: "
+            }
+            Option.None => ()
+        }
+        Option.None => ()
+    }
+    let header = "${pos_prefix}${info.message}"
+
+    let stmt_preview = ""
+    let caret_block = ""
+    match info.stmt {
+        Option.None => ()
+        Option.Some(s) => {
+            let max_len = 240u64
+            let preview = if s.len() > max_len {
+                let cut = s.floor_char_boundary(max_len)
+                "${s[..cut].clone()}…"
+            } else {
+                s.clone()
+            }
+            stmt_preview = "\nStatement:\n  ${preview.replace("\n", "\n  ")}"
+            let first_line = match find_str(s, "\n") {
+                Option.None => s.clone()
+                Option.Some(i) => s[..i].clone()
+            }
+            match caret_col_in_stmt(info.message, first_line) {
+                Option.None => ()
+                Option.Some(col1) => {
+                    caret_block = "\n${render_caret_line(col1)}"
+                }
+            }
+        }
+    }
+
+    let hint_block = ""
+    match step_parse_hint(info) {
+        Option.None => ()
+        Option.Some(h) => {
+            hint_block = "\nHint: ${h}"
+        }
+    }
+    "${header}${stmt_preview}${caret_block}${hint_block}"
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tokenizer
+
+/// One tokenized `#id=NAME(args);` statement from the DATA section.
+pub struct RawEntityRow {
+    pub id: EntityId
+    pub name: str
+    pub args: str
+    pub line: u64
+    pub col: u64
+}
+
+/// A statement slice of the DATA section with its 1-based start position.
+pub struct StatementSpan {
+    pub stmt: str
+    pub line: u64
+    pub col: u64
+}
+
+/// Remove STEP block comments (`/* ... */`) outside string literals, preserving newlines.
+pub fn strip_step_comments(input: str) -> str fails { StepParseErrorInfo } {
+    let out = ""
+    let n = input.len()
+    let in_str = false
+    let in_comment = false
+    let line = 1u64
+    let col = 1u64
+    let comment_line = 1u64
+    let comment_col = 1u64
+    let i = 0u64
+    let seg = 0u64
+    while i < n {
+        let ci = input.byte(i)
+        if in_comment {
+            if ci == 42u8 && i + 1 < n && input.byte(i + 1) == 47u8 {
+                in_comment = false
+                i = i + 2
+                col = col + 2
+                seg = i
+                continue
+            }
+            if ci == 10u8 {
+                out.push("\n")
+                line = line + 1
+                col = 1
+                i = i + 1
+                continue
+            }
+            col = col + 1
+            i = i + 1
+            continue
+        }
+        if in_str {
+            if ci == 39u8 {
+                if i + 1 < n && input.byte(i + 1) == 39u8 {
+                    i = i + 2
+                    col = col + 2
+                    continue
+                }
+                in_str = false
+                i = i + 1
+                col = col + 1
+                continue
+            }
+            i = i + 1
+            if ci == 10u8 {
+                line = line + 1
+                col = 1
+            } else {
+                col = col + 1
+            }
+            continue
+        }
+        if ci == 39u8 {
+            in_str = true
+            i = i + 1
+            col = col + 1
+            continue
+        }
+        if ci == 47u8 && i + 1 < n && input.byte(i + 1) == 42u8 {
+            out.push(input[seg..i].clone())
+            out.push(" ")
+            in_comment = true
+            comment_line = line
+            comment_col = col
+            i = i + 2
+            col = col + 2
+            seg = i
+            continue
+        }
+        i = i + 1
+        if ci == 10u8 {
+            line = line + 1
+            col = 1
+        } else {
+            col = col + 1
+        }
+    }
+    if in_comment {
+        fail StepParseErrorInfo {
+            message: "unterminated STEP block comment (missing '*/')"
+            line: Option.Some(comment_line)
+            col: Option.Some(comment_col)
+            stmt: Option.Some("/*")
+        }
+    }
+    out.push(input[seg..n].clone())
+    out
+}
+
+fn all_decimal_digits(s: str) -> bool {
+    let n = s.len()
+    if n == 0 {
+        return false
+    }
+    for i in 0..n {
+        let ci = s.byte(i)
+        if ci < 48u8 || ci > 57u8 {
+            return false
+        }
+    }
+    true
+}
+
+fn parse_int_dec(s: str) -> i64 {
+    let t = s.trim()
+    let sign = 1i64
+    let start_i = 0u64
+    if t.len() > 0 && t.byte(0) == 45u8 {
+        sign = -1
+        start_i = 1
+    }
+    let acc = 0i64
+    for i in start_i..t.len() {
+        let ci = t.byte(i)
+        if ci >= 48u8 && ci <= 57u8 {
+            acc = acc * 10 + (ci - 48u8).to_i64()
+        }
+    }
+    acc * sign
+}
+
+/// Split a STEP DATA-section body into its individual statements. Never fails.
+pub fn split_statements(data_section: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let in_str = false
+    let n = data_section.len()
+    let i = 0u64
+    let stmt_start = 0u64
+    while i < n {
+        let ci = data_section.byte(i)
+        if ci == 39u8 {
+            if in_str {
+                if i + 1 < n && data_section.byte(i + 1) == 39u8 {
+                    i = i + 2
+                    continue
+                }
+                in_str = false
+                i = i + 1
+                continue
+            }
+            in_str = true
+            i = i + 1
+            continue
+        }
+        if !in_str && ci == 59u8 {
+            let stmt = data_section[stmt_start..i].trim().clone()
+            if !stmt.is_empty() {
+                out.push(stmt)
+            }
+            stmt_start = i + 1
+            i = i + 1
+            continue
+        }
+        i = i + 1
+    }
+    let trailing = data_section[stmt_start..n].trim().clone()
+    if !trailing.is_empty() {
+        out.push(trailing)
+    }
+    out
+}
+
+/// Statement splitter that also tracks 1-based positions. Raises on an unterminated string.
+pub fn split_statements_with_pos(data_section: str) -> Vec<StatementSpan> fails { StepParseErrorInfo } {
+    let out: Vec<StatementSpan> = []
+    let in_str = false
+    let line = 1u64
+    let col = 1u64
+    let stmt_line = 1u64
+    let stmt_col = 1u64
+    let str_line = 1u64
+    let str_col = 1u64
+    let seen_non_ws = false
+    let stmt_start = 0u64
+    let n = data_section.len()
+    let i = 0u64
+    while i < n {
+        let ci = data_section.byte(i)
+        if !in_str && !seen_non_ws {
+            if ci == 32u8 || ci == 9u8 || ci == 10u8 || ci == 13u8 {
+                if ci == 10u8 {
+                    line = line + 1
+                    col = 1
+                } else {
+                    col = col + 1
+                }
+                i = i + 1
+                continue
+            }
+            seen_non_ws = true
+            stmt_line = line
+            stmt_col = col
+            stmt_start = i
+        }
+        if ci == 39u8 {
+            if in_str {
+                if i + 1 < n && data_section.byte(i + 1) == 39u8 {
+                    i = i + 2
+                    col = col + 2
+                    continue
+                }
+                in_str = false
+                i = i + 1
+                col = col + 1
+                continue
+            }
+            in_str = true
+            str_line = line
+            str_col = col
+            i = i + 1
+            col = col + 1
+            continue
+        }
+        if !in_str && ci == 59u8 {
+            let stmt = data_section[stmt_start..i].trim().clone()
+            if !stmt.is_empty() {
+                out.push(StatementSpan { stmt, line: stmt_line, col: stmt_col })
+            }
+            seen_non_ws = false
+            i = i + 1
+            col = col + 1
+            continue
+        }
+        if ci == 10u8 {
+            line = line + 1
+            col = 1
+        } else {
+            col = col + 1
+        }
+        i = i + 1
+    }
+    if seen_non_ws {
+        let trailing = data_section[stmt_start..n].trim().clone()
+        if !trailing.is_empty() {
+            out.push(StatementSpan { stmt: trailing, line: stmt_line, col: stmt_col })
+        }
+    }
+    if in_str {
+        fail StepParseErrorInfo {
+            message: "unterminated STEP string literal (missing closing '')"
+            line: Option.Some(str_line)
+            col: Option.Some(str_col)
+            stmt: Option.Some(data_section[stmt_start..n].clone())
+        }
+    }
+    out
+}
+
+fn apply_base(line: u64, col: u64, base_line: u64, base_col: u64) -> (u64, u64) {
+    if line == 1 {
+        (base_line, base_col + col - 1)
+    } else {
+        (base_line + line - 1, col)
+    }
+}
+
+fn parse_row(span: StatementSpan) -> RawEntityRow fails { StepParseErrorInfo } {
+    let stmt = span.stmt.clone()
+    let eq_idx = match find_str(stmt, "=") {
+        Option.Some(i) => i
+        Option.None => {
+            fail StepParseErrorInfo {
+                message: "invalid DATA statement (missing '=')"
+                line: Option.Some(span.line)
+                col: Option.Some(span.col)
+                stmt: Option.Some(stmt)
+            }
+        }
+    }
+    let id_part = stmt[..eq_idx].trim().clone()
+    if id_part.len() < 2 || id_part.byte(0) != 35u8 {
+        fail StepParseErrorInfo {
+            message: "invalid entity id (expected '#<int>')"
+            line: Option.Some(span.line)
+            col: Option.Some(span.col)
+            stmt: Option.Some(stmt)
+        }
+    }
+    let id_digits = id_part[1..].clone()
+    if !all_decimal_digits(id_digits) {
+        fail StepParseErrorInfo {
+            message: "invalid entity id (expected '#<int>')"
+            line: Option.Some(span.line)
+            col: Option.Some(span.col)
+            stmt: Option.Some(stmt)
+        }
+    }
+    let id = EntityId { value: parse_int_dec(id_digits) }
+    let rhs = stmt[eq_idx + 1..].trim().clone()
+    if rhs.len() > 0 && rhs.byte(0) == 40u8 {
+        return RawEntityRow {
+            id
+            name: "__COMPLEX__"
+            args: rhs
+            line: span.line
+            col: span.col
+        }
+    }
+    let lp_idx = match find_str(rhs, "(") {
+        Option.Some(i) => i
+        Option.None => {
+            fail StepParseErrorInfo {
+                message: "invalid DATA statement (missing '(')"
+                line: Option.Some(span.line)
+                col: Option.Some(span.col)
+                stmt: Option.Some(stmt)
+            }
+        }
+    }
+    let name = rhs[..lp_idx].trim().clone()
+    let args = rhs[lp_idx..].trim().clone()
+    RawEntityRow { id, name, args, line: span.line, col: span.col }
+}
+
+/// Tokenize a STEP DATA section into entity rows, positions relative to the section itself.
+pub fn tokenize_step_data_section(data_section: str) -> Vec<RawEntityRow> fails { StepParseErrorInfo } {
+    tokenize_step_data_section_with_base(data_section, 1, 1)?
+}
+
+/// Tokenize a DATA section whose first character sits at `(base_line, base_col)` in the full
+/// comment-stripped file.
+pub fn tokenize_step_data_section_with_base(
+    data_section: str, base_line: u64, base_col: u64,
+) -> Vec<RawEntityRow> fails { StepParseErrorInfo } {
+    let stmts = try {
+        split_statements_with_pos(data_section)?
+    } catch {
+        StepParseErrorInfo { message, line, col, stmt } => {
+            let l = base_line
+            let c = base_col
+            match line {
+                Option.Some(il) => match col {
+                    Option.Some(ic) => {
+                        let (al, ac) = apply_base(il, ic, base_line, base_col)
+                        l = al
+                        c = ac
+                    }
+                    Option.None => ()
+                }
+                Option.None => ()
+            }
+            fail StepParseErrorInfo {
+                message
+                line: Option.Some(l)
+                col: Option.Some(c)
+                stmt
+            }
+        }
+    }
+    let rows: Vec<RawEntityRow> = []
+    let n = stmts.len()
+    for i in 0..n {
+        let span_line = stmts[i].line
+        let span_col = stmts[i].col
+        let stmt_text = stmts[i].stmt.clone()
+        let (abs_line, abs_col) = apply_base(span_line, span_col, base_line, base_col)
+        rows.push(parse_row(StatementSpan { stmt: stmt_text, line: abs_line, col: abs_col })?)
+    }
+    rows
+}
+
+/// Split an entity argument list into its top-level comma-separated parts. Surrounding
+/// parentheses are stripped when present.
+pub fn split_args(args: str) -> Vec<str> {
+    let s = args.trim().clone()
+    let inner_start = 0u64
+    let inner_end = s.len()
+    if inner_end >= 2 && s.byte(0) == 40u8 && s.byte(inner_end - 1) == 41u8 {
+        inner_start = 1
+        inner_end = inner_end - 1
+    }
+    let out: Vec<str> = []
+    let depth = 0u64
+    let in_str = false
+    let skip_quote = false
+    let start = inner_start
+    for i in inner_start..inner_end {
+        let ci = s.byte(i)
+        if ci == 39u8 {
+            if skip_quote {
+                skip_quote = false
+            } else if in_str {
+                if i + 1 < inner_end && s.byte(i + 1) == 39u8 {
+                    skip_quote = true
+                } else {
+                    in_str = false
+                }
+            } else {
+                in_str = true
+            }
+        } else if !in_str {
+            if ci == 40u8 {
+                depth = depth + 1
+            } else if ci == 41u8 {
+                if depth > 0 {
+                    depth = depth - 1
+                }
+            } else if ci == 44u8 && depth == 0 {
+                let part = s[start..i].trim().clone()
+                out.push(part)
+                start = i + 1
+            }
+        }
+    }
+    if start <= inner_end {
+        let part = s[start..inner_end].trim().clone()
+        if !part.is_empty() {
+            out.push(part)
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------------------------
+// Value helpers
+
+fn parse_double(s: str) -> f64 fails { StepParseErrorInfo } {
+    let t = s.trim().clone()
+    let parsed: Option<f64> = try {
+        Option.Some(std.num.parse_f64(t)?)
+    } catch {
+        std.Malformed { .. } => Option.None
+    }
+    match parsed {
+        Option.Some(v) => v
+        Option.None => {
+            fail parse_err_plain()
+            0.0
+        }
+    }
+}
+
+fn parse_step_string_literal(s: str) -> Option<str> {
+    let t = s.trim()
+    if t.len() >= 2 && t.byte(0) == 39u8 && t.byte(t.len() - 1) == 39u8 {
+        let inner = t[1..t.len() - 1].clone()
+        let out = ""
+        let n = inner.len()
+        let i = 0u64
+        let seg = 0u64
+        while i < n {
+            let ci = inner.byte(i)
+            if ci == 39u8 {
+                if i + 1 < n && inner.byte(i + 1) == 39u8 {
+                    out.push(inner[seg..i].clone())
+                    out.push("'")
+                    i = i + 2
+                    seg = i
+                    continue
+                } else {
+                    return Option.None
+                }
+            }
+            i = i + 1
+        }
+        out.push(inner[seg..n].clone())
+        return Option.Some(out)
+    }
+    Option.None
+}
+
+fn strip_quotes(s: str) -> str {
+    match parse_step_string_literal(s) {
+        Option.Some(v) => v
+        Option.None => {
+            let t = s.trim().clone()
+            if t.len() >= 2 && t.byte(0) == 39u8 && t.byte(t.len() - 1) == 39u8 {
+                return t[1..t.len() - 1].clone()
+            }
+            t
+        }
+    }
+}
+
+fn parse_ref_int(s: str) -> EntityId fails { StepParseErrorInfo } {
+    let t = s.trim().clone()
+    if t.len() < 2 || t.byte(0) != 35u8 {
+        fail parse_err_plain()
+    }
+    let digits = t[1..].clone()
+    if !all_decimal_digits(digits) {
+        fail parse_err_plain()
+    }
+    EntityId { value: parse_int_dec(digits) }
+}
+
+fn parse_refs(arg: str) -> Vec<Ref> fails { StepParseErrorInfo } {
+    let out: Vec<Ref> = []
+    let parts = split_args(arg)
+    let n = parts.len()
+    for i in 0..n {
+        out.push(Ref { id: parse_ref_int(parts[i])? })
+    }
+    out
+}
+
+fn parse_step_bool(raw: str) -> bool fails { StepParseErrorInfo } {
+    let t = raw.trim()
+    if t == ".T." {
+        true
+    } else if t == ".F." {
+        false
+    } else {
+        fail parse_err_plain()
+        false
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Header parsing
+
+fn parse_string_or_dollar(arg: str) -> Option<StringOrDollar> {
+    let t = arg.trim()
+    if t == "$" {
+        return Option.Some(StringOrDollar.Dollar)
+    }
+    match parse_step_string_literal(t) {
+        Option.Some(v) => Option.Some(StringOrDollar.Str(v))
+        Option.None => Option.None
+    }
+}
+
+fn parse_string_list_or_dollar(arg: str) -> Option<StringListOrDollar> {
+    let t = arg.trim()
+    if t == "$" {
+        return Option.Some(StringListOrDollar.Dollar)
+    }
+    if !(t.len() >= 2 && t.byte(0) == 40u8 && t.byte(t.len() - 1) == 41u8) {
+        return Option.None
+    }
+    let parts = split_args(t)
+    let values: Vec<str> = []
+    let n = parts.len()
+    for i in 0..n {
+        match parse_step_string_literal(parts[i]) {
+            Option.Some(v) => values.push(v)
+            Option.None => return Option.None
+        }
+    }
+    Option.Some(StringListOrDollar.List(values))
+}
+
+fn parse_file_description(stmt: str, args: str) -> HeaderEntity {
+    let parts = split_args(args)
+    if parts.len() != 2 {
+        return HeaderEntity.Raw(stmt.clone())
+    }
+    match (parse_string_list_or_dollar(parts[0]), parse_string_or_dollar(parts[1])) {
+        (Option.Some(StringListOrDollar.List(desc)), Option.Some(StringOrDollar.Str(impl_level))) => {
+            HeaderEntity.FileDescription(FileDescription.new(desc, impl_level))
+        }
+        _ => HeaderEntity.Raw(stmt.clone())
+    }
+}
+
+fn parse_file_name(stmt: str, args: str) -> HeaderEntity {
+    let parts = split_args(args)
+    if parts.len() != 7 {
+        return HeaderEntity.Raw(stmt.clone())
+    }
+    match (
+        parse_string_or_dollar(parts[0]),
+        parse_string_or_dollar(parts[1]),
+        parse_string_list_or_dollar(parts[2]),
+        parse_string_list_or_dollar(parts[3]),
+        parse_string_or_dollar(parts[4]),
+        parse_string_or_dollar(parts[5]),
+        parse_string_or_dollar(parts[6]),
+    ) {
+        (
+            Option.Some(n),
+            Option.Some(ts),
+            Option.Some(auth),
+            Option.Some(org),
+            Option.Some(pp),
+            Option.Some(os),
+            Option.Some(az),
+        ) => {
+            HeaderEntity.FileName(FileName.new(n, ts, auth, org, pp, os, az))
+        }
+        _ => HeaderEntity.Raw(stmt.clone())
+    }
+}
+
+fn parse_file_schema(stmt: str, args: str) -> HeaderEntity {
+    let parts = split_args(args)
+    if parts.len() != 1 {
+        return HeaderEntity.Raw(stmt.clone())
+    }
+    match parse_string_list_or_dollar(parts[0]) {
+        Option.Some(StringListOrDollar.List(schemas)) => {
+            HeaderEntity.FileSchema(FileSchema.new(schemas))
+        }
+        _ => HeaderEntity.Raw(stmt.clone())
+    }
+}
+
+fn parse_header_section(header_section: str) -> HeaderSection {
+    let stmts = split_statements(header_section)
+    let entities: Vec<HeaderEntity> = []
+    let n = stmts.len()
+    for i in 0..n {
+        let stmt = stmts[i].clone()
+        match find_str(stmt, "(") {
+            Option.None => entities.push(HeaderEntity.Raw(stmt))
+            Option.Some(j) => {
+                let name = stmt[..j].trim().clone()
+                let args = stmt[j..].trim().clone()
+                if name == "FILE_DESCRIPTION" {
+                    entities.push(parse_file_description(stmt, args))
+                } else if name == "FILE_NAME" {
+                    entities.push(parse_file_name(stmt, args))
+                } else if name == "FILE_SCHEMA" {
+                    entities.push(parse_file_schema(stmt, args))
+                } else {
+                    entities.push(HeaderEntity.Raw(stmt))
+                }
+            }
+        }
+    }
+    HeaderSection.new(entities)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Section extraction
+
+fn find_literal_outside_step_strings_with_state(haystack: str, needle: str) -> (Option<u64>, Option<u64>) {
+    let n = haystack.len()
+    let m = needle.len()
+    if m == 0 {
+        return (Option.Some(0), Option.None)
+    }
+    let needle0 = needle.byte(0)
+    let in_string = false
+    let string_start = 0u64
+    let i = 0u64
+    while i < n {
+        let ci = haystack.byte(i)
+        if in_string {
+            if ci == 39u8 {
+                if i + 1 < n && haystack.byte(i + 1) == 39u8 {
+                    i = i + 2
+                    continue
+                }
+                in_string = false
+            }
+            i = i + 1
+            continue
+        }
+        if ci == 39u8 {
+            in_string = true
+            string_start = i
+            i = i + 1
+            continue
+        }
+        if ci == needle0 && i + m <= n {
+            let j = 1u64
+            let ok = true
+            while j < m {
+                if haystack.byte(i + j) != needle.byte(j) {
+                    ok = false
+                    break
+                }
+                j = j + 1
+            }
+            if ok {
+                return (Option.Some(i), Option.None)
+            }
+        }
+        i = i + 1
+    }
+    if in_string {
+        (Option.None, Option.Some(string_start))
+    } else {
+        (Option.None, Option.None)
+    }
+}
+
+fn index_to_line_col(s: str, idx: u64) -> (u64, u64) {
+    let line = 1u64
+    let col = 1u64
+    let i = 0u64
+    while i < idx && i < s.len() {
+        if s.byte(i) == 10u8 {
+            line = line + 1
+            col = 1
+        } else {
+            col = col + 1
+        }
+        i = i + 1
+    }
+    (line, col)
+}
+
+fn line_slice_at(s: str, idx: u64) -> str {
+    let n = s.len()
+    let start = if idx > n { n } else { idx }
+    let i = start
+    while i > 0 {
+        if s.byte(i - 1) == 10u8 {
+            break
+        }
+        i = i - 1
+    }
+    let line_start = i
+    let j = start
+    while j < n {
+        if s.byte(j) == 10u8 {
+            break
+        }
+        j = j + 1
+    }
+    s[line_start..j].clone()
+}
+
+fn raise_unterminated_string_in_source(content: str, quote_idx: u64) -> () fails { StepParseErrorInfo } {
+    let (line, col) = index_to_line_col(content, quote_idx)
+    let stmt = line_slice_at(content, quote_idx)
+    fail StepParseErrorInfo {
+        message: "unterminated STEP string literal"
+        line: Option.Some(line)
+        col: Option.Some(col)
+        stmt: Option.Some(stmt)
+    }
+}
+
+fn extract_data_section_with_pos(content: str) -> (str, u64, u64) fails { StepParseErrorInfo } {
+    let data_idx = match find_literal_outside_step_strings_with_state(content, "DATA;") {
+        (Option.Some(i), _) => i
+        (Option.None, Option.Some(q0)) => {
+            raise_unterminated_string_in_source(content, q0)?
+            0u64
+        }
+        (Option.None, Option.None) => {
+            fail parse_err_msg("missing DATA section")
+            0u64
+        }
+    }
+    let after_data = data_idx + 5
+    let tail = content[after_data..].clone()
+    let end_idx_local = match find_literal_outside_step_strings_with_state(tail, "ENDSEC;") {
+        (Option.Some(i), _) => i
+        (Option.None, Option.Some(q0)) => {
+            raise_unterminated_string_in_source(content, after_data + q0)?
+            0u64
+        }
+        (Option.None, Option.None) => {
+            fail parse_err_msg("missing ENDSEC; for DATA section")
+            0u64
+        }
+    }
+    let (line, col) = index_to_line_col(content, after_data)
+    (tail[..end_idx_local].clone(), line, col)
+}
+
+fn extract_header_section(content: str) -> Option<str> fails { StepParseErrorInfo } {
+    let header_idx = match find_literal_outside_step_strings_with_state(content, "HEADER;") {
+        (Option.Some(i), _) => i
+        (Option.None, Option.Some(q0)) => {
+            raise_unterminated_string_in_source(content, q0)?
+            0
+        }
+        (Option.None, Option.None) => return Option.None
+    }
+    let after_header = header_idx + 7
+    let tail = content[after_header..].clone()
+    let end_idx_local = match find_literal_outside_step_strings_with_state(tail, "ENDSEC;") {
+        (Option.Some(i), _) => i
+        (Option.None, Option.Some(q0)) => {
+            raise_unterminated_string_in_source(content, after_header + q0)?
+            0
+        }
+        (Option.None, Option.None) => return Option.None
+    }
+    Option.Some(tail[..end_idx_local].trim().clone())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Entity decoding
+
+fn parse_cartesian_point(args: str) -> CartesianPoint fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 2 {
+        fail parse_err_plain()
+    }
+    let name = strip_quotes(parts[0])
+    let coord_parts = split_args(parts[1])
+    let coords: Vec<f64> = []
+    let n = coord_parts.len()
+    for i in 0..n {
+        coords.push(parse_double(coord_parts[i])?)
+    }
+    CartesianPoint.new(name, coords)
+}
+
+fn parse_direction(args: str) -> Direction fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 2 {
+        fail parse_err_plain()
+    }
+    let name = strip_quotes(parts[0])
+    let ratio_parts = split_args(parts[1])
+    let ratios: Vec<f64> = []
+    let n = ratio_parts.len()
+    for i in 0..n {
+        ratios.push(parse_double(ratio_parts[i])?)
+    }
+    Direction.new(name, ratios)
+}
+
+fn parse_axis1_placement(args: str) -> Axis1Placement fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    let name = strip_quotes(parts[0])
+    let location = Ref { id: parse_ref_int(parts[1])? }
+    let axis_str = parts[2].trim().clone()
+    let axis: Option<Ref> = if axis_str == "$" {
+        Option.None
+    } else {
+        Option.Some(Ref { id: parse_ref_int(axis_str)? })
+    }
+    Axis1Placement.new(name, location, axis)
+}
+
+fn parse_axis2_placement_2d(args: str) -> Axis2Placement2D fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    let name = strip_quotes(parts[0])
+    let location = Ref { id: parse_ref_int(parts[1])? }
+    let dir_str = parts[2].trim().clone()
+    let ref_direction: Option<Ref> = if dir_str == "$" {
+        Option.None
+    } else {
+        Option.Some(Ref { id: parse_ref_int(dir_str)? })
+    }
+    Axis2Placement2D.new(name, location, ref_direction)
+}
+
+fn parse_axis2_placement_3d(args: str) -> Axis2Placement3D fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() < 4 {
+        fail parse_err_plain()
+    }
+    let name = strip_quotes(parts[0])
+    let location = Ref { id: parse_ref_int(parts[1])? }
+    let axis = Ref { id: parse_ref_int(parts[2])? }
+    let ref_direction = Ref { id: parse_ref_int(parts[3])? }
+    Axis2Placement3D.new(name, location, axis, ref_direction)
+}
+
+fn parse_plane(args: str) -> Plane fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 2 {
+        fail parse_err_plain()
+    }
+    Plane.new(strip_quotes(parts[0]), Ref { id: parse_ref_int(parts[1])? })
+}
+
+fn parse_vector(args: str) -> Vector fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    Vector.new(
+        strip_quotes(parts[0]),
+        Ref { id: parse_ref_int(parts[1])? },
+        parse_double(parts[2])?,
+    )
+}
+
+fn parse_line(args: str) -> Line fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    Line.new(
+        strip_quotes(parts[0]),
+        Ref { id: parse_ref_int(parts[1])? },
+        Ref { id: parse_ref_int(parts[2])? },
+    )
+}
+
+fn parse_circle(args: str) -> Circle fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    Circle.new(
+        strip_quotes(parts[0]),
+        Ref { id: parse_ref_int(parts[1])? },
+        parts[2].trim().clone(),
+    )
+}
+
+fn parse_color_rgb(args: str) -> ColorRgb fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 4 {
+        fail parse_err_plain()
+    }
+    ColorRgb.new(
+        strip_quotes(parts[0]),
+        parse_double(parts[1])?,
+        parse_double(parts[2])?,
+        parse_double(parts[3])?,
+    )
+}
+
+fn parse_product(args: str) -> Product fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 4 {
+        fail parse_err_plain()
+    }
+    Product.new(
+        strip_quotes(parts[0]),
+        strip_quotes(parts[1]),
+        strip_quotes(parts[2]),
+        parse_refs(parts[3])?,
+    )
+}
+
+fn parse_representation(args: str) -> Representation fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    Representation.new(
+        strip_quotes(parts[0]),
+        parse_refs(parts[1])?,
+        Ref { id: parse_ref_int(parts[2])? },
+    )
+}
+
+fn parse_shape_representation(args: str) -> ShapeRepresentation fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    ShapeRepresentation.new(
+        strip_quotes(parts[0]),
+        parse_refs(parts[1])?,
+        Ref { id: parse_ref_int(parts[2])? },
+    )
+}
+
+fn parse_advanced_brep_shape_representation(
+    args: str,
+) -> AdvancedBrepShapeRepresentation fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    AdvancedBrepShapeRepresentation.new(
+        strip_quotes(parts[0]),
+        parse_refs(parts[1])?,
+        Ref { id: parse_ref_int(parts[2])? },
+    )
+}
+
+fn parse_csg_shape_representation(args: str) -> CsgShapeRepresentation fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    CsgShapeRepresentation.new(
+        strip_quotes(parts[0]),
+        parse_refs(parts[1])?,
+        Ref { id: parse_ref_int(parts[2])? },
+    )
+}
+
+fn parse_shape_definition_representation(
+    args: str,
+) -> ShapeDefinitionRepresentation fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 2 {
+        fail parse_err_plain()
+    }
+    ShapeDefinitionRepresentation.new(
+        Ref { id: parse_ref_int(parts[0])? },
+        Ref { id: parse_ref_int(parts[1])? },
+    )
+}
+
+fn parse_manifold_solid_brep(args: str) -> ManifoldSolidBrep fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 2 {
+        fail parse_err_plain()
+    }
+    ManifoldSolidBrep.new(strip_quotes(parts[0]), Ref { id: parse_ref_int(parts[1])? })
+}
+
+fn parse_brep_with_voids(args: str) -> BrepWithVoids fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    BrepWithVoids.new(
+        strip_quotes(parts[0]),
+        Ref { id: parse_ref_int(parts[1])? },
+        parse_refs(parts[2])?,
+    )
+}
+
+fn parse_closed_shell(args: str) -> ClosedShell fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 2 {
+        fail parse_err_plain()
+    }
+    ClosedShell.new(strip_quotes(parts[0]), parse_refs(parts[1])?)
+}
+
+fn parse_open_shell(args: str) -> OpenShell fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 2 {
+        fail parse_err_plain()
+    }
+    OpenShell.new(strip_quotes(parts[0]), parse_refs(parts[1])?)
+}
+
+fn parse_advanced_face(args: str) -> AdvancedFace fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 4 {
+        fail parse_err_plain()
+    }
+    AdvancedFace.new(
+        strip_quotes(parts[0]),
+        parse_refs(parts[1])?,
+        Ref { id: parse_ref_int(parts[2])? },
+        parse_step_bool(parts[3])?,
+    )
+}
+
+fn parse_face_surface(args: str) -> FaceSurface fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 4 {
+        fail parse_err_plain()
+    }
+    FaceSurface.new(
+        strip_quotes(parts[0]),
+        parse_refs(parts[1])?,
+        Ref { id: parse_ref_int(parts[2])? },
+        parse_step_bool(parts[3])?,
+    )
+}
+
+fn parse_face_outer_bound(args: str) -> FaceOuterBound fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    FaceOuterBound.new(
+        strip_quotes(parts[0]),
+        Ref { id: parse_ref_int(parts[1])? },
+        parse_step_bool(parts[2])?,
+    )
+}
+
+fn parse_face_bound(args: str) -> FaceBound fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    FaceBound.new(
+        strip_quotes(parts[0]),
+        Ref { id: parse_ref_int(parts[1])? },
+        parse_step_bool(parts[2])?,
+    )
+}
+
+fn parse_edge_loop(args: str) -> EdgeLoop fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 2 {
+        fail parse_err_plain()
+    }
+    EdgeLoop.new(strip_quotes(parts[0]), parse_refs(parts[1])?)
+}
+
+fn parse_oriented_edge(args: str) -> OrientedEdge fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 5 {
+        fail parse_err_plain()
+    }
+    OrientedEdge.new(
+        strip_quotes(parts[0]),
+        parts[1].trim().clone(),
+        parts[2].trim().clone(),
+        Ref { id: parse_ref_int(parts[3])? },
+        parse_step_bool(parts[4])?,
+    )
+}
+
+fn parse_edge_curve(args: str) -> EdgeCurve fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 5 {
+        fail parse_err_plain()
+    }
+    EdgeCurve.new(
+        strip_quotes(parts[0]),
+        Ref { id: parse_ref_int(parts[1])? },
+        Ref { id: parse_ref_int(parts[2])? },
+        Ref { id: parse_ref_int(parts[3])? },
+        parse_step_bool(parts[4])?,
+    )
+}
+
+fn parse_vertex_point(args: str) -> VertexPoint fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 2 {
+        fail parse_err_plain()
+    }
+    VertexPoint.new(strip_quotes(parts[0]), Ref { id: parse_ref_int(parts[1])? })
+}
+
+fn parse_typed_entity(name: str, args: str) -> Option<AnyEntity> fails { StepParseErrorInfo } {
+    if name == "CARTESIAN_POINT" {
+        Option.Some(any_entity_cartesian_point(parse_cartesian_point(args)?))
+    } else if name == "DIRECTION" {
+        Option.Some(any_entity_direction(parse_direction(args)?))
+    } else if name == "AXIS1_PLACEMENT" {
+        Option.Some(any_entity_axis1_placement(parse_axis1_placement(args)?))
+    } else if name == "AXIS2_PLACEMENT_2D" {
+        Option.Some(any_entity_axis2_placement_2d(parse_axis2_placement_2d(args)?))
+    } else if name == "AXIS2_PLACEMENT_3D" {
+        Option.Some(any_entity_axis2_placement_3d(parse_axis2_placement_3d(args)?))
+    } else if name == "PLANE" {
+        Option.Some(any_entity_plane(parse_plane(args)?))
+    } else if name == "VECTOR" {
+        Option.Some(any_entity_vector(parse_vector(args)?))
+    } else if name == "LINE" {
+        Option.Some(any_entity_line(parse_line(args)?))
+    } else if name == "CIRCLE" {
+        Option.Some(any_entity_circle(parse_circle(args)?))
+    } else if name == "COLOUR_RGB" {
+        Option.Some(any_entity_color_rgb(parse_color_rgb(args)?))
+    } else if name == "PRODUCT" {
+        Option.Some(any_entity_product(parse_product(args)?))
+    } else if name == "REPRESENTATION" {
+        Option.Some(any_entity_representation(parse_representation(args)?))
+    } else if name == "SHAPE_REPRESENTATION" {
+        Option.Some(any_entity_shape_representation(parse_shape_representation(args)?))
+    } else if name == "ADVANCED_BREP_SHAPE_REPRESENTATION" {
+        Option.Some(any_entity_advanced_brep_shape_representation(
+            parse_advanced_brep_shape_representation(args)?
+        ))
+    } else if name == "CSG_SHAPE_REPRESENTATION" {
+        Option.Some(any_entity_csg_shape_representation(parse_csg_shape_representation(args)?))
+    } else if name == "SHAPE_DEFINITION_REPRESENTATION" {
+        Option.Some(any_entity_shape_definition_representation(
+            parse_shape_definition_representation(args)?
+        ))
+    } else if name == "MANIFOLD_SOLID_BREP" {
+        Option.Some(any_entity_manifold_solid_brep(parse_manifold_solid_brep(args)?))
+    } else if name == "BREP_WITH_VOIDS" {
+        Option.Some(any_entity_brep_with_voids(parse_brep_with_voids(args)?))
+    } else if name == "CLOSED_SHELL" {
+        Option.Some(any_entity_closed_shell(parse_closed_shell(args)?))
+    } else if name == "OPEN_SHELL" {
+        Option.Some(any_entity_open_shell(parse_open_shell(args)?))
+    } else if name == "ADVANCED_FACE" {
+        Option.Some(any_entity_advanced_face(parse_advanced_face(args)?))
+    } else if name == "FACE_SURFACE" {
+        Option.Some(any_entity_face_surface(parse_face_surface(args)?))
+    } else if name == "FACE_OUTER_BOUND" {
+        Option.Some(any_entity_face_outer_bound(parse_face_outer_bound(args)?))
+    } else if name == "FACE_BOUND" {
+        Option.Some(any_entity_face_bound(parse_face_bound(args)?))
+    } else if name == "EDGE_LOOP" {
+        Option.Some(any_entity_edge_loop(parse_edge_loop(args)?))
+    } else if name == "ORIENTED_EDGE" {
+        Option.Some(any_entity_oriented_edge(parse_oriented_edge(args)?))
+    } else if name == "EDGE_CURVE" {
+        Option.Some(any_entity_edge_curve(parse_edge_curve(args)?))
+    } else if name == "VERTEX_POINT" {
+        Option.Some(any_entity_vertex_point(parse_vertex_point(args)?))
+    } else {
+        Option.None
+    }
+}
+
+fn split_complex_parts(inner: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let n = inner.len()
+    let i = 0u64
+    while i < n {
+        while i < n && (inner.byte(i) == 32u8 || inner.byte(i) == 9u8 ||
+            inner.byte(i) == 10u8 || inner.byte(i) == 13u8) {
+            i = i + 1
+        }
+        if i >= n {
+            break
+        }
+        let start = i
+        let in_str = false
+        let depth = 0u64
+        while i < n {
+            let ci = inner.byte(i)
+            if ci == 39u8 {
+                if in_str {
+                    if i + 1 < n && inner.byte(i + 1) == 39u8 {
+                        i = i + 2
+                        continue
+                    }
+                    in_str = false
+                } else {
+                    in_str = true
+                }
+                i = i + 1
+                continue
+            }
+            if !in_str {
+                if ci == 40u8 {
+                    depth = depth + 1
+                } else if ci == 41u8 {
+                    if depth > 0 {
+                        depth = depth - 1
+                    }
+                    if depth == 0 {
+                        i = i + 1
+                        break
+                    }
+                }
+            }
+            i = i + 1
+        }
+        out.push(inner[start..i].trim().clone())
+    }
+    out
+}
+
+fn parse_complex_instance(args: str) -> ComplexInstance fails { StepParseErrorInfo } {
+    let t = args.trim().clone()
+    if t.len() < 2 || t.byte(0) != 40u8 || t.byte(t.len() - 1) != 41u8 {
+        fail parse_err_plain()
+    }
+    let inner = t[1..t.len() - 1].clone()
+    let part_strs = split_complex_parts(inner)
+    let parts: Vec<ComplexPart> = []
+    let n = part_strs.len()
+    for i in 0..n {
+        let s = part_strs[i].clone()
+        let lp = match find_str(s, "(") {
+            Option.Some(j) => j
+            Option.None => {
+                fail parse_err_plain()
+                0u64
+            }
+        }
+        let name = s[..lp].trim().clone()
+        let a = s[lp..].trim().clone()
+        parts.push(ComplexPart.new(name, a))
+    }
+    ComplexInstance.new(parts)
+}
+
+pub fn parse_repository_from_string(content: str) -> Repository fails { StepParseErrorInfo } {
+    let normalized = content.replace("\r", "")
+    let cleaned = strip_step_comments(normalized)?
+    let header = match extract_header_section(cleaned)? {
+        Option.Some(h) => parse_header_section(h)
+        Option.None => HeaderSection.empty()
+    }
+    let (data_section, base_line, base_col) = extract_data_section_with_pos(cleaned)?
+    let rows = tokenize_step_data_section_with_base(data_section, base_line, base_col)?
+    let repo = Repository.new()
+    let n = rows.len()
+    for i in 0..n {
+        let row = rows[i].clone()
+        if row.name == "__COMPLEX__" {
+            let entity = any_entity_complex_instance(parse_complex_instance(row.args)?)
+            repo = repo.insert_with_id(row.id, entity)
+        } else {
+            let entity = match parse_typed_entity(row.name, row.args)? {
+                Option.Some(e) => e
+                Option.None => any_entity_raw_entity(RawEntity.new(row.name.clone(), row.args.clone()))
+            }
+            repo = repo.insert_with_id(row.id, entity)
+        }
+    }
+    repo.set_header(header)
+}
+
+pub fn parse_repository_from_string_result(content: str) -> ParseRepositoryResult {
+    let result: ParseRepositoryResult = try {
+        ParseRepositoryResult.Ok { repo: parse_repository_from_string(content)? }
+    } catch {
+        StepParseErrorInfo { message, line, col, stmt } => ParseRepositoryResult.Err {
+            info: StepParseErrorInfo { message, line, col, stmt }
+        }
+    }
+    result
+}
+
+/// Parse a STEP file and keep entities whose typed decoder rejects the standard spelling as
+/// lossless `RawEntity` values. Tokenizer and grammar errors still fail.
+pub fn parse_repository_from_string_lenient(content: str) -> Repository fails { StepParseErrorInfo } {
+    let normalized = content.replace("\r", "")
+    let cleaned = strip_step_comments(normalized)?
+    let header = match extract_header_section(cleaned)? {
+        Option.Some(h) => parse_header_section(h)
+        Option.None => HeaderSection.empty()
+    }
+    let (data_section, base_line, base_col) = extract_data_section_with_pos(cleaned)?
+    let rows = tokenize_step_data_section_with_base(data_section, base_line, base_col)?
+    let repo = Repository.new()
+    let n = rows.len()
+    for i in 0..n {
+        let row = rows[i].clone()
+        if row.name == "__COMPLEX__" {
+            let parsed: Option<ComplexInstance> = try {
+                Option.Some(parse_complex_instance(row.args)?)
+            } catch {
+                StepParseErrorInfo { .. } => Option.None
+            }
+            let entity = match parsed {
+                Option.Some(ci) => any_entity_complex_instance(ci)
+                Option.None => any_entity_raw_entity(RawEntity.new("", row.args.clone()))
+            }
+            repo = repo.insert_with_id(row.id, entity)
+        } else {
+            let parsed: Option<Option<AnyEntity>> = try {
+                Option.Some(parse_typed_entity(row.name, row.args)?)
+            } catch {
+                StepParseErrorInfo { .. } => Option.None
+            }
+            let entity = match parsed {
+                Option.Some(Option.Some(e)) => e
+                _ => any_entity_raw_entity(RawEntity.new(row.name.clone(), row.args.clone()))
+            }
+            repo = repo.insert_with_id(row.id, entity)
+        }
+    }
+    repo.set_header(header)
+}
+
+/// Non-raising lenient parse wrapper.
+pub fn parse_repository_from_string_lenient_result(content: str) -> ParseRepositoryResult {
+    let result: ParseRepositoryResult = try {
+        ParseRepositoryResult.Ok { repo: parse_repository_from_string_lenient(content)? }
+    } catch {
+        StepParseErrorInfo { message, line, col, stmt } => ParseRepositoryResult.Err {
+            info: StepParseErrorInfo { message, line, col, stmt }
+        }
+    }
+    result
+}
+
+/// Parse STEP text into a repository (`Ok`/`Err` result form).
+pub fn Repository.from_string_result(text: str) -> ParseRepositoryResult {
+    parse_repository_from_string_result(text)
+}
+
+/// Parse STEP text into a repository, failing with structured parse info.
+pub fn Repository.from_string(text: str) -> Repository fails { StepParseErrorInfo } {
+    parse_repository_from_string(text)?
+}

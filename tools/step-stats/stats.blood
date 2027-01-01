@@ -1,0 +1,282 @@
+namespace step_stats
+
+/// Structural counts and point bounding box of a STEP file.
+pub struct StepStats {
+    pub bytes: u64
+    pub advanced_face: u64
+    pub closed_shell: u64
+    pub open_shell: u64
+    pub manifold_solid_brep: u64
+    pub brep_with_voids: u64
+    pub cartesian_point: u64
+    pub edge_curve: u64
+    pub vertex_point: u64
+    pub circle: u64
+    pub line: u64
+    pub plane: u64
+    pub cylinder: u64
+    pub cone: u64
+    pub sphere: u64
+    pub torus: u64
+    pub bspline: u64
+    pub surface_of_revolution: u64
+    pub surface_of_linear_extrusion: u64
+    pub bbox: Option<(f64, f64, f64, f64, f64, f64)>
+}
+
+/// Counts of the structural and analytic-surface entity names.
+struct NameCounts {
+    advanced_face: u64
+    closed_shell: u64
+    open_shell: u64
+    manifold_solid_brep: u64
+    brep_with_voids: u64
+    cartesian_point: u64
+    edge_curve: u64
+    vertex_point: u64
+    circle: u64
+    line: u64
+    plane: u64
+    cylinder: u64
+    cone: u64
+    sphere: u64
+    torus: u64
+    bspline: u64
+    surface_of_revolution: u64
+    surface_of_linear_extrusion: u64
+}
+
+fn empty_counts() -> NameCounts {
+    NameCounts {
+        advanced_face: 0
+        closed_shell: 0
+        open_shell: 0
+        manifold_solid_brep: 0
+        brep_with_voids: 0
+        cartesian_point: 0
+        edge_curve: 0
+        vertex_point: 0
+        circle: 0
+        line: 0
+        plane: 0
+        cylinder: 0
+        cone: 0
+        sphere: 0
+        torus: 0
+        bspline: 0
+        surface_of_revolution: 0
+        surface_of_linear_extrusion: 0
+    }
+}
+
+/// Parse STEP text leniently and count structural entities plus the point bounding box.
+pub fn analyze_text(text: str, bytes: u64) -> Result<StepStats, step.StepParseErrorInfo> {
+    let repo = match step.parse_repository_from_string_lenient_result(text) {
+        step.ParseRepositoryResult.Ok { repo } => repo
+        step.ParseRepositoryResult.Err { info } => return Result.Err { error: info }
+    }
+    let counts = empty_counts()
+    let bx0 = 1.0e300
+    let bx1 = -1.0e300
+    let by0 = 1.0e300
+    let by1 = -1.0e300
+    let bz0 = 1.0e300
+    let bz1 = -1.0e300
+    let n = repo.entries.len()
+    for i in 0..n {
+        let entry = repo.entries[i]
+        match entry.entity.clone() {
+            step.AnyEntity.CartesianPoint(p) => {
+                if p.coordinates.len() >= 3 {
+                    let x = p.coordinates[0]
+                    let y = p.coordinates[1]
+                    let z = p.coordinates[2]
+                    if x < bx0 {
+                        bx0 = x
+                    }
+                    if x > bx1 {
+                        bx1 = x
+                    }
+                    if y < by0 {
+                        by0 = y
+                    }
+                    if y > by1 {
+                        by1 = y
+                    }
+                    if z < bz0 {
+                        bz0 = z
+                    }
+                    if z > bz1 {
+                        bz1 = z
+                    }
+                }
+            }
+            _ => ()
+        }
+        let name = entry.entity.type_name()
+        if name == "ADVANCED_FACE" {
+            counts.advanced_face = counts.advanced_face + 1
+        } else if name == "CLOSED_SHELL" {
+            counts.closed_shell = counts.closed_shell + 1
+        } else if name == "OPEN_SHELL" {
+            counts.open_shell = counts.open_shell + 1
+        } else if name == "MANIFOLD_SOLID_BREP" {
+            counts.manifold_solid_brep = counts.manifold_solid_brep + 1
+        } else if name == "BREP_WITH_VOIDS" {
+            counts.brep_with_voids = counts.brep_with_voids + 1
+        } else if name == "CARTESIAN_POINT" {
+            counts.cartesian_point = counts.cartesian_point + 1
+        } else if name == "EDGE_CURVE" {
+            counts.edge_curve = counts.edge_curve + 1
+        } else if name == "VERTEX_POINT" {
+            counts.vertex_point = counts.vertex_point + 1
+        } else if name == "CIRCLE" {
+            counts.circle = counts.circle + 1
+        } else if name == "LINE" {
+            counts.line = counts.line + 1
+        } else if name == "PLANE" {
+            counts.plane = counts.plane + 1
+        } else if name == "CYLINDRICAL_SURFACE" {
+            counts.cylinder = counts.cylinder + 1
+        } else if name == "CONICAL_SURFACE" {
+            counts.cone = counts.cone + 1
+        } else if name == "SPHERICAL_SURFACE" {
+            counts.sphere = counts.sphere + 1
+        } else if name == "TOROIDAL_SURFACE" {
+            counts.torus = counts.torus + 1
+        } else if name == "B_SPLINE_SURFACE" || name == "B_SPLINE_SURFACE_WITH_KNOTS" ||
+            name == "RATIONAL_B_SPLINE_SURFACE" {
+            counts.bspline = counts.bspline + 1
+        } else if name == "SURFACE_OF_REVOLUTION" {
+            counts.surface_of_revolution = counts.surface_of_revolution + 1
+        } else if name == "SURFACE_OF_LINEAR_EXTRUSION" {
+            counts.surface_of_linear_extrusion = counts.surface_of_linear_extrusion + 1
+        }
+    }
+    let bbox: Option<(f64, f64, f64, f64, f64, f64)> = if counts.cartesian_point > 0 && bx0 <= bx1 {
+        Option.Some((bx0, bx1, by0, by1, bz0, bz1))
+    } else {
+        Option.None
+    }
+    Result.Ok {
+        value: StepStats {
+            bytes
+            advanced_face: counts.advanced_face
+            closed_shell: counts.closed_shell
+            open_shell: counts.open_shell
+            manifold_solid_brep: counts.manifold_solid_brep
+            brep_with_voids: counts.brep_with_voids
+            cartesian_point: counts.cartesian_point
+            edge_curve: counts.edge_curve
+            vertex_point: counts.vertex_point
+            circle: counts.circle
+            line: counts.line
+            plane: counts.plane
+            cylinder: counts.cylinder
+            cone: counts.cone
+            sphere: counts.sphere
+            torus: counts.torus
+            bspline: counts.bspline
+            surface_of_revolution: counts.surface_of_revolution
+            surface_of_linear_extrusion: counts.surface_of_linear_extrusion
+            bbox
+        }
+    }
+}
+
+fn jstr(s: str) -> str {
+    s.replace("\\", "\\\\").replace("\"", "\\\"")
+}
+
+fn jnum(x: f64) -> str {
+    if std.f64.is_nan(x) || x > 1.0e308 || x < -1.0e308 {
+        "null"
+    } else {
+        "${x}"
+    }
+}
+
+fn bbox_json(b: Option<(f64, f64, f64, f64, f64, f64)>) -> str {
+    match b {
+        Option.Some(box) => {
+            let (x0, x1, y0, y1, z0, z1) = box
+            "[${jnum(x0)}, ${jnum(x1)}, ${jnum(y0)}, ${jnum(y1)}, ${jnum(z0)}, ${jnum(z1)}]"
+        }
+        Option.None => "null"
+    }
+}
+
+/// JSON document matching the sibling `step-stats --json` output.
+pub fn stats_json(path: str, stats: StepStats, file_bytes: u64) -> str {
+    let solids = stats.manifold_solid_brep + stats.brep_with_voids
+    "{\"path\": \"${jstr(path)}\", \"bytes\": ${file_bytes}, \"entities\": {\"ADVANCED_FACE\": ${stats.advanced_face}, \"CLOSED_SHELL\": ${stats.closed_shell}, \"OPEN_SHELL\": ${stats.open_shell}, \"MANIFOLD_SOLID_BREP\": ${stats.manifold_solid_brep}, \"BREP_WITH_VOIDS\": ${stats.brep_with_voids}, \"CARTESIAN_POINT\": ${stats.cartesian_point}, \"EDGE_CURVE\": ${stats.edge_curve}, \"VERTEX_POINT\": ${stats.vertex_point}, \"CIRCLE\": ${stats.circle}, \"LINE\": ${stats.line}}, \"surfaces\": {\"plane\": ${stats.plane}, \"cylinder\": ${stats.cylinder}, \"cone\": ${stats.cone}, \"sphere\": ${stats.sphere}, \"torus\": ${stats.torus}, \"bspline\": ${stats.bspline}, \"surface_of_revolution\": ${stats.surface_of_revolution}, \"surface_of_linear_extrusion\": ${stats.surface_of_linear_extrusion}}, \"solids\": ${solids}, \"shells\": ${stats.closed_shell}, \"bbox_from_points_mm\": ${bbox_json(stats.bbox)}, \"note\": \"bbox_from_points is not a trimmed-geometry bounding box\"}"
+}
+
+/// Human-readable report matching the sibling `step-stats` text output.
+pub fn stats_text(path: str, stats: StepStats) -> str {
+    let solids = stats.manifold_solid_brep + stats.brep_with_voids
+    let s = "path: ${path}\n"
+    s.push("bytes: ${stats.bytes}\n")
+    s.push("entities:\n")
+    s.push("  ADVANCED_FACE: ${stats.advanced_face}\n")
+    s.push("  CLOSED_SHELL: ${stats.closed_shell}\n")
+    s.push("  OPEN_SHELL: ${stats.open_shell}\n")
+    s.push("  MANIFOLD_SOLID_BREP: ${stats.manifold_solid_brep}\n")
+    s.push("  BREP_WITH_VOIDS: ${stats.brep_with_voids}\n")
+    s.push("  CARTESIAN_POINT: ${stats.cartesian_point}\n")
+    s.push("  EDGE_CURVE: ${stats.edge_curve}\n")
+    s.push("  VERTEX_POINT: ${stats.vertex_point}\n")
+    s.push("  CIRCLE: ${stats.circle}\n")
+    s.push("  LINE: ${stats.line}\n")
+    s.push("surfaces:\n")
+    s.push("  plane: ${stats.plane}\n")
+    s.push("  cylinder: ${stats.cylinder}\n")
+    s.push("  cone: ${stats.cone}\n")
+    s.push("  sphere: ${stats.sphere}\n")
+    s.push("  torus: ${stats.torus}\n")
+    s.push("  bspline: ${stats.bspline}\n")
+    s.push("  surface_of_revolution: ${stats.surface_of_revolution}\n")
+    s.push("  surface_of_linear_extrusion: ${stats.surface_of_linear_extrusion}\n")
+    s.push("solids: ${solids}\n")
+    s.push("shells: ${stats.closed_shell}\n")
+    s.push("bbox_from_points_mm: ${bbox_json(stats.bbox)}\n")
+    s.push("note: bbox_from_points is not a trimmed-geometry bounding box")
+    s
+}
+
+/// Synthetic STEP text used by tool self-tests.
+pub fn self_test_step_text() -> str {
+    "ISO-10303-21;\nDATA;\n#1=CARTESIAN_POINT('',(0.,0.,0.));\n#2=CARTESIAN_POINT('',(10.,20.,30.));\n#3=DIRECTION('',(1.,0.,0.));\n#4=LINE('',#1,#3);\n#5=CIRCLE('',#1,2.);\nENDSEC;\nEND-ISO-10303-21;\n"
+}
+
+/// Run the built-in self-test, returning an error message on failure.
+pub fn run_self_test() -> Result<(), str> {
+    let text = self_test_step_text()
+    let stats = match analyze_text(text, text.len()) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error: step.format_step_parse_error(error) }
+    }
+    if stats.cartesian_point != 2 || stats.line != 1 || stats.circle != 1 ||
+        stats.advanced_face != 0 {
+        return Result.Err { error: "self-test failed: synthetic entity counts" }
+    }
+    match stats.bbox {
+        Option.Some((x0, x1, _y0, y1, _z0, z1)) => {
+            if std.f64.abs(x0 - 0.0) > step.TOL_1E9 ||
+                std.f64.abs(x1 - 10.0) > step.TOL_1E9 ||
+                std.f64.abs(y1 - 20.0) > step.TOL_1E9 ||
+                std.f64.abs(z1 - 30.0) > step.TOL_1E9 {
+                return Result.Err { error: "self-test failed: synthetic point bbox" }
+            }
+        }
+        Option.None => {
+            return Result.Err { error: "self-test failed: synthetic point bbox missing" }
+        }
+    }
+    Result.Ok { value: () }
+}
+
+/// Help text for the `step-stats` CLI.
+pub fn help_text() -> str {
+    "tools/step-stats — parse-only STEP structure inspection\n\nUsage:\n  blood run tools/step-stats -- <file.step> [--json]\n  blood run tools/step-stats -- --self-test\n\nOutput:\n  - file path and size\n  - entity counts (ADVANCED_FACE, CLOSED_SHELL, MANIFOLD_SOLID_BREP,\n    CARTESIAN_POINT, EDGE_CURVE, CIRCLE, LINE, VERTEX_POINT, ...)\n  - surface counts (plane, cylinder, cone, sphere, torus, bspline,\n    surface_of_revolution, surface_of_linear_extrusion)\n  - solid and shell counts\n  - bbox_from_points_mm from every CARTESIAN_POINT\n\nLimitation: this is a structural parser. It does not tessellate, trim,\nor compute true sections; bbox_from_points is not a trimmed-geometry\nbounding box."
+}

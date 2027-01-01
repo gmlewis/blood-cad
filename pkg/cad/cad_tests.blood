@@ -72,6 +72,7 @@ test "component compile builds links, joints and URDF" {
 }
 
 test "component step export via kernel" {
+    provide { std.sys.Host } {
     provide { kernel.Solidcore } {
         let comp = Component.new("part")
             .add_body(BodyPart.box_mm("block", 30.0, 20.0, 10.0))
@@ -84,6 +85,7 @@ test "component step export via kernel" {
         let rep = comp.analyze()
         assert rep.total_mass_kg > 0.0
         assert rep.text.contains("joints:")
+    }
     }
 }
 

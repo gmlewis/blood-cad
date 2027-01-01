@@ -19,6 +19,25 @@ pub fn body_passes_detail_cap(body: BodyPart, cap: Option<DetailLevel>) -> bool 
     }
 }
 
+/// Rewrites the product names embedded in an imported STEP node to `name`.
+pub fn rename_imported_node(move node: brep.SceneNode, name: str) -> brep.SceneNode {
+    match node.shape.clone() {
+        brep.Shape.ImportedStep { text } => {
+            match step.ImportedStep.from_string(text, "") {
+                Result.Ok { value } => {
+                    let renamed = value.renamed(name)
+                    brep.Shape.imported_step(renamed.to_step_file())
+                        .with_name(name.clone())
+                        .with_color(node.color)
+                        .with_placement(node.placement)
+                }
+                Result.Err { .. } => node.with_name(name.clone()),
+            }
+        }
+        _ => node.with_name(name.clone()),
+    }
+}
+
 /// World-posed solid design nodes for every body of a compiled model (`scale` applies
 /// explosion offsets; 0 gives the assembled view).
 fn model_to_design(m: CompiledModel, scale_offset: bool, cap: Option<DetailLevel>) -> brep.Design {
@@ -33,10 +52,10 @@ fn model_to_design(m: CompiledModel, scale_offset: bool, cap: Option<DetailLevel
             if !body_passes_detail_cap(b, cap) {
                 continue
             }
-            let name = if b.name.is_empty() { "${link.name}_body" } else { "${link.name}_${b.name}" }
+            let name = design_node_name(link.name, b)
             let old = b.body.placement
-            let node = b.body.clone().with_name(name).with_placement(world.compose(old))
-            nodes.push(node)
+            let placed = b.body.clone().with_placement(world.compose(old))
+            nodes.push(rename_imported_node(placed, name))
         }
     }
     brep.Design.new(m.name.clone()).with_description(m.description.clone()).add_all(nodes)
@@ -82,17 +101,17 @@ pub fn Component.to_design_posed(c: Component, joint_positions: Map<str, f64>) -
             .None => link.world
         }
         for b in link.bodies {
-            let name = if b.name.is_empty() { "${link.name}_body" } else { "${link.name}_${b.name}" }
+            let name = design_node_name(link.name, b)
             let old = b.body.placement
-            let node = b.body.clone().with_name(name).with_placement(world.compose(old))
-            nodes.push(node)
+            let placed = b.body.clone().with_placement(world.compose(old))
+            nodes.push(rename_imported_node(placed, name))
         }
     }
     brep.Design.new(model.name).with_description(model.description).add_all(nodes)
 }
 
 /// Write the assembled component as a STEP file (needs the native kernel).
-pub fn Component.write_step(c: Component, path: str) -> i32 needs { kernel.Solidcore } fails { kernel.Error } {
+pub fn Component.write_step(c: Component, path: str) -> i32 needs { kernel.Solidcore, std.sys.Fs } fails { kernel.Error } {
     let model = c.compile()
     if model.links.len() > 1 {
         model.to_assembly_spec().write_step(path)?
@@ -102,29 +121,30 @@ pub fn Component.write_step(c: Component, path: str) -> i32 needs { kernel.Solid
 }
 
 /// Write the exploded component as a STEP file (needs the native kernel).
-pub fn Component.write_step_exploded(c: Component, path: str, scale: f64) -> i32 needs { kernel.Solidcore } fails { kernel.Error } {
+pub fn Component.write_step_exploded(c: Component, path: str, scale: f64) -> i32 needs { kernel.Solidcore, std.sys.Fs } fails { kernel.Error } {
     c.to_exploded_design(scale).write_step(path)?
 }
 
 /// Write the STEP file posed at `joint_positions` (URDF units).
 pub fn Component.write_step_posed(
     c: Component, path: str, joint_positions: Map<str, f64>,
-) -> i32 needs { kernel.Solidcore } fails { kernel.Error } {
+) -> i32 needs { kernel.Solidcore, std.sys.Fs } fails { kernel.Error } {
     c.to_design_posed(joint_positions).write_step(path)?
 }
 
 /// Write only the world-posed geometry of one link (used for `--posed-parts`).
 pub fn Component.write_link_step(
     c: Component, link_name: str, path: str,
-) -> i32 needs { kernel.Solidcore } fails { kernel.Error } {
+) -> i32 needs { kernel.Solidcore, std.sys.Fs } fails { kernel.Error } {
     let model = c.compile()
     let nodes: Vec<brep.SceneNode> = []
     for link in model.links {
         if link.name == link_name {
             for b in link.bodies.clone() {
-                let name = if b.name.is_empty() { "${link.name}_body" } else { "${link.name}_${b.name}" }
+                let name = design_node_name(link.name, b)
                 let old = b.body.placement
-                nodes.push(b.body.clone().with_name(name).with_placement(link.world.compose(old)))
+                let placed = b.body.clone().with_placement(link.world.compose(old))
+                nodes.push(rename_imported_node(placed, name))
             }
         }
     }

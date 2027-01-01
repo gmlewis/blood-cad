@@ -19,34 +19,16 @@ pub fn fmt_num(n: f64) -> str {
     if std.f64.abs(n) < 1.0e-12 {
         return "0.0"
     }
-    if n == std.f64.floor(n) && std.f64.abs(n) < 1.0e15 {
+    if n == std.f64.floor(n) {
         return "${n.to_i64()}.0"
     }
-    let neg = n < 0.0
-    let a = std.f64.abs(n)
-    let exp = 0i64
-    while a >= 10.0 {
-        a = a / 10.0
-        exp += 1
-    }
-    while a < 1.0 {
-        a = a * 10.0
-        exp -= 1
-    }
-    let rounded = std.f64.round(a * 1.0e12) / 1.0e12
-    let raw = geom.fmt_fixed(rounded, 12)
-    let end = raw.len()
-    let cut = loop (i: u64 = end) {
-        if i > 2 && raw[i - 1..i] == "0" { continue(i - 1) }
-        if i > 1 && raw[i - 1..i] == "." { break i - 1 }
-        break i
-    }
-    let mant = raw[..cut].clone()
-    let mant_iso = if mant.contains(".") { mant } else { "${mant}.0" }
-    let prefix = if neg { "-" } else { "" }
-    if exp == 0 {
-        "${prefix}${mant_iso}"
+    let s = "${n}".replace("e", "E")
+    let parts = s.split("E")
+    if parts.len() == 2 {
+        let mant = parts[0].clone()
+        let mant_iso = if mant.contains(".") { mant } else { "${mant}.0" }
+        "${mant_iso}E${parts[1]}"
     } else {
-        "${prefix}${mant_iso}E${exp}"
+        s
     }
 }

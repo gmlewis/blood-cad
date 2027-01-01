@@ -1,9 +1,11 @@
 /// `step`: STEP (ISO 10303-21) text encoding helpers shared by exporters: string quoting,
 /// conforming real formatting, numeric tolerances, entity ids/references and verbatim unknown
-/// entities.
+/// entities, plus a lossless Part-21 tokenizer/parser, header model, entity repository with
+/// graph queries, and the `ImportedStep` query/edit API.
 Package {
     name: "step"
     version: "0.1.0"
     deps: [Dep { name: "geom" }]
     caps: []
+    test_caps: [.Fs]
 }

@@ -1,0 +1,72 @@
+namespace step_stats
+
+/// Parse-only STEP structure introspection CLI: `step-stats <file.step> [--json]`.
+pub fn main() -> u8 needs { std.sys.Host } {
+    let args = std.os.args()
+    let show_json = false
+    let path: Option<str> = Option.None
+    let i = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        if arg == "--help" || arg == "-h" {
+            std.sys.Stdio.write_out("${help_text()}\n") ?? ()
+            return 0
+        } else if arg == "--self-test" {
+            match run_self_test() {
+                Result.Ok { .. } => {
+                    std.sys.Stdio.write_out("self-test: ok\n") ?? ()
+                    return 0
+                }
+                Result.Err { error } => {
+                    std.sys.Stdio.eprintln("error: ${error}")
+                    return 1
+                }
+            }
+        } else if arg == "--json" {
+            show_json = true
+        } else if !arg.starts_with("-") && path.is_none() {
+            path = Option.Some(arg)
+        } else {
+            std.sys.Stdio.eprintln("error: unknown option '${arg}'")
+            return 2
+        }
+        i += 1
+    }
+    let file = match path {
+        Option.Some(p) => p
+        Option.None => {
+            std.sys.Stdio.eprintln("error: no STEP file given (see --help)")
+            return 2
+        }
+    }
+    let data: Vec<u8> = try {
+        std.sys.Fs.read(file)?
+    } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("error: cannot read ${file}")
+            return 1
+        }
+    }
+    let bytes = data.len()
+    let text: str = try {
+        std.text.from_utf8(data)?
+    } catch {
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("error: cannot decode ${file} as text")
+            return 1
+        }
+    }
+    let stats = match analyze_text(text, bytes) {
+        Result.Ok { value } => value
+        Result.Err { error } => {
+            std.sys.Stdio.eprintln("error: ${step.format_step_parse_error(error)}")
+            return 1
+        }
+    }
+    if show_json {
+        std.sys.Stdio.write_out("${stats_json(file, stats, bytes)}\n") ?? ()
+    } else {
+        std.sys.Stdio.write_out("${stats_text(file, stats)}\n") ?? ()
+    }
+    0
+}

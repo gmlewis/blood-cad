@@ -1,0 +1,113 @@
+namespace brep
+
+/// True when any node of the design is an imported STEP solid.
+pub fn Design.has_imported_step(d: Design) -> bool {
+    let n = d.nodes.len()
+    for i in 0..n {
+        match d.nodes[i].shape {
+            Shape.ImportedStep { .. } => return true
+            _ => ()
+        }
+    }
+    false
+}
+
+fn imported_repo_of_node(node: SceneNode) -> Option<step.Repository> {
+    match node.shape {
+        Shape.ImportedStep { text } => {
+            match step.ImportedStep.from_string(text, "") {
+                Result.Ok { value } => {
+                    let xformed = value.transformed(node.placement)
+                    let repo = xformed.repository()
+                    if node.name.is_empty() {
+                        Option.Some(repo)
+                    } else {
+                        Option.Some(repo.renamed(node.name))
+                    }
+                }
+                Result.Err { .. } => Option.None
+            }
+        }
+        _ => Option.None
+    }
+}
+
+fn imported_design_header(d: Design) -> step.HeaderSection {
+    let desc = step.FileDescription.new(
+        [provenance_description(d.description, d.command)], "2;1",
+    )
+    let file_name = step.FileName.new(
+        step.StringOrDollar.Str("${d.name}.step"),
+        step.StringOrDollar.Str(provenance_timestamp(d.timestamp)),
+        step.StringListOrDollar.List([]),
+        step.StringListOrDollar.List([]),
+        step.StringOrDollar.Str("blood-cad"),
+        step.StringOrDollar.Str("blood-cad"),
+        step.StringOrDollar.Str(""),
+    )
+    let schema = step.FileSchema.new(
+        ["AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 1 1 4 }"],
+    )
+    step.HeaderSection.new([
+        step.HeaderEntity.FileDescription(desc),
+        step.HeaderEntity.FileName(file_name),
+        step.HeaderEntity.FileSchema(schema),
+    ])
+}
+
+fn merge_repository_entries(move base: step.Repository, move part: step.Repository) -> (step.Repository, i64) {
+    let max_id = base.max_id()
+    let shifted = if max_id > 0 { part.shifted(max_id) } else { part }
+    let n = shifted.entries.len()
+    let out = base
+    for i in 0..n {
+        let entry = shifted.entries[i]
+        out = out.insert_with_id(entry.id, entry.entity.clone())
+    }
+    (out, out.max_id())
+}
+
+/// Build the flat STEP text for a design containing imported STEP nodes. Imported
+/// repositories keep their entities (products, colours, presentation) and have the node
+/// placement baked into their geometry; non-imported nodes are rendered through the kernel
+/// writer and merged with disjoint entity ids.
+fn imported_design_step_text(d: Design) -> str needs { kernel.Solidcore } fails { kernel.Error } {
+    let kernel_nodes: Vec<SceneNode> = []
+    let n = d.nodes.len()
+    for i in 0..n {
+        let node = d.nodes[i].clone()
+        match node.shape {
+            Shape.ImportedStep { .. } => ()
+            _ => kernel_nodes.push(node)
+        }
+    }
+    let combined: step.Repository = step.Repository.new()
+    if !kernel_nodes.is_empty() {
+        let sub_design = Design.new(d.name.clone())
+            .with_description(d.description.clone())
+            .add_all(kernel_nodes)
+        let text = sub_design.to_step_text()?
+        match step.parse_repository_from_string_result(text) {
+            step.ParseRepositoryResult.Ok { repo } => {
+                let (merged, _) = merge_repository_entries(combined, repo)
+                combined = merged
+            }
+            step.ParseRepositoryResult.Err { info } => {
+                return (fail kernel.Error.new(
+                    "imported design merge: ${step.format_step_parse_error(info)}",
+                ))
+            }
+        }
+    }
+    for i in 0..n {
+        let node = d.nodes[i].clone()
+        match imported_repo_of_node(node) {
+            Option.Some(repo) => {
+                let (merged, _) = merge_repository_entries(combined, repo)
+                combined = merged
+            }
+            Option.None => ()
+        }
+    }
+    combined.set_header(imported_design_header(d)).to_step_file()
+}

@@ -1,0 +1,358 @@
+namespace step
+
+/// One stored entity with its repository id.
+pub struct RepoEntry {
+    pub id: EntityId
+    pub entity: AnyEntity
+}
+
+/// An in-memory ISO 10303-21 entity graph: header plus entities in insertion order.
+pub struct Repository {
+    pub entries: Vec<RepoEntry>
+    pub header: HeaderSection
+    pub next_id: i64
+}
+
+pub fn Repository.new() -> Repository {
+    Repository { entries: [], header: HeaderSection.empty(), next_id: 1 }
+}
+
+pub fn Repository.get_header(r: Repository) -> HeaderSection {
+    r.header.clone()
+}
+
+/// Replace the stored header section and return the repository.
+pub fn Repository.set_header(move r: Repository, move header: HeaderSection) -> Repository {
+    Repository { header, ..r }
+}
+
+/// Number of entities currently stored in the repository.
+pub fn Repository.len(r: Repository) -> u64 {
+    r.entries.len()
+}
+
+/// Append `entity` under the next sequential id; returns the repository and the assigned id.
+pub fn Repository.add(move r: Repository, move entity: AnyEntity) -> (Repository, EntityId) {
+    let id = EntityId { value: r.next_id }
+    let entries = r.entries
+    entries.push(RepoEntry { id, entity })
+    (Repository { entries, next_id: r.next_id + 1, ..r }, id)
+}
+
+/// Insert `entity` under a caller-chosen `id`; advances the internal counter when `id` is at or
+/// past the next id so later `add` calls do not collide. First insert wins on lookup.
+pub fn Repository.insert_with_id(move r: Repository, id: EntityId, move entity: AnyEntity) -> Repository {
+    let entries = r.entries
+    entries.push(RepoEntry { id, entity })
+    let next_id = if id.value >= r.next_id { id.value + 1 } else { r.next_id }
+    Repository { entries, next_id, ..r }
+}
+
+fn Repository.find_index(r: Repository, id: EntityId) -> Option<u64> {
+    let n = r.entries.len()
+    for i in 0..n {
+        if r.entries[i].id.value == id.value {
+            return Option.Some(i)
+        }
+    }
+    Option.None
+}
+
+/// Look up the entity stored under `id`; returns `None` when no entity has that id.
+pub fn Repository.get(r: Repository, id: EntityId) -> Option<AnyEntity> {
+    match r.find_index(id) {
+        Option.Some(i) => Option.Some(r.entries[i].entity.clone())
+        Option.None => Option.None
+    }
+}
+
+/// Visit every entity in insertion order.
+pub fn Repository.each(r: Repository, f: fn(AnyEntity) -> ()) -> () {
+    let n = r.entries.len()
+    for i in 0..n {
+        f(r.entries[i].entity.clone())
+    }
+}
+
+/// Visit every entity with its id in insertion order.
+pub fn Repository.each_with_id(r: Repository, f: fn(EntityId, AnyEntity) -> ()) -> () {
+    let n = r.entries.len()
+    for i in 0..n {
+        f(r.entries[i].id, r.entries[i].entity.clone())
+    }
+}
+
+/// Deep copy of a repository.
+pub fn Repository.from_repository(r: Repository) -> Repository {
+    r.clone()
+}
+
+/// Ids referenced by the entity stored under `id`, or an empty list when absent.
+pub fn Repository.references_from(r: Repository, id: EntityId) -> Vec<EntityId> {
+    match r.get(id) {
+        Option.Some(e) => e.references()
+        Option.None => []
+    }
+}
+
+/// Ids of every entity that references `id`, in insertion order.
+pub fn Repository.referrers_of(r: Repository, id: EntityId) -> Vec<EntityId> {
+    let out: Vec<EntityId> = []
+    let n = r.entries.len()
+    for i in 0..n {
+        let entry = r.entries[i]
+        let refs = entry.entity.references()
+        let m = refs.len()
+        for j in 0..m {
+            if refs[j].value == id.value {
+                out.push(entry.id)
+                break
+            }
+        }
+    }
+    out
+}
+
+/// Every `(source, target)` pair whose target id is not present in the repository, in entity
+/// insertion order.
+pub fn Repository.dangling_references(r: Repository) -> Vec<(EntityId, EntityId)> {
+    let out: Vec<(EntityId, EntityId)> = []
+    let n = r.entries.len()
+    for i in 0..n {
+        let entry = r.entries[i]
+        let refs = entry.entity.references()
+        let m = refs.len()
+        for j in 0..m {
+            if r.find_index(refs[j]).is_none() {
+                out.push((entry.id, refs[j]))
+            }
+        }
+    }
+    out
+}
+
+/// Largest entity id currently stored, or 0 for an empty repository.
+pub fn Repository.max_id(r: Repository) -> i64 {
+    let max_id = 0i64
+    let n = r.entries.len()
+    for i in 0..n {
+        if r.entries[i].id.value > max_id {
+            max_id = r.entries[i].id.value
+        }
+    }
+    max_id
+}
+
+/// Returns a new repository with the entity stored under `id` replaced by `entity`, preserving
+/// order, other entities, and the header. Returns `None` when no entity has that id.
+pub fn Repository.replace_entity(
+    r: Repository, id: EntityId, entity: AnyEntity,
+) -> Option<Repository> {
+    match r.find_index(id) {
+        Option.None => Option.None
+        Option.Some(pos) => {
+            let entries: Vec<RepoEntry> = []
+            let n = r.entries.len()
+            for i in 0..n {
+                if i == pos {
+                    entries.push(RepoEntry { id: r.entries[i].id, entity: entity.clone() })
+                } else {
+                    entries.push(r.entries[i].clone())
+                }
+            }
+            Option.Some(Repository { entries, header: r.header.clone(), next_id: r.next_id })
+        }
+    }
+}
+
+/// Returns a new repository without the entity stored under `id`, preserving order, other
+/// entities, and the header. Returns `None` when no entity has that id.
+pub fn Repository.remove_entity(r: Repository, id: EntityId) -> Option<Repository> {
+    match r.find_index(id) {
+        Option.None => Option.None
+        Option.Some(pos) => {
+            let entries: Vec<RepoEntry> = []
+            let n = r.entries.len()
+            for i in 0..n {
+                if i != pos {
+                    entries.push(r.entries[i].clone())
+                }
+            }
+            Option.Some(Repository { entries, header: r.header.clone(), next_id: r.next_id })
+        }
+    }
+}
+
+/// Serialize the stored entities as DATA-section statements, one `#id=ENTITY(...);` line per
+/// entity, in insertion order.
+pub fn Repository.to_step_data_section(r: Repository) -> str {
+    let out = ""
+    let n = r.entries.len()
+    for i in 0..n {
+        if i > 0 {
+            out.push("\n")
+        }
+        out.push("#${r.entries[i].id.value}=${r.entries[i].entity.to_step()};")
+    }
+    out
+}
+
+/// Serialize a full ISO-10303-21 file: stored header, DATA section, wrapper lines; carriage
+/// returns are stripped.
+pub fn Repository.to_step_file(r: Repository) -> str {
+    let header_section = r.header.to_step_header_section()
+    let data_section = r.to_step_data_section()
+    let raw = if data_section.is_empty() {
+        "ISO-10303-21;\n${header_section}\nDATA;\nENDSEC;\nEND-ISO-10303-21;"
+    } else {
+        "ISO-10303-21;\n${header_section}\nDATA;\n${data_section}\nENDSEC;\nEND-ISO-10303-21;"
+    }
+    let out = ""
+    for c in raw.chars() {
+        if c != '\r' {
+            out.push_scalar(c)
+        }
+    }
+    out
+}
+
+/// Rewrites every `#id` reference in STEP text outside quoted strings as `#(id + delta)`.
+pub fn shift_step_ids_text(text: str, delta: i64) -> str {
+    if delta <= 0 {
+        return text.clone()
+    }
+    let out = ""
+    let n = text.len()
+    let i = 0u64
+    let seg = 0u64
+    let in_str = false
+    while i < n {
+        let c = text.byte(i)
+        if c == 39u8 {
+            if in_str {
+                if i + 1 < n && text.byte(i + 1) == 39u8 {
+                    i = i + 2
+                    continue
+                }
+                in_str = false
+                i = i + 1
+                continue
+            }
+            in_str = true
+            i = i + 1
+            continue
+        }
+        if !in_str && c == 35u8 {
+            let j = i + 1
+            let value = 0i64
+            let digits = 0u64
+            while j < n {
+                let d = text.byte(j)
+                if d >= 48u8 && d <= 57u8 {
+                    value = value * 10 + (d - 48u8).to_i64()
+                    j = j + 1
+                    digits = digits + 1
+                } else {
+                    break
+                }
+            }
+            if digits == 0 {
+                i = i + 1
+                continue
+            }
+            out.push(text[seg..i].clone())
+            out.push("#${value + delta}")
+            i = j
+            seg = i
+            continue
+        }
+        i = i + 1
+    }
+    out.push(text[seg..n].clone())
+    out
+}
+
+/// Re-issue every entity id and internal reference shifted up by `delta`.
+pub fn Repository.shifted(move r: Repository, delta: i64) -> Repository {
+    if delta <= 0 {
+        return r
+    }
+    let full = r.to_step_file()
+    let shifted = shift_step_ids_text(full, delta)
+    match parse_repository_from_string_result(shifted) {
+        ParseRepositoryResult.Ok { repo } => repo,
+        ParseRepositoryResult.Err { .. } => r,
+    }
+}
+
+/// Union several repositories into one. Inputs are expected to have disjoint entity id ranges.
+pub fn Repository.merge(parts: Vec<Repository>) -> Repository {
+    let out = Repository.new()
+    let n = parts.len()
+    for i in 0..n {
+        let part = parts[i]
+        let m = part.entries.len()
+        for j in 0..m {
+            out = out.insert_with_id(part.entries[j].id, part.entries[j].entity.clone())
+        }
+        if i == 0 {
+            out = out.set_header(part.get_header())
+        }
+    }
+    out
+}
+
+/// Rename every `PRODUCT` entity to `name` (suffixed `_2`, `_3`, ... when the repository carries
+/// several products), matching `ImportedStep.renamed`.
+pub fn Repository.renamed(move r: Repository, name: str) -> Repository {
+    let count = 0u64
+    let n = r.entries.len()
+    for i in 0..n {
+        match r.entries[i].entity {
+            AnyEntity.Product(_) => count = count + 1
+            _ => ()
+        }
+    }
+    if count == 0 {
+        return r
+    }
+    let entries: Vec<RepoEntry> = []
+    let index = 0u64
+    for i in 0..n {
+        let entry = r.entries[i]
+        let replaced = match entry.entity.clone() {
+            AnyEntity.Product(p) => {
+                index = index + 1
+                let pname = if count > 1 {
+                    "${name}_${index}"
+                } else {
+                    name.clone()
+                }
+                AnyEntity.Product(Product { name: pname.clone(), id: pname, ..p })
+            }
+            _ => entry.entity.clone()
+        }
+        entries.push(RepoEntry { id: entry.id, entity: replaced })
+    }
+    Repository { entries, ..r }
+}
+
+/// STEP type name of the entity stored under `id`, or `None` when no entity has that id.
+pub fn Repository.entity_type_name(r: Repository, id: i64) -> Option<str> {
+    match r.get(EntityId { value: id }) {
+        Option.Some(e) => Option.Some(e.type_name())
+        Option.None => Option.None
+    }
+}
+
+/// Ids of every entity whose STEP type name equals `type_name`.
+pub fn Repository.entity_ids_of_type(r: Repository, type_name: str) -> Vec<i64> {
+    let out: Vec<i64> = []
+    let n = r.entries.len()
+    for i in 0..n {
+        if r.entries[i].entity.type_name() == type_name {
+            out.push(r.entries[i].id.value)
+        }
+    }
+    out
+}

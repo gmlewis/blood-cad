@@ -114,7 +114,7 @@ Point patterns: `PointPattern2D.ring(count, diam_mm, phase_deg, cx, cy)`,
 | `cad.BodyPart.round_plate_mm(name, outer_diam, thickness)` | XY centered |
 | `cad.BodyPart.from_node(name, node, density)` | arbitrary `brep.SceneNode`, inertial from tessellation (kernel) |
 | `cad.BodyPart.from_node_best_effort(name, node, density)` | same, falls back to bounding box, never fails |
-| `cad.BodyPart.imported_step(name, step_text, density)` | imported solid |
+| `cad.BodyPart.imported_step(name, step_text, density)` | imported solid (also `imported_step_sourced`, `imported_step_placed`; queries/edits via `imported_step_*` and `edit_imported_step`) |
 
 Fluent: `.with_name`, `.with_color(geom.Rgb)`, `.with_density(geom.Density)` (rescales mass),
 `.at(x_mm, y_mm, z_mm)`, `.rotated(rx_deg, ry_deg, rz_deg)`,

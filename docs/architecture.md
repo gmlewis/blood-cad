@@ -79,9 +79,21 @@ Placed oriented bounding boxes (`Obb`, `Aabb`), `TolerancePolicy`, `ContactPolic
 aggregation (`collisions`, `contacts`, `interference-fit`, `indeterminate`, clearance).
 `cad.collision.blood` materializes poses from the posed compiled tree.
 
-### `step` — STEP text helpers
+### `step` — STEP Part-21 model and `ImportedStep`
 ISO 10303-21 string quoting (`step_str`), conforming real formatting (`fmt_num`), shared numeric
-tolerances, entity ids/references and verbatim raw entities.
+tolerances, entity ids/references and verbatim raw entities, plus the lossless Part-21 model:
+tokenizer/parser with line/column `StepParseErrorInfo` and `format_step_parse_error` (strict and
+lenient), `HeaderSection`/`FileDescription`/`FileName`/`FileSchema`/`HeaderEntity`, the
+`AnyEntity` typed entity sum (points, directions, placements, plane/vector/line/circle, colours,
+products, representations, solid/shell/face/edge/vertex topology, complex instances and raw
+fallback), and `Repository` (`add`/`insert_with_id`/`replace_entity`/`remove_entity`,
+`references_from`/`referrers_of`/`dangling_references`, `max_id`, `shifted`/`merge`/`renamed`,
+`to_step_file`). `ImportedStep` wraps a repository for query (`summary`, `products`, `colors`,
+`entity_ids_of_type`, `entity_type_name`, `references_from`, `referrers_of`, `planar_faces`),
+placement (`transformed` bakes points/directions and isolates shape-representation placements),
+and editing (`with_cartesian_point`/`with_direction`/`with_color_rgb`/`with_product_name`/
+`with_entity`/`with_added_entity`/`without_entity`, returning `StepEditError`). `brep.Design`
+STEP export merges imported repositories with kernel-exported nodes.
 
 ### `mechanisms` — pure-math linkage solvers
 Ackermann steering, planar four-bar and five-bar kinematic solves, crank sweeps with dead-zone

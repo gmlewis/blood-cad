@@ -57,7 +57,7 @@ blood lint                                # gating: keep at 0 findings
 | `pkg/kernel` | `kernel` | C ABI bindings (`kernel.Solidcore`) and error helpers |
 | `pkg/brep` | `brep` | fluent solid tree, evaluator, STEP/STL, mass/bounds/tessellation |
 | `pkg/urdf` | `urdf` | robot model, inertia, FK, diagnostics, URDF XML parser/writer, MJCF |
-| `pkg/step` | `step` | STEP ISO-10303-21 text helpers: quoting, conforming reals, tolerances, ids, raw entities |
+| `pkg/step` | `step` | STEP Part-21 parser/repository, `ImportedStep` queries/edits, text helpers: quoting, conforming reals, tolerances, ids, raw entities |
 | `pkg/mechanisms` | `mechanisms` | Ackermann steering, four-bar and five-bar kinematics, sweeps, workspaces, belt/lead-screw helpers |
 | `pkg/cad` | `cad` | Component intent tree, mates, joints, compile, BOM, inspect, analysis |
 | `pkg/components` | `components` | gears, cycloidal disks, gearbox topologies, motors, actuators |
@@ -65,6 +65,8 @@ blood lint                                # gating: keep at 0 findings
 | `pkg/cli` | `cadcli` | command-line runner for components and raw designs |
 | `tools/gearbox_studio` | `gearbox_studio` | native GPUI gearbox designer + CLI / Blood code generator |
 | `tools/actuator_studio` | `actuator_studio` | native GPUI actuator designer + CLI / Blood code generator |
+| `tools/validate-urdf` | `validate_urdf` | structural URDF validator (`--check-meshes`, `[PASS|FAIL]` output) |
+| `tools/step-stats` | `step_stats` | parse-only STEP structure introspection (`--json`, `--self-test`) |
 | `package.lock` | — | pins the public `gmlewis/blood-gpui` (`gpui`) dependency |
 | `examples/*` | `bracket`, `flange`, `planetary`, `robot_arm`, `tree-repair` | runnable demos (+ `examples/run-example.sh`) |
 | `templates/starter` | `cad_starter` | starter design package + `scripts/new-example.sh` |

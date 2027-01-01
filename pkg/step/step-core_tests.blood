@@ -1,0 +1,788 @@
+namespace step
+
+fn core_fid_wrap(data: str) -> str {
+    "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('fidelity'),'2;1');\nFILE_NAME('fidelity.step','2025-01-01T00:00:00',('gmlewis/step'),('gmlewis/step'),'moon','moonbit','none');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n${data}\nENDSEC;\nEND-ISO-10303-21;\n"
+}
+
+fn core_emit(input: str) -> str {
+    match parse_repository_from_string_result(input) {
+        ParseRepositoryResult.Ok { repo } => repo.to_step_file()
+        ParseRepositoryResult.Err { info } => {
+            dbg(format_step_parse_error(info))
+            assert false
+            ""
+        }
+    }
+}
+
+fn core_reparse(text: str) -> str {
+    match parse_repository_from_string_result(text) {
+        ParseRepositoryResult.Ok { repo } => repo.to_step_file()
+        ParseRepositoryResult.Err { info } => {
+            dbg("re-parse failed: ${format_step_parse_error(info)}")
+            assert false
+            ""
+        }
+    }
+}
+
+fn core_eid(n: i64) -> EntityId {
+    EntityId { value: n }
+}
+
+fn core_fail(msg: str) -> () {
+    dbg(msg.clone())
+    assert false
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tokenizer
+
+test "tokenize complex instance row" {
+    let data = "#187=(\nGEOMETRIC_REPRESENTATION_CONTEXT(3)\nREPRESENTATION_CONTEXT('cube','TOP_LEVEL_ASSEMBLY_PART')\n);"
+    let rows = tokenize_step_data_section(data)?
+    assert rows.len() == 1
+    assert rows[0].id.value == 187
+    assert rows[0].name == "__COMPLEX__"
+    assert rows[0].args.starts_with("(")
+    assert rows[0].args.starts_with("(\nGEOMETRIC_REPRESENTATION_CONTEXT(3)")
+}
+
+test "split_statements_contract_semicolons_in_strings" {
+    let data = "#1=FOO('X;Y'); #2=BAR('Z');"
+    let stmts = split_statements(data)
+    assert stmts.len() == 2
+    assert stmts[0].contains("'X;Y'")
+    assert stmts[1].contains("#2=BAR('Z')")
+}
+
+test "split_statements_with_pos_tracks_line_and_col" {
+    let data = "\n  #1=FOO('A');\n#2=BAR('B');"
+    let spans = split_statements_with_pos(data)?
+    assert spans.len() == 2
+    assert spans[0].line == 2
+    assert spans[0].col == 3
+    assert spans[1].line == 3
+    assert spans[1].col == 1
+}
+
+test "tokenize_rows_carry_line_and_col" {
+    let data = "\n  #1=FOO('A');\n#2=BAR('B');"
+    let rows = tokenize_step_data_section(data)?
+    assert rows.len() == 2
+    assert rows[0].line == 2
+    assert rows[0].col == 3
+    assert rows[1].line == 3
+    assert rows[1].col == 1
+}
+
+test "tokenize_errors_include_position_and_stmt" {
+    let data = "#1=FOO('A');\n#2FOO('B');"
+    let got_error = false
+    try {
+        let _ = tokenize_step_data_section(data)?
+    } catch {
+        StepParseErrorInfo { message, line, col, stmt } => {
+            got_error = true
+            assert message.contains("missing '='")
+            match (line, col, stmt) {
+                (Option.Some(l), Option.Some(c), Option.Some(s)) => {
+                    assert l == 2
+                    assert c == 1
+                    assert s.contains("#2FOO('B')")
+                }
+                _ => core_fail("missing expected (line,col,stmt) in StepParseErrorInfo")
+            }
+            let msg = format_step_parse_error(StepParseErrorInfo { message, line, col, stmt })
+            assert msg.contains("@2:1")
+            assert msg.contains("missing '='")
+            assert msg.contains("\n    ^")
+        }
+    }
+    assert got_error
+}
+
+test "split_statements_contract_doubled_quotes_in_strings" {
+    let data = "#1=FOO('a''b;c');#2=BAR('d');"
+    let stmts = split_statements(data)
+    assert stmts.len() == 2
+    assert stmts[0].contains("'a''b;c'")
+    assert stmts[1].contains("#2=BAR('d')")
+}
+
+test "split_statements_contract_nested_parentheses" {
+    let data = "#1=FOO((1,(2,3)),4);\n#2=BAR(5);"
+    let stmts = split_statements(data)
+    assert stmts.len() == 2
+    assert stmts[0].contains("FOO((1,(2,3)),4)")
+    assert stmts[1].contains("BAR(5)")
+}
+
+test "split_statements_with_pos_reports_unterminated_string_at_quote" {
+    let data = "#1=FOO('unterminated\n#2=BAR(1);"
+    let got_error = false
+    try {
+        let _ = split_statements_with_pos(data)?
+    } catch {
+        StepParseErrorInfo { message, line, col, stmt } => {
+            got_error = true
+            assert message.contains("unterminated")
+            assert message.contains("string")
+            match (line, col) {
+                (Option.Some(l), Option.Some(c)) => {
+                    assert l == 1
+                    assert c == 8
+                }
+                _ => core_fail("expected unterminated string at @1:8")
+            }
+            match stmt {
+                Option.Some(s) => assert s.contains("#1=FOO('unterminated")
+                Option.None => core_fail("expected stmt in StepParseErrorInfo")
+            }
+        }
+    }
+    assert got_error
+}
+
+// ---------------------------------------------------------------------------------------------
+// Parser and serializer
+
+test "parse_repository_from_string_minimal" {
+    let content = "ISO-10303-21;\nDATA;\n#10=CARTESIAN_POINT('CP1',(1.0,2.0,3.0));\n#11=DIRECTION('DIR1',(0.0,0.0,1.0));\n#12=AXIS2_PLACEMENT_3D('A2P3D',#10,#11,#11);\nENDSEC;\nEND-ISO-10303-21;\n"
+    let repo = parse_repository_from_string(content)?
+    assert repo.len() == 3
+    assert repo.to_step_data_section() ==
+        "#10=CARTESIAN_POINT('CP1',(1.0,2.0,3.0));\n#11=DIRECTION('DIR1',(0.0,0.0,1.0));\n#12=AXIS2_PLACEMENT_3D('A2P3D',#10, #11, #11);"
+}
+
+test "parse_repository_from_string_result_err" {
+    let content = "ISO-10303-21;\nDATA;\n#10CARTESIAN_POINT('CP1',(1.0,2.0,3.0));\nENDSEC;\nEND-ISO-10303-21;\n"
+    match parse_repository_from_string_result(content) {
+        ParseRepositoryResult.Ok { .. } => assert false
+        ParseRepositoryResult.Err { info } => {
+            let msg = format_step_parse_error(info)
+            assert msg.len() > 0
+        }
+    }
+}
+
+test "parse_error_reports_file_line_col_for_data" {
+    let content = "ISO-10303-21;\nDATA;\n#2FOO('B');\nENDSEC;\nEND-ISO-10303-21;\n"
+    match parse_repository_from_string_result(content) {
+        ParseRepositoryResult.Ok { .. } => assert false
+        ParseRepositoryResult.Err { info } => {
+            match (info.line, info.col) {
+                (Option.Some(3), Option.Some(1)) => ()
+                _ => core_fail("expected file position @3:1")
+            }
+            let msg = format_step_parse_error(info)
+            assert msg.contains("@3:1")
+            assert msg.contains("missing '='")
+            assert msg.contains("\n    ^")
+            assert msg.contains("Hint:")
+        }
+    }
+}
+
+test "unterminated_comment_is_reported" {
+    let content = "ISO-10303-21;\n/* unterminated comment\nDATA;\n#1=FOO('A');\nENDSEC;\nEND-ISO-10303-21;\n"
+    match parse_repository_from_string_result(content) {
+        ParseRepositoryResult.Ok { .. } => assert false
+        ParseRepositoryResult.Err { info } => {
+            let msg = format_step_parse_error(info)
+            assert msg.contains("unterminated")
+            assert msg.contains("comment")
+            assert msg.contains("Hint:")
+        }
+    }
+}
+
+test "unterminated_string_is_reported" {
+    let content = "ISO-10303-21;\nDATA;\n#1=FOO('unterminated);\nENDSEC;\nEND-ISO-10303-21;\n"
+    match parse_repository_from_string_result(content) {
+        ParseRepositoryResult.Ok { .. } => assert false
+        ParseRepositoryResult.Err { info } => {
+            let msg = format_step_parse_error(info)
+            assert msg.contains("unterminated")
+            assert msg.contains("string")
+            assert msg.contains("Hint:")
+        }
+    }
+}
+
+test "comments_can_contain_semicolons_and_keywords" {
+    let content = "ISO-10303-21;\nDATA;\n#1=FOO('A');/* comment with ; and ENDSEC; and DATA; */#2=BAR('B');\nENDSEC;\nEND-ISO-10303-21;\n"
+    match parse_repository_from_string_result(content) {
+        ParseRepositoryResult.Err { info } => {
+            dbg(format_step_parse_error(info))
+            assert false
+            ""
+        }
+        ParseRepositoryResult.Ok { repo } => {
+            assert repo.len() == 2
+            let out = repo.to_step_data_section()
+            assert out.contains("#1=FOO('A');")
+            assert out.contains("#2=BAR('B');")
+        }
+    }
+}
+
+test "comment_like_sequences_inside_strings_are_preserved" {
+    let content = "ISO-10303-21;\nDATA;\n#1=FOO('/* not a comment; ENDSEC; */');\nENDSEC;\nEND-ISO-10303-21;\n"
+    match parse_repository_from_string_result(content) {
+        ParseRepositoryResult.Err { info } => {
+            dbg(format_step_parse_error(info))
+            assert false
+            ""
+        }
+        ParseRepositoryResult.Ok { repo } => {
+            assert repo.to_step_data_section().contains("'/* not a comment; ENDSEC; */'")
+        }
+    }
+}
+
+test "parse_repository_from_string_header_and_file_roundtrip" {
+    let content = "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('Example header'),'2;1');\nFILE_NAME('test.step','2025-01-01T00:00:00',('Alice'),('ACME'),'pp','sys','auth');\nFILE_SCHEMA(('CONFIG_CONTROL_DESIGN'));\nENDSEC;\nDATA;\n#10=CARTESIAN_POINT('CP1',(1.0,2.0,3.0));\nENDSEC;\nEND-ISO-10303-21;\n"
+    let repo = parse_repository_from_string(content)?
+    assert repo.len() == 1
+    let header_out = repo.get_header().to_step_header_section()
+    assert header_out.contains("FILE_DESCRIPTION(('Example header'),'2;1');")
+    assert header_out.contains("FILE_NAME('test.step','2025-01-01T00:00:00',('Alice'),('ACME'),'pp','sys','auth');")
+    assert header_out.contains("FILE_SCHEMA(('CONFIG_CONTROL_DESIGN'));")
+    let file_out = repo.to_step_file()
+    assert file_out.contains("ISO-10303-21;")
+    assert file_out.contains("HEADER;")
+    assert file_out.contains("DATA;")
+    assert file_out.contains("END-ISO-10303-21;")
+    assert file_out.contains("#10=CARTESIAN_POINT('CP1',(1.0,2.0,3.0));")
+}
+
+test "parse_repository_from_string_preserves_unknown_data_entities" {
+    let content = "ISO-10303-21;\nDATA;\n#5=FOO_BAR(1,$,'X');\nENDSEC;\nEND-ISO-10303-21;\n"
+    let repo = parse_repository_from_string(content)?
+    assert repo.len() == 1
+    assert repo.to_step_data_section().contains("#5=FOO_BAR(1,$,'X');")
+}
+
+test "parse_repository_from_string_shape_representation_relationship" {
+    let content = "ISO-10303-21;\nDATA;\n#10=SHAPE_REPRESENTATION_RELATIONSHIP('None','relationship between cube-None and cube-None',#22,#11);\nENDSEC;\nEND-ISO-10303-21;\n"
+    let repo = parse_repository_from_string(content)?
+    assert repo.to_step_data_section().contains(
+        "#10=SHAPE_REPRESENTATION_RELATIONSHIP('None','relationship between cube-None and cube-None',#22,#11);"
+    )
+}
+
+test "parse_repository_from_string_complex_rel_parts" {
+    let content = "ISO-10303-21;\nDATA;\n#187=(\nREPRESENTATION_RELATIONSHIP('','',#40,#10)\nREPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#435)\nSHAPE_REPRESENTATION_RELATIONSHIP()\n);\nENDSEC;\nEND-ISO-10303-21;\n"
+    let repo = parse_repository_from_string(content)?
+    assert repo.len() == 1
+    match repo.get(core_eid(187)) {
+        Option.Some(AnyEntity.ComplexInstance(ci)) => {
+            assert ci.parts.len() == 3
+            assert ci.parts[0].name == "REPRESENTATION_RELATIONSHIP"
+            assert ci.parts[1].name == "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION"
+            assert ci.parts[2].name == "SHAPE_REPRESENTATION_RELATIONSHIP"
+            assert ci.parts[2].args == "()"
+        }
+        _ => core_fail("expected ComplexInstance")
+    }
+    let out = repo.to_step_file()
+    assert core_reparse(out) == out
+}
+
+test "parse typed step entities" {
+    let content = "ISO-10303-21;\nDATA;\n#1=CARTESIAN_POINT('P',(0.0,0.0,0.0));\n#2=DIRECTION('Z',(0.0,0.0,1.0));\n#3=AXIS2_PLACEMENT_3D('A',#1,#2,#2);\n#4=PLANE('',#3);\n#5=CIRCLE('',#3,2.5);\n#6=VECTOR('',#2,5.0);\n#7=LINE('',#1,#6);\n#8=VERTEX_POINT('',#1);\n#9=EDGE_CURVE('',#8,#8,#7,.T.);\n#10=ORIENTED_EDGE('',*,*,#9,.T.);\n#11=EDGE_LOOP('',(#10));\n#12=FACE_OUTER_BOUND('',#11,.T.);\n#13=ADVANCED_FACE('',(#12),#4,.T.);\n#14=CLOSED_SHELL('',(#13));\n#15=MANIFOLD_SOLID_BREP('',#14);\n#16=COLOUR_RGB('Red',1.0,0.0,0.0);\n#17=PRODUCT('p','p',' ',(#18));\n#18=PRODUCT_CONTEXT(' ',#19,'mechanical');\n#20=SHAPE_REPRESENTATION('s',(#3),#21);\nENDSEC;\nEND-ISO-10303-21;\n"
+    let repo = parse_repository_from_string(content)?
+    assert repo.len() == 19
+    assert repo.entity_type_name(1) == Option.Some("CARTESIAN_POINT")
+    assert repo.entity_type_name(17) == Option.Some("PRODUCT")
+    assert repo.entity_type_name(18) == Option.Some("PRODUCT_CONTEXT")
+    assert repo.entity_type_name(20) == Option.Some("SHAPE_REPRESENTATION")
+    let summary = step_summary_of(repo)
+    assert summary.solids == 1
+    assert summary.shells == 1
+    assert summary.faces == 1
+    assert summary.edges == 1
+    assert summary.vertices == 1
+    assert summary.points == 1
+    assert summary.colors == 1
+    assert summary.products == 1
+    assert summary.raw_entities == 1
+    assert summary.dangling_references == 2
+    match repo.get(core_eid(16)) {
+        Option.Some(AnyEntity.ColorRgb(c)) => {
+            assert c.name == "Red"
+            assert c.red == 1.0
+            assert c.green == 0.0
+        }
+        _ => core_fail("expected ColorRgb")
+    }
+    match repo.get(core_eid(17)) {
+        Option.Some(AnyEntity.Product(p)) => {
+            assert p.name == "p"
+            assert p.id == "p"
+            assert p.description == " "
+            assert p.frame_of_reference.len() == 1
+            assert p.frame_of_reference[0].id.value == 18
+        }
+        _ => core_fail("expected Product")
+    }
+}
+
+test "parse accepts step logical flags and numbers with exponents" {
+    let content = "ISO-10303-21;\nDATA;\n#1=ADVANCED_FACE('',(),#2,.F.);\n#2=PLANE('',#3);\n#3=AXIS2_PLACEMENT_3D('',#4,#5,#6);\n#4=CARTESIAN_POINT('',(1.0E-3,2.5E+2,-0.0));\n#5=DIRECTION('',(0.0,0.0,1.0));\n#6=DIRECTION('',(1.0,0.0,0.0));\nENDSEC;\nEND-ISO-10303-21;\n"
+    let repo = parse_repository_from_string(content)?
+    match repo.get(core_eid(4)) {
+        Option.Some(AnyEntity.CartesianPoint(p)) => {
+            assert std.f64.abs(p.coordinates[0] - 1.0e-3) < 1.0e-12
+            assert std.f64.abs(p.coordinates[1] - 250.0) < 1.0e-12
+            assert p.coordinates[2] == 0.0
+        }
+        _ => core_fail("expected CartesianPoint")
+    }
+    match repo.get(core_eid(1)) {
+        Option.Some(AnyEntity.AdvancedFace(f)) => {
+            assert f.same_sense == false
+            assert f.bounds.len() == 0
+            assert f.surface.id.value == 2
+        }
+        _ => core_fail("expected AdvancedFace")
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Round-trip fidelity
+
+test "unknown entity strings survive verbatim" {
+    let input = core_fid_wrap("#3=SOME_UNKNOWN_ENTITY('Acme''s',1);")
+    let out = core_emit(input)
+    assert out.contains("#3=SOME_UNKNOWN_ENTITY('Acme''s',1);")
+    assert out == core_reparse(out)
+}
+
+test "recognized entity preserves doubled apostrophes" {
+    let input = core_fid_wrap("#1=CARTESIAN_POINT('O''Brien',(1.0,2.0,3.0));")
+    let out = core_emit(input)
+    assert out.contains("CARTESIAN_POINT('O''Brien',")
+    assert out == core_reparse(out)
+}
+
+test "recognized entity preserves several apostrophes" {
+    let input = core_fid_wrap("#1=CARTESIAN_POINT('O''Brien and Mary''s',(1.0,2.0,3.0));")
+    let out = core_emit(input)
+    assert out.contains("'O''Brien and Mary''s'")
+    assert out == core_reparse(out)
+}
+
+test "lenient complex instance keeps its text" {
+    let input = core_fid_wrap("#1=(FOO_BAR);")
+    let out = match parse_repository_from_string_lenient_result(input) {
+        ParseRepositoryResult.Ok { repo } => repo.to_step_file()
+        ParseRepositoryResult.Err { info } => {
+            dbg("lenient parse failed: ${format_step_parse_error(info)}")
+            assert false
+            ""
+        }
+    }
+    assert !out.contains("__COMPLEX__")
+    assert out.contains("#1=(FOO_BAR);")
+    let again = match parse_repository_from_string_lenient_result(out) {
+        ParseRepositoryResult.Ok { repo } => repo.to_step_file()
+        ParseRepositoryResult.Err { info } => {
+            dbg("lenient re-parse failed: ${format_step_parse_error(info)}")
+            assert false
+            ""
+        }
+    }
+    assert out == again
+}
+
+test "malformed entity id is rejected" {
+    let input = core_fid_wrap("#12abc=CARTESIAN_POINT('p',(1.0,2.0,3.0));")
+    match parse_repository_from_string_result(input) {
+        ParseRepositoryResult.Err { info } => assert info.message.contains("invalid entity id")
+        ParseRepositoryResult.Ok { .. } => assert false
+    }
+}
+
+test "ap242_min_fixture_roundtrip_is_idempotent" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("pkg/step/testdata/ap242-min.step.txt")?
+        let repo1 = parse_repository_from_string(text)?
+        let out1 = repo1.to_step_file()
+        let repo2 = parse_repository_from_string(out1)?
+        let out2 = repo2.to_step_file()
+        assert out1 == out2
+        assert out2.contains("#10=FOO_BAR(1,$,'X');")
+    }
+}
+
+test "ap242_comments_fixture_roundtrip_is_idempotent" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("pkg/step/testdata/ap242-comments.step.txt")?
+        let repo1 = parse_repository_from_string(text)?
+        let out1 = repo1.to_step_file()
+        let repo2 = parse_repository_from_string(out1)?
+        let out2 = repo2.to_step_file()
+        assert out1 == out2
+        assert out2.contains("AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF")
+        assert out2.contains("#5=FOO_BAR(")
+        assert out2.contains("'X'")
+    }
+}
+
+test "ap242_stress_fixture_roundtrip_is_idempotent" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("pkg/step/testdata/ap242-stress.step.txt")?
+        let repo1 = parse_repository_from_string(text)?
+        let out1 = repo1.to_step_file()
+        let repo2 = parse_repository_from_string(out1)?
+        let out2 = repo2.to_step_file()
+        assert out1 == out2
+        assert out2.contains("AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF")
+        assert out2.contains("#13=FOO_BAR(1,$,'X');")
+    }
+}
+
+test "ap242_strings_fixture_roundtrip_is_idempotent" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("pkg/step/testdata/ap242-strings.step.txt")?
+        let repo1 = parse_repository_from_string(text)?
+        let out1 = repo1.to_step_file()
+        let repo2 = parse_repository_from_string(out1)?
+        let out2 = repo2.to_step_file()
+        assert out1 == out2
+        assert out2.contains("AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF")
+        assert out2.contains("/* not a comment */")
+        assert out2.contains("semicolon ; inside")
+        assert out2.contains("It''s fine")
+        assert out2.contains("#3=FOO_BAR(")
+        assert out2.contains("'X;Y'")
+    }
+}
+
+test "utf8 name survives parse and serialize" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("pkg/step/testdata/utf8-name.step.txt")?
+        let repo = parse_repository_from_string(text)?
+        let out = repo.to_step_file()
+        assert out.contains("café")
+        assert out == core_reparse(out)
+    }
+}
+
+test "kicadoutput01 fixture parses and preserves known entities" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("pkg/step/testdata/kicadoutput01.step.txt")?
+        let repo = parse_repository_from_string(text)?
+        assert repo.len() > 0
+        let data_section = repo.to_step_data_section()
+        assert data_section.contains("TOROIDAL_SURFACE")
+        assert data_section.contains("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION")
+        assert data_section.contains("#97=TOROIDAL_SURFACE('',#98,0.4,0.4);")
+        assert data_section.contains("#433=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#434,#436);")
+        assert data_section.contains("#435=ITEM_DEFINED_TRANSFORMATION('','',#11,#15);")
+        assert data_section.contains("#437=NEXT_ASSEMBLY_USAGE_OCCURRENCE('1','R2',$,#5,#35,$);")
+    }
+}
+
+test "machine_contact_medium fixture roundtrip is idempotent" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("pkg/step/testdata/MachineContactMedium.step.txt")?
+        let repo1 = parse_repository_from_string(text)?
+        let out1 = repo1.to_step_file()
+        let repo2 = parse_repository_from_string(out1)?
+        let out2 = repo2.to_step_file()
+        assert out1 == out2
+        assert out2.contains("#10=MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION")
+    }
+}
+
+test "simple-box fixture exposes products, colors, and planar faces" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("pkg/step/testdata/simple-box.step.txt")?
+        let repo = parse_repository_from_string(text)?
+        let data_section = repo.to_step_data_section()
+        assert data_section.contains("#133=DIRECTION('',(0.0,0.0,1.0));")
+        assert data_section.contains("#126=AXIS2_PLACEMENT_3D('',#159, #133, #134);")
+        assert data_section.contains("#114=VECTOR('',#135,1.0);")
+        assert data_section.contains("#102=LINE('',#160,#114);")
+        assert data_section.contains("#40=PLANE('',#127);")
+        assert data_section.contains("#31=COLOUR_RGB('Orange',1.0,0.6,0.0);")
+        assert data_section.contains("#18=PRODUCT('cube','cube',' ',(#19));")
+
+        let imported = ImportedStep.from_string(text, "simple-box")
+        match imported {
+            Result.Ok { value: imp } => {
+                let summary = imp.summary()
+                assert summary.products == 1
+                assert summary.colors == 1
+                assert summary.solids == 1
+                assert summary.faces == 6
+                assert summary.dangling_references == 0
+                let products = imp.products()
+                assert products.len() == 1
+                assert products[0].name == "cube"
+                assert imp.entity_type_name(products[0].entity_id) == Option.Some("PRODUCT")
+                assert imp.referrers_of(products[0].entity_id).len() >= 1
+                let colors = imp.colors()
+                assert colors.len() == 1
+                assert colors[0].name == "Orange"
+                assert std.f64.abs(colors[0].red - 1.0) < 1.0e-12
+                assert std.f64.abs(colors[0].green - 0.6) < 1.0e-12
+                assert std.f64.abs(colors[0].blue - 0.0) < 1.0e-12
+                let faces = imp.planar_faces()
+                assert faces.length() == 6
+                let top = faces.aligned_with(geom.Vec3.unit_z(), 1.0e-6)
+                assert top.length() == 1
+                let top_arr = top.to_array()
+                let top_face = top_arr[0].clone()
+                assert std.f64.abs(top_face.point.z - 300.0) < 1.0e-6
+                assert std.f64.abs(top_face.area - 90000.0) < 1.0e-3
+                let sorted = faces.sort_by_z(true)
+                let sorted_arr = sorted.to_array()
+                assert std.f64.abs(sorted_arr[0].point.z - 0.0) < 1.0e-6
+                assert std.f64.abs(sorted_arr[5].point.z - 300.0) < 1.0e-6
+                let found = faces.first_matching { f => f.point.z > 100.0 }
+                match found {
+                    Option.Some(f) => assert std.f64.abs(f.point.z - 300.0) < 1.0e-6
+                    Option.None => core_fail("expected a matching face")
+                }
+                let (x0, x1, y0, y1, z0, z1) = imp.bounding_box()
+                assert std.f64.abs(x0 - -160.0) < 1.0e-6
+                assert std.f64.abs(x1 - 140.0) < 1.0e-6
+                assert std.f64.abs(y0 - -140.0) < 1.0e-6
+                assert std.f64.abs(y1 - 160.0) < 1.0e-6
+                assert std.f64.abs(z0 - 0.0) < 1.0e-6
+                assert std.f64.abs(z1 - 300.0) < 1.0e-6
+            }
+            Result.Err { error } => core_fail("simple-box should parse: ${error.message}")
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Repository graph
+
+test "entity type_name reads the serialized STEP entity name" {
+    let point = CartesianPoint.new("", [1.0, 2.0, 3.0])
+    let raw = RawEntity.new("CUSTOM_META", "('x',#1)")
+    assert any_entity_cartesian_point(point).type_name() == "CARTESIAN_POINT"
+    assert any_entity_raw_entity(raw).type_name() == "CUSTOM_META"
+}
+
+test "entity references ignore ids inside strings and deduplicate" {
+    let raw = RawEntity.new("CUSTOM_META", "('#2','it''s #3',#1,#4,#1)")
+    let refs = any_entity_raw_entity(raw).references()
+    assert refs.len() == 2
+    assert refs[0].value == 1
+    assert refs[1].value == 4
+}
+
+test "repository resolves forward, backward, and dangling references" {
+    let repo = Repository.new()
+    let (r1, p_id) = repo.add(any_entity_cartesian_point(CartesianPoint.new("", [0.0, 0.0, 0.0])))
+    let (r2, raw_id) = r1.add(any_entity_raw_entity(RawEntity.new("CUSTOM_META", "(#1,#99)")))
+    assert r2.max_id() == 2
+    let forward = r2.references_from(raw_id)
+    assert forward.len() == 2
+    assert forward[0].value == p_id.value
+    assert forward[1].value == 99
+    let referrers = r2.referrers_of(p_id)
+    assert referrers.len() == 1
+    assert referrers[0].value == raw_id.value
+    assert r2.referrers_of(raw_id).len() == 0
+    let dangling = r2.dangling_references()
+    assert dangling.len() == 1
+    assert dangling[0].0.value == raw_id.value
+    assert dangling[0].1.value == 99
+}
+
+test "repository replace and remove preserve order, header, and the receiver" {
+    let repo = Repository.new()
+    let header = Repository.new().get_header()
+    repo = repo.set_header(header)
+    let (r1, first) = repo.add(any_entity_raw_entity(RawEntity.new("FIRST", "()")))
+    let (r2, second) = r1.add(any_entity_raw_entity(RawEntity.new("SECOND", "()")))
+    let replaced = match r2.replace_entity(
+        first,
+        any_entity_raw_entity(RawEntity.new("EDITED", "()")),
+    ) {
+        Option.Some(r) => r
+        Option.None => {
+            core_fail("replace_entity should find the entity")
+            r2.clone()
+        }
+    }
+    match r2.get(first) {
+        Option.Some(e) => assert e.type_name() == "FIRST"
+        Option.None => core_fail("original entity should remain")
+    }
+    assert replaced.len() == 2
+    match replaced.get(first) {
+        Option.Some(e) => assert e.type_name() == "EDITED"
+        Option.None => core_fail("replaced entity should exist")
+    }
+    match replaced.get(second) {
+        Option.Some(e) => assert e.type_name() == "SECOND"
+        Option.None => core_fail("second entity should exist")
+    }
+    let removed = match r2.remove_entity(first) {
+        Option.Some(r) => r
+        Option.None => {
+            core_fail("remove_entity should find the entity")
+            r2.clone()
+        }
+    }
+    assert removed.len() == 1
+    assert removed.get(first).is_none()
+    assert removed.get(second).is_some()
+    assert r2.replace_entity(core_eid(99), any_entity_raw_entity(RawEntity.new("X", "()"))).is_none()
+    assert r2.remove_entity(core_eid(99)).is_none()
+}
+
+test "repository shifted, merge, and renamed" {
+    let content = "ISO-10303-21;\nDATA;\n#1=CARTESIAN_POINT('p',(0.0,0.0,0.0));\n#2=PRODUCT('old','old',' ',(#1));\nENDSEC;\nEND-ISO-10303-21;\n"
+    let repo = parse_repository_from_string(content)?
+    let shifted = repo.clone().shifted(100)
+    assert shifted.max_id() == 102
+    assert shifted.entity_type_name(101) == Option.Some("CARTESIAN_POINT")
+    assert shifted.references_from(core_eid(102))[0].value == 101
+    let merged = Repository.merge([repo.clone(), shifted])
+    assert merged.len() == 4
+    let renamed = repo.clone().renamed("new")
+    match renamed.get(core_eid(2)) {
+        Option.Some(AnyEntity.Product(p)) => {
+            assert p.name == "new"
+            assert p.id == "new"
+        }
+        _ => core_fail("expected renamed product")
+    }
+    assert renamed.to_step_file().contains("PRODUCT('new','new',' ',(#1))")
+}
+
+// ---------------------------------------------------------------------------------------------
+// ImportedStep queries and edits
+
+test "imported step query and edits on a synthetic fixture" {
+    let text = "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('test'),'2;1');\nFILE_NAME('probe.step','2026-11-19T00:00:00',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n#1=CARTESIAN_POINT('p1',(0.,0.,0.));\n#2=CARTESIAN_POINT('p2',(10.,20.,30.));\n#3=VERTEX_POINT('',#1);\n#4=VERTEX_POINT('',#2);\n#5=DIRECTION('',(0.,0.,1.));\n#6=COLOUR_RGB('c',0.1,0.2,0.3);\n#7=PRODUCT('old','old',' ',(#8));\n#8=PRODUCT_CONTEXT(' ',#1,'mechanical');\nENDSEC;\nEND-ISO-10303-21;\n"
+    let imported = ImportedStep.parse(text, "test")?
+    let (x0, x1, y0, y1, z0, z1) = imported.bounding_box()
+    assert x0 == 0.0 && x1 == 10.0 && y1 == 20.0 && z1 == 30.0
+    let summary = imported.summary()
+    assert summary.entities == 8
+    assert summary.products == 1
+    assert summary.colors == 1
+    assert summary.points == 2
+    assert summary.vertices == 2
+    assert summary.dangling_references == 0
+
+    let product_id = imported.products()[0].entity_id
+    let renamed = imported.with_product_name(product_id, "new")?
+    assert renamed.products()[0].name == "new"
+    assert imported.products()[0].name == "old"
+    assert renamed.to_step_file().contains("PRODUCT('new','new',' ',(#8))")
+
+    let recolored = imported.with_color_rgb(6, 0.4, 0.5, 0.6)?
+    let colors = recolored.colors()
+    assert std.f64.abs(colors[0].red - 0.4) < 1.0e-12
+    assert recolored.to_step_file().contains("COLOUR_RGB('c',0.4,0.5,0.6)")
+
+    let redirected = imported.with_direction(5, [0.0, 0.6, 0.8])?
+    assert redirected.to_step_file().contains("DIRECTION('',(0.0,0.6,0.8))")
+
+    let edited = imported.with_cartesian_point(1, [-5.0, -5.0, -5.0])?
+    assert edited.to_step_file().contains("CARTESIAN_POINT('p1',(-5.0,-5.0,-5.0))")
+    let (nx0, nx1, ny0, _, nz0, _) = edited.bounding_box()
+    assert nx0 == -5.0 && nx1 == 10.0 && ny0 == -5.0 && nz0 == -5.0
+
+    // Reject bad edits.
+    match imported.with_cartesian_point(999, [1.0, 2.0, 3.0]) {
+        Result.Err { error: StepEditError.EntityNotFound(id) } => assert id == 999
+        _ => core_fail("expected EntityNotFound")
+    }
+    match imported.with_color_rgb(1, 1.0, 1.0, 1.0) {
+        Result.Err { error: StepEditError.WrongEntityKind(id, kind) } => {
+            assert id == 1
+            assert kind == "COLOUR_RGB"
+        }
+        _ => core_fail("expected WrongEntityKind")
+    }
+    match imported.with_cartesian_point(1, [1.0]) {
+        Result.Err { error: StepEditError.InvalidLength(id, length) } => {
+            assert id == 1
+            assert length == 1
+        }
+        _ => core_fail("expected InvalidLength")
+    }
+    match imported.with_entity(product_id, any_entity_raw_entity(RawEntity.new("BAD", "(#123456)"))) {
+        Result.Err { error: StepEditError.DanglingReference(_, to_id) } => assert to_id == 123456
+        _ => core_fail("expected DanglingReference")
+    }
+    match imported.without_entity(1) {
+        Result.Err { error: StepEditError.EntityReferenced(id, referrers) } => {
+            assert id == 1
+            assert referrers.len() >= 2
+        }
+        _ => core_fail("expected EntityReferenced")
+    }
+    match imported.without_entity(999) {
+        Result.Err { error: StepEditError.EntityNotFound(id) } => assert id == 999
+        _ => core_fail("expected EntityNotFound")
+    }
+    let removed = imported.without_entity(6)?
+    assert removed.summary().colors == 0
+    assert !removed.to_step_file().contains("COLOUR_RGB")
+
+    match imported.with_added_entity(any_entity_raw_entity(RawEntity.new("BAD_ENTITY", "(#123456)"))) {
+        Result.Err { error: StepEditError.DanglingReference(_, to_id) } => assert to_id == 123456
+        _ => core_fail("expected DanglingReference for added entity")
+    }
+    let (added, new_id) = imported.with_added_entity(
+        any_entity_raw_entity(RawEntity.new("EXTRA_META", "(#1)")),
+    )?
+    assert new_id == 9
+    assert added.to_step_file().contains("9=EXTRA_META(#1)")
+    assert added.summary().raw_entities == 2
+
+    // Edited text re-parses and preserves entity count.
+    let out = renamed.with_color_rgb(6, 0.25, 0.5, 0.75)?.to_step_file()
+    let reparsed = ImportedStep.parse(out, "rt")?
+    assert reparsed.entity_count() == imported.entity_count()
+    assert reparsed.products()[0].name == "new"
+}
+
+test "imported step transform bakes geometry and isolates shared placements" {
+    let step_src = "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('test'),'2;1');\nFILE_NAME('shared.step','2026-11-19T00:00:00',(''),(''),'','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n#1=CARTESIAN_POINT('',(0.,0.,0.));\n#2=DIRECTION('',(0.,0.,1.));\n#3=DIRECTION('',(1.,0.,0.));\n#4=AXIS2_PLACEMENT_3D('',#1,#2,#3);\n#5=PLANE('',#4);\n#6=SHAPE_REPRESENTATION('',(#4),#7);\n#7=GEOMETRIC_REPRESENTATION_CONTEXT(3);\nENDSEC;\nEND-ISO-10303-21;\n"
+    let imported = ImportedStep.parse(step_src, "shared")?
+    let count = imported.entity_count()
+    let xform = geom.Transform.from_translation(15.0, -4.0, 7.0)
+    let xformed = imported.transformed(xform)
+    assert xformed.entity_count() == count + 4
+    let out = xformed.to_step_file()
+    assert out.contains("CARTESIAN_POINT('',(15.0,-4.0,7.0))")
+    assert out.contains("CARTESIAN_POINT('',(0.0,0.0,0.0))")
+    assert out.contains("PLANE('',#4)")
+    assert out.contains("SHAPE_REPRESENTATION('',(#11),#7)")
+    let (x0, x1, _, _, _, _) = xformed.bounding_box()
+    assert std.f64.abs(x0 - 0.0) < 1.0e-9
+    assert std.f64.abs(x1 - 15.0) < 1.0e-9
+    // The original import is unchanged.
+    assert imported.entity_count() == count
+    assert imported.to_step_file().contains("CARTESIAN_POINT('',(0.0,0.0,0.0))")
+}
+
+test "imported step shifted, merged, and renamed" {
+    let step_src = "ISO-10303-21;\nDATA;\n#1=CARTESIAN_POINT('p',(1.0,2.0,3.0));\n#2=PRODUCT('old','old',' ',(#1));\nENDSEC;\nEND-ISO-10303-21;\n"
+    let a = ImportedStep.parse(step_src, "a")?
+    let b = a.shifted(100)
+    assert b.max_id() == 102
+    let merged = ImportedStep.merge([a.clone(), b])
+    let summary = merged.summary()
+    assert summary.products == 2
+    assert summary.dangling_references == 0
+    assert merged.source == "a+a"
+    let renamed = a.renamed("part")
+    assert renamed.products()[0].name == "part"
+    assert renamed.to_step_file().contains("PRODUCT('part','part',' ',(#1))")
+}

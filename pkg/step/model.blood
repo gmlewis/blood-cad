@@ -1,0 +1,782 @@
+namespace step
+
+// Typed STEP entity payloads for the entity families used by the imported STEP
+// query/edit layer and planar face discovery. Entity types outside this set are
+// preserved verbatim as `RawEntity` records so files round-trip losslessly.
+
+fn step_str_or_dollar(s: str) -> str {
+    if s == "$" {
+        "$"
+    } else {
+        step_str(s)
+    }
+}
+
+fn bool_to_step(b: bool) -> str {
+    if b {
+        ".T."
+    } else {
+        ".F."
+    }
+}
+
+fn refs_to_step(refs: Vec<Ref>) -> str {
+    let out = ""
+    let n = refs.len()
+    for i in 0..n {
+        if i > 0 {
+            out.push(",")
+        }
+        out.push("#")
+        out.push("${refs[i].id.value}")
+    }
+    out
+}
+
+fn ref_to_step(r: Ref) -> str {
+    "#${r.id.value}"
+}
+
+/// STEP `CARTESIAN_POINT` entity: 2D or 3D coordinates in model units.
+pub struct CartesianPoint {
+    pub name: str
+    pub coordinates: Vec<f64>
+}
+
+pub fn CartesianPoint.new(move name: str, move coordinates: Vec<f64>) -> CartesianPoint {
+    CartesianPoint { name, coordinates }
+}
+
+fn f64_list_to_step(values: Vec<f64>) -> str {
+    let out = ""
+    let n = values.len()
+    for i in 0..n {
+        if i > 0 {
+            out.push(",")
+        }
+        out.push(fmt_num(values[i]))
+    }
+    out
+}
+
+pub fn CartesianPoint.to_step(p: CartesianPoint) -> str {
+    "CARTESIAN_POINT(${step_str(p.name)},(${f64_list_to_step(p.coordinates)}))"
+}
+
+/// STEP `DIRECTION` entity: direction ratios.
+pub struct Direction {
+    pub name: str
+    pub ratios: Vec<f64>
+}
+
+pub fn Direction.new(move name: str, move ratios: Vec<f64>) -> Direction {
+    Direction { name, ratios }
+}
+
+pub fn Direction.to_step(d: Direction) -> str {
+    "DIRECTION(${step_str(d.name)},(${f64_list_to_step(d.ratios)}))"
+}
+
+/// STEP `AXIS1_PLACEMENT` entity.
+pub struct Axis1Placement {
+    pub name: str
+    pub location: Ref
+    pub axis: Option<Ref>
+}
+
+pub fn Axis1Placement.new(move name: str, location: Ref, move axis: Option<Ref>) -> Axis1Placement {
+    Axis1Placement { name, location, axis }
+}
+
+pub fn Axis1Placement.to_step(a: Axis1Placement) -> str {
+    let axis_str = match a.axis {
+        Option.Some(r) => ref_to_step(r)
+        Option.None => "$"
+    }
+    "AXIS1_PLACEMENT(${step_str(a.name)},${ref_to_step(a.location)},${axis_str})"
+}
+
+/// STEP `AXIS2_PLACEMENT_2D` entity.
+pub struct Axis2Placement2D {
+    pub name: str
+    pub location: Ref
+    pub ref_direction: Option<Ref>
+}
+
+pub fn Axis2Placement2D.new(
+    move name: str, location: Ref, move ref_direction: Option<Ref>,
+) -> Axis2Placement2D {
+    Axis2Placement2D { name, location, ref_direction }
+}
+
+pub fn Axis2Placement2D.to_step(a: Axis2Placement2D) -> str {
+    let dir_str = match a.ref_direction {
+        Option.Some(r) => ref_to_step(r)
+        Option.None => "$"
+    }
+    "AXIS2_PLACEMENT_2D(${step_str(a.name)},${ref_to_step(a.location)},${dir_str})"
+}
+
+/// STEP `AXIS2_PLACEMENT_3D` entity.
+pub struct Axis2Placement3D {
+    pub name: str
+    pub location: Ref
+    pub axis: Ref
+    pub ref_direction: Ref
+}
+
+pub fn Axis2Placement3D.new(
+    move name: str, location: Ref, axis: Ref, ref_direction: Ref,
+) -> Axis2Placement3D {
+    Axis2Placement3D { name, location, axis, ref_direction }
+}
+
+pub fn Axis2Placement3D.to_step(a: Axis2Placement3D) -> str {
+    "AXIS2_PLACEMENT_3D(${step_str(a.name)},${ref_to_step(a.location)}, ${ref_to_step(a.axis)}, ${ref_to_step(a.ref_direction)})"
+}
+
+/// STEP `PLANE` entity.
+pub struct Plane {
+    pub name: str
+    pub position: Ref
+}
+
+pub fn Plane.new(move name: str, position: Ref) -> Plane {
+    Plane { name, position }
+}
+
+pub fn Plane.to_step(p: Plane) -> str {
+    "PLANE(${step_str(p.name)},${ref_to_step(p.position)})"
+}
+
+/// STEP `VECTOR` entity.
+pub struct Vector {
+    pub name: str
+    pub orientation: Ref
+    pub magnitude: f64
+}
+
+pub fn Vector.new(move name: str, orientation: Ref, magnitude: f64) -> Vector {
+    Vector { name, orientation, magnitude }
+}
+
+pub fn Vector.to_step(v: Vector) -> str {
+    "VECTOR(${step_str(v.name)},${ref_to_step(v.orientation)},${fmt_num(v.magnitude)})"
+}
+
+/// STEP `LINE` entity.
+pub struct Line {
+    pub name: str
+    pub pnt: Ref
+    pub dir: Ref
+}
+
+pub fn Line.new(move name: str, pnt: Ref, dir: Ref) -> Line {
+    Line { name, pnt, dir }
+}
+
+pub fn Line.to_step(l: Line) -> str {
+    "LINE(${step_str(l.name)},${ref_to_step(l.pnt)},${ref_to_step(l.dir)})"
+}
+
+/// STEP `CIRCLE` entity. The radius literal is preserved as written.
+pub struct Circle {
+    pub name: str
+    pub position: Ref
+    pub radius_literal: str
+}
+
+pub fn Circle.new(move name: str, position: Ref, move radius_literal: str) -> Circle {
+    Circle { name, position, radius_literal }
+}
+
+pub fn Circle.to_step(c: Circle) -> str {
+    "CIRCLE(${step_str_or_dollar(c.name)},${ref_to_step(c.position)},${c.radius_literal})"
+}
+
+/// STEP `COLOUR_RGB` entity.
+pub struct ColorRgb {
+    pub name: str
+    pub red: f64
+    pub green: f64
+    pub blue: f64
+}
+
+pub fn ColorRgb.new(move name: str, red: f64, green: f64, blue: f64) -> ColorRgb {
+    ColorRgb { name, red, green, blue }
+}
+
+pub fn ColorRgb.to_step(c: ColorRgb) -> str {
+    "COLOUR_RGB(${step_str(c.name)},${fmt_num(c.red)},${fmt_num(c.green)},${fmt_num(c.blue)})"
+}
+
+/// STEP `PRODUCT` entity.
+pub struct Product {
+    pub name: str
+    pub id: str
+    pub description: str
+    pub frame_of_reference: Vec<Ref>
+}
+
+pub fn Product.new(
+    move name: str, move id: str, move description: str, move frame_of_reference: Vec<Ref>,
+) -> Product {
+    Product { name, id, description, frame_of_reference }
+}
+
+pub fn Product.to_step(p: Product) -> str {
+    "PRODUCT(${step_str_or_dollar(p.name)},${step_str_or_dollar(p.id)},${step_str_or_dollar(p.description)},(${refs_to_step(p.frame_of_reference)}))"
+}
+
+/// STEP `REPRESENTATION` entity.
+pub struct Representation {
+    pub name: str
+    pub items: Vec<Ref>
+    pub context_of_items: Ref
+}
+
+pub fn Representation.new(move name: str, move items: Vec<Ref>, context_of_items: Ref) -> Representation {
+    Representation { name, items, context_of_items }
+}
+
+pub fn Representation.to_step(r: Representation) -> str {
+    "REPRESENTATION(${step_str_or_dollar(r.name)},(${refs_to_step(r.items)}),${ref_to_step(r.context_of_items)})"
+}
+
+/// STEP `SHAPE_REPRESENTATION` entity.
+pub struct ShapeRepresentation {
+    pub name: str
+    pub items: Vec<Ref>
+    pub context_of_items: Ref
+}
+
+pub fn ShapeRepresentation.new(
+    move name: str, move items: Vec<Ref>, context_of_items: Ref,
+) -> ShapeRepresentation {
+    ShapeRepresentation { name, items, context_of_items }
+}
+
+pub fn ShapeRepresentation.to_step(r: ShapeRepresentation) -> str {
+    "SHAPE_REPRESENTATION(${step_str_or_dollar(r.name)},(${refs_to_step(r.items)}),${ref_to_step(r.context_of_items)})"
+}
+
+/// STEP `ADVANCED_BREP_SHAPE_REPRESENTATION` entity.
+pub struct AdvancedBrepShapeRepresentation {
+    pub name: str
+    pub items: Vec<Ref>
+    pub context_of_items: Ref
+}
+
+pub fn AdvancedBrepShapeRepresentation.new(
+    move name: str, move items: Vec<Ref>, context_of_items: Ref,
+) -> AdvancedBrepShapeRepresentation {
+    AdvancedBrepShapeRepresentation { name, items, context_of_items }
+}
+
+pub fn AdvancedBrepShapeRepresentation.to_step(r: AdvancedBrepShapeRepresentation) -> str {
+    "ADVANCED_BREP_SHAPE_REPRESENTATION(${step_str(r.name)},(${refs_to_step(r.items)}),${ref_to_step(r.context_of_items)})"
+}
+
+/// STEP `CSG_SHAPE_REPRESENTATION` entity.
+pub struct CsgShapeRepresentation {
+    pub name: str
+    pub items: Vec<Ref>
+    pub context_of_items: Ref
+}
+
+pub fn CsgShapeRepresentation.new(
+    move name: str, move items: Vec<Ref>, context_of_items: Ref,
+) -> CsgShapeRepresentation {
+    CsgShapeRepresentation { name, items, context_of_items }
+}
+
+pub fn CsgShapeRepresentation.to_step(r: CsgShapeRepresentation) -> str {
+    "CSG_SHAPE_REPRESENTATION(${step_str_or_dollar(r.name)},(${refs_to_step(r.items)}),${ref_to_step(r.context_of_items)})"
+}
+
+/// STEP `SHAPE_DEFINITION_REPRESENTATION` entity.
+@derive(Copy)
+pub struct ShapeDefinitionRepresentation {
+    pub definition: Ref
+    pub used_representation: Ref
+}
+
+pub fn ShapeDefinitionRepresentation.new(
+    definition: Ref, used_representation: Ref,
+) -> ShapeDefinitionRepresentation {
+    ShapeDefinitionRepresentation { definition, used_representation }
+}
+
+pub fn ShapeDefinitionRepresentation.to_step(r: ShapeDefinitionRepresentation) -> str {
+    "SHAPE_DEFINITION_REPRESENTATION(${ref_to_step(r.definition)},${ref_to_step(r.used_representation)})"
+}
+
+/// STEP `MANIFOLD_SOLID_BREP` entity.
+pub struct ManifoldSolidBrep {
+    pub name: str
+    pub outer: Ref
+}
+
+pub fn ManifoldSolidBrep.new(move name: str, outer: Ref) -> ManifoldSolidBrep {
+    ManifoldSolidBrep { name, outer }
+}
+
+pub fn ManifoldSolidBrep.to_step(m: ManifoldSolidBrep) -> str {
+    "MANIFOLD_SOLID_BREP(${step_str_or_dollar(m.name)},${ref_to_step(m.outer)})"
+}
+
+/// STEP `BREP_WITH_VOIDS` entity.
+pub struct BrepWithVoids {
+    pub name: str
+    pub outer: Ref
+    pub voids: Vec<Ref>
+}
+
+pub fn BrepWithVoids.new(move name: str, outer: Ref, move voids: Vec<Ref>) -> BrepWithVoids {
+    BrepWithVoids { name, outer, voids }
+}
+
+pub fn BrepWithVoids.to_step(b: BrepWithVoids) -> str {
+    "BREP_WITH_VOIDS(${step_str_or_dollar(b.name)},${ref_to_step(b.outer)},(${refs_to_step(b.voids)}))"
+}
+
+/// STEP `CLOSED_SHELL` entity.
+pub struct ClosedShell {
+    pub name: str
+    pub faces: Vec<Ref>
+}
+
+pub fn ClosedShell.new(move name: str, move faces: Vec<Ref>) -> ClosedShell {
+    ClosedShell { name, faces }
+}
+
+pub fn ClosedShell.to_step(s: ClosedShell) -> str {
+    "CLOSED_SHELL(${step_str_or_dollar(s.name)},(${refs_to_step(s.faces)}))"
+}
+
+/// STEP `OPEN_SHELL` entity.
+pub struct OpenShell {
+    pub name: str
+    pub faces: Vec<Ref>
+}
+
+pub fn OpenShell.new(move name: str, move faces: Vec<Ref>) -> OpenShell {
+    OpenShell { name, faces }
+}
+
+pub fn OpenShell.to_step(s: OpenShell) -> str {
+    "OPEN_SHELL(${step_str(s.name)},(${refs_to_step(s.faces)}))"
+}
+
+/// STEP `ADVANCED_FACE` entity.
+pub struct AdvancedFace {
+    pub name: str
+    pub bounds: Vec<Ref>
+    pub surface: Ref
+    pub same_sense: bool
+}
+
+pub fn AdvancedFace.new(
+    move name: str, move bounds: Vec<Ref>, surface: Ref, same_sense: bool,
+) -> AdvancedFace {
+    AdvancedFace { name, bounds, surface, same_sense }
+}
+
+pub fn AdvancedFace.to_step(f: AdvancedFace) -> str {
+    "ADVANCED_FACE(${step_str_or_dollar(f.name)},(${refs_to_step(f.bounds)}),${ref_to_step(f.surface)},${bool_to_step(f.same_sense)})"
+}
+
+/// STEP `FACE_SURFACE` entity.
+pub struct FaceSurface {
+    pub name: str
+    pub bounds: Vec<Ref>
+    pub face_geometry: Ref
+    pub same_sense: bool
+}
+
+pub fn FaceSurface.new(
+    move name: str, move bounds: Vec<Ref>, face_geometry: Ref, same_sense: bool,
+) -> FaceSurface {
+    FaceSurface { name, bounds, face_geometry, same_sense }
+}
+
+pub fn FaceSurface.to_step(f: FaceSurface) -> str {
+    "FACE_SURFACE(${step_str(f.name)},(${refs_to_step(f.bounds)}),${ref_to_step(f.face_geometry)},${bool_to_step(f.same_sense)})"
+}
+
+/// STEP `FACE_OUTER_BOUND` entity.
+pub struct FaceOuterBound {
+    pub name: str
+    pub bound: Ref
+    pub orientation: bool
+}
+
+pub fn FaceOuterBound.new(move name: str, bound: Ref, orientation: bool) -> FaceOuterBound {
+    FaceOuterBound { name, bound, orientation }
+}
+
+pub fn FaceOuterBound.to_step(b: FaceOuterBound) -> str {
+    "FACE_OUTER_BOUND(${step_str_or_dollar(b.name)},${ref_to_step(b.bound)},${bool_to_step(b.orientation)})"
+}
+
+/// STEP `FACE_BOUND` entity.
+pub struct FaceBound {
+    pub name: str
+    pub bound: Ref
+    pub orientation: bool
+}
+
+pub fn FaceBound.new(move name: str, bound: Ref, orientation: bool) -> FaceBound {
+    FaceBound { name, bound, orientation }
+}
+
+pub fn FaceBound.to_step(b: FaceBound) -> str {
+    "FACE_BOUND(${step_str_or_dollar(b.name)},${ref_to_step(b.bound)},${bool_to_step(b.orientation)})"
+}
+
+/// STEP `EDGE_LOOP` entity.
+pub struct EdgeLoop {
+    pub name: str
+    pub edges: Vec<Ref>
+}
+
+pub fn EdgeLoop.new(move name: str, move edges: Vec<Ref>) -> EdgeLoop {
+    EdgeLoop { name, edges }
+}
+
+pub fn EdgeLoop.to_step(e: EdgeLoop) -> str {
+    "EDGE_LOOP(${step_str_or_dollar(e.name)},(${refs_to_step(e.edges)}))"
+}
+
+/// STEP `ORIENTED_EDGE` entity. `edge_start` and `edge_end` are stored as written.
+pub struct OrientedEdge {
+    pub name: str
+    pub edge_start: str
+    pub edge_end: str
+    pub edge_element: Ref
+    pub orientation: bool
+}
+
+pub fn OrientedEdge.new(
+    move name: str, move edge_start: str, move edge_end: str,
+    edge_element: Ref, orientation: bool,
+) -> OrientedEdge {
+    OrientedEdge { name, edge_start, edge_end, edge_element, orientation }
+}
+
+pub fn OrientedEdge.to_step(e: OrientedEdge) -> str {
+    "ORIENTED_EDGE(${step_str_or_dollar(e.name)},${e.edge_start},${e.edge_end},${ref_to_step(e.edge_element)},${bool_to_step(e.orientation)})"
+}
+
+/// STEP `EDGE_CURVE` entity.
+pub struct EdgeCurve {
+    pub name: str
+    pub edge_start: Ref
+    pub edge_end: Ref
+    pub edge_geometry: Ref
+    pub same_sense: bool
+}
+
+pub fn EdgeCurve.new(
+    move name: str, edge_start: Ref, edge_end: Ref, edge_geometry: Ref, same_sense: bool,
+) -> EdgeCurve {
+    EdgeCurve { name, edge_start, edge_end, edge_geometry, same_sense }
+}
+
+pub fn EdgeCurve.to_step(e: EdgeCurve) -> str {
+    "EDGE_CURVE(${step_str_or_dollar(e.name)},${ref_to_step(e.edge_start)},${ref_to_step(e.edge_end)},${ref_to_step(e.edge_geometry)},${bool_to_step(e.same_sense)})"
+}
+
+/// STEP `VERTEX_POINT` entity.
+pub struct VertexPoint {
+    pub name: str
+    pub vertex_geometry: Ref
+}
+
+pub fn VertexPoint.new(move name: str, vertex_geometry: Ref) -> VertexPoint {
+    VertexPoint { name, vertex_geometry }
+}
+
+pub fn VertexPoint.to_step(v: VertexPoint) -> str {
+    "VERTEX_POINT(${step_str_or_dollar(v.name)},${ref_to_step(v.vertex_geometry)})"
+}
+
+/// One part of a Part 21 complex instance (`NAME(args)`), stored as name plus raw
+/// argument list.
+pub struct ComplexPart {
+    pub name: str
+    pub args: str
+}
+
+pub fn ComplexPart.new(move name: str, move args: str) -> ComplexPart {
+    ComplexPart { name, args }
+}
+
+/// A Part 21 complex entity instance (`#id=(PART(...) PART(...));`).
+pub struct ComplexInstance {
+    pub parts: Vec<ComplexPart>
+}
+
+pub fn ComplexInstance.new(move parts: Vec<ComplexPart>) -> ComplexInstance {
+    ComplexInstance { parts }
+}
+
+pub fn ComplexInstance.to_step(c: ComplexInstance) -> str {
+    let body = ""
+    let n = c.parts.len()
+    for i in 0..n {
+        if i > 0 {
+            body.push("\n")
+        }
+        body.push("${c.parts[i].name}${c.parts[i].args}")
+    }
+    "(\n${body}\n)"
+}
+
+/// Closed sum over the STEP entity families the repository models. Unknown entity
+/// types are stored as `RawEntity` records and re-emitted verbatim.
+pub enum AnyEntity {
+    RawEntity(RawEntity)
+    ComplexInstance(ComplexInstance)
+    CartesianPoint(CartesianPoint)
+    Direction(Direction)
+    Axis1Placement(Axis1Placement)
+    Axis2Placement2D(Axis2Placement2D)
+    Axis2Placement3D(Axis2Placement3D)
+    Plane(Plane)
+    Vector(Vector)
+    Line(Line)
+    Circle(Circle)
+    ColorRgb(ColorRgb)
+    Product(Product)
+    Representation(Representation)
+    ShapeRepresentation(ShapeRepresentation)
+    AdvancedBrepShapeRepresentation(AdvancedBrepShapeRepresentation)
+    CsgShapeRepresentation(CsgShapeRepresentation)
+    ShapeDefinitionRepresentation(ShapeDefinitionRepresentation)
+    ManifoldSolidBrep(ManifoldSolidBrep)
+    BrepWithVoids(BrepWithVoids)
+    ClosedShell(ClosedShell)
+    OpenShell(OpenShell)
+    AdvancedFace(AdvancedFace)
+    FaceSurface(FaceSurface)
+    FaceOuterBound(FaceOuterBound)
+    FaceBound(FaceBound)
+    EdgeLoop(EdgeLoop)
+    OrientedEdge(OrientedEdge)
+    EdgeCurve(EdgeCurve)
+    VertexPoint(VertexPoint)
+}
+
+pub fn any_entity_raw_entity(move e: RawEntity) -> AnyEntity { AnyEntity.RawEntity(e) }
+
+pub fn any_entity_complex_instance(move c: ComplexInstance) -> AnyEntity {
+    AnyEntity.ComplexInstance(c)
+}
+
+pub fn any_entity_cartesian_point(move p: CartesianPoint) -> AnyEntity { AnyEntity.CartesianPoint(p) }
+
+pub fn any_entity_direction(move d: Direction) -> AnyEntity { AnyEntity.Direction(d) }
+
+pub fn any_entity_axis1_placement(move a: Axis1Placement) -> AnyEntity { AnyEntity.Axis1Placement(a) }
+
+pub fn any_entity_axis2_placement_2d(move a: Axis2Placement2D) -> AnyEntity {
+    AnyEntity.Axis2Placement2D(a)
+}
+
+pub fn any_entity_axis2_placement_3d(move a: Axis2Placement3D) -> AnyEntity {
+    AnyEntity.Axis2Placement3D(a)
+}
+
+pub fn any_entity_plane(move p: Plane) -> AnyEntity { AnyEntity.Plane(p) }
+
+pub fn any_entity_vector(move v: Vector) -> AnyEntity { AnyEntity.Vector(v) }
+
+pub fn any_entity_line(move l: Line) -> AnyEntity { AnyEntity.Line(l) }
+
+pub fn any_entity_circle(move c: Circle) -> AnyEntity { AnyEntity.Circle(c) }
+
+pub fn any_entity_color_rgb(move c: ColorRgb) -> AnyEntity { AnyEntity.ColorRgb(c) }
+
+pub fn any_entity_product(move p: Product) -> AnyEntity { AnyEntity.Product(p) }
+
+pub fn any_entity_representation(move r: Representation) -> AnyEntity { AnyEntity.Representation(r) }
+
+pub fn any_entity_shape_representation(move r: ShapeRepresentation) -> AnyEntity {
+    AnyEntity.ShapeRepresentation(r)
+}
+
+pub fn any_entity_advanced_brep_shape_representation(
+    move r: AdvancedBrepShapeRepresentation,
+) -> AnyEntity {
+    AnyEntity.AdvancedBrepShapeRepresentation(r)
+}
+
+pub fn any_entity_csg_shape_representation(move r: CsgShapeRepresentation) -> AnyEntity {
+    AnyEntity.CsgShapeRepresentation(r)
+}
+
+pub fn any_entity_shape_definition_representation(
+    move r: ShapeDefinitionRepresentation,
+) -> AnyEntity {
+    AnyEntity.ShapeDefinitionRepresentation(r)
+}
+
+pub fn any_entity_manifold_solid_brep(move m: ManifoldSolidBrep) -> AnyEntity {
+    AnyEntity.ManifoldSolidBrep(m)
+}
+
+pub fn any_entity_brep_with_voids(move b: BrepWithVoids) -> AnyEntity {
+    AnyEntity.BrepWithVoids(b)
+}
+
+pub fn any_entity_closed_shell(move c: ClosedShell) -> AnyEntity { AnyEntity.ClosedShell(c) }
+
+pub fn any_entity_open_shell(move o: OpenShell) -> AnyEntity { AnyEntity.OpenShell(o) }
+
+pub fn any_entity_advanced_face(move a: AdvancedFace) -> AnyEntity { AnyEntity.AdvancedFace(a) }
+
+pub fn any_entity_face_surface(move f: FaceSurface) -> AnyEntity { AnyEntity.FaceSurface(f) }
+
+pub fn any_entity_face_outer_bound(move b: FaceOuterBound) -> AnyEntity {
+    AnyEntity.FaceOuterBound(b)
+}
+
+pub fn any_entity_face_bound(move b: FaceBound) -> AnyEntity { AnyEntity.FaceBound(b) }
+
+pub fn any_entity_edge_loop(move e: EdgeLoop) -> AnyEntity { AnyEntity.EdgeLoop(e) }
+
+pub fn any_entity_oriented_edge(move e: OrientedEdge) -> AnyEntity { AnyEntity.OrientedEdge(e) }
+
+pub fn any_entity_edge_curve(move e: EdgeCurve) -> AnyEntity { AnyEntity.EdgeCurve(e) }
+
+pub fn any_entity_vertex_point(move v: VertexPoint) -> AnyEntity { AnyEntity.VertexPoint(v) }
+
+/// Serialize an entity to its DATA-section text (name plus argument list).
+pub fn AnyEntity.to_step(e: AnyEntity) -> str {
+    match e {
+        AnyEntity.RawEntity(v) => v.to_step()
+        AnyEntity.ComplexInstance(v) => v.to_step()
+        AnyEntity.CartesianPoint(v) => v.to_step()
+        AnyEntity.Direction(v) => v.to_step()
+        AnyEntity.Axis1Placement(v) => v.to_step()
+        AnyEntity.Axis2Placement2D(v) => v.to_step()
+        AnyEntity.Axis2Placement3D(v) => v.to_step()
+        AnyEntity.Plane(v) => v.to_step()
+        AnyEntity.Vector(v) => v.to_step()
+        AnyEntity.Line(v) => v.to_step()
+        AnyEntity.Circle(v) => v.to_step()
+        AnyEntity.ColorRgb(v) => v.to_step()
+        AnyEntity.Product(v) => v.to_step()
+        AnyEntity.Representation(v) => v.to_step()
+        AnyEntity.ShapeRepresentation(v) => v.to_step()
+        AnyEntity.AdvancedBrepShapeRepresentation(v) => v.to_step()
+        AnyEntity.CsgShapeRepresentation(v) => v.to_step()
+        AnyEntity.ShapeDefinitionRepresentation(v) => v.to_step()
+        AnyEntity.ManifoldSolidBrep(v) => v.to_step()
+        AnyEntity.BrepWithVoids(v) => v.to_step()
+        AnyEntity.ClosedShell(v) => v.to_step()
+        AnyEntity.OpenShell(v) => v.to_step()
+        AnyEntity.AdvancedFace(v) => v.to_step()
+        AnyEntity.FaceSurface(v) => v.to_step()
+        AnyEntity.FaceOuterBound(v) => v.to_step()
+        AnyEntity.FaceBound(v) => v.to_step()
+        AnyEntity.EdgeLoop(v) => v.to_step()
+        AnyEntity.OrientedEdge(v) => v.to_step()
+        AnyEntity.EdgeCurve(v) => v.to_step()
+        AnyEntity.VertexPoint(v) => v.to_step()
+    }
+}
+
+fn is_step_name_byte(c: u8) -> bool {
+    (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) ||
+        (c >= 48u8 && c <= 57u8) || c == 95u8 || c == 45u8
+}
+
+fn is_step_ws_byte(c: u8) -> bool {
+    c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8
+}
+
+/// STEP entity type name taken from the serialized form. For a complex instance
+/// it is the first part's type name; text that does not start with a name is
+/// `UNKNOWN`.
+pub fn AnyEntity.type_name(e: AnyEntity) -> str {
+    let text = e.to_step()
+    let n = text.len()
+    let i = 0u64
+    while i < n && is_step_ws_byte(text.byte(i)) {
+        i = i + 1
+    }
+    let j = i
+    if j < n && text.byte(j) == 40u8 {
+        j = j + 1
+        while j < n && is_step_ws_byte(text.byte(j)) {
+            j = j + 1
+        }
+    }
+    let start = j
+    while j < n && is_step_name_byte(text.byte(j)) {
+        j = j + 1
+    }
+    if j == start {
+        "UNKNOWN"
+    } else {
+        text[start..j].clone()
+    }
+}
+
+/// Every `#id` reference carried by the serialized entity text, outside single-quoted
+/// strings, deduplicated in first-seen order.
+pub fn serialized_references(text: str) -> Vec<EntityId> {
+    let out: Vec<EntityId> = []
+    let seen = Map.new<i64, bool>()
+    let n = text.len()
+    let i = 0u64
+    let in_str = false
+    while i < n {
+        let c = text.byte(i)
+        if c == 39u8 {
+            if in_str {
+                if i + 1 < n && text.byte(i + 1) == 39u8 {
+                    i = i + 2
+                    continue
+                }
+                in_str = false
+            } else {
+                in_str = true
+            }
+            i = i + 1
+            continue
+        }
+        if !in_str && c == 35u8 {
+            let j = i + 1
+            let value = 0i64
+            let digits = 0u64
+            while j < n {
+                let d = text.byte(j)
+                if d >= 48u8 && d <= 57u8 {
+                    value = value * 10 + (d - 48u8).to_i64()
+                    j = j + 1
+                    digits = digits + 1
+                } else {
+                    break
+                }
+            }
+            if digits > 0 {
+                if !seen.contains(value) {
+                    seen.insert(value, true)
+                    out.push(EntityId { value })
+                }
+                i = j
+                continue
+            }
+        }
+        i = i + 1
+    }
+    out
+}
+
+/// Every `#id` reference carried by the entity, deduplicated in first-seen order.
+pub fn AnyEntity.references(e: AnyEntity) -> Vec<EntityId> {
+    serialized_references(e.to_step())
+}

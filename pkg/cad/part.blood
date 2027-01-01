@@ -620,14 +620,6 @@ pub fn BodyPart.from_node(
     BodyPart { name, body, density, inertial, part: .None, part_group: .None, collisions: [], print_cutters: [] }
 }
 
-/// Build a body from a STEP file text, estimating inertial properties from the imported brep.
-pub fn BodyPart.imported_step(
-    move name: str, move step_text: str, density: geom.Density,
-) -> BodyPart needs { kernel.Solidcore } fails { kernel.Error } {
-    let node = brep.Shape.imported_step(step_text).to_node()
-    BodyPart.from_node(name, node, density)?
-}
-
 /// Like `from_node`, but falls back to a bounding-box inertial estimate when the kernel cannot
 /// tessellate the shape (e.g. an unsupported boolean); never fails.
 pub fn BodyPart.from_node_best_effort(
