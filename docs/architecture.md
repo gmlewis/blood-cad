@@ -49,8 +49,9 @@ handles. Public queries (`mass_properties`, `bounds`, `tessellate`, `to_step_tex
 `Robot`/`Link`/`Joint`/`Inertial` etc. in SI units, analytic and triangle-mesh inertia,
 forward kinematics (including mimic joints), structural/physical diagnostics, deterministic
 URDF XML writer and lossless XML parser (`parse.blood` with line/column/snippet errors,
-extension-node preservation, calibration/safety-controller/extra round-trips), and MuJoCo
-MJCF export.
+extension-node preservation, calibration/safety-controller/extra round-trips), a full
+MuJoCo MJCF exporter with simulation options, actuators, sensors, contact exclusions and
+keyframes, and a ROS 2 package bundle (`UrdfBundle`).
 
 ### `cad` — intent tree
 `BodyPart` (geometry + density + inertial + `PartMeta`), `MateConnector` and `snap_mates`,

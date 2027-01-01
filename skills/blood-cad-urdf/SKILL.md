@@ -92,8 +92,11 @@ Key rules (see `blood-cad-debugging` when something lands at the origin):
 | Goal | Call / flag |
 | --- | --- |
 | URDF XML | `comp.to_urdf_xml()`; CLI `--urdf out.urdf` |
+| Parse URDF XML | `parse_urdf_from_string_result(xml)` → `ParseUrdfResult.Ok`/`.Err`; `parse_xml_node(xml)`; `format_urdf_parse_error(info)` |
 | Robot model | `comp.to_robot()` |
 | Validate structure | `comp.to_robot().diagnostics()` |
+| MuJoCo MJCF | `robot.to_mjcf_string()`; `robot.to_mjcf_with_options(MjcfOptions.default().with_mesh_dir(...).with_home_qpos(...).with_actuators(...).with_keyframe(...))` |
+| ROS 2 bundle | `UrdfBundle.new(package_name, robot).add_mesh_text(path, text).with_mjcf_options(...)` → `.files(checked)` / `.write_to_dir(dir, checked)` (needs `std.sys.Fs`) |
 | Flat STEP | `comp.to_design().write_step(path)`; CLI `--step` |
 | STEP assembly | `comp.write_step(path)` (multi-link components export AP242 product hierarchy) |
 | Multi-product STEP | `comp.write_assembly_step(path)` / `comp.to_assembly_step()`; CLI `--assembly` |

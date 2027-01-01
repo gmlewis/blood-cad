@@ -1,38 +1,137 @@
 namespace urdf
 
-fn fmt2(a: f64, b: f64) -> str {
-    let s = geom.fmt_num(a)
-    s.push(" ")
-    s.push(geom.fmt_num(b))
-    s
+/// One actuator declaration for the MJCF `<actuator>` section.
+@derive(Show)
+pub enum MjcfActuator {
+    Motor { joint: str, name: str, ctrl_min: f64, ctrl_max: f64, gear: f64 }
+    Position {
+        joint: str, name: str, kp: f64, kv: f64, ctrl_min: f64, ctrl_max: f64,
+        forcerange: Option<f64>,
+    }
+    Velocity { joint: str, name: str, kv: f64, ctrl_min: f64, ctrl_max: f64, forcerange: Option<f64> }
 }
 
-fn fmt3(a: f64, b: f64, c: f64) -> str {
-    let s = geom.fmt_num(a)
-    s.push(" ")
-    s.push(geom.fmt_num(b))
-    s.push(" ")
-    s.push(geom.fmt_num(c))
-    s
+/// Direct torque/force motor limited to `[ctrl_min, ctrl_max]`.
+pub fn MjcfActuator.motor(
+    move joint: str, move name: str, ctrl_min: f64, ctrl_max: f64, gear: f64,
+) -> MjcfActuator {
+    MjcfActuator.Motor { joint, name, ctrl_min, ctrl_max, gear }
 }
 
-fn fmt6(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) -> str {
-    let s = geom.fmt_num(a)
-    s.push(" ")
-    s.push(geom.fmt_num(b))
-    s.push(" ")
-    s.push(geom.fmt_num(c))
-    s.push(" ")
-    s.push(geom.fmt_num(d))
-    s.push(" ")
-    s.push(geom.fmt_num(e))
-    s.push(" ")
-    s.push(geom.fmt_num(f))
-    s
+/// Position servo with gains `kp`/`kv`, control range and optional symmetric force limit.
+pub fn MjcfActuator.position(
+    move joint: str, move name: str, kp: f64, kv: f64, ctrl_min: f64, ctrl_max: f64,
+    forcerange: Option<f64>,
+) -> MjcfActuator {
+    MjcfActuator.Position { joint, name, kp, kv, ctrl_min, ctrl_max, forcerange }
 }
 
-/// MuJoCo quaternion `(w, x, y, z)` from URDF `rpy` in radians (Rz*Ry*Rx).
-fn quat_str(rpy: geom.Vec3) -> str {
+/// Velocity servo with gain `kv`, control range and optional symmetric force limit.
+pub fn MjcfActuator.velocity(
+    move joint: str, move name: str, kv: f64, ctrl_min: f64, ctrl_max: f64, forcerange: Option<f64>,
+) -> MjcfActuator {
+    MjcfActuator.Velocity { joint, name, kv, ctrl_min, ctrl_max, forcerange }
+}
+
+/// Simulation-oriented MJCF options.
+pub struct MjcfOptions {
+    pub mesh_dir: str
+    pub include_floor: bool
+    pub root_z_m: Option<f64>
+    pub home_qpos: Map<str, f64>
+    pub actuators: Vec<MjcfActuator>
+    pub freeze_joints: Vec<str>
+    pub default_damping: f64
+    pub default_armature: f64
+    pub exclude_adjacent_contacts: bool
+    pub keyframes: Map<str, Map<str, f64>>
+}
+
+/// Legacy defaults: `mesh_dir = "meshes"`, floor on, no home pose, no explicit actuators.
+pub fn MjcfOptions.default() -> MjcfOptions {
+    MjcfOptions {
+        mesh_dir: "meshes"
+        include_floor: true
+        root_z_m: Option.None
+        home_qpos: Map.new<str, f64>()
+        actuators: []
+        freeze_joints: []
+        default_damping: 0.0
+        default_armature: 0.0
+        exclude_adjacent_contacts: false
+        keyframes: Map.new<str, Map<str, f64>>()
+    }
+}
+
+pub fn MjcfOptions.new(
+    move mesh_dir: str, include_floor: bool, root_z_m: Option<f64>, move home_qpos: Map<str, f64>,
+    move actuators: Vec<MjcfActuator>, move freeze_joints: Vec<str>, default_damping: f64,
+    default_armature: f64, exclude_adjacent_contacts: bool,
+    move keyframes: Map<str, Map<str, f64>>,
+) -> MjcfOptions {
+    MjcfOptions {
+        mesh_dir, include_floor, root_z_m, home_qpos, actuators, freeze_joints,
+        default_damping, default_armature, exclude_adjacent_contacts, keyframes,
+    }
+}
+
+pub fn MjcfOptions.with_mesh_dir(move o: MjcfOptions, move mesh_dir: str) -> MjcfOptions {
+    MjcfOptions { mesh_dir, ..o }
+}
+
+pub fn MjcfOptions.with_include_floor(move o: MjcfOptions, include_floor: bool) -> MjcfOptions {
+    MjcfOptions { include_floor, ..o }
+}
+
+pub fn MjcfOptions.with_root_z(move o: MjcfOptions, root_z_m: f64) -> MjcfOptions {
+    MjcfOptions { root_z_m: Option.Some(root_z_m), ..o }
+}
+
+pub fn MjcfOptions.with_home_qpos(move o: MjcfOptions, move home_qpos: Map<str, f64>) -> MjcfOptions {
+    MjcfOptions { home_qpos, ..o }
+}
+
+pub fn MjcfOptions.with_actuators(move o: MjcfOptions, move actuators: Vec<MjcfActuator>) -> MjcfOptions {
+    MjcfOptions { actuators, ..o }
+}
+
+pub fn MjcfOptions.with_freeze_joints(move o: MjcfOptions, move freeze_joints: Vec<str>) -> MjcfOptions {
+    MjcfOptions { freeze_joints, ..o }
+}
+
+pub fn MjcfOptions.with_default_damping(move o: MjcfOptions, default_damping: f64) -> MjcfOptions {
+    MjcfOptions { default_damping, ..o }
+}
+
+pub fn MjcfOptions.with_default_armature(move o: MjcfOptions, default_armature: f64) -> MjcfOptions {
+    MjcfOptions { default_armature, ..o }
+}
+
+pub fn MjcfOptions.with_exclude_adjacent_contacts(
+    move o: MjcfOptions, exclude_adjacent_contacts: bool,
+) -> MjcfOptions {
+    MjcfOptions { exclude_adjacent_contacts, ..o }
+}
+
+pub fn MjcfOptions.with_keyframe(
+    move o: MjcfOptions, move name: str, move qpos: Map<str, f64>,
+) -> MjcfOptions {
+    let keyframes = o.keyframes.clone()
+    keyframes.insert(name, qpos)
+    MjcfOptions { keyframes, ..o }
+}
+
+struct MjcfMeshAsset {
+    file: str
+    scale: Option<geom.Vec3>
+}
+
+struct MjcfAssets {
+    meshes: Map<str, MjcfMeshAsset>
+    materials: Map<str, str>
+}
+
+fn mjcf_quat(rpy: geom.Vec3) -> str {
     let (sr, cr) = std.f64.sin_cos(rpy.x * 0.5)
     let (sp, cp) = std.f64.sin_cos(rpy.y * 0.5)
     let (sy, cy) = std.f64.sin_cos(rpy.z * 0.5)
@@ -40,304 +139,923 @@ fn quat_str(rpy: geom.Vec3) -> str {
     let x = cy * cp * sr - sy * sp * cr
     let y = cy * sp * cr + sy * cp * sr
     let z = sy * cp * cr - cy * sp * sr
-    let s = geom.fmt_num(w)
-    s.push(" ")
-    s.push(geom.fmt_num(x))
-    s.push(" ")
-    s.push(geom.fmt_num(y))
-    s.push(" ")
-    s.push(geom.fmt_num(z))
-    s
+    "${geom.fmt_num(w)} ${geom.fmt_num(x)} ${geom.fmt_num(y)} ${geom.fmt_num(z)}"
 }
 
-/// MuJoCo-safe asset name derived from a mesh filename: base name without directory or
-/// extension, with every non-alphanumeric character replaced by `_`.
-fn mesh_base_name(filename: str) -> str {
-    let seg = ""
-    for c in filename.chars() {
-        if c == '/' || c == '\\' {
-            seg = ""
-        } else {
-            seg.push_scalar(c)
-        }
-    }
-    let stem = ""
-    let candidate = ""
-    for c in seg.chars() {
-        if c == '.' {
-            stem = candidate.clone()
-        } else if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-            c == '_' || c == '-' {
-            candidate.push_scalar(c)
-        } else {
-            candidate.push("_")
-        }
-    }
-    if stem == "" {
-        stem = candidate
-    }
-    if stem == "" {
-        stem = "mesh"
-    }
-    stem
+fn mjcf_basename(path: str) -> str {
+    let parts = path.split("/")
+    if parts.len() > 0 { parts[parts.len() - 1].clone() } else { path.clone() }
 }
 
-fn collect_meshes(r: Robot) -> (Vec<str>, Map<str, geom.Vec3>) {
-    let files = Vec.new<str>()
-    let scales = Map.new<str, geom.Vec3>()
-    for i in 0..r.links.len() {
-        let l = r.links[i]
-        for k in 0..l.visuals.len() {
-            if l.visuals[k].geometry is Geometry.Mesh { filename, scale } {
-                if !scales.contains(filename.clone()) {
-                    let sc = match scale {
-                        Option.Some(s) => s
-                        Option.None => geom.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
-                    }
-                    scales.insert(filename.clone(), sc)
-                    files.push(filename.clone())
+fn mjcf_mesh_name(path: str) -> str {
+    let base = mjcf_basename(path)
+    let out = ""
+    for c in base.chars() {
+        if c == '\\' || c == '.' || c == '-' || c == ' ' {
+            out.push("_")
+        } else {
+            out.push_scalar(c)
+        }
+    }
+    out
+}
+
+fn mjcf_name(name: str) -> str {
+    let out = ""
+    for c in name.chars() {
+        if c == '/' || c == '\\' || c == '.' || c == '-' || c == ' ' {
+            out.push("_")
+        } else {
+            out.push_scalar(c)
+        }
+    }
+    out
+}
+
+fn mjcf_mesh_supported(path: str) -> bool {
+    let lower = std.text.ascii_lower_str(path)
+    lower.ends_with(".stl") || lower.ends_with(".obj") || lower.ends_with(".msh") ||
+    lower.ends_with(".gmsh")
+}
+
+fn mjcf_geometry_supported(geometry: Geometry) -> bool {
+    match geometry {
+        Geometry.Mesh { filename, .. } => mjcf_mesh_supported(filename)
+        _ => true
+    }
+}
+
+fn mjcf_sorted_keys(m: Map<str, str>) -> Vec<str> {
+    let keys: Vec<str> = []
+    let kv = m.keys_view()
+    for i in 0..kv.len() {
+        keys.push(kv[i].clone())
+    }
+    keys.sort()
+    keys
+}
+
+fn mjcf_sorted_keys_mesh(m: Map<str, MjcfMeshAsset>) -> Vec<str> {
+    let keys: Vec<str> = []
+    let kv = m.keys_view()
+    for i in 0..kv.len() {
+        keys.push(kv[i].clone())
+    }
+    keys.sort()
+    keys
+}
+
+fn mjcf_record_mesh(
+    mut meshes: Map<str, MjcfMeshAsset>, path: str, scale: Option<geom.Vec3>,
+) {
+    let name = mjcf_mesh_name(path)
+    let file = mjcf_basename(path)
+    match meshes.lookup(name.clone()) {
+        Option.Some(existing) => {
+            if existing.scale.is_none() && scale.is_some() {
+                meshes.insert(name, MjcfMeshAsset { file, scale })
+            }
+        }
+        Option.None => meshes.insert(name, MjcfMeshAsset { file, scale })
+    }
+}
+
+fn mjcf_collect_assets(robot: Robot) -> MjcfAssets {
+    let meshes = Map.new<str, MjcfMeshAsset>()
+    let materials = Map.new<str, str>()
+    for i in 0..robot.materials.len() {
+        let m = robot.materials[i].clone()
+        match m.color {
+            Option.Some(color) => materials.insert(m.name, fmt_rgba(color))
+            Option.None => ()
+        }
+    }
+    for i in 0..robot.links.len() {
+        let link = robot.links[i].clone()
+        for j in 0..link.visuals.len() {
+            let visual = link.visuals[j].clone()
+            match visual.material {
+                Option.Some(mat) => match mat.color {
+                    Option.Some(color) => materials.insert(mat.name, fmt_rgba(color))
+                    Option.None => ()
+                }
+                Option.None => ()
+            }
+        }
+        for j in 0..link.collisions.len() {
+            let g = link.collisions[j].geometry.clone()
+            if mjcf_geometry_supported(g) {
+                match g {
+                    Geometry.Mesh { filename, scale } => mjcf_record_mesh(mut meshes, filename, scale)
+                    _ => ()
                 }
             }
         }
-        for k in 0..l.collisions.len() {
-            if l.collisions[k].geometry is Geometry.Mesh { filename, scale } {
-                if !scales.contains(filename.clone()) {
-                    let sc = match scale {
-                        Option.Some(s) => s
-                        Option.None => geom.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
-                    }
-                    scales.insert(filename.clone(), sc)
-                    files.push(filename.clone())
+        for j in 0..link.visuals.len() {
+            let g = link.visuals[j].geometry.clone()
+            if mjcf_geometry_supported(g) {
+                match g {
+                    Geometry.Mesh { filename, scale } => mjcf_record_mesh(mut meshes, filename, scale)
+                    _ => ()
                 }
             }
         }
     }
-    (files, scales)
+    MjcfAssets { meshes, materials }
 }
 
-fn mjcf_assets_xml(r: Robot) -> str {
-    let (files, scales) = collect_meshes(r)
-    if files.is_empty() {
-        return ""
+fn mjcf_frozen_set(options: MjcfOptions) -> Map<str, bool> {
+    let frozen = Map.new<str, bool>()
+    for i in 0..options.freeze_joints.len() {
+        frozen.insert(options.freeze_joints[i].clone(), true)
     }
-    let s = "  <asset>\n"
-    for i in 0..files.len() {
-        let f = files[i].clone()
-        let sc = scales.get_cloned(f.clone()) ?? geom.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
-        s.push("    <mesh")
-        s.push(attr("name", mesh_base_name(f)))
-        s.push(attr("file", geom.xml_escape(f)))
-        s.push(attr("scale", fmt_vec3(sc)))
-        s.push("/>\n")
-    }
-    s.push("  </asset>\n")
-    s
+    frozen
 }
 
-fn mjcf_geom_xml(
-    level: u64, geom_name: str, g: Geometry, o: Origin, rgba: Option<geom.Rgba>,
-    collision: bool,
-) -> str {
-    let s = indent(level)
+fn mjcf_is_frozen(frozen: Map<str, bool>, joint: Joint) -> bool {
+    frozen.contains(joint.name.clone())
+}
+
+fn mjcf_write_inertial(mut s: str, inertial: Inertial, level: u64) -> () {
+    s.push(indent(level))
+    s.push("<inertial")
+    s.push(attr("pos", fmt_vec3(inertial.origin.xyz)))
+    if inertial.origin.rpy.length() > 1.0e-12 {
+        s.push(attr("quat", mjcf_quat(inertial.origin.rpy)))
+    }
+    s.push(attr("mass", geom.fmt_num(inertial.mass)))
+    let ten = inertial.inertia
+    s.push(attr("fullinertia", "${geom.fmt_num(ten.ixx)} ${geom.fmt_num(ten.iyy)} ${geom.fmt_num(ten.izz)} ${geom.fmt_num(ten.ixy)} ${geom.fmt_num(ten.ixz)} ${geom.fmt_num(ten.iyz)}"))
+    s.push("/>\n")
+}
+
+fn mjcf_write_joint(
+    mut s: str, joint: Joint, frozen: Map<str, bool>, mut qpos_names: Vec<str>, level: u64,
+) -> () {
+    if mjcf_is_frozen(frozen, joint) {
+        return
+    }
+    match joint.joint_type {
+        JointType.Fixed => ()
+        JointType.Floating => {
+            s.push(indent(level))
+            s.push("<freejoint/>\n")
+        }
+        JointType.Revolute | JointType.Continuous => {
+            qpos_names.push(joint.name.clone())
+            s.push(indent(level))
+            s.push("<joint")
+            s.push(attr("name", geom.xml_escape(joint.name)))
+            s.push(attr("type", "hinge"))
+            s.push(attr("axis", fmt_vec3(joint.axis)))
+            mjcf_joint_limit_attrs(mut s, joint.limit)
+            s.push("/>\n")
+        }
+        JointType.Prismatic => {
+            qpos_names.push(joint.name.clone())
+            s.push(indent(level))
+            s.push("<joint")
+            s.push(attr("name", geom.xml_escape(joint.name)))
+            s.push(attr("type", "slide"))
+            s.push(attr("axis", fmt_vec3(joint.axis)))
+            mjcf_joint_limit_attrs(mut s, joint.limit)
+            s.push("/>\n")
+        }
+        JointType.Planar => {
+            qpos_names.push(joint.name.clone())
+            qpos_names.push("${joint.name}_y")
+            s.push(indent(level))
+            s.push("<joint")
+            s.push(attr("name", geom.xml_escape(joint.name)))
+            s.push(attr("type", "slide"))
+            s.push(attr("axis", "1 0 0"))
+            s.push("/>\n")
+            s.push(indent(level))
+            s.push("<joint")
+            s.push(attr("name", geom.xml_escape("${joint.name}_y")))
+            s.push(attr("type", "slide"))
+            s.push(attr("axis", "0 1 0"))
+            s.push("/>\n")
+        }
+    }
+}
+
+fn mjcf_joint_limit_attrs(mut s: str, limit: Option<JointLimit>) -> () {
+    match limit {
+        Option.Some(lim) => match lim.lower {
+            Option.Some(lower) => match lim.upper {
+                Option.Some(upper) => {
+                    s.push(attr("range", "${geom.fmt_num(lower)} ${geom.fmt_num(upper)}"))
+                    s.push(attr("limited", "true"))
+                }
+                Option.None => s.push(attr("limited", "false"))
+            }
+            Option.None => s.push(attr("limited", "false"))
+        }
+        Option.None => s.push(attr("limited", "false"))
+    }
+}
+
+fn mjcf_contact_attrs(link_name: str, part_name: str) -> str {
+    let part = std.text.ascii_lower_str(part_name)
+    let internal = part.contains("stator") || part.contains("_act_") || part.contains("act_a12") ||
+        part.contains("planet") || part.contains("herringbone") || part.contains("cycloid") ||
+        part.contains("eccentric") || part.contains("flexspline") || part.contains("wave_gen") ||
+        part.contains("harmonic") || part.contains("wolfrom") || part.contains("stepped") ||
+        part.contains("capstan") || part.contains("worm") || part.contains("bevel") ||
+        part.contains("differential") || part.contains("spider") || part.contains("ring") ||
+        part.contains("sun") || part.contains("gear") || part.contains("moteus") ||
+        part.contains("pcb") || part.contains("bearing") || part.contains("_pin") ||
+        part.contains("shaft") || part.contains("screw") || part.contains("bolt") ||
+        part.contains("iso4762")
+    if internal {
+        return " contype=\"0\" conaffinity=\"0\""
+    }
+    let lower = std.text.ascii_lower_str(link_name)
+    if lower.contains("tire") || lower.contains("wheel") || lower.contains("foot") {
+        " contype=\"2\" conaffinity=\"1\" friction=\"1.2 0.01 0.001\""
+    } else {
+        " contype=\"4\" conaffinity=\"1\" friction=\"1.0 0.01 0.001\""
+    }
+}
+
+fn mjcf_geom_min_z(t: geom.Transform, geometry: Geometry) -> Option<f64> {
+    match geometry {
+        Geometry.Box { sx, sy, sz } => {
+            let lowest = 1.0e18
+            for ix in 0..2 {
+                for iy in 0..2 {
+                    for iz in 0..2 {
+                        let x = if ix == 0 { -sx / 2.0 } else { sx / 2.0 }
+                        let y = if iy == 0 { -sy / 2.0 } else { sy / 2.0 }
+                        let z = if iz == 0 { -sz / 2.0 } else { sz / 2.0 }
+                        let p = t.apply_point(geom.Vec3 { x, y, z })
+                        if p.z < lowest { lowest = p.z }
+                    }
+                }
+            }
+            Option.Some(lowest)
+        }
+        Geometry.Cylinder { radius, length } => {
+            let axis = t.apply_dir(geom.Vec3.unit_z())
+            let vertical = std.f64.abs(axis.z)
+            let horizontal = std.f64.sqrt(std.f64.max(1.0 - vertical * vertical, 0.0))
+            Option.Some(t.trans.z - (length / 2.0 * vertical + radius * horizontal))
+        }
+        Geometry.Sphere { radius } => Option.Some(t.trans.z - radius)
+        Geometry.Mesh { .. } => Option.None
+    }
+}
+
+fn mjcf_min_world_z(robot: Robot, qpos: Map<str, f64>) -> Option<f64> {
+    let fk = robot.forward_kinematics(qpos)
+    let found = false
+    let lowest = 1.0e18
+    for i in 0..robot.links.len() {
+        let link = robot.links[i].clone()
+        let world = match fk.lookup(link.name.clone()) {
+            Option.Some(t) => t
+            Option.None => geom.Transform.identity()
+        }
+        if link.collisions.len() > 0 {
+            for j in 0..link.collisions.len() {
+                let c = link.collisions[j].clone()
+                let frame = world.compose(c.origin.to_transform())
+                match mjcf_geom_min_z(frame, c.geometry) {
+                    Option.Some(z) => {
+                        if z < lowest { lowest = z }
+                        found = true
+                    }
+                    Option.None => ()
+                }
+            }
+        } else {
+            for j in 0..link.visuals.len() {
+                let v = link.visuals[j].clone()
+                let frame = world.compose(v.origin.to_transform())
+                match mjcf_geom_min_z(frame, v.geometry) {
+                    Option.Some(z) => {
+                        if z < lowest { lowest = z }
+                        found = true
+                    }
+                    Option.None => ()
+                }
+            }
+        }
+    }
+    if found { Option.Some(lowest) } else { Option.None }
+}
+
+fn mjcf_loop_sites(robot: Robot) -> Map<str, Vec<(str, geom.Vec3)>> {
+    let sites = Map.new<str, Vec<(str, geom.Vec3)>>()
+    for i in 0..robot.loop_constraints.len() {
+        let c = robot.loop_constraints[i].clone()
+        let base = mjcf_name(c.name)
+        let first = ("${base}_site1", c.anchor1)
+        let second = ("${base}_site2", c.anchor2)
+        let list1: Vec<(str, geom.Vec3)> = match sites.lookup(c.body1.clone()) {
+            Option.Some(entries) => entries.clone()
+            Option.None => []
+        }
+        list1.push(first)
+        sites.insert(c.body1.clone(), list1)
+        let list2: Vec<(str, geom.Vec3)> = match sites.lookup(c.body2.clone()) {
+            Option.Some(entries) => entries.clone()
+            Option.None => []
+        }
+        list2.push(second)
+        sites.insert(c.body2.clone(), list2)
+    }
+    sites
+}
+
+fn mjcf_pair_key(a: str, b: str) -> str {
+    if a < b {
+        "${a.len()}:${a}${b}"
+    } else {
+        "${b.len()}:${b}${a}"
+    }
+}
+
+fn mjcf_add_pair(
+    mut pairs: Vec<(str, str)>, mut keys: Map<str, bool>, a: str, b: str,
+) {
+    if a == b {
+        return
+    }
+    let key = mjcf_pair_key(a, b)
+    if !keys.contains(key.clone()) {
+        keys.insert(key, true)
+        pairs.push((a.clone(), b.clone()))
+    }
+}
+
+fn mjcf_contact_pairs(robot: Robot) -> Vec<(str, str)> {
+    let pairs: Vec<(str, str)> = []
+    let keys = Map.new<str, bool>()
+    for i in 0..robot.joints.len() {
+        let j = robot.joints[i].clone()
+        mjcf_add_pair(mut pairs, mut keys,  j.parent, j.child)
+    }
+    for i in 0..robot.loop_constraints.len() {
+        let c = robot.loop_constraints[i].clone()
+        mjcf_add_pair(mut pairs, mut keys,  c.body1, c.body2)
+    }
+    let groups = Map.new<str, Vec<str>>()
+    for i in 0..robot.joints.len() {
+        let j = robot.joints[i].clone()
+        let list: Vec<str> = match groups.lookup(j.parent.clone()) {
+            Option.Some(children) => children.clone()
+            Option.None => []
+        }
+        list.push(j.child)
+        groups.insert(j.parent, list)
+    }
+    let gkeys: Vec<str> = []
+    let gv = groups.keys_view()
+    for i in 0..gv.len() {
+        gkeys.push(gv[i].clone())
+    }
+    for gi in 0..gkeys.len() {
+        match groups.lookup(gkeys[gi].clone()) {
+            Option.Some(children) => {
+                for i in 0..children.len() {
+                    for j in (i + 1)..children.len() {
+                        mjcf_add_pair(mut pairs, mut keys, children[i], children[j])
+                    }
+                }
+            }
+            Option.None => ()
+        }
+    }
+    pairs
+}
+
+fn mjcf_write_geom(
+    mut s: str, name: str, origin: Origin, geometry: Geometry, material: Option<Material>,
+    assets: MjcfAssets, contact_attrs: str, level: u64,
+) -> () {
+    s.push(indent(level))
     s.push("<geom")
-    s.push(attr("name", geom.xml_escape(geom_name)))
-    match g {
+    s.push(attr("name", geom.xml_escape(name)))
+    match geometry {
         Geometry.Box { sx, sy, sz } => {
             s.push(attr("type", "box"))
-            s.push(attr("size", fmt3(sx * 0.5, sy * 0.5, sz * 0.5)))
+            s.push(attr("size", "${geom.fmt_num(sx / 2.0)} ${geom.fmt_num(sy / 2.0)} ${geom.fmt_num(sz / 2.0)}"))
         }
         Geometry.Cylinder { radius, length } => {
             s.push(attr("type", "cylinder"))
-            s.push(attr("size", fmt2(radius, length * 0.5)))
+            s.push(attr("size", "${geom.fmt_num(radius)} ${geom.fmt_num(length / 2.0)}"))
         }
         Geometry.Sphere { radius } => {
             s.push(attr("type", "sphere"))
             s.push(attr("size", geom.fmt_num(radius)))
         }
-        Geometry.Mesh { filename, scale: _ } => {
+        Geometry.Mesh { filename, .. } => {
             s.push(attr("type", "mesh"))
-            s.push(attr("mesh", geom.xml_escape(mesh_base_name(filename))))
+            s.push(attr("mesh", geom.xml_escape(mjcf_mesh_name(filename))))
         }
     }
-    if !o.is_identity(1.0e-12) {
-        s.push(attr("pos", fmt_vec3(o.xyz)))
-        s.push(attr("quat", quat_str(o.rpy)))
+    s.push(attr("pos", fmt_vec3(origin.xyz)))
+    if origin.rpy.length() > 1.0e-12 {
+        s.push(attr("quat", mjcf_quat(origin.rpy)))
     }
-    if collision {
-        s.push(attr("contype", "1"))
-        s.push(attr("conaffinity", "1"))
-    } else {
-        s.push(attr("contype", "0"))
-        s.push(attr("conaffinity", "0"))
-        if rgba is Option.Some(c) {
-            s.push(attr("rgba", fmt_rgba(c)))
+    match material {
+        Option.Some(mat) => {
+            if assets.materials.contains(mat.name.clone()) {
+                s.push(attr("material", geom.xml_escape(mat.name)))
+            }
         }
+        Option.None => ()
     }
+    s.push(contact_attrs)
     s.push("/>\n")
-    s
 }
 
-fn mjcf_joint_xml(level: u64, j: Joint) -> str {
-    let s = ""
-    let jtype = ""
-    match j.joint_type {
-        JointType.Revolute | JointType.Continuous => jtype = "hinge"
-        JointType.Prismatic => jtype = "slide"
-        _ => return s
+fn mjcf_write_body(
+    mut s: str, link: Link, incoming: Option<Joint>, level: u64, links: Map<str, Link>,
+    children: Map<str, Vec<Joint>>, assets: MjcfAssets, mut imu_sites: Vec<str>,
+    options: MjcfOptions, frozen: Map<str, bool>, root_z: f64,
+    loop_sites: Map<str, Vec<(str, geom.Vec3)>>, mut qpos_names: Vec<str>,
+) -> () {
+    s.push(indent(level))
+    s.push("<body")
+    s.push(attr("name", geom.xml_escape(link.name)))
+    match incoming.clone() {
+        Option.Some(joint) => {
+            s.push(attr("pos", fmt_vec3(joint.origin.xyz)))
+            s.push(attr("quat", mjcf_quat(joint.origin.rpy)))
+        }
+        Option.None => s.push(attr("pos", "0 0 ${geom.fmt_num(root_z)}"))
+    }
+    s.push(">\n")
+    match incoming.clone() {
+        Option.None => {
+            s.push(indent(level + 1))
+            s.push("<freejoint/>\n")
+        }
+        Option.Some(joint) => mjcf_write_joint(mut s, joint, frozen, mut qpos_names, level + 1)
+    }
+    match link.inertial {
+        Option.Some(inertial) => mjcf_write_inertial(mut s, inertial, level + 1)
+        Option.None => ()
+    }
+    let visual_materials = Map.new<str, Material>()
+    let fallback_material: Option<Material> = Option.None
+    for i in 0..link.visuals.len() {
+        let visual = link.visuals[i].clone()
+        match visual.material {
+            Option.Some(mat) => {
+                if fallback_material.is_none() {
+                    fallback_material = Option.Some(mat.clone())
+                }
+                if !visual.name.is_empty() {
+                    visual_materials.insert(visual.name.clone(), mat)
+                }
+            }
+            Option.None => ()
+        }
+    }
+    let has_visual = false
+    for i in 0..link.visuals.len() {
+        if mjcf_geometry_supported(link.visuals[i].geometry.clone()) {
+            has_visual = true
+        }
+    }
+    let has_both = link.collisions.len() > 0 && has_visual
+    let mut_geom_index = 0u64
+    if link.collisions.len() > 0 {
+        for i in 0..link.collisions.len() {
+            let collision = link.collisions[i].clone()
+            if !mjcf_geometry_supported(collision.geometry) {
+                continue
+            }
+            let part_name: view str = if collision.name.is_empty() { link.name } else { collision.name }
+            let mat: Option<Material> = match visual_materials.lookup(part_name) {
+                Option.Some(m) => Option.Some(m.clone())
+                Option.None => {
+                    if mut_geom_index < link.visuals.len() {
+                        match link.visuals[mut_geom_index].material {
+                            Option.Some(m) => Option.Some(m.clone())
+                            Option.None => fallback_material.clone()
+                        }
+                    } else {
+                        fallback_material.clone()
+                    }
+                }
+            }
+            let contact_attrs = if has_both {
+                "${mjcf_contact_attrs(link.name, part_name)} group=\"3\""
+            } else {
+                mjcf_contact_attrs(link.name, part_name)
+            }
+            mjcf_write_geom(
+                mut s, "${link.name}_geom_${mut_geom_index}", collision.origin,
+                collision.geometry, mat, assets, contact_attrs, level + 1,
+            )
+            mut_geom_index += 1
+        }
+        if has_both {
+            let mut_visual_index = 0u64
+            for i in 0..link.visuals.len() {
+                let visual = link.visuals[i].clone()
+                if !mjcf_geometry_supported(visual.geometry) {
+                    continue
+                }
+                mjcf_write_geom(
+                    mut s, "${link.name}_visual_${mut_visual_index}", visual.origin,
+                    visual.geometry, visual.material, assets,
+                    " contype=\"0\" conaffinity=\"0\" group=\"1\"", level + 1,
+                )
+                mut_visual_index += 1
+            }
+        }
+    } else {
+        for i in 0..link.visuals.len() {
+            let visual = link.visuals[i].clone()
+            if !mjcf_geometry_supported(visual.geometry) {
+                continue
+            }
+            mjcf_write_geom(
+                mut s, "${link.name}_geom_${mut_geom_index}", visual.origin,
+                visual.geometry, visual.material, assets,
+                mjcf_contact_attrs(link.name, link.name), level + 1,
+            )
+            mut_geom_index += 1
+        }
+    }
+    if std.text.ascii_lower_str(link.name).contains("imu") {
+        let site = "${link.name}_imu"
+        s.push(indent(level + 1))
+        s.push("<site")
+        s.push(attr("name", geom.xml_escape(site)))
+        s.push(attr("pos", "0 0 0"))
+        s.push(attr("size", "0.005"))
+        s.push("/>\n")
+        imu_sites.push(site)
+    }
+    match loop_sites.lookup(link.name.clone()) {
+        Option.Some(entries) => {
+            for i in 0..entries.len() {
+                let e = entries[i].clone()
+                s.push(indent(level + 1))
+                s.push("<site")
+                s.push(attr("name", geom.xml_escape(e.0)))
+                s.push(attr("pos", fmt_vec3(e.1)))
+                s.push(attr("size", "0.005"))
+                s.push("/>\n")
+            }
+        }
+        Option.None => ()
+    }
+    match children.lookup(link.name.clone()) {
+        Option.Some(outgoing) => {
+            for i in 0..outgoing.len() {
+                let joint = outgoing[i].clone()
+                match links.lookup(joint.child.clone()) {
+                    Option.Some(child_link) => {
+                        mjcf_write_body(
+                            mut s, child_link, Option.Some(joint), level + 1, links,
+                            children, assets, mut imu_sites, options,
+                            frozen, root_z, loop_sites, mut qpos_names,
+                        )
+                    }
+                    Option.None => ()
+                }
+            }
+        }
+        Option.None => ()
     }
     s.push(indent(level))
-    s.push("<joint")
-    s.push(attr("name", geom.xml_escape(j.name)))
-    s.push(attr("type", jtype))
-    s.push(attr("axis", fmt_vec3(j.axis)))
-    if j.limit is Option.Some(limit) {
-        if limit.lower is Option.Some(lower) && limit.upper is Option.Some(upper) {
-            s.push(attr("range", fmt2(lower, upper)))
-        }
-    }
-    s.push("/>\n")
-    s
+    s.push("</body>\n")
 }
 
-fn mjcf_body_xml(r: Robot, link_idx: u64, level: u64, depth: u64) -> str {
-    if depth > r.links.len() {
-        return ""
-    }
-    let link = r.links[link_idx]
-    let link_name = link.name.clone()
-    let s = indent(level)
-    s.push("<body")
-    s.push(attr("name", geom.xml_escape(link_name)))
-    let joint_idx: Option<u64> = Option.None
-    for k in 0..r.joints.len() {
-        if r.joints[k].child == link_name && joint_idx.is_none() {
-            joint_idx = Option.Some(k)
+fn mjcf_forcerange(value: Option<f64>) -> str {
+    match value {
+        Option.Some(limit) => {
+            let mag = std.f64.abs(limit)
+            " forcerange=\"-${geom.fmt_num(mag)} ${geom.fmt_num(mag)}\""
         }
+        Option.None => ""
     }
-    if joint_idx is Option.Some(ji) {
-        let j = r.joints[ji]
-        if !j.origin.is_identity(1.0e-12) {
-            s.push(attr("pos", fmt_vec3(j.origin.xyz)))
-            s.push(attr("quat", quat_str(j.origin.rpy)))
-        }
-        s.push(">\n")
-        if j.joint_type == JointType.Floating {
-            s.push(indent(level + 1))
-            s.push("<freejoint")
-            s.push(attr("name", geom.xml_escape(j.name)))
+}
+
+fn mjcf_write_actuator(mut s: str, actuator: MjcfActuator) -> () {
+    match actuator {
+        MjcfActuator.Motor { joint, name, ctrl_min, ctrl_max, gear } => {
+            let nm = if name == "" { "${joint}_motor" } else { name.clone() }
+            s.push(indent(2))
+            s.push("<motor")
+            s.push(attr("name", geom.xml_escape(nm)))
+            s.push(attr("joint", geom.xml_escape(joint)))
+            s.push(attr("ctrlrange", "${geom.fmt_num(ctrl_min)} ${geom.fmt_num(ctrl_max)}"))
+            if std.f64.abs(gear - 1.0) > 1.0e-9 {
+                s.push(attr("gear", geom.fmt_num(gear)))
+            }
             s.push("/>\n")
-        } else if j.joint_type == JointType.Planar {
-            s.push(indent(level + 1))
-            s.push("<!-- planar joint \"")
-            s.push(sanitize_comment(j.name))
-            s.push("\" has no single MJCF joint primitive -->\n")
-        } else {
-            s.push(mjcf_joint_xml(level + 1, j))
         }
-    } else {
-        s.push(">\n")
-        s.push(indent(level + 1))
-        s.push("<freejoint/>\n")
-    }
-    if link.inertial is Option.Some(inertial) {
-        s.push(indent(level + 1))
-        s.push("<inertial")
-        s.push(attr("pos", fmt_vec3(inertial.origin.xyz)))
-        if inertial.origin.rpy.length() > 1.0e-12 {
-            s.push(attr("quat", quat_str(inertial.origin.rpy)))
+        MjcfActuator.Position { joint, name, kp, kv, ctrl_min, ctrl_max, forcerange } => {
+            let nm = if name == "" { "${joint}_pos" } else { name.clone() }
+            s.push(indent(2))
+            s.push("<position")
+            s.push(attr("name", geom.xml_escape(nm)))
+            s.push(attr("joint", geom.xml_escape(joint)))
+            s.push(attr("kp", geom.fmt_num(kp)))
+            s.push(attr("kv", geom.fmt_num(kv)))
+            s.push(attr("ctrlrange", "${geom.fmt_num(ctrl_min)} ${geom.fmt_num(ctrl_max)}"))
+            s.push(mjcf_forcerange(forcerange))
+            s.push("/>\n")
         }
-        s.push(attr("mass", geom.fmt_num(inertial.mass)))
-        let ten = inertial.inertia
-        let off_zero = std.f64.abs(ten.ixy) < 1.0e-15 && std.f64.abs(ten.ixz) < 1.0e-15 &&
-            std.f64.abs(ten.iyz) < 1.0e-15
-        if off_zero {
-            s.push(attr("diaginertia", fmt3(ten.ixx, ten.iyy, ten.izz)))
-        } else {
-            s.push(attr("fullinertia", fmt6(ten.ixx, ten.iyy, ten.izz, ten.ixy, ten.ixz, ten.iyz)))
+        MjcfActuator.Velocity { joint, name, kv, ctrl_min, ctrl_max, forcerange } => {
+            let nm = if name == "" { "${joint}_vel" } else { name.clone() }
+            s.push(indent(2))
+            s.push("<velocity")
+            s.push(attr("name", geom.xml_escape(nm)))
+            s.push(attr("joint", geom.xml_escape(joint)))
+            s.push(attr("kv", geom.fmt_num(kv)))
+            s.push(attr("ctrlrange", "${geom.fmt_num(ctrl_min)} ${geom.fmt_num(ctrl_max)}"))
+            s.push(mjcf_forcerange(forcerange))
+            s.push("/>\n")
         }
-        s.push("/>\n")
     }
-    for k in 0..link.visuals.len() {
-        let v = link.visuals[k]
-        let gname = "${link_name}_visual_${k}"
-        let rgba: Option<geom.Rgba> = if v.material is Option.Some(m) { m.color } else { Option.None }
-        s.push(mjcf_geom_xml(level + 1, gname, v.geometry, v.origin, rgba, false))
-    }
-    for k in 0..link.collisions.len() {
-        let c = link.collisions[k]
-        let gname = "${link_name}_collision_${k}"
-        s.push(mjcf_geom_xml(level + 1, gname, c.geometry, c.origin, Option.None, true))
-    }
-    for k in 0..r.joints.len() {
-        let j = r.joints[k]
-        if j.parent == link_name {
-            for li in 0..r.links.len() {
-                if r.links[li].name == j.child {
-                    s.push(mjcf_body_xml(r, li, level + 1, depth + 1))
+}
+
+fn mjcf_write_actuators(
+    mut s: str, robot: Robot, options: MjcfOptions, frozen: Map<str, bool>) -> () {
+    let explicit = options.actuators.len()
+    let legacy: Vec<Joint> = []
+    if explicit == 0 {
+        for i in 0..robot.joints.len() {
+            let joint = robot.joints[i].clone()
+            let actuated = match joint.joint_type {
+                JointType.Revolute | JointType.Continuous | JointType.Prismatic => true
+                _ => false
+            }
+            if actuated && !mjcf_is_frozen(frozen, joint) {
+                match joint.limit {
+                    Option.Some(limit) => if limit.effort > 0.0 { legacy.push(joint) }
+                    Option.None => ()
                 }
             }
         }
     }
-    s.push(indent(level))
-    s.push("</body>\n")
-    s
+    if explicit == 0 && legacy.len() == 0 {
+        return
+    }
+    s.push(indent(1))
+    s.push("<actuator>\n")
+    if explicit > 0 {
+        for i in 0..options.actuators.len() {
+            mjcf_write_actuator(mut s, options.actuators[i].clone())
+        }
+    } else {
+        for i in 0..legacy.len() {
+            let joint = legacy[i].clone()
+            let effort = match joint.limit {
+                Option.Some(limit) => limit.effort
+                Option.None => 0.0
+            }
+            mjcf_write_actuator(mut s, MjcfActuator.motor(joint.name, "", -effort, effort, 1.0))
+        }
+    }
+    s.push(indent(1))
+    s.push("</actuator>\n")
 }
 
-fn mjcf_actuators_xml(r: Robot) -> str {
-    if r.transmissions.is_empty() {
-        return ""
-    }
-    let s = "  <actuator>\n"
-    for i in 0..r.transmissions.len() {
-        let t = r.transmissions[i].clone()
-        if t.joints.is_empty() || t.actuators.is_empty() {
-            continue
-        }
-        let a = t.actuators[0].clone()
-        let gear = match a.mechanical_reduction {
-            Option.Some(v) => v
-            Option.None => 1.0
-        }
-        s.push("    <motor")
-        s.push(attr("name", geom.xml_escape(a.name)))
-        s.push(attr("joint", geom.xml_escape(t.joints[0].name)))
-        s.push(attr("gear", geom.fmt_num(gear)))
-        s.push("/>\n")
-    }
-    s.push("  </actuator>\n")
-    s
-}
-
-/// Export the robot as a MuJoCo MJCF document: `angle="radian"` compiler, 2 ms timestep,
-/// gravity -Z, meshes in `<asset>`, root bodies with a `<freejoint/>`, hinge/slide joints with
-/// axis and range, inertial mass properties, box/cylinder/sphere/mesh geoms for visuals
-/// (visual-only) and collisions, and `<motor>` actuators for transmissions. Loop constraints
-/// have no basic MJCF equivalent and are omitted. Set `include_floor` to add a ground plane.
-pub fn Robot.to_mjcf_string(r: Robot, include_floor: bool) -> str {
-    let s = "<mujoco"
-    s.push(attr("model", geom.xml_escape(r.name)))
-    s.push(">\n")
-    s.push("  <compiler angle=\"radian\"/>\n")
-    s.push("  <option timestep=\"0.002\" gravity=\"0 0 -9.81\"/>\n")
-    s.push(mjcf_assets_xml(r))
-    s.push("  <worldbody>\n")
-    if include_floor {
-        s.push("    <geom name=\"floor\" type=\"plane\" size=\"0 0 0.05\" rgba=\"0.9 0.9 0.9 1\"/>\n")
-    }
-    for i in 0..r.links.len() {
-        let name = r.links[i].name.clone()
-        let is_child = false
-        for k in 0..r.joints.len() {
-            if r.joints[k].child == name {
-                is_child = true
+/// Convert the robot to MuJoCo MJCF XML with simulation options.
+pub fn Robot.to_mjcf_with_options(r: Robot, options: MjcfOptions) -> str {
+    let root_z = match options.root_z_m {
+        Option.Some(z) => z
+        Option.None => {
+            if options.home_qpos.len() > 0 {
+                match mjcf_min_world_z(r, options.home_qpos) {
+                    Option.Some(lowest) => if lowest < 0.0 { -lowest + 0.004 } else { 0.0 }
+                    Option.None => 0.0
+                }
+            } else {
+                0.0
             }
         }
-        if !is_child {
-            s.push(mjcf_body_xml(r, i, 2, 0))
+    }
+    let s = "<?xml version=\"1.0\"?>\n"
+    s.push("<!-- Generated by gmlewis/urdf v${get_version()} -->\n")
+    s.push("<mujoco")
+    s.push(attr("model", geom.xml_escape(r.name)))
+    s.push(">\n")
+    s.push(indent(1))
+    s.push("<compiler")
+    s.push(attr("angle", "radian"))
+    s.push(attr("meshdir", geom.xml_escape(options.mesh_dir)))
+    s.push("/>\n")
+    s.push(indent(1))
+    s.push("<option gravity=\"0 0 -9.81\" timestep=\"0.002\"/>\n")
+    s.push(indent(1))
+    s.push("<visual><headlight ambient=\"0.38 0.38 0.38\" diffuse=\"0.65 0.65 0.65\" specular=\"0.15 0.15 0.15\"/></visual>\n")
+    if options.default_damping > 0.0 || options.default_armature > 0.0 {
+        s.push(indent(1))
+        s.push("<default>\n")
+        s.push("  <joint")
+        s.push(attr("damping", geom.fmt_num(options.default_damping)))
+        s.push(attr("armature", geom.fmt_num(options.default_armature)))
+        s.push("/>\n")
+        s.push("</default>\n")
+    }
+    let frozen = mjcf_frozen_set(options)
+    let assets = mjcf_collect_assets(r)
+    let mesh_names = mjcf_sorted_keys_mesh(assets.meshes)
+    let material_names = mjcf_sorted_keys(assets.materials)
+    if mesh_names.len() > 0 || material_names.len() > 0 {
+        s.push(indent(1))
+        s.push("<asset>\n")
+        for i in 0..material_names.len() {
+            let name = material_names[i].clone()
+            s.push(indent(2))
+            s.push("<material")
+            s.push(attr("name", geom.xml_escape(name)))
+            let rgba = assets.materials.lookup(name.clone()) ?? "1 1 1 1"
+            s.push(attr("rgba", rgba))
+            s.push("/>\n")
+        }
+        for i in 0..mesh_names.len() {
+            let name = mesh_names[i].clone()
+            match assets.meshes.lookup(name.clone()) {
+                Option.Some(mesh) => {
+                    s.push(indent(2))
+                    s.push("<mesh")
+                    s.push(attr("name", geom.xml_escape(name)))
+                    s.push(attr("file", geom.xml_escape(mesh.file)))
+                    match mesh.scale {
+                        Option.Some(scale) => s.push(attr("scale", fmt_vec3(scale)))
+                        Option.None => ()
+                    }
+                    s.push("/>\n")
+                }
+                Option.None => ()
+            }
+        }
+        s.push(indent(1))
+        s.push("</asset>\n")
+    }
+    let links = Map.new<str, Link>()
+    for i in 0..r.links.len() {
+        links.insert(r.links[i].name.clone(), r.links[i].clone())
+    }
+    let children = Map.new<str, Vec<Joint>>()
+    for i in 0..r.joints.len() {
+        let j = r.joints[i].clone()
+        let list: Vec<Joint> = match children.lookup(j.parent.clone()) {
+            Option.Some(outgoing) => outgoing.clone()
+            Option.None => []
+        }
+        list.push(j.clone())
+        children.insert(j.parent.clone(), list)
+    }
+    let child_names = Map.new<str, bool>()
+    for i in 0..r.joints.len() {
+        child_names.insert(r.joints[i].child.clone(), true)
+    }
+    let root_name = ""
+    for i in 0..r.links.len() {
+        if !child_names.contains(r.links[i].name.clone()) {
+            root_name = r.links[i].name.clone()
+            break
         }
     }
-    s.push("  </worldbody>\n")
-    s.push(mjcf_actuators_xml(r))
+    if root_name == "" && r.links.len() > 0 {
+        root_name = r.links[0].name.clone()
+    }
+    let loop_sites = mjcf_loop_sites(r)
+    let imu_sites: Vec<str> = []
+    let qpos_names: Vec<str> = []
+    s.push(indent(1))
+    s.push("<worldbody>\n")
+    s.push(indent(2))
+    s.push("<light name=\"sun\" pos=\"0 0 3.5\" dir=\"0 0 -1\" diffuse=\"0.85 0.85 0.85\" specular=\"0.2 0.2 0.2\"/>\n")
+    if options.include_floor {
+        s.push(indent(2))
+        s.push("<geom name=\"floor\" type=\"plane\" size=\"0 0 0.05\" rgba=\"0.9 0.9 0.9 1\" contype=\"1\" conaffinity=\"1\" friction=\"1.0 0.01 0.001\"/>\n")
+    }
+    match links.lookup(root_name.clone()) {
+        Option.Some(root_link) => {
+            mjcf_write_body(
+                mut s, root_link, Option.None, 2, links, children,
+                assets, mut imu_sites, options, frozen, root_z,
+                loop_sites, mut qpos_names,
+            )
+        }
+        Option.None => ()
+    }
+    s.push(indent(1))
+    s.push("</worldbody>\n")
+    if options.exclude_adjacent_contacts {
+        let pairs = mjcf_contact_pairs(r)
+        if pairs.len() > 0 {
+            s.push(indent(1))
+            s.push("<contact>\n")
+            for i in 0..pairs.len() {
+                let p = pairs[i].clone()
+                s.push(indent(2))
+                s.push("<exclude")
+                s.push(attr("body1", geom.xml_escape(p.0)))
+                s.push(attr("body2", geom.xml_escape(p.1)))
+                s.push("/>\n")
+            }
+            s.push(indent(1))
+            s.push("</contact>\n")
+        }
+    }
+    if r.loop_constraints.len() > 0 {
+        s.push(indent(1))
+        s.push("<equality>\n")
+        for i in 0..r.loop_constraints.len() {
+            let c = r.loop_constraints[i].clone()
+            let base = mjcf_name(c.name)
+            s.push(indent(2))
+            s.push("<connect")
+            s.push(attr("name", geom.xml_escape(c.name)))
+            s.push(attr("site1", geom.xml_escape("${base}_site1")))
+            s.push(attr("site2", geom.xml_escape("${base}_site2")))
+            s.push(attr("solref", "0.004 1"))
+            s.push(attr("solimp", "0.99 0.999 0.001"))
+            s.push("/>\n")
+        }
+        s.push(indent(1))
+        s.push("</equality>\n")
+    }
+    mjcf_write_actuators(mut s, r, options, frozen)
+    if imu_sites.len() > 0 {
+        s.push(indent(1))
+        s.push("<sensor>\n")
+        for i in 0..imu_sites.len() {
+            let site = imu_sites[i].clone()
+            s.push(indent(2))
+            s.push("<accelerometer")
+            s.push(attr("name", geom.xml_escape("${site}_accel")))
+            s.push(attr("site", geom.xml_escape(site)))
+            s.push("/>\n")
+            s.push(indent(2))
+            s.push("<gyro")
+            s.push(attr("name", geom.xml_escape("${site}_gyro")))
+            s.push(attr("site", geom.xml_escape(site)))
+            s.push("/>\n")
+        }
+        s.push(indent(1))
+        s.push("</sensor>\n")
+    }
+    let has_home = options.home_qpos.len() > 0 || options.root_z_m.is_some()
+    let keyframe_names: Vec<str> = []
+    let kk = options.keyframes.keys_view()
+    for i in 0..kk.len() {
+        keyframe_names.push(kk[i].clone())
+    }
+    keyframe_names.sort()
+    if has_home || keyframe_names.len() > 0 {
+        s.push(indent(1))
+        s.push("<keyframe>\n")
+        if has_home {
+            let qpos = "0 0 ${geom.fmt_num(root_z)} 1 0 0 0"
+            for i in 0..qpos_names.len() {
+                let name = qpos_names[i].clone()
+                qpos.push(" ${geom.fmt_num(options.home_qpos.lookup(name) ?? 0.0)}")
+            }
+            s.push(indent(2))
+            s.push("<key name=\"home\"")
+            s.push(attr("qpos", qpos))
+            s.push("/>\n")
+        }
+        for ki in 0..keyframe_names.len() {
+            let kf_name = keyframe_names[ki].clone()
+            match options.keyframes.lookup(kf_name.clone()) {
+                Option.Some(kf_map) => {
+                    let kf_root_z = match options.root_z_m {
+                        Option.Some(z) => z
+                        Option.None => match mjcf_min_world_z(r, kf_map) {
+                            Option.Some(lowest) => if lowest < 0.0 { -lowest + 0.004 } else { 0.0 }
+                            Option.None => root_z
+                        }
+                    }
+                    let qpos = "0 0 ${geom.fmt_num(kf_root_z)} 1 0 0 0"
+                    for i in 0..qpos_names.len() {
+                        let name = qpos_names[i].clone()
+                        qpos.push(" ${geom.fmt_num(kf_map.lookup(name) ?? 0.0)}")
+                    }
+                    s.push(indent(2))
+                    s.push("<key")
+                    s.push(attr("name", geom.xml_escape(kf_name)))
+                    s.push(attr("qpos", qpos))
+                    s.push("/>\n")
+                }
+                Option.None => ()
+            }
+        }
+        s.push(indent(1))
+        s.push("</keyframe>\n")
+    }
     s.push("</mujoco>\n")
     s
+}
+
+/// Convert the robot to MuJoCo MJCF XML with the legacy defaults.
+pub fn Robot.to_mjcf_string(r: Robot) -> str {
+    r.to_mjcf_with_options(MjcfOptions.default())
 }

@@ -1,5 +1,8 @@
 namespace urdf
 
+/// Library version reported in generated artifact headers.
+pub fn get_version() -> str { "0.1.0" }
+
 /// A rigid body of the robot: name, optional mass properties, visual meshes and collision
 /// shapes (all expressed in the link frame).
 pub struct Link {

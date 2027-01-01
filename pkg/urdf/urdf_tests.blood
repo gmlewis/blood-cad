@@ -861,22 +861,22 @@ test "urdf xml emits joint origin and omits axis and limit for fixed joints" {
 
 test "mjcf export includes bodies joints geoms inertial and actuators" {
     let r = demo_arm_robot()
-    let mjcf = r.to_mjcf_string(true)
-    assert mjcf.starts_with("<mujoco model=\"demo arm\">\n")
-    assert mjcf.contains("<compiler angle=\"radian\"/>")
-    assert mjcf.contains("<option timestep=\"0.002\" gravity=\"0 0 -9.81\"/>")
+    let mjcf = r.to_mjcf_string()
+    assert mjcf.contains("<mujoco model=\"demo arm\">")
+    assert mjcf.contains("<compiler angle=\"radian\" meshdir=\"meshes\"/>")
+    assert mjcf.contains("<option gravity=\"0 0 -9.81\" timestep=\"0.002\"/>")
     assert mjcf.contains("<worldbody>")
-    assert mjcf.contains("<geom name=\"floor\" type=\"plane\" size=\"0 0 0.05\" rgba=\"0.9 0.9 0.9 1\"/>")
-    assert mjcf.contains("<body name=\"base\">\n      <freejoint/>\n")
-    assert mjcf.contains("<inertial pos=\"0 0 0\" mass=\"1.5\" diaginertia=\"0.00625 0.00625 0.0025\"/>")
-    assert mjcf.contains("<geom name=\"base_visual_0\" type=\"box\" size=\"0.05 0.05 0.1\" contype=\"0\" conaffinity=\"0\"/>")
-    assert mjcf.contains("<geom name=\"base_collision_0\" type=\"box\" size=\"0.05 0.05 0.1\" contype=\"1\" conaffinity=\"1\"/>")
+    assert mjcf.contains("<geom name=\"floor\" type=\"plane\" size=\"0 0 0.05\" rgba=\"0.9 0.9 0.9 1\" contype=\"1\" conaffinity=\"1\" friction=\"1.0 0.01 0.001\"/>")
+    assert mjcf.contains("<body name=\"base\" pos=\"0 0 0\">\n      <freejoint/>\n")
+    assert mjcf.contains("<inertial pos=\"0 0 0\" mass=\"1.5\" fullinertia=\"0.00625 0.00625 0.0025 0 0 0\"/>")
+    assert mjcf.contains("<geom name=\"base_geom_0\" type=\"box\" size=\"0.05 0.05 0.1\" pos=\"0 0 0\" contype=\"4\" conaffinity=\"1\" friction=\"1.0 0.01 0.001\" group=\"3\"/>")
+    assert mjcf.contains("<geom name=\"base_visual_0\" type=\"box\" size=\"0.05 0.05 0.1\" pos=\"0 0 0\" contype=\"0\" conaffinity=\"0\" group=\"1\"/>")
     assert mjcf.contains("<body name=\"arm\" pos=\"0 0 0.1\" quat=\"1 0 0 0\">")
-    assert mjcf.contains("<joint name=\"shoulder\" type=\"hinge\" axis=\"0 1 0\" range=\"-1.570796327 1.570796327\"/>")
-    assert mjcf.contains("<geom name=\"arm_visual_0\" type=\"cylinder\" size=\"0.02 0.05\"")
-    assert mjcf.contains("<motor name=\"motor1\" joint=\"shoulder\" gear=\"50\"/>")
+    assert mjcf.contains("<joint name=\"shoulder\" type=\"hinge\" axis=\"0 1 0\" range=\"-1.570796327 1.570796327\" limited=\"true\"/>")
+    assert mjcf.contains("<geom name=\"arm_geom_0\" type=\"cylinder\" size=\"0.02 0.05\"")
+    assert mjcf.contains("<motor name=\"shoulder_motor\" joint=\"shoulder\" ctrlrange=\"-20 20\"/>")
     assert mjcf.ends_with("</mujoco>\n")
-    let no_floor = r.to_mjcf_string(false)
+    let no_floor = r.to_mjcf_with_options(MjcfOptions.default().with_include_floor(false))
     assert !no_floor.contains("type=\"plane\"")
 }
 
@@ -891,9 +891,10 @@ test "mjcf export handles meshes colors and non-diagonal inertia" {
                         .with_origin(Origin.at_mm(10.0, 0.0, 0.0))
                 )
         )
-    let mjcf = r.to_mjcf_string(false)
-    assert mjcf.contains("<asset>\n    <mesh name=\"gear\" file=\"meshes/gear.stl\" scale=\"0.001 0.001 0.001\"/>\n  </asset>")
-    assert mjcf.contains("<geom name=\"body_visual_0\" type=\"mesh\" mesh=\"gear\" pos=\"0.01 0 0\" quat=\"1 0 0 0\" contype=\"0\" conaffinity=\"0\" rgba=\"0.2 0.4 0.6 1\"/>")
+    let mjcf = r.to_mjcf_with_options(MjcfOptions.default().with_include_floor(false))
+    assert mjcf.contains("<material name=\"blue\" rgba=\"0.2 0.4 0.6 1\"/>")
+    assert mjcf.contains("<mesh name=\"gear_stl\" file=\"gear.stl\" scale=\"0.001 0.001 0.001\"/>")
+    assert mjcf.contains("<geom name=\"body_geom_0\" type=\"mesh\" mesh=\"gear_stl\" pos=\"0.01 0 0\" material=\"blue\" contype=\"4\" conaffinity=\"1\" friction=\"1.0 0.01 0.001\"/>")
     assert mjcf.contains("<inertial pos=\"0 0 0\" mass=\"2\" fullinertia=\"1 2 3 0.1 0.2 0.3\"/>")
     assert !mjcf.contains("<actuator>")
 }
@@ -908,10 +909,110 @@ test "mjcf export skips fixed joints and emits slide joints" {
             Joint.prismatic("slide", "rail", "carriage", JointLimit.rad(0.0, 0.2, 50.0, 0.5))
                 .with_axis(geom.Vec3.unit_x())
         )
-    let mjcf = r.to_mjcf_string(false)
+    let mjcf = r.to_mjcf_with_options(MjcfOptions.default().with_include_floor(false))
     assert mjcf.contains("<body name=\"rail\" pos=\"0 0 0.05\" quat=\"0.707106781 0 0 0.707106781\">")
     assert !mjcf.contains("<joint name=\"mount\"")
-    assert mjcf.contains("<joint name=\"slide\" type=\"slide\" axis=\"1 0 0\" range=\"0 0.2\"/>")
+    assert mjcf.contains("<joint name=\"slide\" type=\"slide\" axis=\"1 0 0\" range=\"0 0.2\" limited=\"true\"/>")
+    assert mjcf.contains("<motor name=\"slide_motor\" joint=\"slide\" ctrlrange=\"-50 50\"/>")
+}
+
+test "mjcf options carry loop sites, sensors, actuators and keyframes" {
+    let positions = Map.new<str, f64>()
+    positions.insert("j", 0.3)
+    let options = MjcfOptions.default()
+        .with_mesh_dir("../meshes")
+        .with_home_qpos(positions)
+        .with_default_damping(0.5)
+        .with_default_armature(0.01)
+        .with_exclude_adjacent_contacts(true)
+    let xml = mjcf_demo_robot_fixture().to_mjcf_with_options(options)
+    assert xml.contains("<compiler angle=\"radian\" meshdir=\"../meshes\"/>")
+    assert xml.contains("<body name=\"base\" pos=\"0 0 0.054")
+    assert xml.contains("<key name=\"home\" qpos=\"0 0 0.054")
+    assert xml.contains(" 1 0 0 0 0.3\"/>")
+    assert xml.contains("<default>")
+    assert xml.contains("<joint damping=\"0.5\" armature=\"0.01\"/>")
+    assert xml.contains("<exclude body1=\"base\" body2=\"arm\"/>")
+    assert xml.contains("<exclude body1=\"base\" body2=\"imu_link\"/>")
+    assert xml.contains("<exclude body1=\"arm\" body2=\"imu_link\"/>")
+    assert xml.contains("contype=\"1\"")
+    assert xml.contains("contype=\"4\"")
+    assert xml.contains("<equality>")
+    assert xml.contains("<site name=\"loop_site1\" pos=\"0.1 0 0\" size=\"0.005\"/>")
+    assert xml.contains("<site name=\"loop_site2\" pos=\"0.05 0 0\" size=\"0.005\"/>")
+    assert xml.contains("<connect name=\"loop\" site1=\"loop_site1\" site2=\"loop_site2\" solref=\"0.004 1\" solimp=\"0.99 0.999 0.001\"/>")
+    assert xml.contains("<accelerometer name=\"imu_link_imu_accel\" site=\"imu_link_imu\"/>")
+    assert xml.contains("<gyro name=\"imu_link_imu_gyro\" site=\"imu_link_imu\"/>")
+    assert xml.contains("<motor name=\"j_motor\" joint=\"j\" ctrlrange=\"-10 10\"/>")
+}
+
+test "mjcf options freeze joints and emit explicit position and velocity actuators" {
+    let frozen = mjcf_demo_robot_fixture().to_mjcf_with_options(MjcfOptions.default().with_freeze_joints(["j"]))
+    assert !frozen.contains("<joint name=\"j\"")
+    assert !frozen.contains("<motor")
+    assert frozen.contains("<equality>")
+    let explicit = MjcfOptions.default().with_actuators([
+        MjcfActuator.position("j", "", 70.0, 3.0, -1.0, 1.0, Option.Some(10.0)),
+        MjcfActuator.velocity("wheel", "", 2.0, -30.0, 30.0, Option.Some(5.0)),
+    ])
+    let xml = mjcf_demo_robot_fixture().to_mjcf_with_options(explicit)
+    assert xml.contains("<position name=\"j_pos\" joint=\"j\" kp=\"70\" kv=\"3\" ctrlrange=\"-1 1\" forcerange=\"-10 10\"/>")
+    assert xml.contains("<velocity name=\"wheel_vel\" joint=\"wheel\" kv=\"2\" ctrlrange=\"-30 30\" forcerange=\"-5 5\"/>")
+    assert !xml.contains("<motor")
+    // Negative forcerange is emitted as a symmetric range using the magnitude.
+    let negative = MjcfOptions.default().with_actuators([
+        MjcfActuator.position("j", "", 70.0, 3.0, -1.0, 1.0, Option.Some(-10.0)),
+        MjcfActuator.velocity("wheel", "", 2.0, -30.0, 30.0, Option.Some(-5.0)),
+    ])
+    let neg_xml = mjcf_demo_robot_fixture().to_mjcf_with_options(negative)
+    assert neg_xml.contains("forcerange=\"-10 10\"")
+    assert neg_xml.contains("forcerange=\"-5 5\"")
+    assert !neg_xml.contains("forcerange=\"--")
+}
+
+test "mjcf contact classes for tires and internal stage parts" {
+    let base = Link.new("base")
+        .with_inertial(Inertial.from_box(0.1, 0.1, 0.1, 1.0))
+        .add_collision(Collision.new(Geometry.box(0.1, 0.1, 0.1)))
+    let tire = Link.new("lf_tire")
+        .with_inertial(Inertial.from_box(0.1, 0.1, 0.1, 0.2))
+        .add_collision(Collision.new(Geometry.cylinder(0.0889, 0.0381)))
+    let robot = Robot.new("tire-bot")
+        .add_link(base)
+        .add_link(tire)
+        .add_joint(Joint.continuous("axle", "base", "lf_tire").with_axis(geom.Vec3 { x: 0.0, y: 1.0, z: 0.0 }))
+    let xml = robot.to_mjcf_string()
+    assert xml.contains("<geom name=\"lf_tire_geom_0\" type=\"cylinder\" size=\"0.0889 0.01905\"")
+    assert xml.contains("contype=\"2\"")
+    assert xml.contains("friction=\"1.2 0.01 0.001\"")
+    let casing = Link.new("casing")
+        .with_inertial(Inertial.from_box(0.1, 0.1, 0.1, 1.0))
+        .add_collision(Collision.new(Geometry.cylinder(0.04, 0.01)).with_name("stage1_cycloid_disk_1"))
+        .add_collision(Collision.new(Geometry.cylinder(0.03, 0.01)).with_name("stage2_flexspline_cup"))
+        .add_collision(Collision.new(Geometry.cylinder(0.025, 0.01)).with_name("stage2_wave_gen"))
+    let internal = Robot.new("multi-stage-bot").add_link(casing).to_mjcf_string()
+    assert internal.contains("contype=\"0\" conaffinity=\"0\"")
+    assert !internal.contains("contype=\"4\"")
+}
+
+test "mjcf emits visual and collision geoms with glTF filtered out" {
+    let link = Link.new("chassis")
+        .with_inertial(Inertial.from_box(0.2, 0.1, 0.05, 2.0))
+        .add_collision(Collision.new(Geometry.box(0.2, 0.1, 0.05)))
+        .add_visual(Visual.new(Geometry.mesh("package://pkg/meshes/chassis.stl", geom.Vec3 { x: 0.001, y: 0.001, z: 0.001 })))
+    let xml = Robot.new("dual-geom-bot").add_link(link).to_mjcf_string()
+    assert xml.contains("<mesh name=\"chassis_stl\" file=\"chassis.stl\" scale=\"0.001 0.001 0.001\"/>")
+    assert xml.contains("type=\"box\" size=\"0.1 0.05 0.025\"")
+    assert xml.contains("group=\"3\"")
+    assert xml.contains("type=\"mesh\" mesh=\"chassis_stl\"")
+    assert xml.contains("contype=\"0\" conaffinity=\"0\" group=\"1\"")
+    let gltf = Link.new("visual_only")
+        .with_inertial(Inertial.from_box(0.1, 0.1, 0.1, 1.0))
+        .add_collision(Collision.new(Geometry.box(0.1, 0.1, 0.1)))
+        .add_visual(Visual.new(Geometry.mesh("package://pkg/meshes/part.gltf", geom.Vec3 { x: 1.0, y: 1.0, z: 1.0 })))
+    let gltf_xml = Robot.new("gltf-bot").add_link(gltf).to_mjcf_string()
+    assert !gltf_xml.contains("part.gltf")
+    assert !gltf_xml.contains("type=\"mesh\"")
 }
 
 test "skew-rotated box inertia stays physical under the matrix-entry convention" {
@@ -1316,4 +1417,178 @@ test "parser ignores loop comments and decodes entities" {
         }
         ParseUrdfResult.Err { info } => { dbg(format_urdf_parse_error(info)); assert false }
     }
+}
+
+fn mjcf_demo_robot_fixture() -> Robot {
+    let limit = JointLimit.new(Option.Some(-1.0), Option.Some(1.0), 10.0, 5.0)
+    let base = Link.new("base")
+        .with_inertial(Inertial.from_box(0.1, 0.1, 0.1, 1.0))
+        .add_collision(Collision.new(Geometry.box(0.1, 0.1, 0.1)).with_name("base_geom"))
+    let arm = Link.new("arm")
+        .with_inertial(Inertial.from_box(0.1, 0.05, 0.05, 0.5))
+        .add_collision(Collision.new(Geometry.box(0.1, 0.05, 0.05)))
+    let imu = Link.new("imu_link")
+        .with_inertial(Inertial.from_box(0.02, 0.02, 0.005, 0.01))
+    let joint = Joint.new("j", JointType.Revolute, "base", "arm")
+        .with_origin(Origin { xyz: geom.Vec3 { x: 0.1, y: 0.0, z: 0.0 }, rpy: geom.Vec3.zero() })
+        .with_axis(geom.Vec3.unit_z())
+        .with_limit(limit)
+    let imu_joint = Joint.new("imu_fixed", JointType.Fixed, "base", "imu_link")
+        .with_origin(Origin { xyz: geom.Vec3 { x: 0.0, y: 0.0, z: 0.1 }, rpy: geom.Vec3.zero() })
+    Robot.new("mjcf-demo")
+        .add_link(base)
+        .add_link(arm)
+        .add_link(imu)
+        .add_joint(joint)
+        .add_joint(imu_joint)
+        .add_loop_constraint(LoopConstraint.connect(
+            "loop", "base",
+            geom.Vec3 { x: 0.1, y: 0.0, z: 0.0 },
+            "arm",
+            geom.Vec3 { x: 0.05, y: 0.0, z: 0.0 },
+        ))
+}
+
+test "mjcf demo fixture export carries model structure" {
+    let xml = mjcf_demo_robot_fixture().to_mjcf_string()
+    assert xml.contains("<mujoco model=\"mjcf-demo\">")
+    assert xml.contains("<compiler angle=\"radian\" meshdir=\"meshes\"/>")
+    assert xml.contains("<option gravity=\"0 0 -9.81\" timestep=\"0.002\"/>")
+    assert xml.contains("<freejoint/>")
+    assert xml.contains("<inertial pos=\"0 0 0\" mass=\"1\" fullinertia=\"")
+    assert xml.contains("<joint name=\"j\" type=\"hinge\" axis=\"0 0 1\" range=\"-1 1\" limited=\"true\"/>")
+    assert xml.contains("<geom name=\"base_geom_0\" type=\"box\" size=\"0.05 0.05 0.05\"")
+    assert xml.contains("<equality>")
+    assert xml.contains("<site name=\"loop_site1\" pos=\"0.1 0 0\" size=\"0.005\"/>")
+    assert xml.contains("<site name=\"loop_site2\" pos=\"0.05 0 0\" size=\"0.005\"/>")
+    assert xml.contains("<connect name=\"loop\" site1=\"loop_site1\" site2=\"loop_site2\" solref=\"0.004 1\" solimp=\"0.99 0.999 0.001\"/>")
+    assert xml.contains("<actuator>")
+    assert xml.contains("<motor name=\"j_motor\" joint=\"j\" ctrlrange=\"-10 10\"/>")
+    assert xml.contains("<sensor>")
+    assert xml.contains("<accelerometer name=\"imu_link_imu_accel\" site=\"imu_link_imu\"/>")
+    assert xml.contains("<gyro name=\"imu_link_imu_gyro\" site=\"imu_link_imu\"/>")
+}
+
+// ---------------------------------------------------------------------------------------------
+// ROS 2 bundle
+
+fn bundle_robot_fixture() -> Robot {
+    Robot.new("bundle_bot")
+        .add_link(
+            Link.new("base")
+                .with_inertial(Inertial.from_box(0.1, 0.1, 0.1, 1.0))
+                .add_visual(Visual.new(Geometry.mesh("package://galileo_quadruped/meshes/part.gltf", geom.Vec3 { x: 1.0, y: 1.0, z: 1.0 })))
+                .add_collision(Collision.new(Geometry.box(0.1, 0.1, 0.1)))
+        )
+        .add_link(Link.new("arm").with_inertial(Inertial.from_box(0.05, 0.05, 0.05, 0.2)))
+        .add_joint(Joint.fixed("j", "base", "arm"))
+}
+
+test "bundle package.xml and CMakeLists content" {
+    let bundle = UrdfBundle.new("galileo_quadruped", Robot.new("bundle_bot"))
+    let xml = bundle.package_xml(PackageMeta.new("2.0.0", "A test package", "MIT"))
+    assert xml.contains("<package format=\"3\">")
+    assert xml.contains("<name>galileo_quadruped</name>")
+    assert xml.contains("<version>2.0.0</version>")
+    assert xml.contains("<description>A test package</description>")
+    assert xml.contains("<license>MIT</license>")
+    assert xml.contains("<build_type>ament_cmake</build_type>")
+    let cmake = bundle.cmake_lists()
+    assert cmake.contains("cmake_minimum_required(VERSION 3.8)")
+    assert cmake.contains("project(galileo_quadruped)")
+    assert cmake.contains("find_package(ament_cmake REQUIRED)")
+    let install_line = "install(DIRECTORY urdf meshes mjcf parts printable DESTINATION share/"
+    install_line.push_scalar(36)
+    install_line.push("{PROJECT_NAME} OPTIONAL)")
+    assert cmake.contains(install_line)
+    assert cmake.contains("ament_package()")
+}
+
+test "bundle files include urdf mjcf package files motions and meshes" {
+    let robot = bundle_robot_fixture()
+    let bundle = UrdfBundle.new("galileo_quadruped", robot)
+        .add_mesh_text("meshes/part.gltf", "{}\n")
+        .with_motions("{\"motions\":[]}\n")
+    assert bundle.meshes.len() == 1
+    assert bundle.motions_json().is_some()
+    let files = bundle.files(true) catch { BundleError { .. } => [] }
+    let names: Vec<str> = []
+    for f in files {
+        names.push(f.0.clone())
+    }
+    assert names.contains("urdf/bundle_bot.urdf")
+    assert names.contains("mjcf/bundle_bot.xml")
+    assert names.contains("package.xml")
+    assert names.contains("CMakeLists.txt")
+    assert names.contains("motions.json")
+    assert names.contains("meshes/part.gltf")
+    // The URDF round-trips through the parser and the MJCF filters glTF visuals.
+    let urdf_text = ""
+    let mjcf_text = ""
+    for f in files {
+        if f.0 == "urdf/bundle_bot.urdf" {
+            urdf_text = std.text.from_utf8_slice(f.1[..]) ?? ""
+        }
+        if f.0 == "mjcf/bundle_bot.xml" {
+            mjcf_text = std.text.from_utf8_slice(f.1[..]) ?? ""
+        }
+    }
+    match parse_urdf_from_string_result(urdf_text) {
+        ParseUrdfResult.Ok { robot: parsed } => assert parsed.to_urdf_xml() == urdf_text
+        ParseUrdfResult.Err { info } => { dbg(format_urdf_parse_error(info)); assert false }
+    }
+    assert urdf_text.contains("<mesh filename=\"package://galileo_quadruped/meshes/part.gltf\" scale=\"1 1 1\"/>")
+    assert mjcf_text.contains("<mujoco model=\"bundle_bot\">")
+    assert mjcf_text.contains("<geom name=\"base_geom_0\" type=\"box\"")
+    assert !mjcf_text.contains("part.gltf")
+    assert !mjcf_text.contains("type=\"mesh\"")
+    assert mjcf_text.contains("meshdir=\"../meshes\"")
+}
+
+test "bundle writes URDF, MJCF, metadata and meshes to a directory" {
+    provide { std.sys.Host } {
+        let dir = "/tmp/blood-cad-urdf-bundle-test"
+        let robot = bundle_robot_fixture()
+        let bundle = UrdfBundle.new("galileo_quadruped", robot)
+            .add_mesh_text("meshes/part.gltf", "{}\n")
+            .with_mjcf_options(MjcfOptions.default().with_default_damping(0.5).with_default_armature(0.01).with_exclude_adjacent_contacts(true))
+        bundle.write_to_dir(dir, true)?
+        let urdf_text = std.sys.Fs.read_text("${dir}/urdf/${robot.name}.urdf")? 
+        assert urdf_text.contains("<robot name=\"bundle_bot\">")
+        let mjcf_text = std.sys.Fs.read_text("${dir}/mjcf/${robot.name}.xml")? 
+        assert mjcf_text.contains("meshdir=\"../meshes\"")
+        assert mjcf_text.contains("<joint damping=\"0.5\" armature=\"0.01\"/>")
+        assert mjcf_text.contains("<exclude body1=\"base\" body2=\"arm\"/>")
+        let package_xml = std.sys.Fs.read_text("${dir}/package.xml")? 
+        assert package_xml.contains("<name>galileo_quadruped</name>")
+        let cmake_text = std.sys.Fs.read_text("${dir}/CMakeLists.txt")? 
+        assert cmake_text.contains("project(galileo_quadruped)")
+        assert cmake_text.contains("ament_package()")
+        let mesh = std.sys.Fs.read_text("${dir}/meshes/part.gltf")? 
+        assert mesh == "{}\n"
+    }
+}
+
+test "bundle preserves custom MJCF mesh_dir and rejects invalid robots when checked" {
+    let robot = bundle_robot_fixture()
+    let bundle = UrdfBundle.new("pkg", robot)
+        .with_mjcf_options(MjcfOptions.default().with_mesh_dir("custom/meshes"))
+    let files = bundle.files(true) catch { BundleError { .. } => [] }
+    let mjcf_text = ""
+    for f in files {
+        if f.0 == "mjcf/bundle_bot.xml" {
+            mjcf_text = std.text.from_utf8_slice(f.1[..]) ?? ""
+        }
+    }
+    assert mjcf_text.contains("meshdir=\"custom/meshes\"")
+    let invalid = UrdfBundle.new("pkg", Robot.new("broken"))
+    let failed: bool = try {
+        let _ = invalid.files(true)?
+        false
+    } catch {
+        BundleError { message } => message.contains("no links")
+    }
+    assert failed
+    let unchecked = invalid.files(false) catch { BundleError { .. } => [] }
+    assert unchecked.len() == 4
 }

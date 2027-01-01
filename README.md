@@ -158,7 +158,7 @@ pkg/kernel/              Blood extern service `kernel.Solidcore` bound to libblo
 pkg/geom/                Vec2/Vec3/Mat3/Transform/Plane/Aabb/Rgb/units/fmt
 pkg/sketch/              Seg2/Loop2/Profile2D/Sketch2D/PointPattern2D/HolePattern/Fit
 pkg/brep/                fluent brep.Shape / SceneNode / Design, kernel evaluation, STEP/STL
-pkg/urdf/                Robot/Link/Joint/Inertial/FK/diagnostics/XML parser+writer/MJCF
+pkg/urdf/                Robot/Link/Joint/Inertial/FK/diagnostics/XML parser+writer/MJCF options/ROS 2 bundle
 pkg/mechanisms/          Ackermann steering, four-bar/five-bar solvers, sweeps, workspaces, belt/lead helpers
 pkg/cad/                 Component, BodyPart, PartMeta, mates, JointSpec, compile, BOM, analysis
 pkg/components/          involute gears, cycloidal disks, 6 gearbox topologies, motors, stages
