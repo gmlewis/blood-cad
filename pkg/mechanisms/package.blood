@@ -1,0 +1,9 @@
+/// `mechanisms`: pure-math planar linkage and steering solvers ported from the sibling
+/// `gmlewis/cad` mechanisms package: Ackermann steering, four-bar and five-bar kinematic
+/// loops, crank sweeps with dead-zone diagnostics, and workspace reach reports.
+Package {
+    name: "mechanisms"
+    version: "0.1.0"
+    deps: [Dep { name: "geom" }]
+    caps: []
+}

@@ -1,0 +1,98 @@
+namespace mechanisms
+
+/// Error raised by the pure-math belt and lead-screw geometry helpers.
+pub struct MechanismError {
+    pub message: str
+}
+
+fn mech_require_positive(name: str, value: f64) -> () fails { MechanismError } {
+    if !std.f64.is_finite(value) || value <= 0.0 {
+        fail MechanismError { message: "${name} must be positive" }
+    }
+}
+
+/// Open-belt pitch length for two equal pulleys: `2 * center + pi * pitch_diameter`.
+pub fn belt_pitch_length_mm(pulley_pitch_diameter_mm: f64, center_distance_mm: f64) -> f64 {
+    2.0 * center_distance_mm + std.f64.PI * pulley_pitch_diameter_mm
+}
+
+/// Open-belt pitch length for two unequal pulleys.
+pub fn belt_pitch_length_mm_unequal(
+    pulley_a_pitch_diameter_mm: f64, pulley_b_pitch_diameter_mm: f64, center_distance_mm: f64,
+) -> f64 {
+    let r1 = pulley_a_pitch_diameter_mm / 2.0
+    let r2 = pulley_b_pitch_diameter_mm / 2.0
+    let dr = r2 - r1
+    let alpha = std.f64.asin(dr / center_distance_mm)
+    std.f64.PI * (r1 + r2) + 2.0 * alpha * dr +
+        2.0 * std.f64.sqrt(center_distance_mm * center_distance_mm - dr * dr)
+}
+
+/// Center distance for a declared pitch length around two equal pulleys.
+pub fn belt_center_distance_for_pitch_length(
+    pitch_length_mm: f64, pulley_pitch_diameter_mm: f64,
+) -> f64 fails { MechanismError } {
+    mech_require_positive("belt pitch length", pitch_length_mm)?
+    mech_require_positive("belt pulley pitch diameter", pulley_pitch_diameter_mm)?
+    let center = (pitch_length_mm - std.f64.PI * pulley_pitch_diameter_mm) / 2.0
+    if center <= 0.0 {
+        fail MechanismError {
+            message: "declared pitch length is too short for two pulleys of this diameter"
+        }
+    }
+    center
+}
+
+/// Center distance for a declared pitch length around two unequal pulleys (bracketed
+/// bisection on `C > |r2 - r1|`).
+pub fn belt_center_distance_for_pitch_length_unequal(
+    pitch_length_mm: f64, pulley_a_pitch_diameter_mm: f64, pulley_b_pitch_diameter_mm: f64,
+) -> f64 fails { MechanismError } {
+    mech_require_positive("belt pitch length", pitch_length_mm)?
+    mech_require_positive("belt pulley A pitch diameter", pulley_a_pitch_diameter_mm)?
+    mech_require_positive("belt pulley B pitch diameter", pulley_b_pitch_diameter_mm)?
+    let r1 = pulley_a_pitch_diameter_mm / 2.0
+    let r2 = pulley_b_pitch_diameter_mm / 2.0
+    let larger = if r1 > r2 { r1 } else { r2 }
+    if pitch_length_mm <= 2.0 * std.f64.PI * larger {
+        fail MechanismError {
+            message: "declared pitch length is too short for the larger pulley"
+        }
+    }
+    let dr = std.f64.abs(r2 - r1)
+    let lo = dr + 1.0e-9
+    let hi = if pitch_length_mm > 4.0 * dr { pitch_length_mm } else { 4.0 * dr + 1.0 }
+    let iterations: u64 = 0
+    while belt_pitch_length_mm_unequal(
+        pulley_a_pitch_diameter_mm, pulley_b_pitch_diameter_mm, hi,
+    ) < pitch_length_mm && iterations < 100u64 {
+        hi = hi * 2.0
+        iterations += 1
+    }
+    for _ in 0..200 {
+        let mid = (lo + hi) / 2.0
+        let length = belt_pitch_length_mm_unequal(
+            pulley_a_pitch_diameter_mm, pulley_b_pitch_diameter_mm, mid,
+        )
+        if length < pitch_length_mm {
+            lo = mid
+        } else {
+            hi = mid
+        }
+    }
+    (lo + hi) / 2.0
+}
+
+/// Usable axial travel of a lead-screw nut on a screw: `screw_length - nut_length`, which
+/// must be positive.
+pub fn lead_screw_travel_mm(
+    screw_length_mm: f64, nut_length_mm: f64,
+) -> f64 fails { MechanismError } {
+    let travel = screw_length_mm - nut_length_mm
+    if travel <= 0.0 {
+        fail MechanismError {
+            message: "lead-screw nut is not shorter than the screw; travel is not positive"
+        }
+    }
+    travel
+}

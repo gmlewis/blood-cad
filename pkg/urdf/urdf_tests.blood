@@ -1108,3 +1108,212 @@ test "diagnostics messages match sibling wording and details" {
         .add_joint(Joint.fixed("j", "a", "b"))
     assert chain.root_link() == Option.Some("a")
 }
+
+// ---------------------------------------------------------------------------------------------
+// URDF XML parser
+
+fn parse_sample_robot() -> Robot {
+    let orange = geom.Rgba.new(1.0, 0.6, 0.0, 1.0)
+    let extra_child = RawXmlNode { tag: "mu1", attrs: [], text: "0.8", children: [] }
+    let extra = RawXmlNode {
+        tag: "gazebo"
+        attrs: [("reference", "base")]
+        text: ""
+        children: [extra_child]
+    }
+    Robot.new("roundtrip")
+        .with_version("1.0")
+        .with_documentation("roundtrip doc")
+        .add_material(Material.color_only("orange", orange))
+        .add_link(
+            Link.new("base")
+                .with_inertial(Inertial.from_box(0.2, 0.3, 0.4, 5.0))
+                .add_visual(
+                    Visual.new(Geometry.box(0.2, 0.3, 0.4))
+                        .with_name("body")
+                        .with_color("orange", orange)
+                )
+                .add_collision(Collision.new(Geometry.box(0.2, 0.3, 0.4)))
+                .add_extra(RawXmlNode { tag: "sensor", attrs: [("name", "imu")], text: "", children: [] })
+        )
+        .add_link(Link.new("arm"))
+        .add_joint(
+            Joint.revolute("j1", "base", "arm", JointLimit.new(Option.Some(-1.0), Option.Some(1.0), 10.0, 2.0))
+                .with_axis(geom.Vec3 { x: 0.0, y: 1.0, z: 0.0 })
+                .with_dynamics(JointDynamics.new(0.5, 0.1))
+                .with_mimic(JointMimic.new("other", 2.0, 0.0))
+        )
+        .add_transmission(Transmission.simple("t", "j1", "motor", 9.0))
+        .add_extra(extra)
+}
+
+test "roundtrips a complete robot through the XML parser" {
+    let robot = parse_sample_robot()
+    let xml = robot.to_urdf_xml()
+    match parse_urdf_from_string_result(xml) {
+        ParseUrdfResult.Ok { robot: parsed } => {
+            assert parsed.to_urdf_xml() == xml
+            assert parsed.name == robot.name
+            assert parsed.version == robot.version
+            assert parsed.documentation == robot.documentation
+            assert parsed.links.len() == 2
+            assert parsed.links[0].visuals[0].name == "body"
+            assert parsed.links[0].extra.len() == 1
+            assert parsed.links[0].extra[0].tag == "sensor"
+            assert parsed.joints.len() == 1
+            assert parsed.joints[0].axis.y == 1.0
+            assert parsed.joints[0].dynamics is Option.Some(_)
+            assert parsed.joints[0].mimic is Option.Some(_)
+            assert parsed.transmissions.len() == 1
+            assert parsed.transmissions[0].joints[0].name == "j1"
+            assert parsed.extra.len() == 1
+            assert parsed.extra[0].tag == "gazebo"
+        }
+        ParseUrdfResult.Err { info } => { dbg(format_urdf_parse_error(info)); assert false }
+    }
+}
+
+test "roundtrips twice to a fixed point" {
+    let xml = parse_sample_robot().to_urdf_xml()
+    match parse_urdf_from_string_result(xml) {
+        ParseUrdfResult.Ok { robot: first } => {
+            let xml2 = first.to_urdf_xml()
+            assert xml2 == xml
+            match parse_urdf_from_string_result(xml2) {
+                ParseUrdfResult.Ok { robot: second } => assert second.to_urdf_xml() == xml2
+                ParseUrdfResult.Err { info } => { dbg(format_urdf_parse_error(info)); assert false }
+            }
+        }
+        ParseUrdfResult.Err { info } => { dbg(format_urdf_parse_error(info)); assert false }
+    }
+}
+
+test "preserves gazebo and ros2_control blocks" {
+    let xml = "<?xml version=\"1.0\"?>\n<robot name=\"r\">\n  <link name=\"base\">\n    <gazebo reference=\"base\">\n      <mu1>0.8</mu1>\n    </gazebo>\n  </link>\n  <ros2_control name=\"system\" type=\"system\">\n    <hardware><plugin>mock</plugin></hardware>\n  </ros2_control>\n</robot>\n"
+    match parse_urdf_from_string_result(xml) {
+        ParseUrdfResult.Ok { robot } => {
+            assert robot.extra.len() == 1
+            assert robot.extra[0].tag == "ros2_control"
+            assert robot.links[0].extra.len() == 1
+            assert robot.links[0].extra[0].tag == "gazebo"
+            let out = robot.to_urdf_xml()
+            assert out.contains("<mu1>0.8</mu1>")
+            assert out.contains("<plugin>mock</plugin>")
+        }
+        ParseUrdfResult.Err { info } => { dbg(format_urdf_parse_error(info)); assert false }
+    }
+}
+
+test "parses generic xml nodes" {
+    let xml = "<?xml version=\"1.0\"?>\n<foo a=\"1&amp;2\"><bar>hi</bar>tail</foo>\n"
+    let parsed: Option<RawXmlNode> = try {
+        Option.Some(parse_xml_node(xml)?)
+    } catch {
+        UrdfParseErrorInfo { .. } => Option.None
+    }
+    match parsed {
+        Option.Some(node) => {
+            assert node.tag == "foo"
+            assert node.attrs.len() == 1 && node.attrs[0].0 == "a" && node.attrs[0].1 == "1&2"
+            assert node.children.len() == 1
+            assert node.children[0].tag == "bar"
+            assert node.children[0].text == "hi"
+            assert node.text == "tail"
+        }
+        Option.None => assert false
+    }
+}
+
+test "roundtrips safety controllers and calibration" {
+    let robot = Robot.new("r")
+        .add_link(Link.new("a"))
+        .add_link(Link.new("b"))
+        .add_joint(
+            Joint.revolute("j", "a", "b", JointLimit.limit(1.0, 1.0))
+                .with_calibration(JointCalibration.new(Option.Some(0.1), Option.Some(-0.1)))
+                .with_safety_controller(SafetyController.new(-0.9, 0.9, 5.0, 1.0))
+        )
+    let xml = robot.to_urdf_xml()
+    match parse_urdf_from_string_result(xml) {
+        ParseUrdfResult.Ok { robot: parsed } => {
+            assert parsed.to_urdf_xml() == xml
+            let j = parsed.joints[0].clone()
+            assert j.calibration is Option.Some(_)
+            assert j.safety_controller is Option.Some(_)
+        }
+        ParseUrdfResult.Err { info } => { dbg(format_urdf_parse_error(info)); assert false }
+    }
+}
+
+test "parser reports mismatched closing tags with a position" {
+    let xml = "<robot name=\"r\">\n  <link name=\"a\">\n  </robot>\n"
+    match parse_urdf_from_string_result(xml) {
+        ParseUrdfResult.Err { info } => {
+            assert info.line is Option.Some(_)
+            assert info.col is Option.Some(_)
+            let text = format_urdf_parse_error(info)
+            assert text.contains("mismatched closing tag")
+            assert text.contains("@3:")
+            assert text.contains("Snippet:")
+        }
+        ParseUrdfResult.Ok { .. } => assert false
+    }
+}
+
+test "parser reports a missing robot name" {
+    let xml = "<robot>\n  <link name=\"a\"/>\n</robot>\n"
+    match parse_urdf_from_string_result(xml) {
+        ParseUrdfResult.Err { info } => {
+            assert info.line is Option.Some(_)
+            assert info.col is Option.Some(_)
+            assert info.message.contains("missing required attribute \"name\"")
+        }
+        ParseUrdfResult.Ok { .. } => assert false
+    }
+}
+
+test "parser reports an invalid float with line and column" {
+    let xml = "<robot name=\"r\">\n  <link name=\"a\">\n    <visual>\n      <origin xyz=\"1.0 foo 3.0\"/>\n      <geometry><box size=\"1 1 1\"/></geometry>\n    </visual>\n  </link>\n</robot>\n"
+    match parse_urdf_from_string_result(xml) {
+        ParseUrdfResult.Err { info } => {
+            assert info.line is Option.Some(_)
+            assert info.col is Option.Some(_)
+            assert info.message.contains("invalid float \"foo\"")
+            let text = format_urdf_parse_error(info)
+            assert text.contains("@4:")
+        }
+        ParseUrdfResult.Ok { .. } => assert false
+    }
+}
+
+test "parser reports unterminated and truncated input" {
+    let cases = [
+        "<robot name=\"r\"><link name=\"a\">",
+        "<robot name=\"r\"",
+        "<robot name=\"r\"><!-- unclosed comment </robot>",
+        "",
+    ]
+    for xml in cases {
+        match parse_urdf_from_string_result(xml) {
+            ParseUrdfResult.Err { info } => {
+                let text = format_urdf_parse_error(info)
+                assert text.len() > 0
+            }
+            ParseUrdfResult.Ok { .. } => assert false
+        }
+    }
+}
+
+test "parser ignores loop comments and decodes entities" {
+    let xml = "<?xml version=\"1.0\"?>\n<!-- my doc -->\n<robot name=\"a&amp;b\">\n  <link name=\"base\"/>\n  <link name=\"arm\"/>\n  <!-- loop_constraint: loop1 body1=base anchor1=\"0 0 0\" body2=arm anchor2=\"0.1 0 0\" -->\n  <link name=\"tip&#x2F;end\"/>\n</robot>\n"
+    match parse_urdf_from_string_result(xml) {
+        ParseUrdfResult.Ok { robot } => {
+            assert robot.name == "a&b"
+            assert robot.documentation == "my doc"
+            assert robot.links.len() == 3
+            assert robot.links[2].name == "tip&#x2F;end"
+            assert robot.loop_constraints.is_empty()
+        }
+        ParseUrdfResult.Err { info } => { dbg(format_urdf_parse_error(info)); assert false }
+    }
+}

@@ -48,7 +48,9 @@ handles. Public queries (`mass_properties`, `bounds`, `tessellate`, `to_step_tex
 ### `urdf` — robot model
 `Robot`/`Link`/`Joint`/`Inertial` etc. in SI units, analytic and triangle-mesh inertia,
 forward kinematics (including mimic joints), structural/physical diagnostics, deterministic
-URDF XML, and MuJoCo MJCF export.
+URDF XML writer and lossless XML parser (`parse.blood` with line/column/snippet errors,
+extension-node preservation, calibration/safety-controller/extra round-trips), and MuJoCo
+MJCF export.
 
 ### `cad` — intent tree
 `BodyPart` (geometry + density + inertial + `PartMeta`), `MateConnector` and `snap_mates`,
@@ -65,6 +67,11 @@ geometry (`harmonic-geometry.blood`), the six coaxial gearbox builders (`gearbox
 including herringbone lofted gears and full cycloidal/harmonic mechanisms), two-piece snap
 cartridges (`cartridge.blood`), motor presets (`motors.blood`), `StageSpec` + recommendation
 search (`stages.blood`), and the motorized actuator assembler (`actuator.blood`).
+
+### `mechanisms` — pure-math linkage solvers
+Ackermann steering, planar four-bar and five-bar kinematic solves, crank sweeps with dead-zone
+and transmission-angle diagnostics, workspace reach reports with JSON output, and belt/lead-screw
+geometry helpers. No kernel or FFI dependencies.
 
 ### `view` — SVG renderer
 Orthographic projection with configurable yaw/pitch, back-face culling, painter's sort and

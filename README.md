@@ -32,7 +32,7 @@ by a native B-rep kernel bridge to [SolidCore](https://github.com/tangency-labs/
 
 | Requirement | Notes |
 | --- | --- |
-| Blood ≥ 0.0.26 | `blood --version`; PATH setup per Blood docs |
+| Blood ≥ 0.0.28 | `blood --version` (repo developed with 0.0.28); PATH setup per Blood docs |
 | Clang 16+ | Blood native build prerequisite |
 | Rust ≥ 1.88 (1.100.1 pinned by SolidCore) | builds the kernel bridge and the GPUI shim from the public `gmlewis/blood-gpui` dependency |
 | SolidCraft checkout | at `../storytold/solidcraft` relative to this repo (or set `SOLIDCORE_ROOT=/path/to/solidcraft/solidcore`), providing `solidcore/` |
@@ -158,7 +158,8 @@ pkg/kernel/              Blood extern service `kernel.Solidcore` bound to libblo
 pkg/geom/                Vec2/Vec3/Mat3/Transform/Plane/Aabb/Rgb/units/fmt
 pkg/sketch/              Seg2/Loop2/Profile2D/Sketch2D/PointPattern2D/HolePattern/Fit
 pkg/brep/                fluent brep.Shape / SceneNode / Design, kernel evaluation, STEP/STL
-pkg/urdf/                Robot/Link/Joint/Inertial/FK/diagnostics/XML/MJCF
+pkg/urdf/                Robot/Link/Joint/Inertial/FK/diagnostics/XML parser+writer/MJCF
+pkg/mechanisms/          Ackermann steering, four-bar/five-bar solvers, sweeps, workspaces, belt/lead helpers
 pkg/cad/                 Component, BodyPart, PartMeta, mates, JointSpec, compile, BOM, analysis
 pkg/components/          involute gears, cycloidal disks, 6 gearbox topologies, motors, stages
 pkg/view/                SVG renderer (iso/front/top/right, four-view sheet)
@@ -168,6 +169,8 @@ tools/actuator_studio/   native GPUI motorized actuator designer + CLI + Blood c
 package.lock             pins the public gmlewis/blood-gpui GPUI dependency
 examples/                bracket, flange, planetary, robot_arm, tree-repair + run-example.sh
 designs/                 generated Blood design packages and --view artifacts (git-ignored)
+templates/starter/      starter design package (copy via scripts/new-example.sh)
+schemas/                 JSON Schemas + examples (inspect, mesh-provenance, ...)
 skills/                  agent skills: blood-cad, modeling, visualizing, debugging, iterating, urdf
 scripts/                 build-kernel.sh, build-gpui.sh, test-all.sh (fast gate), test-full.sh (CI-only full suite)
 ```

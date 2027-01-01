@@ -1,0 +1,20 @@
+namespace cad_starter
+
+test "starter assembly has links, mate joint and positive mass" {
+    provide { kernel.Solidcore } {
+        let comp = plate_and_spacer("starter-plate")
+        let inspect = comp.inspect_json()
+        assert inspect.contains("\"schema\": \"gmlewis/cad/inspect@1\"")
+        assert inspect.contains("\"name\": \"starter-plate\"")
+        assert inspect.contains("\"name\": \"spacer\"")
+        assert inspect.contains("\"name\": \"spacer_seat\"")
+        assert inspect.contains("\"type\": \"fixed\"")
+        assert comp.total_mass_kg() > 0.0
+        let model = comp.compile()
+        assert model.links.len() == 2
+        assert model.joints.len() == 1
+        let gltf = comp.to_design().to_gltf("starter-plate", 0.2)?
+        assert gltf.contains("\"2.0\"")
+        assert comp.to_urdf_xml().contains("<robot name=\"starter-plate\"")
+    }
+}

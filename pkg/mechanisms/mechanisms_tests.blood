@@ -1,0 +1,478 @@
+namespace mechanisms
+
+fn approx_eq(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+fn truck_params() -> AckermannParams {
+    AckermannParams.new(2800.0, 1600.0, 120.0, 10.0)
+}
+
+fn ack_solution(params: AckermannParams, radius_mm: f64) -> Option<AckermannSolution> {
+    let out: Option<AckermannSolution> = try {
+        Option.Some(ackermann_turn(params, radius_mm)?)
+    } catch {
+        AckermannError.InvalidGeometry { .. } => Option.None
+        AckermannError.TurnTooTight { .. } => Option.None
+    }
+    out
+}
+
+fn ack_error(params: AckermannParams, radius_mm: f64) -> Option<AckermannError> {
+    let out: Option<AckermannError> = try {
+        let _ = ackermann_turn(params, radius_mm)?
+        Option.None
+    } catch {
+        AckermannError.InvalidGeometry { message } => Option.Some(AckermannError.InvalidGeometry { message })
+        AckermannError.TurnTooTight { message } => Option.Some(AckermannError.TurnTooTight { message })
+    }
+    out
+}
+
+fn wbr_like_params() -> FourBarParams {
+    FourBarParams.new(-88.0, -18.0, 12.0, -70.0, 128.0, 76.0, 165.0, 225.0, -4.0, false)
+}
+
+fn grashof_params() -> FourBarParams {
+    FourBarParams.new(0.0, 0.0, 50.0, 0.0, 10.0, 45.5, 15.0, 30.0, 0.0, false)
+}
+
+fn dead_point_params() -> FourBarParams {
+    FourBarParams.new(0.0, 0.0, 50.0, 0.0, 100.0, 1.0, 1.0, 30.0, 0.0, false)
+}
+
+fn fb_solution(params: FourBarParams, hip_deg: f64) -> Option<FourBarSolution> {
+    let out: Option<FourBarSolution> = try {
+        Option.Some(solve_four_bar(params, hip_deg)?)
+    } catch {
+        FourBarError.DeadPoint { .. } => Option.None
+        FourBarError.OutOfReach { .. } => Option.None
+    }
+    out
+}
+
+fn fb_params() -> FiveBarParams {
+    FiveBarParams.new(-60.0, 0.0, 60.0, 0.0, 40.0, 40.0, 75.0, 75.0, false)
+}
+
+fn five_solution(params: FiveBarParams, c1: f64, c2: f64) -> Option<FiveBarSolution> {
+    let out: Option<FiveBarSolution> = try {
+        Option.Some(solve_five_bar(params, c1, c2)?)
+    } catch {
+        FiveBarError.Unreachable { .. } => Option.None
+        FiveBarError.InvalidGeometry { .. } => Option.None
+    }
+    out
+}
+
+fn five_error(params: FiveBarParams, c1: f64, c2: f64) -> Option<FiveBarError> {
+    let out: Option<FiveBarError> = try {
+        let _ = solve_five_bar(params, c1, c2)?
+        Option.None
+    } catch {
+        FiveBarError.Unreachable { message } => Option.Some(FiveBarError.Unreachable { message })
+        FiveBarError.InvalidGeometry { message } => Option.Some(FiveBarError.InvalidGeometry { message })
+    }
+    out
+}
+
+test "ackermann straight ahead is zero steer and zero rack travel" {
+    match ack_solution(truck_params(), 1.0e15) {
+        Option.Some(sol) => {
+            assert std.f64.abs(sol.inner_deg) < 1.0e-6
+            assert std.f64.abs(sol.outer_deg) < 1.0e-6
+            assert std.f64.abs(sol.rack_mm) < 1.0e-9
+        }
+        Option.None => assert false
+    }
+}
+
+test "ackermann inner wheel always steers more than the outer wheel" {
+    let params = truck_params()
+    let radii: Vec<f64> = [5.0e3, 8.0e3, 12.0e3, 25.0e3, 100.0e3]
+    for radius in radii {
+        match ack_solution(params, radius) {
+            Option.Some(sol) => {
+                assert sol.inner_deg > sol.outer_deg
+                assert sol.outer_deg > 0.0
+            }
+            Option.None => assert false
+        }
+    }
+}
+
+test "ackermann solution matches bicycle-model closed forms" {
+    let params = truck_params()
+    let radius = 10.0e3
+    match ack_solution(params, radius) {
+        Option.Some(sol) => {
+            let half_track = params.track_mm / 2.0
+            let expected_inner = std.f64.atan(params.wheelbase_mm / (radius - half_track)) * 180.0 / std.f64.PI
+            let expected_outer = std.f64.atan(params.wheelbase_mm / (radius + half_track)) * 180.0 / std.f64.PI
+            assert approx_eq(sol.inner_deg, expected_inner, 1.0e-9)
+            assert approx_eq(sol.outer_deg, expected_outer, 1.0e-9)
+        }
+        Option.None => assert false
+    }
+}
+
+test "ackermann turn radius round-trips through both wheel angles" {
+    let params = truck_params()
+    let radius = 12.0e3
+    match ack_solution(params, radius) {
+        Option.Some(sol) => {
+            let half_track = params.track_mm / 2.0
+            let inner_rad = geom.deg_to_rad(sol.inner_deg)
+            let outer_rad = geom.deg_to_rad(sol.outer_deg)
+            let from_inner = params.wheelbase_mm / std.f64.tan(inner_rad) + half_track
+            let from_outer = params.wheelbase_mm / std.f64.tan(outer_rad) - half_track
+            assert approx_eq(from_inner, radius, 1.0e-6)
+            assert approx_eq(from_outer, radius, 1.0e-6)
+        }
+        Option.None => assert false
+    }
+}
+
+test "ackermann right turn mirrors left turn" {
+    let params = truck_params()
+    match (ack_solution(params, 10.0e3), ack_solution(params, -10.0e3)) {
+        (Option.Some(left), Option.Some(right)) => {
+            assert approx_eq(left.inner_deg, right.inner_deg, 1.0e-12)
+            assert approx_eq(left.outer_deg, right.outer_deg, 1.0e-12)
+            assert approx_eq(left.rack_mm, -right.rack_mm, 1.0e-12)
+        }
+        _ => assert false
+    }
+}
+
+test "ackermann ideal arm angle equalizes tie-rod travel" {
+    let params = truck_params()
+    let radius = 8.0e3
+    let ideal = params.ackermann_arm_angle_deg(radius) catch {
+        AckermannError.InvalidGeometry { .. } => 0.0
+        AckermannError.TurnTooTight { .. } => 0.0
+    }
+    let tuned = AckermannParams.new(params.wheelbase_mm, params.track_mm, params.arm_length_mm, ideal)
+    match ack_solution(tuned, radius) {
+        Option.Some(sol) => {
+            let inner = geom.deg_to_rad(sol.inner_deg)
+            let outer = geom.deg_to_rad(sol.outer_deg)
+            let alpha = geom.deg_to_rad(ideal)
+            let travel_inner = params.arm_length_mm *
+                std.f64.abs(std.f64.sin(alpha + inner) - std.f64.sin(alpha))
+            let travel_outer = params.arm_length_mm *
+                std.f64.abs(std.f64.sin(alpha + outer) - std.f64.sin(alpha))
+            assert approx_eq(travel_inner, travel_outer, 1.0e-9)
+            assert approx_eq(sol.rack_mm, travel_inner, 1.0e-9)
+        }
+        Option.None => assert false
+    }
+}
+
+test "ackermann rack travel grows monotonically as the turn tightens" {
+    let params = truck_params()
+    let previous = 0.0
+    let radii: Vec<f64> = [1.0e5, 3.0e4, 1.5e4, 9.0e3, 6.0e3]
+    for radius in radii {
+        match ack_solution(params, radius) {
+            Option.Some(sol) => {
+                assert sol.rack_mm > previous
+                previous = sol.rack_mm
+            }
+            Option.None => assert false
+        }
+    }
+}
+
+test "ackermann turns tighter than half the track are rejected" {
+    let params = truck_params()
+    match ack_error(params, 800.0) {
+        Option.Some(AckermannError.TurnTooTight { message }) => assert message.contains("exceed 90 deg")
+        _ => assert false
+    }
+    match ack_error(params, -800.0) {
+        Option.Some(AckermannError.TurnTooTight { message }) => assert message.contains("exceed 90 deg")
+        _ => assert false
+    }
+}
+
+test "ackermann invalid geometry is rejected and messages are stable" {
+    let bad = AckermannParams.new(0.0, 1600.0, 120.0, 0.0)
+    match ack_error(bad, 10.0e3) {
+        Option.Some(AckermannError.InvalidGeometry { message }) => assert message.contains("wheelbase")
+        _ => assert false
+    }
+    let bad_arm = AckermannParams.new(2800.0, 1600.0, 0.0, 0.0)
+    match ack_error(bad_arm, 10.0e3) {
+        Option.Some(AckermannError.InvalidGeometry { .. }) => ()
+        _ => assert false
+    }
+    let a = AckermannError.TurnTooTight { message: "too tight" }
+    let b = AckermannError.TurnTooTight { message: "too tight" }
+    let c = AckermannError.InvalidGeometry { message: "bad" }
+    assert a == b
+    assert a != c
+    assert a.message().contains("too tight")
+}
+
+test "four bar closes across the full stroke" {
+    let params = wbr_like_params()
+    let sweep = sweep_four_bar(params, 10.0, 62.0, 52)
+    assert sweep.errors.len() == 0
+    assert sweep.solutions.len() == 53
+    for solution in sweep.solutions {
+        assert loop_closure_residual(params, solution) < 1.0e-9
+        assert solution.transmission_deg > 0.0
+        assert solution.transmission_deg < 180.0
+    }
+}
+
+test "four bar grashof check distinguishes crank and rocker linkages" {
+    assert grashof_params().grashof()
+    let non_grashof = FourBarParams.new(0.0, 0.0, 50.0, 0.0, 10.0, 5.0, 5.0, 30.0, 0.0, false)
+    assert !non_grashof.grashof()
+}
+
+test "four bar dead point returns an error instead of aborting" {
+    match fb_solution(dead_point_params(), 0.0) {
+        Option.Some(_) => assert false
+        Option.None => ()
+    }
+    let sweep = sweep_four_bar(dead_point_params(), -10.0, 10.0, 4)
+    assert sweep.errors.len() > 0
+    assert sweep.has_warnings()
+}
+
+test "four bar transmission angle diagnostics flag a poor linkage" {
+    let sweep = sweep_four_bar(grashof_params(), -5.0, 5.0, 10)
+    assert sweep.solutions.len() > 0
+    assert sweep.max_transmission_deg > 150.0 || sweep.min_transmission_deg < 30.0
+    let has_warning = false
+    for w in sweep.warnings {
+        if w.contains("transmission angle") {
+            has_warning = true
+        }
+    }
+    assert has_warning
+}
+
+test "four bar upper branch selects upper-Z pivot D and closes cleanly" {
+    let params = FourBarParams.new(255.0, 0.0, 195.0, 26.0, 178.0, 48.0, 175.0, 215.0, 152.0, true)
+    let sweep = sweep_four_bar(params, 22.9, 57.9, 35)
+    assert sweep.errors.len() == 0
+    for sol in sweep.solutions {
+        assert loop_closure_residual(params, sol) < 1.0e-9
+        assert sol.dz > sol.bz
+        assert sol.transmission_deg > 35.0 && sol.transmission_deg < 100.0
+    }
+}
+
+test "five bar degenerate case matches the four bar" {
+    let five = FiveBarParams.new(0.0, 0.0, 60.0, 0.0, 30.0, 0.0, 52.0, 48.0, false)
+    let four = FourBarParams.new(0.0, 0.0, 60.0, 0.0, 30.0, 52.0, 48.0, 10.0, 0.0, false)
+    let phi_deg = 210.0
+    match (fb_solution(four, phi_deg + 180.0), five_solution(five, phi_deg, 0.0)) {
+        (Option.Some(f), Option.Some(v)) => {
+            assert approx_eq(f.bx, v.bx, 1.0e-9)
+            assert approx_eq(f.bz, v.bz, 1.0e-9)
+            assert approx_eq(f.dx, v.px, 1.0e-9)
+            assert approx_eq(f.dz, v.pz, 1.0e-9)
+            assert five_bar_loop_closure_residual(five, v) < 1.0e-9
+        }
+        _ => assert false
+    }
+}
+
+test "five bar unreachable and invalid geometry are reported" {
+    let unreachable = FiveBarParams.new(0.0, 0.0, 100.0, 0.0, 20.0, 20.0, 10.0, 10.0, false)
+    match five_error(unreachable, 0.0, 180.0) {
+        Option.Some(FiveBarError.Unreachable { .. }) => ()
+        _ => assert false
+    }
+    let invalid = FiveBarParams.new(0.0, 0.0, 100.0, 0.0, 20.0, 20.0, 0.0, 10.0, false)
+    match five_error(invalid, 0.0, 0.0) {
+        Option.Some(FiveBarError.InvalidGeometry { .. }) => ()
+        _ => assert false
+    }
+    let a = FiveBarError.Unreachable { message: "cannot reach" }
+    let b = FiveBarError.Unreachable { message: "cannot reach" }
+    let c = FiveBarError.InvalidGeometry { message: "bad" }
+    assert a == b
+    assert a != c
+    assert a.message().contains("cannot reach")
+    assert c.message().contains("bad")
+}
+
+test "five bar solution mirrors across the ground axis" {
+    let params = fb_params()
+    let sol_pos = match five_solution(params, 35.0, 120.0) {
+        Option.Some(s) => s
+        Option.None => { assert false; sol_pos_dummy() }
+    }
+    let mirrored = FiveBarParams.new(
+        params.ax, params.az, params.ex, params.ez,
+        params.crank1_len_mm, params.crank2_len_mm,
+        params.coupler1_len_mm, params.coupler2_len_mm, true,
+    )
+    let sol_neg = match five_solution(mirrored, -35.0, -120.0) {
+        Option.Some(s) => s
+        Option.None => { assert false; sol_pos_dummy() }
+    }
+    assert approx_eq(sol_pos.px, sol_neg.px, 1.0e-9)
+    assert approx_eq(sol_pos.pz, -sol_neg.pz, 1.0e-9)
+    assert approx_eq(sol_pos.bx, sol_neg.bx, 1.0e-9)
+    assert approx_eq(sol_pos.bz, -sol_neg.bz, 1.0e-9)
+    assert approx_eq(sol_pos.transmission_deg, sol_neg.transmission_deg, 1.0e-9)
+}
+
+fn sol_pos_dummy() -> FiveBarSolution {
+    FiveBarSolution {
+        ax: 0.0, az: 0.0, ex: 0.0, ez: 0.0, bx: 0.0, bz: 0.0, dx: 0.0, dz: 0.0, px: 0.0, pz: 0.0,
+        crank1_deg: 0.0, crank2_deg: 0.0, transmission_deg: 0.0,
+    }
+}
+
+test "five bar upper branch selects the higher intersection" {
+    let lower = fb_params()
+    let upper = FiveBarParams.new(-60.0, 0.0, 60.0, 0.0, 40.0, 40.0, 75.0, 75.0, true)
+    match (five_solution(lower, 90.0, 90.0), five_solution(upper, 90.0, 90.0)) {
+        (Option.Some(lo), Option.Some(hi)) => {
+            assert hi.pz > lo.pz
+            assert approx_eq(hi.px, lo.px, 1.0e-9)
+        }
+        _ => assert false
+    }
+}
+
+test "five bar sweep solves everywhere a compact linkage can reach" {
+    let params = FiveBarParams.new(-30.0, 0.0, 30.0, 0.0, 40.0, 40.0, 75.0, 75.0, false)
+    let sweep = sweep_five_bar(params, 100.0, 0.0, 360.0, 72)
+    assert sweep.errors.len() == 0
+    assert sweep.solutions.len() == 73
+    assert sweep.failed_angles_deg.len() == 0
+    assert sweep.max_transmission_deg >= sweep.min_transmission_deg
+    for solution in sweep.solutions {
+        assert five_bar_loop_closure_residual(params, solution) < 1.0e-9
+    }
+}
+
+test "five bar sweep records dead zones when unreachable" {
+    let params = FiveBarParams.new(0.0, 0.0, 140.0, 0.0, 30.0, 25.0, 25.0, 25.0, false)
+    let sweep = sweep_five_bar(params, 180.0, 0.0, 180.0, 18)
+    assert sweep.solutions.len() == 0
+    assert sweep.errors.len() > 0
+    assert sweep.failed_angles_deg.len() == sweep.errors.len()
+    assert sweep.has_warnings()
+    for i in 1..sweep.failed_angles_deg.len() {
+        assert sweep.failed_angles_deg[i] > sweep.failed_angles_deg[i - 1]
+    }
+}
+
+test "five bar sweep results match direct solves and reachability agrees" {
+    let params = fb_params()
+    let sweep = sweep_five_bar(params, 180.0, -60.0, 60.0, 24)
+    assert sweep.errors.len() == 0
+    assert sweep.solutions.len() == 25
+    for solution in sweep.solutions {
+        match five_solution(params, solution.crank1_deg, 180.0) {
+            Option.Some(direct) => {
+                assert approx_eq(direct.px, solution.px, 1.0e-12)
+                assert approx_eq(direct.pz, solution.pz, 1.0e-12)
+            }
+            Option.None => assert false
+        }
+    }
+    assert five_bar_reachable(params, 90.0, 90.0)
+    let tight = FiveBarParams.new(0.0, 0.0, 400.0, 0.0, 10.0, 10.0, 10.0, 10.0, false)
+    assert !five_bar_reachable(tight, 0.0, 0.0)
+}
+
+test "four bar workspace covers the crank revolution for a Grashof linkage" {
+    let report = four_bar_workspace(grashof_params(), 360)
+    assert report.samples == 360
+    assert report.solved == 360
+    assert report.dead_zones.len() == 0
+    assert report.min_reach_mm > 0.0
+    assert report.max_reach_mm >= report.min_reach_mm
+    assert report.min_transmission_deg > 0.0
+}
+
+test "four bar workspace reports dead zones for a rocker linkage" {
+    let rocker = FourBarParams.new(0.0, 0.0, 70.0, 0.0, 20.0, 35.0, 20.0, 25.0, 0.0, false)
+    let report = four_bar_workspace(rocker, 180)
+    assert report.solved < report.samples
+    assert report.dead_zones.len() > 0
+    for zone in report.dead_zones {
+        assert zone.end_deg > zone.start_deg
+        assert zone.start_deg >= 0.0
+        assert zone.end_deg <= 362.0
+    }
+}
+
+test "five bar workspace covers the crank grid and flags unreachable columns" {
+    let compact = FiveBarParams.new(-30.0, 0.0, 30.0, 0.0, 40.0, 40.0, 75.0, 75.0, false)
+    let report = five_bar_workspace(compact, 18)
+    assert report.samples == 324
+    assert report.solved == 324
+    assert report.dead_zones.len() == 0
+    assert report.max_reach_mm > report.min_reach_mm
+    let stretched = FiveBarParams.new(-300.0, 0.0, 300.0, 0.0, 30.0, 30.0, 60.0, 60.0, false)
+    let bad = five_bar_workspace(stretched, 12)
+    assert bad.solved == 0
+    assert bad.min_reach_mm == 0.0
+    assert bad.dead_zones.len() == 1
+}
+
+test "workspace report serializes to stable JSON and summary" {
+    let report = four_bar_workspace(grashof_params(), 72)
+    let json = report.to_json()
+    assert json.contains("\"samples\":72")
+    assert json.contains("\"solved\":72")
+    assert json.contains("\"dead_zones\":[]")
+    assert json.contains("\"min_reach_mm\":")
+    assert json.contains("\"min_transmission_deg\":")
+    let text = report.summary()
+    assert text.contains("72/72")
+    assert text.contains("reach")
+}
+
+test "belt pitch length helpers match the closed forms" {
+    let expected = 2.0 * 100.0 + std.f64.PI * 20.0
+    assert approx_eq(belt_pitch_length_mm(20.0, 100.0), expected, 1.0e-9)
+    let pitch = belt_pitch_length_mm_unequal(20.0, 40.0, 100.0)
+    let alpha = std.f64.asin(10.0 / 100.0)
+    let unequal_expected = std.f64.PI * 30.0 + 2.0 * alpha * 10.0 +
+        2.0 * std.f64.sqrt(100.0 * 100.0 - 10.0 * 10.0)
+    assert approx_eq(pitch, unequal_expected, 1.0e-9)
+    assert approx_eq(belt_pitch_length_mm_unequal(20.0, 20.0, 100.0),
+        belt_pitch_length_mm(20.0, 100.0), 1.0e-9)
+    assert approx_eq(belt_pitch_length_mm_unequal(40.0, 20.0, 100.0), pitch, 1.0e-9)
+    let c = belt_center_distance_for_pitch_length(expected, 20.0) catch { MechanismError { .. } => -1.0 }
+    assert approx_eq(c, 100.0, 1.0e-7)
+    let cu = belt_center_distance_for_pitch_length_unequal(pitch, 20.0, 40.0) catch { MechanismError { .. } => -1.0 }
+    assert approx_eq(cu, 100.0, 1.0e-7)
+    // Invalid dimensions fail.
+    let bad: Option<f64> = try {
+        Option.Some(belt_center_distance_for_pitch_length(10.0, 20.0)?)
+    } catch {
+        MechanismError { .. } => Option.None
+    }
+    assert bad.is_none()
+    let bad2: Option<f64> = try {
+        Option.Some(belt_center_distance_for_pitch_length(-1.0, 20.0)?)
+    } catch {
+        MechanismError { .. } => Option.None
+    }
+    assert bad2.is_none()
+}
+
+test "lead screw travel helper validates the nut stack" {
+    let t = lead_screw_travel_mm(200.0, 20.0) catch { MechanismError { .. } => -1.0 }
+    assert approx_eq(t, 180.0, 1.0e-9)
+    let bad: Option<f64> = try {
+        Option.Some(lead_screw_travel_mm(20.0, 20.0)?)
+    } catch {
+        MechanismError { .. } => Option.None
+    }
+    assert bad.is_none()
+}

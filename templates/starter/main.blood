@@ -1,0 +1,34 @@
+namespace cad_starter
+
+/// A rounded plate with a bolt circle and center bore, plus a spacer ring seated on it
+/// through a named mate.
+pub fn plate_and_spacer(name: str) -> cad.Component {
+    let plate = cad.Component.new(name.clone())
+        .with_description("plate with one bore")
+        .add_body(cad.BodyPart.extruded_sketch_centered_mm(
+            "plate",
+            sketch.Sketch2D.rounded_rect(80.0, 50.0, 6.0)
+                .with_hole_circle(0.0, 0.0, 12.0)
+                .with_bolt_circle(0.0, 0.0, 4, 30.0, 5.4, 45.0),
+            geom.Plane.XY,
+            8.0,
+        ))
+        .add_mate_mm_deg("bore_mouth", 0.0, 0.0, 4.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    let spacer = cad.Component.new("spacer")
+        .add_body(cad.BodyPart.tube_mm("spacer", 20.0, 12.0, 10.0))
+        .add_mate_mm_deg("seat", 0.0, 0.0, -5.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    plate.attach("spacer_seat", "bore_mouth", spacer, "seat", cad.JointSpec.fixed())
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { kernel.Solidcore } {
+        let args = std.os.args()
+        cadcli.run_component(
+            plate_and_spacer("starter-plate"),
+            "cad-starter",
+            "A rounded plate with a bolt circle and a seated spacer.",
+            "starter-plate",
+            args,
+        )
+    }
+}

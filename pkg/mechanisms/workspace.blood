@@ -1,0 +1,167 @@
+namespace mechanisms
+
+/// One crank-angle interval in which the linkage could not be solved.
+@derive(Copy, Show)
+pub struct DeadZone {
+    pub start_deg: f64
+    pub end_deg: f64
+}
+
+/// Summary of where a linkage can and cannot reach.
+pub struct WorkspaceReport {
+    pub samples: u64
+    pub solved: u64
+    pub min_reach_mm: f64
+    pub max_reach_mm: f64
+    pub dead_zones: Vec<DeadZone>
+    pub min_transmission_deg: f64
+}
+
+/// Coalesce a per-sample failure mask (true = failed) into dead-zone intervals.
+fn collect_dead_zones(angles: Vec<f64>, failed: Vec<bool>) -> Vec<DeadZone> {
+    let zones: Vec<DeadZone> = []
+    let start: Option<f64> = Option.None
+    let last = 0.0
+    let step = if angles.len() > 1 { angles[1] - angles[0] } else { 0.0 }
+    for i in 0..angles.len() {
+        if failed[i] {
+            if start.is_none() {
+                start = Option.Some(angles[i])
+            }
+            last = angles[i]
+        } else {
+            match start {
+                Option.Some(s) => {
+                    zones.push(DeadZone { start_deg: s, end_deg: last + step })
+                    start = Option.None
+                }
+                Option.None => ()
+            }
+        }
+    }
+    match start {
+        Option.Some(s) => zones.push(DeadZone { start_deg: s, end_deg: last + step })
+        Option.None => ()
+    }
+    zones
+}
+
+/// Sweep the four-bar crank through a full revolution and report reach, dead zones and the
+/// worst transmission angle (`steps` clamped to at least 8).
+pub fn four_bar_workspace(params: FourBarParams, steps: u64) -> WorkspaceReport {
+    let n = if steps < 8 { 8 } else { steps }
+    let angles: Vec<f64> = []
+    let failed: Vec<bool> = []
+    let min_reach = 1.0e18
+    let max_reach = 0.0
+    let solved = 0u64
+    let min_trans = 1.0e18
+    for i in 0..n {
+        let angle = 360.0 * i.to_f64() / n.to_f64()
+        angles.push(angle)
+        let result: Option<FourBarSolution> = try {
+            Option.Some(solve_four_bar(params, angle)?)
+        } catch {
+            FourBarError.DeadPoint { .. } => Option.None
+            FourBarError.OutOfReach { .. } => Option.None
+        }
+        match result {
+            Option.Some(solution) => {
+                failed.push(false)
+                solved += 1
+                let dx = solution.wx - params.ax
+                let dz = solution.wz - params.az
+                let reach = std.f64.sqrt(dx * dx + dz * dz)
+                if reach < min_reach { min_reach = reach }
+                if reach > max_reach { max_reach = reach }
+                if solution.transmission_deg < min_trans {
+                    min_trans = solution.transmission_deg
+                }
+            }
+            Option.None => failed.push(true)
+        }
+    }
+    let min_reach_out = if solved == 0 { 0.0 } else { min_reach }
+    let min_trans_out = if solved == 0 { 0.0 } else { min_trans }
+    WorkspaceReport {
+        samples: n
+        solved
+        min_reach_mm: min_reach_out
+        max_reach_mm: max_reach
+        dead_zones: collect_dead_zones(angles, failed)
+        min_transmission_deg: min_trans_out
+    }
+}
+
+/// Sweep both five-bar cranks over full revolutions on a `steps` x `steps` grid (clamped to
+/// at least 4 per axis).
+pub fn five_bar_workspace(params: FiveBarParams, steps: u64) -> WorkspaceReport {
+    let n = if steps < 4 { 4 } else { steps }
+    let failed_by_crank1: Vec<bool> = []
+    for _ in 0..n {
+        failed_by_crank1.push(true)
+    }
+    let solved = 0u64
+    let min_reach = 1.0e18
+    let max_reach = 0.0
+    let min_trans = 1.0e18
+    for i in 0..n {
+        let crank1 = 360.0 * i.to_f64() / n.to_f64()
+        for j in 0..n {
+            let crank2 = 360.0 * j.to_f64() / n.to_f64()
+            let result: Option<FiveBarSolution> = try {
+                Option.Some(solve_five_bar(params, crank1, crank2)?)
+            } catch {
+                FiveBarError.Unreachable { .. } => Option.None
+                FiveBarError.InvalidGeometry { .. } => Option.None
+            }
+            match result {
+                Option.Some(solution) => {
+                    failed_by_crank1[i] = false
+                    solved += 1
+                    let dx = solution.px - params.ax
+                    let dz = solution.pz - params.az
+                    let reach = std.f64.sqrt(dx * dx + dz * dz)
+                    if reach < min_reach { min_reach = reach }
+                    if reach > max_reach { max_reach = reach }
+                    if solution.transmission_deg < min_trans {
+                        min_trans = solution.transmission_deg
+                    }
+                }
+                Option.None => ()
+            }
+        }
+    }
+    let angles: Vec<f64> = []
+    for i in 0..n {
+        angles.push(360.0 * i.to_f64() / n.to_f64())
+    }
+    let min_reach_out = if solved == 0 { 0.0 } else { min_reach }
+    let min_trans_out = if solved == 0 { 0.0 } else { min_trans }
+    WorkspaceReport {
+        samples: n * n
+        solved
+        min_reach_mm: min_reach_out
+        max_reach_mm: max_reach
+        dead_zones: collect_dead_zones(angles, failed_by_crank1)
+        min_transmission_deg: min_trans_out
+    }
+}
+
+/// Compact JSON rendering of the report (key order: samples, solved, min_reach_mm,
+/// max_reach_mm, min_transmission_deg, dead_zones).
+pub fn WorkspaceReport.to_json(r: WorkspaceReport) -> str {
+    let s = "{\"samples\":${r.samples},\"solved\":${r.solved},\"min_reach_mm\":${geom.fmt_num(r.min_reach_mm)},\"max_reach_mm\":${geom.fmt_num(r.max_reach_mm)},\"min_transmission_deg\":${geom.fmt_num(r.min_transmission_deg)},\"dead_zones\":["
+    for i in 0..r.dead_zones.len() {
+        let z = r.dead_zones[i]
+        if i > 0 { s.push(",") }
+        s.push("{\"start_deg\":${geom.fmt_num(z.start_deg)},\"end_deg\":${geom.fmt_num(z.end_deg)}}")
+    }
+    s.push("]}")
+    s
+}
+
+/// One-line summary for logs and diagnostics.
+pub fn WorkspaceReport.summary(r: WorkspaceReport) -> str {
+    "workspace: ${r.solved}/${r.samples} poses solved, reach ${geom.fmt_num(r.min_reach_mm)}..${geom.fmt_num(r.max_reach_mm)} mm, ${r.dead_zones.len()} dead zone(s), min transmission ${geom.fmt_num(r.min_transmission_deg)} deg"
+}

@@ -289,11 +289,19 @@ fn mjcf_actuators_xml(r: Robot) -> str {
     }
     let s = "  <actuator>\n"
     for i in 0..r.transmissions.len() {
-        let t = r.transmissions[i]
+        let t = r.transmissions[i].clone()
+        if t.joints.is_empty() || t.actuators.is_empty() {
+            continue
+        }
+        let a = t.actuators[0].clone()
+        let gear = match a.mechanical_reduction {
+            Option.Some(v) => v
+            Option.None => 1.0
+        }
         s.push("    <motor")
-        s.push(attr("name", geom.xml_escape(t.actuator_name)))
-        s.push(attr("joint", geom.xml_escape(t.joint_name)))
-        s.push(attr("gear", geom.fmt_num(t.reduction)))
+        s.push(attr("name", geom.xml_escape(a.name)))
+        s.push(attr("joint", geom.xml_escape(t.joints[0].name)))
+        s.push(attr("gear", geom.fmt_num(gear)))
         s.push("/>\n")
     }
     s.push("  </actuator>\n")

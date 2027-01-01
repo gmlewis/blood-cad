@@ -329,31 +329,48 @@ fn transmission_xml(level: u64, t: Transmission) -> str {
     s.push(attr("name", geom.xml_escape(t.name)))
     s.push(">\n")
     s.push(indent(level + 1))
-    s.push("<type>transmission_interface/SimpleTransmission</type>\n")
-    s.push(indent(level + 1))
-    s.push("<joint")
-    s.push(attr("name", geom.xml_escape(t.joint_name)))
-    s.push(">\n")
-    s.push(indent(level + 2))
-    s.push("<hardwareInterface>")
-    s.push(geom.xml_escape(t.hardware_interface))
-    s.push("</hardwareInterface>\n")
-    s.push(indent(level + 1))
-    s.push("</joint>\n")
-    s.push(indent(level + 1))
-    s.push("<actuator")
-    s.push(attr("name", geom.xml_escape(t.actuator_name)))
-    s.push(">\n")
-    s.push(indent(level + 2))
-    s.push("<hardwareInterface>")
-    s.push(geom.xml_escape(t.hardware_interface))
-    s.push("</hardwareInterface>\n")
-    s.push(indent(level + 2))
-    s.push("<mechanicalReduction>")
-    s.push(geom.fmt_num(t.reduction))
-    s.push("</mechanicalReduction>\n")
-    s.push(indent(level + 1))
-    s.push("</actuator>\n")
+    s.push("<type>")
+    s.push(geom.xml_escape(t.trans_type))
+    s.push("</type>\n")
+    for i in 0..t.joints.len() {
+        let j = t.joints[i].clone()
+        s.push(indent(level + 1))
+        s.push("<joint")
+        s.push(attr("name", geom.xml_escape(j.name)))
+        s.push(">\n")
+        for k in 0..j.hardware_interfaces.len() {
+            s.push(indent(level + 2))
+            s.push("<hardwareInterface>")
+            s.push(geom.xml_escape(j.hardware_interfaces[k]))
+            s.push("</hardwareInterface>\n")
+        }
+        s.push(indent(level + 1))
+        s.push("</joint>\n")
+    }
+    for i in 0..t.actuators.len() {
+        let a = t.actuators[i].clone()
+        s.push(indent(level + 1))
+        s.push("<actuator")
+        s.push(attr("name", geom.xml_escape(a.name)))
+        s.push(">\n")
+        for k in 0..a.hardware_interfaces.len() {
+            s.push(indent(level + 2))
+            s.push("<hardwareInterface>")
+            s.push(geom.xml_escape(a.hardware_interfaces[k]))
+            s.push("</hardwareInterface>\n")
+        }
+        match a.mechanical_reduction {
+            Option.Some(reduction) => {
+                s.push(indent(level + 2))
+                s.push("<mechanicalReduction>")
+                s.push(geom.fmt_num(reduction))
+                s.push("</mechanicalReduction>\n")
+            }
+            Option.None => ()
+        }
+        s.push(indent(level + 1))
+        s.push("</actuator>\n")
+    }
     s.push(indent(level))
     s.push("</transmission>\n")
     s

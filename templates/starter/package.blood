@@ -1,0 +1,18 @@
+/// `cad_starter`: standalone starter design — a rounded plate with a bolt circle and a
+/// seated spacer, exported through the shared `cadcli` runner.
+Package {
+    name: "cad_starter"
+    version: "0.1.0"
+    entry: "cad_starter.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio, .Tty]
+    deps: [
+        Dep { name: "geom" }
+        Dep { name: "sketch" }
+        Dep { name: "brep", allow_ffi: true }
+        Dep { name: "cad", allow_ffi: true }
+        Dep { name: "urdf" }
+        Dep { name: "components", allow_ffi: true }
+        Dep { name: "cadcli", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio, .Tty], allow_ffi: true }
+        Dep { name: "kernel", allow_ffi: true }
+    ]
+}

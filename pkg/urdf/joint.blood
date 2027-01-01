@@ -256,34 +256,67 @@ pub fn Joint.with_gear_reduction(
     j.with_mimic(JointMimic.new(driver_joint, mult, offset))
 }
 
-/// Single-joint transmission mapping `actuator_name` onto `joint_name` with `mechanicalReduction`.
+/// One joint entry in a transmission.
+@derive(Show)
+pub struct TransmissionJoint {
+    pub name: str
+    pub hardware_interfaces: Vec<str>
+}
+
+/// One actuator entry in a transmission.
+@derive(Show)
+pub struct TransmissionActuator {
+    pub name: str
+    pub hardware_interfaces: Vec<str>
+    pub mechanical_reduction: Option<f64>
+}
+
+/// General URDF transmission: a type plus joint and actuator entries.
 @derive(Show)
 pub struct Transmission {
     pub name: str
-    pub joint_name: str
-    pub actuator_name: str
-    pub reduction: f64
-    pub hardware_interface: str
+    pub trans_type: str
+    pub joints: Vec<TransmissionJoint>
+    pub actuators: Vec<TransmissionActuator>
 }
 
 /// `transmission_interface/SimpleTransmission` with the default effort joint interface.
 pub fn Transmission.simple(
     move name: str, move joint_name: str, move actuator_name: str, reduction: f64,
 ) -> Transmission {
+    let iface = "hardware_interface/EffortJointInterface"
     Transmission {
         name
-        joint_name
-        actuator_name
-        reduction
-        hardware_interface: "hardware_interface/EffortJointInterface"
+        trans_type: "transmission_interface/SimpleTransmission"
+        joints: [TransmissionJoint { name: joint_name, hardware_interfaces: [iface.clone()] }]
+        actuators: [TransmissionActuator {
+            name: actuator_name
+            hardware_interfaces: [iface]
+            mechanical_reduction: Option.Some(reduction)
+        }]
     }
 }
 
-/// Override the hardware interface written for both the joint and the actuator.
+/// Override the hardware interfaces written for every joint and actuator entry.
 pub fn Transmission.with_hardware_interface(
     move t: Transmission, move hardware_interface: str,
 ) -> Transmission {
-    Transmission { hardware_interface, ..t }
+    let joints: Vec<TransmissionJoint> = []
+    for j in move t.joints {
+        joints.push(TransmissionJoint {
+            name: j.name
+            hardware_interfaces: [hardware_interface.clone()]
+        })
+    }
+    let actuators: Vec<TransmissionActuator> = []
+    for a in move t.actuators {
+        actuators.push(TransmissionActuator {
+            name: a.name
+            hardware_interfaces: [hardware_interface.clone()]
+            mechanical_reduction: a.mechanical_reduction
+        })
+    }
+    Transmission { joints, actuators, ..t }
 }
 
 /// Closed-loop constraint anchoring `anchor1` (meters, body1 frame) to `anchor2` (meters,

@@ -1,0 +1,103 @@
+namespace mechanisms
+
+/// Ackermann steering geometry for a steered front axle in the bicycle-model approximation.
+/// Angles are in degrees; positive turn radius steers left; linear dimensions are in mm.
+@derive(Copy)
+pub struct AckermannParams {
+    pub wheelbase_mm: f64
+    pub track_mm: f64
+    pub arm_length_mm: f64
+    pub arm_angle_deg: f64
+}
+
+/// Build steering parameters; `arm_angle_deg` is the steering-arm rake at neutral.
+pub fn AckermannParams.new(
+    wheelbase_mm: f64, track_mm: f64, arm_length_mm: f64, arm_angle_deg: f64,
+) -> AckermannParams {
+    AckermannParams { wheelbase_mm, track_mm, arm_length_mm, arm_angle_deg }
+}
+
+pub fn AckermannParams.with_arm_angle(move p: AckermannParams, arm_angle_deg: f64) -> AckermannParams {
+    AckermannParams { arm_angle_deg, ..p }
+}
+
+/// Why an Ackermann solve failed.
+@derive(Show, Eq)
+pub enum AckermannError {
+    InvalidGeometry { message: str }
+    TurnTooTight { message: str }
+}
+
+/// Diagnostic message carried by the error.
+pub fn AckermannError.message(e: AckermannError) -> str {
+    match e {
+        AckermannError.InvalidGeometry { message } => message.clone()
+        AckermannError.TurnTooTight { message } => message.clone()
+    }
+}
+
+/// Steering solution for one commanded turn radius.
+@derive(Copy, Show)
+pub struct AckermannSolution {
+    pub inner_deg: f64
+    pub outer_deg: f64
+    pub rack_mm: f64
+}
+
+fn ack_finite(value: f64) -> bool {
+    std.f64.is_finite(value)
+}
+
+/// Solve the Ackermann steering geometry for a commanded turn radius at the rear-axle midpoint.
+pub fn ackermann_turn(
+    params: AckermannParams, radius_mm: f64,
+) -> AckermannSolution fails { AckermannError } {
+    if !ack_finite(params.wheelbase_mm) || !ack_finite(params.track_mm) ||
+        !ack_finite(params.arm_length_mm) || !ack_finite(params.arm_angle_deg) {
+        fail AckermannError.InvalidGeometry { message: "steering parameters must be finite" }
+    }
+    if params.wheelbase_mm <= 0.0 {
+        fail AckermannError.InvalidGeometry { message: "wheelbase must be positive" }
+    }
+    if params.track_mm <= 0.0 {
+        fail AckermannError.InvalidGeometry { message: "track must be positive" }
+    }
+    if params.arm_length_mm <= 0.0 {
+        fail AckermannError.InvalidGeometry { message: "arm length must be positive" }
+    }
+    if !ack_finite(radius_mm) {
+        fail AckermannError.InvalidGeometry { message: "turn radius must be finite" }
+    }
+    let radius = std.f64.abs(radius_mm)
+    let half_track = params.track_mm / 2.0
+    if radius <= half_track {
+        fail AckermannError.TurnTooTight {
+            message: "turn radius ${radius_mm} mm needs at least ${half_track} mm; inner wheel would exceed 90 deg of steer"
+        }
+    }
+    let inner = std.f64.atan(params.wheelbase_mm / (radius - half_track)) * 180.0 / std.f64.PI
+    let outer = std.f64.atan(params.wheelbase_mm / (radius + half_track)) * 180.0 / std.f64.PI
+    let inner_rad = geom.deg_to_rad(inner)
+    let arm_rad = geom.deg_to_rad(params.arm_angle_deg)
+    let travel = params.arm_length_mm *
+        std.f64.abs(std.f64.sin(arm_rad + inner_rad) - std.f64.sin(arm_rad))
+    let rack = if radius_mm >= 0.0 { travel } else { -travel }
+    AckermannSolution { inner_deg: inner, outer_deg: outer, rack_mm: rack }
+}
+
+/// Steering-arm rake angle (degrees) at which inner and outer tie-rod pickups travel equally
+/// for this turn radius: `90 - (inner + outer) / 2`.
+pub fn AckermannParams.ackermann_arm_angle_deg(
+    p: AckermannParams, radius_mm: f64,
+) -> f64 fails { AckermannError } {
+    let solution = ackermann_turn(p, radius_mm)?
+    90.0 - (solution.inner_deg + solution.outer_deg) / 2.0
+}
+
+/// Rack travel in millimeters for a commanded turn radius (positive when steering left).
+pub fn AckermannParams.rack_travel_mm(
+    p: AckermannParams, radius_mm: f64,
+) -> f64 fails { AckermannError } {
+    let solution = ackermann_turn(p, radius_mm)?
+    solution.rack_mm
+}

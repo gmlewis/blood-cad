@@ -1,0 +1,241 @@
+namespace mechanisms
+
+/// A planar four-bar linkage in the X-Z plane. Ground pivots are A (actuated crank) and C
+/// (passive guide); B is the crank end, D the coupler/guide joint, W the output point.
+@derive(Copy)
+pub struct FourBarParams {
+    pub ax: f64
+    pub az: f64
+    pub cx: f64
+    pub cz: f64
+    pub crank_len_mm: f64
+    pub coupler_len_mm: f64
+    pub guide_len_mm: f64
+    pub output_len_mm: f64
+    pub output_beta_deg: f64
+    pub upper_branch: bool
+}
+
+pub fn FourBarParams.new(
+    ax: f64, az: f64, cx: f64, cz: f64, crank_len_mm: f64, coupler_len_mm: f64,
+    guide_len_mm: f64, output_len_mm: f64, output_beta_deg: f64, upper_branch: bool,
+) -> FourBarParams {
+    FourBarParams {
+        ax, az, cx, cz, crank_len_mm, coupler_len_mm, guide_len_mm, output_len_mm,
+        output_beta_deg, upper_branch,
+    }
+}
+
+/// Why a four-bar solve failed.
+@derive(Show, Eq)
+pub enum FourBarError {
+    DeadPoint { message: str }
+    OutOfReach { message: str }
+}
+
+pub fn FourBarError.message(e: FourBarError) -> str {
+    match e {
+        FourBarError.DeadPoint { message } => message.clone()
+        FourBarError.OutOfReach { message } => message.clone()
+    }
+}
+
+/// One closed pose of the linkage.
+@derive(Copy, Show)
+pub struct FourBarSolution {
+    pub ax: f64
+    pub az: f64
+    pub cx: f64
+    pub cz: f64
+    pub bx: f64
+    pub bz: f64
+    pub dx: f64
+    pub dz: f64
+    pub wx: f64
+    pub wz: f64
+    pub hip_deg: f64
+    pub hip_joint_rad: f64
+    pub knee_joint_rad: f64
+    pub guide_joint_rad: f64
+    pub transmission_deg: f64
+}
+
+fn fb_dist(x0: f64, z0: f64, x1: f64, z1: f64) -> f64 {
+    let dx = x1 - x0
+    let dz = z1 - z0
+    std.f64.sqrt(dx * dx + dz * dz)
+}
+
+/// Solve the planar four-bar for a crank angle `hip_deg` measured downward from -X.
+pub fn solve_four_bar(
+    params: FourBarParams, hip_deg: f64,
+) -> FourBarSolution fails { FourBarError } {
+    if params.crank_len_mm <= 0.0 || params.coupler_len_mm <= 0.0 ||
+        params.guide_len_mm <= 0.0 {
+        fail FourBarError.OutOfReach { message: "four-bar link lengths must be positive" }
+    }
+    let ground = fb_dist(params.ax, params.az, params.cx, params.cz)
+    if ground < 1.0e-9 {
+        fail FourBarError.OutOfReach { message: "four-bar ground pivots A and C coincide" }
+    }
+    let l1 = params.crank_len_mm
+    let l2 = params.coupler_len_mm
+    let l3 = params.guide_len_mm
+    let hip_rad = geom.deg_to_rad(hip_deg)
+    let bx = params.ax - l1 * std.f64.cos(hip_rad)
+    let bz = params.az - l1 * std.f64.sin(hip_rad)
+    let dx_bc = params.cx - bx
+    let dz_bc = params.cz - bz
+    let dist = std.f64.sqrt(dx_bc * dx_bc + dz_bc * dz_bc)
+    if dist >= l2 + l3 - 1.0e-4 || dist <= std.f64.abs(l2 - l3) + 1.0e-4 {
+        fail FourBarError.DeadPoint {
+            message: "four-bar cannot close at hipDeg=${hip_deg} (dist=${dist}, L2=${l2}, L3=${l3})"
+        }
+    }
+    let a = (l2 * l2 - l3 * l3 + dist * dist) / (2.0 * dist)
+    let h_sq = l2 * l2 - a * a
+    let h = if h_sq > 0.0 { std.f64.sqrt(h_sq) } else { 0.0 }
+    let mx = bx + a * dx_bc / dist
+    let mz = bz + a * dz_bc / dist
+    let c1x = mx + h * (-dz_bc / dist)
+    let c1z = mz + h * (dx_bc / dist)
+    let c2x = mx - h * (-dz_bc / dist)
+    let c2z = mz - h * (dx_bc / dist)
+    let dx = if params.upper_branch {
+        if c1z > c2z { c1x } else { c2x }
+    } else if c1z < c2z {
+        c1x
+    } else {
+        c2x
+    }
+    let dz = if params.upper_branch {
+        if c1z > c2z { c1z } else { c2z }
+    } else if c1z < c2z {
+        c1z
+    } else {
+        c2z
+    }
+    let phi = std.f64.atan2(dz - bz, dx - bx)
+    let psi = std.f64.atan2(dz - params.cz, dx - params.cx)
+    let w_ang = phi + geom.deg_to_rad(params.output_beta_deg)
+    let wx = bx + params.output_len_mm * std.f64.cos(w_ang)
+    let wz = bz + params.output_len_mm * std.f64.sin(w_ang)
+    let v1x = bx - dx
+    let v1z = bz - dz
+    let v2x = params.cx - dx
+    let v2z = params.cz - dz
+    let denom = std.f64.sqrt(v1x * v1x + v1z * v1z) *
+        std.f64.sqrt(v2x * v2x + v2z * v2z)
+    let raw_cos = if denom > 1.0e-9 {
+        (v1x * v2x + v1z * v2z) / denom
+    } else {
+        0.0
+    }
+    let clamped_cos = if raw_cos > 1.0 { 1.0 } else if raw_cos < -1.0 { -1.0 } else { raw_cos }
+    let trans_deg = std.f64.acos(clamped_cos) * 180.0 / std.f64.PI
+    FourBarSolution {
+        ax: params.ax, az: params.az, cx: params.cx, cz: params.cz,
+        bx, bz, dx, dz, wx, wz, hip_deg,
+        hip_joint_rad: -hip_rad
+        knee_joint_rad: hip_rad - phi
+        guide_joint_rad: -psi
+        transmission_deg: trans_deg
+    }
+}
+
+/// Maximum loop-closure error in millimeters for one solution.
+pub fn loop_closure_residual(params: FourBarParams, solution: FourBarSolution) -> f64 {
+    let coupler_err = std.f64.abs(
+        fb_dist(solution.bx, solution.bz, solution.dx, solution.dz) - params.coupler_len_mm,
+    )
+    let guide_err = std.f64.abs(
+        fb_dist(solution.dx, solution.dz, params.cx, params.cz) - params.guide_len_mm,
+    )
+    if coupler_err > guide_err { coupler_err } else { guide_err }
+}
+
+/// Grashof condition: shortest + longest <= sum of the other two.
+pub fn FourBarParams.grashof(p: FourBarParams) -> bool {
+    let ground = fb_dist(p.ax, p.az, p.cx, p.cz)
+    let links: Vec<f64> = [ground, p.crank_len_mm, p.coupler_len_mm, p.guide_len_mm]
+    let shortest = links[0]
+    let longest = links[0]
+    let total = 0.0
+    for link in links {
+        total += link
+        if link < shortest { shortest = link }
+        if link > longest { longest = link }
+    }
+    shortest + longest <= total - shortest - longest + 1.0e-9
+}
+
+/// A crank-angle sweep with transmission-angle diagnostics.
+pub struct FourBarSweep {
+    pub solutions: Vec<FourBarSolution>
+    pub errors: Vec<str>
+    pub min_transmission_deg: f64
+    pub max_transmission_deg: f64
+    pub grashof: bool
+    pub warnings: Vec<str>
+}
+
+pub fn FourBarSweep.has_warnings(s: FourBarSweep) -> bool {
+    s.warnings.len() > 0 || s.errors.len() > 0
+}
+
+/// Sweep the crank from `start_deg` to `end_deg` and report diagnostics.
+pub fn sweep_four_bar(
+    params: FourBarParams, start_deg: f64, end_deg: f64, steps: u64,
+) -> FourBarSweep {
+    let n = if steps < 1 { 1 } else { steps }
+    let solutions: Vec<FourBarSolution> = []
+    let errors: Vec<str> = []
+    let min_t = 1.0e18
+    let max_t = -1.0e18
+    for i in 0..(n + 1) {
+        let t = i.to_f64() / n.to_f64()
+        let hip_deg = start_deg + (end_deg - start_deg) * t
+        let solved: Option<FourBarSolution> = try {
+            Option.Some(solve_four_bar(params, hip_deg)?)
+        } catch {
+            FourBarError.DeadPoint { message } => {
+                errors.push(message)
+                Option.None
+            }
+            FourBarError.OutOfReach { message } => {
+                errors.push(message)
+                Option.None
+            }
+        }
+        match solved {
+            Option.Some(solution) => {
+                solutions.push(solution)
+                if solution.transmission_deg < min_t { min_t = solution.transmission_deg }
+                if solution.transmission_deg > max_t { max_t = solution.transmission_deg }
+            }
+            Option.None => ()
+        }
+    }
+    let min_t_out = if solutions.len() == 0 { 0.0 } else { min_t }
+    let max_t_out = if solutions.len() == 0 { 0.0 } else { max_t }
+    let warnings: Vec<str> = []
+    if solutions.len() > 0 && min_t_out < 30.0 {
+        warnings.push("minimum transmission angle ${geom.fmt_num(min_t_out)} deg is below 30 deg")
+    }
+    if solutions.len() > 0 && max_t_out > 150.0 {
+        warnings.push("maximum transmission angle ${geom.fmt_num(max_t_out)} deg is above 150 deg")
+    }
+    if !params.grashof() {
+        warnings.push("non-Grashof linkage: the output link cannot make a full rotation")
+    }
+    if errors.len() > 0 {
+        warnings.push("${errors.len()} crank angle(s) hit a dead point")
+    }
+    FourBarSweep {
+        solutions, errors
+        min_transmission_deg: min_t_out
+        max_transmission_deg: max_t_out
+        grashof: params.grashof()
+        warnings
+    }
+}

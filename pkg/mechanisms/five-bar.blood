@@ -1,0 +1,241 @@
+namespace mechanisms
+
+/// A planar five-bar linkage in the X-Z plane: two cranks hinged to ground pivots A and E,
+/// couplers meeting at the output joint P. Crank angles use the standard math convention.
+@derive(Copy)
+pub struct FiveBarParams {
+    pub ax: f64
+    pub az: f64
+    pub ex: f64
+    pub ez: f64
+    pub crank1_len_mm: f64
+    pub crank2_len_mm: f64
+    pub coupler1_len_mm: f64
+    pub coupler2_len_mm: f64
+    pub upper_branch: bool
+}
+
+pub fn FiveBarParams.new(
+    ax: f64, az: f64, ex: f64, ez: f64, crank1_len_mm: f64, crank2_len_mm: f64,
+    coupler1_len_mm: f64, coupler2_len_mm: f64, upper_branch: bool,
+) -> FiveBarParams {
+    FiveBarParams {
+        ax, az, ex, ez, crank1_len_mm, crank2_len_mm, coupler1_len_mm, coupler2_len_mm,
+        upper_branch,
+    }
+}
+
+/// Why a five-bar solve failed.
+@derive(Show, Eq)
+pub enum FiveBarError {
+    Unreachable { message: str }
+    InvalidGeometry { message: str }
+}
+
+pub fn FiveBarError.message(e: FiveBarError) -> str {
+    match e {
+        FiveBarError.Unreachable { message } => message.clone()
+        FiveBarError.InvalidGeometry { message } => message.clone()
+    }
+}
+
+/// One closed pose of the five-bar.
+@derive(Copy, Show)
+pub struct FiveBarSolution {
+    pub ax: f64
+    pub az: f64
+    pub ex: f64
+    pub ez: f64
+    pub bx: f64
+    pub bz: f64
+    pub dx: f64
+    pub dz: f64
+    pub px: f64
+    pub pz: f64
+    pub crank1_deg: f64
+    pub crank2_deg: f64
+    pub transmission_deg: f64
+}
+
+fn fb_clamp_unit(value: f64) -> f64 {
+    if value > 1.0 { 1.0 } else if value < -1.0 { -1.0 } else { value }
+}
+
+fn fb_circle_intersect(
+    bx: f64, bz: f64, dx: f64, dz: f64, r1: f64, r2: f64,
+) -> Option<((f64, f64), (f64, f64))> {
+    let ddx = dx - bx
+    let ddz = dz - bz
+    let dist = std.f64.sqrt(ddx * ddx + ddz * ddz)
+    if dist < 1.0e-9 {
+        return Option.None
+    }
+    if dist > r1 + r2 + 1.0e-9 {
+        return Option.None
+    }
+    let r_max = if r1 > r2 { r1 } else { r2 }
+    let r_min = if r1 < r2 { r1 } else { r2 }
+    if dist < r_max - r_min - 1.0e-9 {
+        return Option.None
+    }
+    let a = (r1 * r1 - r2 * r2 + dist * dist) / (2.0 * dist)
+    let h_sq = r1 * r1 - a * a
+    let h = if h_sq > 0.0 { std.f64.sqrt(h_sq) } else { 0.0 }
+    let mx = bx + a * ddx / dist
+    let mz = bz + a * ddz / dist
+    let px = -ddz / dist
+    let pz = ddx / dist
+    Option.Some(((mx + h * px, mz + h * pz), (mx - h * px, mz - h * pz)))
+}
+
+/// Solve the planar five-bar for crank angles in degrees (CCW from +X).
+pub fn solve_five_bar(
+    params: FiveBarParams, crank1_deg: f64, crank2_deg: f64,
+) -> FiveBarSolution fails { FiveBarError } {
+    if params.coupler1_len_mm <= 0.0 || params.coupler2_len_mm <= 0.0 {
+        fail FiveBarError.InvalidGeometry { message: "coupler lengths must be positive" }
+    }
+    if params.crank1_len_mm < 0.0 || params.crank2_len_mm < 0.0 {
+        fail FiveBarError.InvalidGeometry { message: "crank lengths must be non-negative" }
+    }
+    let t1 = geom.deg_to_rad(crank1_deg)
+    let t2 = geom.deg_to_rad(crank2_deg)
+    let bx = params.ax + params.crank1_len_mm * std.f64.cos(t1)
+    let bz = params.az + params.crank1_len_mm * std.f64.sin(t1)
+    let dx = params.ex + params.crank2_len_mm * std.f64.cos(t2)
+    let dz = params.ez + params.crank2_len_mm * std.f64.sin(t2)
+    let pair = match fb_circle_intersect(
+        bx, bz, dx, dz, params.coupler1_len_mm, params.coupler2_len_mm,
+    ) {
+        Option.Some(p) => p
+        Option.None => {
+            let dd = std.f64.sqrt((dx - bx) * (dx - bx) + (dz - bz) * (dz - bz))
+            fail FiveBarError.Unreachable {
+                message: "couplers cannot reach each other at crank1=${crank1_deg} deg, crank2=${crank2_deg} deg (joint separation ${dd} mm, couplers ${params.coupler1_len_mm} + ${params.coupler2_len_mm} mm)"
+            }
+        }
+    }
+    let p1 = pair.0
+    let p2 = pair.1
+    let chosen = if params.upper_branch {
+        if p1.1 >= p2.1 { p1 } else { p2 }
+    } else if p1.1 <= p2.1 {
+        p1
+    } else {
+        p2
+    }
+    let px = chosen.0
+    let pz = chosen.1
+    let u1x = bx - px
+    let u1z = bz - pz
+    let u2x = dx - px
+    let u2z = dz - pz
+    let denom = std.f64.sqrt(u1x * u1x + u1z * u1z) *
+        std.f64.sqrt(u2x * u2x + u2z * u2z)
+    let cos_t = if denom > 1.0e-9 {
+        fb_clamp_unit((u1x * u2x + u1z * u2z) / denom)
+    } else {
+        1.0
+    }
+    FiveBarSolution {
+        ax: params.ax, az: params.az, ex: params.ex, ez: params.ez,
+        bx, bz, dx, dz, px, pz, crank1_deg, crank2_deg
+        transmission_deg: std.f64.acos(cos_t) * 180.0 / std.f64.PI
+    }
+}
+
+/// True when the pose solves, false when the couplers cannot reach.
+pub fn five_bar_reachable(params: FiveBarParams, crank1_deg: f64, crank2_deg: f64) -> bool {
+    let result: Option<FiveBarSolution> = try {
+        Option.Some(solve_five_bar(params, crank1_deg, crank2_deg)?)
+    } catch {
+        FiveBarError.Unreachable { .. } => Option.None
+        FiveBarError.InvalidGeometry { .. } => Option.None
+    }
+    result.is_some()
+}
+
+/// Maximum loop-closure error in millimeters for one solution.
+pub fn five_bar_loop_closure_residual(params: FiveBarParams, solution: FiveBarSolution) -> f64 {
+    let d1 = std.f64.sqrt(
+        (solution.bx - solution.px) * (solution.bx - solution.px) +
+        (solution.bz - solution.pz) * (solution.bz - solution.pz),
+    )
+    let d2 = std.f64.sqrt(
+        (solution.dx - solution.px) * (solution.dx - solution.px) +
+        (solution.dz - solution.pz) * (solution.dz - solution.pz),
+    )
+    let e1 = std.f64.abs(d1 - params.coupler1_len_mm)
+    let e2 = std.f64.abs(d2 - params.coupler2_len_mm)
+    if e1 > e2 { e1 } else { e2 }
+}
+
+/// A crank-1 sweep with reachability and transmission-angle diagnostics.
+pub struct FiveBarSweep {
+    pub solutions: Vec<FiveBarSolution>
+    pub errors: Vec<str>
+    pub failed_angles_deg: Vec<f64>
+    pub min_transmission_deg: f64
+    pub max_transmission_deg: f64
+    pub warnings: Vec<str>
+}
+
+pub fn FiveBarSweep.has_warnings(s: FiveBarSweep) -> bool {
+    s.warnings.len() > 0 || s.errors.len() > 0
+}
+
+/// Sweep crank 1 from `start_deg` to `end_deg` with crank 2 held at `crank2_deg`.
+pub fn sweep_five_bar(
+    params: FiveBarParams, crank2_deg: f64, start_deg: f64, end_deg: f64, steps: u64,
+) -> FiveBarSweep {
+    let n = if steps < 1 { 1 } else { steps }
+    let solutions: Vec<FiveBarSolution> = []
+    let errors: Vec<str> = []
+    let failed_angles_deg: Vec<f64> = []
+    let min_t = 1.0e18
+    let max_t = -1.0e18
+    for i in 0..(n + 1) {
+        let t = i.to_f64() / n.to_f64()
+        let crank1_deg = start_deg + (end_deg - start_deg) * t
+        let solved: Option<FiveBarSolution> = try {
+            Option.Some(solve_five_bar(params, crank1_deg, crank2_deg)?)
+        } catch {
+            FiveBarError.Unreachable { message } => {
+                errors.push(message)
+                failed_angles_deg.push(crank1_deg)
+                Option.None
+            }
+            FiveBarError.InvalidGeometry { message } => {
+                errors.push(message)
+                failed_angles_deg.push(crank1_deg)
+                Option.None
+            }
+        }
+        match solved {
+            Option.Some(solution) => {
+                solutions.push(solution)
+                if solution.transmission_deg < min_t { min_t = solution.transmission_deg }
+                if solution.transmission_deg > max_t { max_t = solution.transmission_deg }
+            }
+            Option.None => ()
+        }
+    }
+    let min_t_out = if solutions.len() == 0 { 0.0 } else { min_t }
+    let max_t_out = if solutions.len() == 0 { 0.0 } else { max_t }
+    let warnings: Vec<str> = []
+    if solutions.len() > 0 && min_t_out < 30.0 {
+        warnings.push("minimum transmission angle ${geom.fmt_num(min_t_out)} deg is below 30 deg")
+    }
+    if solutions.len() > 0 && max_t_out > 150.0 {
+        warnings.push("maximum transmission angle ${geom.fmt_num(max_t_out)} deg is above 150 deg")
+    }
+    if errors.len() > 0 {
+        warnings.push("${errors.len()} crank angle(s) are unreachable (joint-limit dead zone)")
+    }
+    FiveBarSweep {
+        solutions, errors, failed_angles_deg
+        min_transmission_deg: min_t_out
+        max_transmission_deg: max_t_out
+        warnings
+    }
+}

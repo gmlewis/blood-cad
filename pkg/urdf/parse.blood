@@ -1,0 +1,909 @@
+namespace urdf
+
+/// Structured details of a URDF parse failure: 1-based line/column when known and an
+/// optional excerpt of the source line.
+pub struct UrdfParseErrorInfo {
+    pub message: str
+    pub line: Option<u64>
+    pub col: Option<u64>
+    pub snippet: Option<str>
+}
+
+/// Outcome of a non-failing URDF parse.
+pub enum ParseUrdfResult {
+    Ok { robot: Robot }
+    Err { info: UrdfParseErrorInfo }
+}
+
+/// Format a parse error as `@line:col: message`, plus an optional snippet block.
+pub fn format_urdf_parse_error(info: UrdfParseErrorInfo) -> str {
+    let prefix = ""
+    match info.line {
+        Option.Some(l) => match info.col {
+            Option.Some(c) => {
+                prefix = "@${l}:${c}: "
+            }
+            Option.None => ()
+        }
+        Option.None => ()
+    }
+    let header = "${prefix}${info.message}"
+    match info.snippet {
+        Option.None => header
+        Option.Some(s) => "${header}\nSnippet:\n  ${s.replace("\n", "\n  ")}"
+    }
+}
+
+fn err_info(message: str, line: u64, col: u64, snippet: Option<str>) -> UrdfParseErrorInfo {
+    UrdfParseErrorInfo { message: message.clone(), line: Option.Some(line), col: Option.Some(col), snippet: snippet.clone() }
+}
+
+fn err_plain(message: str, line: u64, col: u64) -> UrdfParseErrorInfo {
+    UrdfParseErrorInfo { message: message.clone(), line: Option.Some(line), col: Option.Some(col), snippet: Option.None }
+}
+
+struct Parser {
+    text: str
+    pos: u64
+    line: u64
+    col: u64
+}
+
+struct XNode {
+    tag: str
+    attrs: Vec<(str, str)>
+    attr_pos: Vec<(u64, u64)>
+    text: str
+    children: Vec<XNode>
+    line: u64
+    col: u64
+}
+
+fn xp_at(p: Parser, i: u64) -> u32 {
+    if i >= p.text.len() {
+        0xffffffffu32
+    } else {
+        p.text.byte(i).to_u32()
+    }
+}
+
+fn xp_advance(mut p: Parser) -> () {
+    let c = xp_at(p, p.pos)
+    if c == 0xffffffffu32 {
+        return
+    }
+    p.pos = p.pos + 1
+    if c == 10u32 {
+        p.line = p.line + 1
+        p.col = 1
+    } else {
+        p.col = p.col + 1
+    }
+}
+
+fn xp_starts(p: Parser, s: str) -> bool {
+    let n = s.len()
+    if p.pos + n > p.text.len() {
+        return false
+    }
+    for i in 0..n {
+        if p.text.byte(p.pos + i) != s.byte(i) {
+            return false
+        }
+    }
+    true
+}
+
+fn xp_snippet(p: Parser) -> str {
+    let n = p.text.len()
+    let i = p.pos
+    let start = i
+    while start > 0 && xp_at(p, start - 1) != 10u32 {
+        start = start - 1
+    }
+    let end = i
+    while end < n && xp_at(p, end) != 10u32 {
+        end = end + 1
+    }
+    p.text[start..end].clone()
+}
+
+fn xp_error(p: Parser, message: str) -> UrdfParseErrorInfo {
+    err_info(message, p.line, p.col, Option.Some(xp_snippet(p)))
+}
+
+fn is_space_code(c: u32) -> bool {
+    c == 32u32 || c == 9u32 || c == 13u32 || c == 10u32
+}
+
+fn xp_skip_ws(mut p: Parser) -> () {
+    while is_space_code(xp_at(p, p.pos)) {
+        xp_advance(mut p)
+    }
+}
+
+fn is_name_char(c: u32) -> bool {
+    c != 0xffffffffu32 && c != 32u32 && c != 9u32 && c != 13u32 && c != 10u32 && c != 60u32 &&
+    c != 62u32 && c != 47u32 && c != 61u32
+}
+
+fn xp_skip_pi(mut p: Parser) -> () fails { UrdfParseErrorInfo } {
+    xp_advance(mut p)
+    xp_advance(mut p)
+    while true {
+        if p.pos >= p.text.len() {
+            fail xp_error(p, "unterminated processing instruction")
+        }
+        if xp_starts(p, "?>") {
+            xp_advance(mut p)
+            xp_advance(mut p)
+            return
+        }
+        xp_advance(mut p)
+    }
+}
+
+fn xp_read_comment(mut p: Parser) -> str fails { UrdfParseErrorInfo } {
+    for _ in 0..4 {
+        xp_advance(mut p)
+    }
+    let start = p.pos
+    while true {
+        if p.pos >= p.text.len() {
+            fail xp_error(p, "unterminated comment")
+        }
+        if xp_starts(p, "-->") {
+            let content = p.text[start..p.pos].clone()
+            xp_advance(mut p)
+            xp_advance(mut p)
+            xp_advance(mut p)
+            return content
+        }
+        xp_advance(mut p)
+    }
+    ""
+}
+
+fn xp_skip_comment(mut p: Parser) -> () fails { UrdfParseErrorInfo } {
+    let _ = xp_read_comment(mut p)?
+}
+
+fn xp_skip_misc(mut p: Parser) -> () fails { UrdfParseErrorInfo } {
+    while true {
+        xp_skip_ws(mut p)
+        if xp_starts(p, "<!--") {
+            xp_skip_comment(mut p)?
+            continue
+        }
+        if xp_starts(p, "<?") {
+            xp_skip_pi(mut p)?
+            continue
+        }
+        break
+    }
+}
+
+fn match_units_at(s: str, i: u64, lit: str) -> bool {
+    if i + lit.len() > s.len() {
+        return false
+    }
+    for j in 0..lit.len() {
+        if s.byte(i + j) != lit.byte(j) {
+            return false
+        }
+    }
+    true
+}
+
+fn xml_unescape(s: str) -> str {
+    if !s.contains("&") {
+        return s.clone()
+    }
+    let out = ""
+    let n = s.len()
+    let seg = 0u64
+    let i = 0u64
+    while i < n {
+        if s.byte(i) == 38u8 {
+            let text = ""
+            let len = 0u64
+            let found = false
+            if match_units_at(s, i, "&lt;") {
+                text = "<"
+                len = 4
+                found = true
+            } else if match_units_at(s, i, "&gt;") {
+                text = ">"
+                len = 4
+                found = true
+            } else if match_units_at(s, i, "&quot;") {
+                text = "\""
+                len = 6
+                found = true
+            } else if match_units_at(s, i, "&apos;") {
+                text = "'"
+                len = 6
+                found = true
+            } else if match_units_at(s, i, "&amp;") {
+                text = "&"
+                len = 5
+                found = true
+            }
+            if found {
+                if i > seg {
+                    out.push(s[seg..i].clone())
+                }
+                out.push(text)
+                i = i + len
+                seg = i
+            } else {
+                i = i + 1
+            }
+        } else {
+            i = i + 1
+        }
+    }
+    if seg < n {
+        out.push(s[seg..n].clone())
+    }
+    out
+}
+
+fn xp_parse_element(mut p: Parser) -> XNode fails { UrdfParseErrorInfo } {
+    xp_skip_misc(mut p)?
+    if xp_at(p, p.pos) != 60u32 {
+        fail xp_error(p, "expected element start '<'")
+    }
+    let line = p.line
+    let col = p.col
+    xp_advance(mut p)
+    if xp_at(p, p.pos) == 47u32 {
+        fail xp_error(p, "unexpected closing tag")
+    }
+    let name_start = p.pos
+    while is_name_char(xp_at(p, p.pos)) {
+        xp_advance(mut p)
+    }
+    if p.pos == name_start {
+        fail xp_error(p, "expected element name")
+    }
+    let tag = p.text[name_start..p.pos].clone()
+    let attrs: Vec<(str, str)> = []
+    let attr_pos: Vec<(u64, u64)> = []
+    let self_closing = false
+    while true {
+        xp_skip_ws(mut p)
+        let c = xp_at(p, p.pos)
+        if c == 0xffffffffu32 {
+            fail xp_error(p, "unclosed tag <${tag}>")
+        }
+        if c == 62u32 {
+            xp_advance(mut p)
+            break
+        }
+        if c == 47u32 {
+            xp_advance(mut p)
+            if xp_at(p, p.pos) != 62u32 {
+                fail xp_error(p, "expected '>' after '/'")
+            }
+            xp_advance(mut p)
+            self_closing = true
+            break
+        }
+        let a_line = p.line
+        let a_col = p.col
+        let a_start = p.pos
+        while is_name_char(xp_at(p, p.pos)) {
+            xp_advance(mut p)
+        }
+        if p.pos == a_start {
+            fail xp_error(p, "expected attribute name")
+        }
+        let attr_name = p.text[a_start..p.pos].clone()
+        xp_skip_ws(mut p)
+        if xp_at(p, p.pos) != 61u32 {
+            fail xp_error(p, "expected '=' after attribute \"${attr_name}\"")
+        }
+        xp_advance(mut p)
+        xp_skip_ws(mut p)
+        let quote = xp_at(p, p.pos)
+        if quote != 34u32 && quote != 39u32 {
+            fail xp_error(p, "expected quoted value for attribute \"${attr_name}\"")
+        }
+        xp_advance(mut p)
+        let v_start = p.pos
+        while true {
+            if p.pos >= p.text.len() {
+                fail xp_error(p, "unterminated attribute string")
+            }
+            if xp_at(p, p.pos) == quote {
+                break
+            }
+            xp_advance(mut p)
+        }
+        let raw = p.text[v_start..p.pos].clone()
+        xp_advance(mut p)
+        attrs.push((attr_name, xml_unescape(raw)))
+        attr_pos.push((a_line, a_col))
+    }
+    if self_closing {
+        return XNode {
+            tag, attrs, attr_pos, text: "", children: [], line, col
+        }
+    }
+    let children: Vec<XNode> = []
+    let texts: Vec<str> = []
+    while true {
+        if p.pos >= p.text.len() {
+            fail xp_error(p, "unclosed tag <${tag}>")
+        }
+        if xp_starts(p, "</") {
+            xp_advance(mut p)
+            xp_advance(mut p)
+            let close_start = p.pos
+            while is_name_char(xp_at(p, p.pos)) {
+                xp_advance(mut p)
+            }
+            let close_tag = p.text[close_start..p.pos].clone()
+            xp_skip_ws(mut p)
+            if xp_at(p, p.pos) != 62u32 {
+                fail xp_error(p, "expected '>' in closing tag")
+            }
+            xp_advance(mut p)
+            if close_tag != tag {
+                fail xp_error(p, "mismatched closing tag: expected </${tag}> but found </${close_tag}>")
+            }
+            break
+        }
+        if xp_starts(p, "<!--") {
+            xp_skip_comment(mut p)?
+            continue
+        }
+        if xp_starts(p, "<?") {
+            xp_skip_pi(mut p)?
+            continue
+        }
+        if xp_starts(p, "<![CDATA[") {
+            for _ in 0..9 {
+                xp_advance(mut p)
+            }
+            let cd_start = p.pos
+            while !xp_starts(p, "]]>") {
+                if p.pos >= p.text.len() {
+                    fail xp_error(p, "unterminated CDATA section")
+                }
+                xp_advance(mut p)
+            }
+            texts.push(p.text[cd_start..p.pos].clone())
+            xp_advance(mut p)
+            xp_advance(mut p)
+            xp_advance(mut p)
+            continue
+        }
+        if xp_at(p, p.pos) == 60u32 {
+            children.push(xp_parse_element(mut p)?)
+            continue
+        }
+        let t_start = p.pos
+        while p.pos < p.text.len() && xp_at(p, p.pos) != 60u32 {
+            xp_advance(mut p)
+        }
+        texts.push(xml_unescape(p.text[t_start..p.pos].clone()))
+    }
+    let joined = ""
+    for t in texts {
+        joined.push(t)
+    }
+    let text = joined.trim().clone()
+    XNode { tag, attrs, attr_pos, text, children, line, col }
+}
+
+fn parse_located_document(xml: str) -> (XNode, str) fails { UrdfParseErrorInfo } {
+    let p = Parser { text: xml.clone(), pos: 0, line: 1, col: 1 }
+    xp_skip_ws(mut p)
+    while xp_starts(p, "<?") {
+        xp_skip_pi(mut p)?
+        xp_skip_ws(mut p)
+    }
+    let documentation = ""
+    if xp_starts(p, "<!--") {
+        documentation = xp_read_comment(mut p)?.trim().clone()
+    }
+    xp_skip_misc(mut p)?
+    if !xp_starts(p, "<") {
+        fail xp_error(p, "expected <robot> root element")
+    }
+    let root = xp_parse_element(mut p)?
+    xp_skip_misc(mut p)?
+    if p.pos < p.text.len() {
+        fail xp_error(p, "unexpected content after root element")
+    }
+    (root, documentation)
+}
+
+fn to_raw(node: XNode) -> RawXmlNode {
+    let children: Vec<RawXmlNode> = []
+    for i in 0..node.children.len() {
+        children.push(to_raw(node.children[i].clone()))
+    }
+    RawXmlNode { tag: node.tag.clone(), attrs: node.attrs.clone(), text: node.text.clone(), children }
+}
+
+fn xn_attr(node: XNode, name: str) -> Option<str> {
+    for i in 0..node.attrs.len() {
+        if node.attrs[i].0 == name {
+            return Option.Some(node.attrs[i].1.clone())
+        }
+    }
+    Option.None
+}
+
+fn xn_attr_pos(node: XNode, name: str) -> (u64, u64) {
+    for i in 0..node.attrs.len() {
+        if node.attrs[i].0 == name {
+            return node.attr_pos[i]
+        }
+    }
+    (node.line, node.col)
+}
+
+fn xn_attr_required(node: XNode, name: str) -> str fails { UrdfParseErrorInfo } {
+    match xn_attr(node, name) {
+        Option.Some(value) => value
+        Option.None => fail err_plain(
+            "missing required attribute \"${name}\" on <${node.tag}>", node.line, node.col,
+        )
+    }
+}
+
+fn xn_child(node: XNode, tag: str) -> Option<XNode> {
+    for i in 0..node.children.len() {
+        if node.children[i].tag == tag {
+            return Option.Some(node.children[i].clone())
+        }
+    }
+    Option.None
+}
+
+fn xn_children(node: XNode, tag: str) -> Vec<XNode> {
+    let out: Vec<XNode> = []
+    for i in 0..node.children.len() {
+        if node.children[i].tag == tag {
+            out.push(node.children[i].clone())
+        }
+    }
+    out
+}
+
+fn tag_in(tag: str, known: Vec<str>) -> bool {
+    for k in known {
+        if tag == k {
+            return true
+        }
+    }
+    false
+}
+
+fn xn_extra(node: XNode, known: Vec<str>) -> Vec<RawXmlNode> {
+    let out: Vec<RawXmlNode> = []
+    for i in 0..node.children.len() {
+        let c = node.children[i].clone()
+        if !tag_in(c.tag, known) {
+            out.push(to_raw(c))
+        }
+    }
+    out
+}
+
+fn split_ws(value: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let n = value.len()
+    let i = 0u64
+    while i < n {
+        while i < n && is_space_code(value.byte(i).to_u32()) {
+            i = i + 1
+        }
+        if i >= n {
+            break
+        }
+        let start = i
+        while i < n && !is_space_code(value.byte(i).to_u32()) {
+            i = i + 1
+        }
+        out.push(value[start..i].clone())
+    }
+    out
+}
+
+fn parse_double_at(
+    raw: str, line: u64, col: u64, context: str,
+) -> f64 fails { UrdfParseErrorInfo } {
+    let text = raw.trim()
+    let parsed: Option<f64> = try {
+        Option.Some(std.num.parse_f64(text)?)
+    } catch {
+        std.Malformed { .. } => Option.None
+    }
+    match parsed {
+        Option.Some(v) => v
+        Option.None => fail err_plain("invalid float \"${raw}\" in ${context}", line, col)
+    }
+}
+
+fn parse_vec3_attr(node: XNode, name: str, default: geom.Vec3) -> geom.Vec3 fails { UrdfParseErrorInfo } {
+    match xn_attr(node, name) {
+        Option.None => default
+        Option.Some(raw) => {
+            let parts = split_ws(raw)
+            let (line, col) = xn_attr_pos(node, name)
+            if parts.len() != 3 {
+                fail err_plain("expected 3 numbers in ${name}=\"${raw}\"", line, col)
+            }
+            geom.Vec3 {
+                x: parse_double_at(parts[0], line, col, name)?
+                y: parse_double_at(parts[1], line, col, name)?
+                z: parse_double_at(parts[2], line, col, name)?
+            }
+        }
+    }
+}
+
+fn parse_rgba_attr(
+    node: XNode, name: str, default: geom.Rgba,
+) -> geom.Rgba fails { UrdfParseErrorInfo } {
+    match xn_attr(node, name) {
+        Option.None => default
+        Option.Some(raw) => {
+            let parts = split_ws(raw)
+            let (line, col) = xn_attr_pos(node, name)
+            if parts.len() != 4 {
+                fail err_plain("expected 4 numbers in ${name}=\"${raw}\"", line, col)
+            }
+            geom.Rgba {
+                r: parse_double_at(parts[0], line, col, name)?
+                g: parse_double_at(parts[1], line, col, name)?
+                b: parse_double_at(parts[2], line, col, name)?
+                a: parse_double_at(parts[3], line, col, name)?
+            }
+        }
+    }
+}
+
+fn parse_double_attr(node: XNode, name: str, default: f64) -> f64 fails { UrdfParseErrorInfo } {
+    match xn_attr(node, name) {
+        Option.None => default
+        Option.Some(raw) => {
+            let (line, col) = xn_attr_pos(node, name)
+            parse_double_at(raw, line, col, name)?
+        }
+    }
+}
+
+fn parse_origin(node: Option<XNode>) -> Origin fails { UrdfParseErrorInfo } {
+    match node {
+        Option.None => Origin.identity()
+        Option.Some(o) => {
+            let xyz = parse_vec3_attr(o, "xyz", geom.Vec3.zero())?
+            let rpy = parse_vec3_attr(o, "rpy", geom.Vec3.zero())?
+            Origin { xyz, rpy }
+        }
+    }
+}
+
+fn parse_geometry(node: XNode) -> Geometry fails { UrdfParseErrorInfo } {
+    for i in 0..node.children.len() {
+        let child = node.children[i].clone()
+        if child.tag == "box" {
+            let size = parse_vec3_attr(child, "size", geom.Vec3.zero())?
+            return Geometry.Box { sx: size.x, sy: size.y, sz: size.z }
+        } else if child.tag == "cylinder" {
+            let radius = parse_double_attr(child, "radius", 0.0)?
+            let length = parse_double_attr(child, "length", 0.0)?
+            return Geometry.Cylinder { radius, length }
+        } else if child.tag == "sphere" {
+            let radius = parse_double_attr(child, "radius", 0.0)?
+            return Geometry.Sphere { radius }
+        } else if child.tag == "mesh" {
+            let filename = xn_attr_required(child, "filename")?
+            let scale: Option<geom.Vec3> = match xn_attr(child, "scale") {
+                Option.None => Option.None
+                Option.Some(_) => {
+                    Option.Some(parse_vec3_attr(child, "scale", geom.Vec3 { x: 1.0, y: 1.0, z: 1.0 })?)
+                }
+            }
+            return Geometry.Mesh { filename, scale }
+        }
+    }
+    fail err_plain("missing geometry element (box, cylinder, sphere, or mesh)", node.line, node.col)
+}
+
+fn parse_material(node: XNode) -> Material fails { UrdfParseErrorInfo } {
+    let name = xn_attr_required(node, "name")?
+    let color: Option<geom.Rgba> = match xn_child(node, "color") {
+        Option.Some(c) => Option.Some(parse_rgba_attr(c, "rgba", geom.Rgba.new(1.0, 1.0, 1.0, 1.0))?)
+        Option.None => Option.None
+    }
+    let texture: Option<str> = match xn_child(node, "texture") {
+        Option.Some(t) => Option.Some(xn_attr_required(t, "filename")?)
+        Option.None => Option.None
+    }
+    Material { name, color, texture }
+}
+
+fn parse_inertial(node: XNode) -> Inertial fails { UrdfParseErrorInfo } {
+    let origin = parse_origin(xn_child(node, "origin"))?
+    let mass = match xn_child(node, "mass") {
+        Option.Some(m) => parse_double_attr(m, "value", 0.0)?
+        Option.None => 0.0
+    }
+    let inertia = match xn_child(node, "inertia") {
+        Option.Some(i) => Inertia.new(
+            parse_double_attr(i, "ixx", 0.0)?,
+            parse_double_attr(i, "ixy", 0.0)?,
+            parse_double_attr(i, "ixz", 0.0)?,
+            parse_double_attr(i, "iyy", 0.0)?,
+            parse_double_attr(i, "iyz", 0.0)?,
+            parse_double_attr(i, "izz", 0.0)?,
+        )
+        Option.None => Inertia.zero()
+    }
+    Inertial.at(origin, mass, inertia)
+}
+
+fn parse_visual(node: XNode) -> Visual fails { UrdfParseErrorInfo } {
+    let name = xn_attr(node, "name")
+    let origin = parse_origin(xn_child(node, "origin"))?
+    let geometry = match xn_child(node, "geometry") {
+        Option.Some(g) => parse_geometry(g)?
+        Option.None => fail err_plain("missing <geometry> in <visual>", node.line, node.col)
+    }
+    let material: Option<Material> = match xn_child(node, "material") {
+        Option.Some(m) => Option.Some(parse_material(m)?)
+        Option.None => Option.None
+    }
+    let v = Visual.new(geometry).with_origin(origin)
+    let v = match material {
+        Option.Some(m) => v.with_material(m)
+        Option.None => v
+    }
+    match name {
+        Option.Some(n) => v.with_name(n)
+        Option.None => v
+    }
+}
+
+fn parse_collision(node: XNode) -> Collision fails { UrdfParseErrorInfo } {
+    let name = xn_attr(node, "name")
+    let origin = parse_origin(xn_child(node, "origin"))?
+    let geometry = match xn_child(node, "geometry") {
+        Option.Some(g) => parse_geometry(g)?
+        Option.None => fail err_plain("missing <geometry> in <collision>", node.line, node.col)
+    }
+    let c = Collision.new(geometry).with_origin(origin)
+    match name {
+        Option.Some(n) => c.with_name(n)
+        Option.None => c
+    }
+}
+
+fn parse_link(node: XNode) -> Link fails { UrdfParseErrorInfo } {
+    let name = xn_attr_required(node, "name")?
+    let inertial: Option<Inertial> = match xn_child(node, "inertial") {
+        Option.Some(i) => Option.Some(parse_inertial(i)?)
+        Option.None => Option.None
+    }
+    let visuals: Vec<Visual> = []
+    for i in 0..xn_children(node, "visual").len() {
+        visuals.push(parse_visual(xn_children(node, "visual")[i].clone())?)
+    }
+    let collisions: Vec<Collision> = []
+    let coll_nodes = xn_children(node, "collision")
+    for i in 0..coll_nodes.len() {
+        collisions.push(parse_collision(coll_nodes[i].clone())?)
+    }
+    let extra = xn_extra(node, ["inertial", "visual", "collision"])
+    Link { name, inertial, visuals, collisions, extra }
+}
+
+fn parse_joint_type(node: XNode) -> JointType fails { UrdfParseErrorInfo } {
+    let raw = xn_attr_required(node, "type")?
+    match JointType.from_urdf_str(raw) {
+        Option.Some(jt) => jt
+        Option.None => fail err_plain("unknown joint type \"${raw}\"", node.line, node.col)
+    }
+}
+
+fn parse_limit(node: XNode) -> JointLimit fails { UrdfParseErrorInfo } {
+    let lower: Option<f64> = match xn_attr(node, "lower") {
+        Option.Some(_) => Option.Some(parse_double_attr(node, "lower", 0.0)?)
+        Option.None => Option.None
+    }
+    let upper: Option<f64> = match xn_attr(node, "upper") {
+        Option.Some(_) => Option.Some(parse_double_attr(node, "upper", 0.0)?)
+        Option.None => Option.None
+    }
+    let effort = parse_double_attr(node, "effort", 0.0)?
+    let velocity = parse_double_attr(node, "velocity", 0.0)?
+    JointLimit.new(lower, upper, effort, velocity)
+}
+
+fn parse_joint(node: XNode) -> Joint fails { UrdfParseErrorInfo } {
+    let name = xn_attr_required(node, "name")?
+    let joint_type = parse_joint_type(node)?
+    let origin = parse_origin(xn_child(node, "origin"))?
+    let parent = match xn_child(node, "parent") {
+        Option.Some(p) => xn_attr_required(p, "link")?
+        Option.None => fail err_plain("missing <parent> in <joint> \"${name}\"", node.line, node.col)
+    }
+    let child = match xn_child(node, "child") {
+        Option.Some(c) => xn_attr_required(c, "link")?
+        Option.None => fail err_plain("missing <child> in <joint> \"${name}\"", node.line, node.col)
+    }
+    let axis = match xn_child(node, "axis") {
+        Option.Some(a) => parse_vec3_attr(a, "xyz", geom.Vec3 { x: 1.0, y: 0.0, z: 0.0 })?
+        Option.None => geom.Vec3 { x: 1.0, y: 0.0, z: 0.0 }
+    }
+    let limit: Option<JointLimit> = match xn_child(node, "limit") {
+        Option.Some(l) => Option.Some(parse_limit(l)?)
+        Option.None => Option.None
+    }
+    let dynamics: Option<JointDynamics> = match xn_child(node, "dynamics") {
+        Option.Some(d) => Option.Some(JointDynamics.new(
+            parse_double_attr(d, "damping", 0.0)?,
+            parse_double_attr(d, "friction", 0.0)?,
+        ))
+        Option.None => Option.None
+    }
+    let calibration: Option<JointCalibration> = match xn_child(node, "calibration") {
+        Option.Some(c) => {
+            let rising: Option<f64> = match xn_attr(c, "rising") {
+                Option.Some(_) => Option.Some(parse_double_attr(c, "rising", 0.0)?)
+                Option.None => Option.None
+            }
+            let falling: Option<f64> = match xn_attr(c, "falling") {
+                Option.Some(_) => Option.Some(parse_double_attr(c, "falling", 0.0)?)
+                Option.None => Option.None
+            }
+            Option.Some(JointCalibration.new(rising, falling))
+        }
+        Option.None => Option.None
+    }
+    let safety_controller: Option<SafetyController> = match xn_child(node, "safety_controller") {
+        Option.Some(sc) => Option.Some(SafetyController.new(
+            parse_double_attr(sc, "soft_lower_limit", 0.0)?,
+            parse_double_attr(sc, "soft_upper_limit", 0.0)?,
+            parse_double_attr(sc, "k_position", 0.0)?,
+            parse_double_attr(sc, "k_velocity", 0.0)?,
+        ))
+        Option.None => Option.None
+    }
+    let mimic: Option<JointMimic> = match xn_child(node, "mimic") {
+        Option.Some(m) => Option.Some(JointMimic.new(
+            xn_attr_required(m, "joint")?,
+            parse_double_attr(m, "multiplier", 1.0)?,
+            parse_double_attr(m, "offset", 0.0)?,
+        ))
+        Option.None => Option.None
+    }
+    let extra = xn_extra(node, [
+        "origin", "parent", "child", "axis", "limit", "dynamics", "calibration",
+        "safety_controller", "mimic",
+    ])
+    let j = Joint.new(name, joint_type, parent, child).with_origin(origin).with_axis(axis)
+    let j = match limit { Option.Some(v) => j.with_limit(v), Option.None => j }
+    let j = match dynamics { Option.Some(v) => j.with_dynamics(v), Option.None => j }
+    let j = match calibration { Option.Some(v) => j.with_calibration(v), Option.None => j }
+    let j = match safety_controller { Option.Some(v) => j.with_safety_controller(v), Option.None => j }
+    let j = match mimic { Option.Some(v) => j.with_mimic(v), Option.None => j }
+    let out = j
+    for e in move extra {
+        out = out.add_extra(e)
+    }
+    out
+}
+
+fn parse_transmission(node: XNode) -> Transmission fails { UrdfParseErrorInfo } {
+    let name = xn_attr_required(node, "name")?
+    let trans_type = match xn_child(node, "type") {
+        Option.Some(t) => t.text
+        Option.None => ""
+    }
+    let joints: Vec<TransmissionJoint> = []
+    let joint_nodes = xn_children(node, "joint")
+    for i in 0..joint_nodes.len() {
+        let jn = joint_nodes[i].clone()
+        let interfaces: Vec<str> = []
+        let if_nodes = xn_children(jn, "hardwareInterface")
+        for k in 0..if_nodes.len() {
+            interfaces.push(if_nodes[k].text.clone())
+        }
+        joints.push(TransmissionJoint {
+            name: xn_attr_required(jn, "name")?
+            hardware_interfaces: interfaces
+        })
+    }
+    let actuators: Vec<TransmissionActuator> = []
+    let act_nodes = xn_children(node, "actuator")
+    for i in 0..act_nodes.len() {
+        let an = act_nodes[i].clone()
+        let interfaces: Vec<str> = []
+        let if_nodes = xn_children(an, "hardwareInterface")
+        for k in 0..if_nodes.len() {
+            interfaces.push(if_nodes[k].text.clone())
+        }
+        let reduction: Option<f64> = match xn_child(an, "mechanicalReduction") {
+            Option.Some(r) => Option.Some(parse_double_at(r.text, r.line, r.col, "mechanicalReduction")?)
+            Option.None => Option.None
+        }
+        actuators.push(TransmissionActuator {
+            name: xn_attr_required(an, "name")?
+            hardware_interfaces: interfaces
+            mechanical_reduction: reduction
+        })
+    }
+    Transmission { name, trans_type, joints, actuators }
+}
+
+fn robot_from_node(root: XNode, documentation: str) -> Robot fails { UrdfParseErrorInfo } {
+    if root.tag != "robot" {
+        fail err_plain("expected <robot> root element, found <${root.tag}>", root.line, root.col)
+    }
+    let name = xn_attr_required(root, "name")?
+    let version = xn_attr(root, "version")
+    let materials: Vec<Material> = []
+    let mat_nodes = xn_children(root, "material")
+    for i in 0..mat_nodes.len() {
+        materials.push(parse_material(mat_nodes[i])?)
+    }
+    let links: Vec<Link> = []
+    let link_nodes = xn_children(root, "link")
+    for i in 0..link_nodes.len() {
+        links.push(parse_link(link_nodes[i])?)
+    }
+    let joints: Vec<Joint> = []
+    let joint_nodes = xn_children(root, "joint")
+    for i in 0..joint_nodes.len() {
+        joints.push(parse_joint(joint_nodes[i])?)
+    }
+    let transmissions: Vec<Transmission> = []
+    let trans_nodes = xn_children(root, "transmission")
+    for i in 0..trans_nodes.len() {
+        transmissions.push(parse_transmission(trans_nodes[i])?)
+    }
+    let extra = xn_extra(root, ["material", "link", "joint", "transmission"])
+    Robot {
+        name
+        version
+        documentation: documentation.clone()
+        materials
+        links
+        joints
+        transmissions
+        loop_constraints: []
+        extra
+    }
+}
+
+/// Parse XML text into a generic `RawXmlNode` tree.
+pub fn parse_xml_node(xml: str) -> RawXmlNode fails { UrdfParseErrorInfo } {
+    let (root, _doc) = parse_located_document(xml)?
+    to_raw(root)
+}
+
+/// Parse a URDF XML string into a `Robot`.
+pub fn parse_urdf_from_string(xml: str) -> Robot fails { UrdfParseErrorInfo } {
+    let (root, documentation) = parse_located_document(xml)?
+    robot_from_node(root, documentation)?
+}
+
+/// Parse a URDF XML string, returning structured errors instead of failing.
+pub fn parse_urdf_from_string_result(xml: str) -> ParseUrdfResult {
+    let result: ParseUrdfResult = try {
+        ParseUrdfResult.Ok { robot: parse_urdf_from_string(xml)? }
+    } catch {
+        UrdfParseErrorInfo { message, line, col, snippet } => ParseUrdfResult.Err {
+            info: UrdfParseErrorInfo { message, line, col, snippet }
+        }
+    }
+    result
+}
