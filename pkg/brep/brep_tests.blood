@@ -1,5 +1,25 @@
 namespace brep
 
+test "bounding_box tuple matches bounds for nodes and designs" {
+    provide { kernel.Solidcore } {
+        let empty = Design.new("empty")
+        let eb = empty.bounding_box()?
+        assert eb.0 == 0.0 && eb.1 == 0.0 && eb.2 == 0.0 && eb.3 == 0.0 && eb.4 == 0.0 && eb.5 == 0.0
+        let n = Shape.box(10.0, 20.0, 30.0).with_name("box")
+        let (x0, x1, y0, y1, z0, z1) = n.bounding_box()?
+        assert std.f64.abs(x0 + 5.0) < 1.0e-9 && std.f64.abs(x1 - 5.0) < 1.0e-9
+        assert std.f64.abs(y0 + 10.0) < 1.0e-9 && std.f64.abs(y1 - 10.0) < 1.0e-9
+        assert std.f64.abs(z0 + 15.0) < 1.0e-9 && std.f64.abs(z1 - 15.0) < 1.0e-9
+        let d = Design.new("two")
+            .add(Shape.box(10.0, 20.0, 30.0).with_name("box"))
+            .add(Shape.cylinder(10.0, 40.0).with_name("pin").translate(50.0, 0.0, 0.0))
+        let (dx0, dx1, dy0, dy1, dz0, dz1) = d.bounding_box()?
+        assert std.f64.abs(dx0 + 5.0) < 1.0e-9 && std.f64.abs(dx1 - 55.0) < 1.0e-9
+        assert std.f64.abs(dy0 + 10.0) < 1.0e-9 && std.f64.abs(dy1 - 10.0) < 1.0e-9
+        assert std.f64.abs(dz0 + 20.0) < 1.0e-9 && std.f64.abs(dz1 - 20.0) < 1.0e-9
+    }
+}
+
 test "box volume, bounds and tessellation" {
     provide { kernel.Solidcore } {
         let n = Shape.box(10.0, 20.0, 30.0).with_name("box")

@@ -283,6 +283,12 @@ pub fn SceneNode.bounds(node: SceneNode) -> Bounds needs { kernel.Solidcore } fa
     b
 }
 
+/// World-space axis-aligned bounding box `(x0, x1, y0, y1, z0, z1)` in millimeters.
+pub fn SceneNode.bounding_box(node: SceneNode) -> (f64, f64, f64, f64, f64, f64) needs { kernel.Solidcore } fails { kernel.Error } {
+    let b = node.bounds()?
+    (b.min.x, b.max.x, b.min.y, b.max.y, b.min.z, b.max.z)
+}
+
 /// Tessellate the node; `chord_mm <= 0` picks the kernel's default chord for the body size.
 pub fn SceneNode.tessellate(node: SceneNode, chord_mm: f64) -> Mesh needs { kernel.Solidcore } fails { kernel.Error } {
     let h = eval_node(node.clone())?
@@ -431,6 +437,13 @@ pub fn Design.bounds(d: Design) -> Bounds needs { kernel.Solidcore } fails { ker
         out = Bounds { min: out.min.min_components(b.min), max: out.max.max_components(b.max) }
     }
     out
+}
+
+/// Axis-aligned bounding box `(x0, x1, y0, y1, z0, z1)` of all nodes in millimeters;
+/// an empty design returns all zeros.
+pub fn Design.bounding_box(d: Design) -> (f64, f64, f64, f64, f64, f64) needs { kernel.Solidcore } fails { kernel.Error } {
+    let b = d.bounds()?
+    (b.min.x, b.max.x, b.min.y, b.max.y, b.min.z, b.max.z)
 }
 
 pub fn Design.total_volume_mm3(d: Design) -> f64 needs { kernel.Solidcore } fails { kernel.Error } {

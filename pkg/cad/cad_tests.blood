@@ -1724,3 +1724,94 @@ test "gearset cartridge layers collapse into one printable print-in-place part" 
         assert !names.contains("printable/PGB-RING.step")
     }
 }
+
+test "inspect json exposes the statics summary" {
+    let text = analysis_arm_fixture(10.0, false).inspect_json()
+    assert text.contains("\"name\": \"base\"")
+    assert text.contains("\"total_mass_kg\": 2")
+    assert text.contains("\"com_m\": [0.5, 0, 0]")
+    assert text.contains("\"name\": \"arm_joint\"")
+    assert text.contains("\"type\": \"revolute\"")
+    assert text.contains("\"tau_static_nm\": 9.80665")
+    assert text.contains("\"ok\": false")
+    assert text.contains("\"collisions\": 0")
+    assert text.contains("\"pairs\": []")
+    assert text.contains("\"min_clearance_mm\": null")
+    assert text.contains("\"views\": [\"iso\", \"front\", \"left\", \"top\", \"exploded\"]")
+    assert text.contains("\"view_files\": [\"views/iso.png\", \"views/front.png\", \"views/left.png\", \"views/top.png\", \"views/exploded.png\"]")
+}
+
+test "static gravity torque matches a known horizontal arm" {
+    let empty: Map<str, f64> = Map.new()
+    let analysis = analyze_robot(analysis_arm_fixture(10.0, false), [("horizontal", empty)])
+    assert std.f64.abs(analysis.total_mass_kg - 2.0) < 1.0e-9
+    let pose = analysis.poses[0].clone()
+    assert std.f64.abs(pose.com_m.0 - 0.5) < 1.0e-9
+    assert std.f64.abs(pose.com_m.1) < 1.0e-9
+    assert std.f64.abs(pose.com_m.2) < 1.0e-9
+    assert pose.joints.len() == 1
+    let joint = pose.joints[0].clone()
+    assert joint.joint == "arm_joint"
+    let expected = 2.0 * 9.80665 * 0.5
+    assert std.f64.abs(joint.tau_static_nm - expected) < 1.0e-4
+    assert std.f64.abs(joint.tau_rated_nm - 10.0) < 1.0e-9
+    assert joint.safety_factor < 1.5
+    assert !joint.ok
+    assert analysis.warnings.len() > 0
+}
+
+test "safety factor passes with a stronger actuator" {
+    let empty: Map<str, f64> = Map.new()
+    let analysis = analyze_robot(analysis_arm_fixture(30.0, false), [("horizontal", empty)])
+    let joint = analysis.poses[0].joints[0].clone()
+    assert joint.safety_factor > 3.0
+    assert joint.ok
+    assert analysis.warnings.len() == 0
+}
+
+test "wheel contact links report ground misalignment" {
+    let base = Component.new("base")
+        .add_mate_mm_deg("l_mount", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+        .add_mate_mm_deg("r_mount", 0.0, 0.0, 12.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    let left = Component.new("l_wheel_link").add_body(BodyPart.box_mm("wheel_body", 10.0, 10.0, 10.0))
+    let right = Component.new("r_wheel_link").add_body(BodyPart.box_mm("wheel_body", 10.0, 10.0, 10.0))
+    let comp = base
+        .attach("l_wheel_fixed", "l_mount", left, "origin", JointSpec.fixed())
+        .attach("r_wheel_fixed", "r_mount", right, "origin", JointSpec.fixed())
+    let analysis = analyze_robot(comp, [("default", Map.new<str, f64>())])
+    let pose = analysis.poses[0].clone()
+    assert pose.contacts.len() == 2
+    assert std.f64.abs(pose.contact_misalignment_m - 0.012) < 1.0e-6
+    assert analysis.warnings.len() > 0
+    let constants = comp.control_constants(Map.new<str, f64>())
+    assert std.f64.abs(constants.ground_z_m - (-0.005)) < 1.0e-6
+}
+
+test "passive joints carry gravity without motor sizing warnings" {
+    let empty: Map<str, f64> = Map.new()
+    let analysis = analyze_robot(analysis_arm_fixture(0.0, false), [("horizontal", empty)])
+    let joint = analysis.poses[0].joints[0].clone()
+    assert joint.passive
+    assert joint.ok
+    assert joint.tau_static_nm > 1.0
+    assert analysis.warnings.len() == 0
+}
+
+test "analyze ignores rotor links and uses tires for ground contact" {
+    let base = Component.new("base")
+        .add_mate_mm_deg("rotor_mount", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+        .add_mate_mm_deg("tire_mount", 0.0, 0.0, -50.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    let rotor = Component.new("lf_wheel_act_a12_rotor").add_body(
+        BodyPart.box_mm("rotor_body", 10.0, 10.0, 10.0))
+    let tire = Component.new("lf_tire").add_body(BodyPart.box_mm("tire_body", 20.0, 20.0, 20.0))
+    let comp = base
+        .attach("rotor_fixed", "rotor_mount", rotor, "origin", JointSpec.fixed())
+        .attach("tire_fixed", "tire_mount", tire, "origin", JointSpec.fixed())
+    let analysis = analyze_robot(comp, [("default", Map.new<str, f64>())])
+    let pose = analysis.poses[0].clone()
+    assert pose.contacts.len() == 1
+    assert pose.contacts[0].name == "lf_tire"
+    assert std.f64.abs(pose.contacts[0].min_z_m - (-0.060)) < 1.0e-6
+    let constants = comp.control_constants(Map.new<str, f64>())
+    assert std.f64.abs(constants.ground_z_m - (-0.060)) < 1.0e-6
+}
