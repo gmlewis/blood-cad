@@ -265,5 +265,8 @@ pub fn Component.assembly_checks(c: Component, bed: PrintBedSpec) -> Vec<str> {
             Option.None => ()
         }
     }
+    for warning in move c.rl_task_checks() {
+        warnings.push(warning)
+    }
     warnings
 }

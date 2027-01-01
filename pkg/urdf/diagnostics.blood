@@ -452,3 +452,18 @@ pub fn Robot.first_error(r: Robot) -> Option<Diagnostic> {
     }
     Option.None
 }
+
+/// Error raised when a checked export fails validation.
+pub struct UrdfError {
+    pub message: str
+}
+
+/// The URDF XML text, failing with `UrdfError` on the first error diagnostic.
+pub fn Robot.to_urdf_file_checked(r: Robot) -> str fails { UrdfError } {
+    for d in r.diagnostics() {
+        if d.severity().is_error() {
+            fail UrdfError { message: d.message() }
+        }
+    }
+    r.to_urdf_xml()
+}

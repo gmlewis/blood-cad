@@ -62,7 +62,9 @@ keyframes, and a ROS 2 package bundle (`UrdfBundle`).
 merges `MergeRigid` children, creates URDF links/joints/transmissions, and estimates shape
 bounds for URDF collision geometry. `outputs.blood` produces world-posed `brep.Design`s
 (assembled, exploded, posed, per-link) and multi-product `brep.AssemblySpec`s, BOM CSV,
-inspection JSON, static torque analysis, and summary/assembly-plan text.
+inspection JSON (with real `interference_summary`), static torque analysis, RL task JSON,
+and summary/assembly-plan text. Detail caps (`to_design_cap`, `to_exploded_design_cap`,
+`to_assembly_spec_cap`) omit bodies tagged above a level.
 
 ### `components` — mechanical library
 Involute gear and cycloidal disk outline generators (`gears.blood`), stub-tooth harmonic
@@ -70,6 +72,12 @@ geometry (`harmonic-geometry.blood`), the six coaxial gearbox builders (`gearbox
 including herringbone lofted gears and full cycloidal/harmonic mechanisms), two-piece snap
 cartridges (`cartridge.blood`), motor presets (`motors.blood`), `StageSpec` + recommendation
 search (`stages.blood`), and the motorized actuator assembler (`actuator.blood`).
+
+### `collision` — interference classification
+Placed oriented bounding boxes (`Obb`, `Aabb`), `TolerancePolicy`, `ContactPolicy`, and a
+15-axis separating-axis `classify_obb_pair` with per-instance-pair `CollisionReport`
+aggregation (`collisions`, `contacts`, `interference-fit`, `indeterminate`, clearance).
+`cad.collision.blood` materializes poses from the posed compiled tree.
 
 ### `step` — STEP text helpers
 ISO 10303-21 string quoting (`step_str`), conforming real formatting (`fmt_num`), shared numeric
@@ -86,7 +94,7 @@ Lambert shading on `brep.Mesh`; single view, four-view sheet, or file writers.
 
 ### `cli` — command-line runner
 `options.blood` parses flags into an `OutputPlan` (optional-value flags with derived sibling
-defaults, `=` inline values, repeatable `-o` routing, conflict checks, `--json-errors`).
+defaults, `=` inline values, repeatable `-o` routing, conflict checks, `--detail`/`--assembly-detail`/`--threads`/`--rl-task`/`--collisions`/`--blend`, `--json-errors` with stable error codes).
 `run_component` and `run_design` print reports, write STEP/STL/3MF/glTF/Blender-Python/SVG output
 natively from the kernel mesh (`threemf.blood` writes shell-separated 3MF XML plus provenance
 into a deflated ZIP), optionally invoke `solidcraft-cli snapshot` for PNG, and return exit codes

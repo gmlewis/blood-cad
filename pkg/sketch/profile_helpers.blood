@@ -1,0 +1,299 @@
+namespace sketch
+
+/// Circle of `diameter` grown by `2 * fit.per_face_mm()` (so the radius grows by the per-face
+/// clearance).
+pub fn Profile2D.circle_with_fit(diameter: f64, fit: Fit) -> Profile2D {
+    let d = diameter + 2.0 * fit.per_face_mm()
+    Profile2D.new(Loop2.circle(geom.Vec2.zero(), d * 0.5))
+}
+
+/// Clockwise (hole) circle of `diameter` with the same clearance semantics as
+/// `Profile2D.circle_with_fit`.
+pub fn Profile2D.hole_with_fit(diameter: f64, fit: Fit) -> Loop2 {
+    let d = diameter + 2.0 * fit.per_face_mm()
+    Loop2.circle(geom.Vec2.zero(), d * 0.5).reversed()
+}
+
+/// Rounded rectangle whose corner arcs are tangent to all four sides (named form of
+/// `Loop2.rounded_rect`).
+pub fn Profile2D.tangent_rect(width: f64, height: f64, radius: f64) -> Profile2D {
+    Profile2D.new(Loop2.rounded_rect(width, height, radius))
+}
+
+fn hp_finite(value: f64) -> bool {
+    !std.f64.is_nan(value) && std.f64.is_finite(value)
+}
+
+/// Checks the dimensions used to punch the pattern.
+pub fn HolePattern.validate(p: HolePattern) -> Result<(), str> {
+    match p {
+        HolePattern.BoltCircle { count, bcd_mm, hole_diam_mm, pilot_diam_mm, start_deg } => {
+            if count > 0 && (!hp_finite(bcd_mm) || bcd_mm <= 0.0) {
+                return .Err("bolt circle diameter must be positive")
+            }
+            if count > 0 && (!hp_finite(hole_diam_mm) || hole_diam_mm <= 0.0) {
+                return .Err("bolt hole diameter must be positive")
+            }
+            if pilot_diam_mm < 0.0 || !hp_finite(pilot_diam_mm) {
+                return .Err("pilot diameter must be non-negative")
+            }
+            if !hp_finite(start_deg) {
+                return .Err("bolt circle start angle must be finite")
+            }
+            .Ok(())
+        }
+        HolePattern.BearingSeat { outer_diam_mm, bore_diam_mm } => {
+            if !hp_finite(outer_diam_mm) || outer_diam_mm <= 0.0 {
+                return .Err("bearing seat outer diameter must be positive")
+            }
+            if bore_diam_mm < 0.0 || !hp_finite(bore_diam_mm) {
+                return .Err("bearing bore diameter must be non-negative")
+            }
+            if bore_diam_mm >= outer_diam_mm {
+                return .Err("bearing bore must be smaller than the seat diameter")
+            }
+            .Ok(())
+        }
+        HolePattern.SingleBore { diam_mm } => {
+            if !hp_finite(diam_mm) || diam_mm <= 0.0 {
+                return .Err("bore diameter must be positive")
+            }
+            .Ok(())
+        }
+        HolePattern.None => .Ok(())
+    }
+}
+
+fn sk_sample_circle(center: geom.Vec2, radius: f64, segs: u64) -> Vec<geom.Vec2> {
+    let n = if segs < 4 { 4 } else { segs }
+    let pts: Vec<geom.Vec2> = []
+    for i in 0..n {
+        let ang = 360.0 * i.to_f64() / n.to_f64()
+        pts.push(geom.Vec2 { x: center.x + radius * geom.deg_to_rad(ang).cos(), y: center.y + radius * geom.deg_to_rad(ang).sin() })
+    }
+    pts
+}
+
+fn sk_cross2(o: geom.Vec2, a: geom.Vec2, b: geom.Vec2) -> f64 {
+    (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
+}
+
+fn sk_convex_hull(points: Vec<geom.Vec2>) -> Vec<geom.Vec2> {
+    let pts = points.clone()
+    pts.sort_by { a, b =>
+        if a.x < b.x { .Less }
+        else if a.x > b.x { .Greater }
+        else if a.y < b.y { .Less }
+        else if a.y > b.y { .Greater }
+        else { .Equal }
+    }
+    let n = pts.len()
+    if n <= 2 {
+        return pts
+    }
+    let lower: Vec<geom.Vec2> = []
+    for p in pts.clone() {
+        while lower.len() >= 2 && sk_cross2(lower[lower.len() - 2], lower[lower.len() - 1], p) <= 0.0 {
+            let _ = try { lower.pop()? } catch { std.NotFound { .. } => geom.Vec2.zero() }
+        }
+        lower.push(p)
+    }
+    let upper: Vec<geom.Vec2> = []
+    for i in 0..n {
+        let p = pts[n - 1 - i]
+        while upper.len() >= 2 && sk_cross2(upper[upper.len() - 2], upper[upper.len() - 1], p) <= 0.0 {
+            let _ = try { upper.pop()? } catch { std.NotFound { .. } => geom.Vec2.zero() }
+        }
+        upper.push(p)
+    }
+    let _ = try { lower.pop()? } catch { std.NotFound { .. } => geom.Vec2.zero() }
+    let _ = try { upper.pop()? } catch { std.NotFound { .. } => geom.Vec2.zero() }
+    let out = lower
+    for p in upper {
+        out.push(p)
+    }
+    out
+}
+
+/// A link between two circular ends: the convex hull of the two circles.
+pub fn Sketch2D.stadium_link(
+    p0: geom.Vec2, p1: geom.Vec2, r0: f64, r1: f64,
+) -> Sketch2D {
+    let points: Vec<geom.Vec2> = []
+    for p in sk_sample_circle(p0, r0, 16) {
+        points.push(p)
+    }
+    for p in sk_sample_circle(p1, r1, 16) {
+        points.push(p)
+    }
+    let hull = force_ccw(sk_convex_hull(points))
+    Sketch2D { outer: Loop2.polygon(hull), holes: [] }
+}
+
+/// A curved link whose centerline bows by `arch_mm` from the straight chord.
+pub fn Sketch2D.link_arc(
+    p0: geom.Vec2, p1: geom.Vec2, r0: f64, r1: f64, arch_mm: f64,
+) -> Sketch2D {
+    let dx = p1.x - p0.x
+    let dy = p1.y - p0.y
+    let len = std.f64.sqrt(dx * dx + dy * dy)
+    if len < 1.0e-6 {
+        let r = if r0 > r1 { r0 } else { r1 }
+        return Sketch2D.circle(r)
+    }
+    let n: u64 = 16
+    let ux = dx / len
+    let uy = dy / len
+    let normal_x = -uy
+    let normal_y = ux
+    let mid_x = (p0.x + p1.x) / 2.0
+    let mid_y = (p0.y + p1.y) / 2.0
+    let control_x = mid_x + normal_x * 2.0 * arch_mm
+    let control_y = mid_y + normal_y * 2.0 * arch_mm
+    let left: Vec<geom.Vec2> = []
+    let right: Vec<geom.Vec2> = []
+    let tan0x = 1.0
+    let tan0y = 0.0
+    let tan1x = 1.0
+    let tan1y = 0.0
+    let mut_tan0x = tan0x
+    let mut_tan0y = tan0y
+    let mut_tan1x = tan1x
+    let mut_tan1y = tan1y
+    for i in 0..=n {
+        let t = i.to_f64() / n.to_f64()
+        let mt = 1.0 - t
+        let bx = mt * mt * p0.x + 2.0 * mt * t * control_x + t * t * p1.x
+        let by = mt * mt * p0.y + 2.0 * mt * t * control_y + t * t * p1.y
+        let tx = 2.0 * mt * (control_x - p0.x) + 2.0 * t * (p1.x - control_x)
+        let ty = 2.0 * mt * (control_y - p0.y) + 2.0 * t * (p1.y - control_y)
+        let tl = std.f64.sqrt(tx * tx + ty * ty)
+        let tanx = if tl > 1.0e-12 { tx / tl } else { 1.0 }
+        let tany = if tl > 1.0e-12 { ty / tl } else { 0.0 }
+        if i == 0 {
+            mut_tan0x = tanx
+            mut_tan0y = tany
+        }
+        if i == n {
+            mut_tan1x = tanx
+            mut_tan1y = tany
+        }
+        let perp_x = -tany
+        let perp_y = tanx
+        let radius = r0 + (r1 - r0) * t
+        left.push(geom.Vec2 { x: bx + perp_x * radius, y: by + perp_y * radius })
+        right.push(geom.Vec2 { x: bx - perp_x * radius, y: by - perp_y * radius })
+    }
+    let cap_segs: u64 = if n / 2 < 6 { 6 } else { n / 2 }
+    let loop_pts: Vec<geom.Vec2> = []
+    for p in left.clone() {
+        loop_pts.push(p)
+    }
+    let a1_start = std.f64.atan2(mut_tan1x, -mut_tan1y)
+    for k in 1..cap_segs {
+        let a = a1_start - std.f64.PI * k.to_f64() / cap_segs.to_f64()
+        loop_pts.push(geom.Vec2 { x: p1.x + r1 * std.f64.cos(a), y: p1.y + r1 * std.f64.sin(a) })
+    }
+    for i in 0..right.len() {
+        loop_pts.push(right[right.len() - 1 - i])
+    }
+    let a0_start = std.f64.atan2(-mut_tan0x, mut_tan0y)
+    for k in 1..cap_segs {
+        let a = a0_start - std.f64.PI * k.to_f64() / cap_segs.to_f64()
+        loop_pts.push(geom.Vec2 { x: p0.x + r0 * std.f64.cos(a), y: p0.y + r0 * std.f64.sin(a) })
+    }
+    Sketch2D { outer: Loop2.polygon(force_ccw(loop_pts)), holes: [] }
+}
+
+fn sk_arc_sample(
+    center: geom.Vec2, radius: f64, a0: f64, a1: f64, segs: u64, include_start: bool, include_end: bool,
+) -> Vec<geom.Vec2> {
+    let out: Vec<geom.Vec2> = []
+    for i in 0..=segs {
+        let t = i.to_f64() / segs.to_f64()
+        if i == 0 && !include_start {
+            continue
+        }
+        if i == segs && !include_end {
+            continue
+        }
+        let a = a0 + (a1 - a0) * t
+        out.push(geom.Vec2 { x: center.x + radius * std.f64.cos(a), y: center.y + radius * std.f64.sin(a) })
+    }
+    out
+}
+
+/// A spoked wheel: an outer rim with `num_spokes` spokes and the gaps between them as holes.
+pub fn Sketch2D.spoked_wheel(
+    outer_r: f64, hub_r: f64, rim_t: f64, num_spokes: u64, spoke_w: f64,
+) -> Sketch2D {
+    let outer = sk_sample_circle(geom.Vec2.zero(), outer_r, 72)
+    let n = if num_spokes < 2 { 2 } else { num_spokes }
+    let inner = if hub_r > 0.5 { hub_r } else { 0.5 }
+    let rim_inner = outer_r - rim_t
+    if rim_inner <= inner + 0.5 {
+        return Sketch2D { outer: Loop2.polygon(force_ccw(outer)), holes: [] }
+    }
+    let mid = (inner + rim_inner) / 2.0
+    let spoke_angle = if mid > 1.0e-6 { spoke_w / mid } else { 0.0 }
+    let pitch = 2.0 * std.f64.PI / n.to_f64()
+    let gap = std.f64.clamp(pitch - spoke_angle, 0.05, pitch * 0.9)
+    let holes: Vec<Loop2> = []
+    for i in 0..n {
+        let center_ang = (i.to_f64() + 0.5) * pitch
+        let a0 = center_ang - gap / 2.0
+        let a1 = center_ang + gap / 2.0
+        let hole: Vec<geom.Vec2> = []
+        for p in sk_arc_sample(geom.Vec2.zero(), inner, a0, a1, 12, true, true) {
+            hole.push(p)
+        }
+        for p in sk_arc_sample(geom.Vec2.zero(), rim_inner, a1, a0, 12, false, true) {
+            hole.push(p)
+        }
+        holes.push(Loop2.polygon(force_cw(hole)))
+    }
+    Sketch2D { outer: Loop2.polygon(force_ccw(outer)), holes }
+}
+
+/// Punches a mate connector's hole pattern into this sketch at `(cx, cy)`. `clearance_mm` is
+/// diametral: every hole's diameter grows by it. A bolt circle adds its optional pilot bore
+/// first, then the bolt holes.
+pub fn Sketch2D.punch_mate_holes(
+    move s: Sketch2D, cx: f64, cy: f64, pattern: HolePattern, clearance_mm: f64,
+) -> Sketch2D {
+    match pattern {
+        HolePattern.BoltCircle { count, bcd_mm, hole_diam_mm, pilot_diam_mm, start_deg } => {
+            let out = s
+            if pilot_diam_mm > 0.0 {
+                out = out.with_hole_circle(cx, cy, pilot_diam_mm + clearance_mm)
+            }
+            let n = if count < 1 { 1 } else { count }
+            for i in 0..n {
+                let a = geom.deg_to_rad(start_deg + 360.0 * i.to_f64() / n.to_f64())
+                out = out.with_hole_circle(
+                    cx + bcd_mm / 2.0 * std.f64.cos(a),
+                    cy + bcd_mm / 2.0 * std.f64.sin(a),
+                    hole_diam_mm + clearance_mm,
+                )
+            }
+            out
+        }
+        HolePattern.BearingSeat { outer_diam_mm, .. } =>
+            s.with_hole_circle(cx, cy, outer_diam_mm + clearance_mm)
+        HolePattern.SingleBore { diam_mm } =>
+            s.with_hole_circle(cx, cy, diam_mm + clearance_mm)
+        HolePattern.None => s
+    }
+}
+
+/// Adds a polygon-shaped hole from explicit points.
+pub fn Sketch2D.with_hole_polygon(move s: Sketch2D, pts: Vec<geom.Vec2>) -> Sketch2D {
+    add_hole_loop(s, Loop2.polygon(pts))
+}
+
+/// Adds a slot-shaped hole centered at `(cx, cy)` and rotated by `angle_deg`.
+pub fn Sketch2D.with_hole_slot(
+    move s: Sketch2D, cx: f64, cy: f64, length: f64, width: f64, angle_deg: f64,
+) -> Sketch2D {
+    s.with_slot_hole(cx, cy, length, width, angle_deg)
+}

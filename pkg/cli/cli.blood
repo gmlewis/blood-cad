@@ -27,6 +27,7 @@ pub fn help_text(prog: str, description: str, default_name: str) -> str {
     s.push("  --headless, --no-open  Never launch SolidCraft; bare run writes /tmp/<name>.step\n")
     s.push("  --gltf <path>          Write Z-up glTF 2.0 to <path>\n")
     s.push("  --urdf <path>          Write URDF XML (alias: -u)\n")
+    s.push("  --blend <path>         Create a .blend file via the Blender CLI at <path> (a .py path writes the Blender Python script)\n")
     s.push("  --bpy <path>           Write a Blender Python script to <path> (alias: --blender)\n")
     s.push("  --blender <path>       Alias of --bpy\n")
     s.push("  --bom <path|->         Write bill of materials CSV ('-' for stdout)\n")
@@ -40,6 +41,11 @@ pub fn help_text(prog: str, description: str, default_name: str) -> str {
     s.push("  --analyze              Print static mass and torque analysis\n")
     s.push("  --audit                Print every body's world bounding box and mass\n")
     s.push("  --holes                Print the world position of every profile hole\n")
+    s.push("  --collisions           Analyze placed parts for unintended overlaps\n")
+    s.push("  --rl-task <path>       Write the RL task JSON (gmlewis/cad/rl-task@1) to <path>\n")
+    s.push("  --detail <level>       Geometry detail level: simplified, detailed, or fully-modeled (default simplified)\n")
+    s.push("  --assembly-detail <level>  Cap the detail level of assembly/exploded exports\n")
+    s.push("  --threads <mode>       Thread mode override: none, cosmetic, or helical\n")
     s.push("  --check                Print assembly and hardware warnings to stderr\n")
     s.push("  --mass                 Print total mass and center of mass\n")
     s.push("  --info                 Print structure summary and inspection JSON\n")
@@ -78,8 +84,12 @@ pub fn design_help(prog: str, description: str, default_name: str) -> str {
     s.push("  --view [<path>]        Write STEP and open it in SolidCraft (default: _build/solidcraft-view/<name>.step)\n")
     s.push("  --headless, --no-open  Never launch SolidCraft; bare run writes /tmp/<name>.step\n")
     s.push("  --gltf <path>          Write Z-up glTF 2.0 to <path>\n")
+    s.push("  --blend <path>         Create a .blend file via the Blender CLI at <path> (a .py path writes the Blender Python script)\n")
     s.push("  --bpy <path>           Write a Blender Python script to <path> (alias: --blender)\n")
     s.push("  --blender <path>       Alias of --bpy\n")
+    s.push("  --detail <level>       Geometry detail level: simplified, detailed, or fully-modeled (default simplified)\n")
+    s.push("  --assembly-detail <level>  Cap the detail level of assembly/exploded exports\n")
+    s.push("  --threads <mode>       Thread mode override: none, cosmetic, or helical\n")
     s.push("  --info                 Print bounds and volume\n")
     s.push("  --verbose              Accepted for compatibility\n")
     s.push("  --release              Accepted for compatibility\n")
@@ -105,12 +115,41 @@ fn args_have(args: Vec<str>, flag: str) -> bool {
     false
 }
 
-fn emit_error(json_errors: bool, message: str) -> () needs { std.sys.Stdio } {
+fn emit_error_code(json_errors: bool, code: str, message: str) -> () needs { std.sys.Stdio } {
     if json_errors {
         let folded = message.replace("\n", " ").trim()
-        std.sys.Stdio.eprintln("{\"schema\":\"gmlewis/cad/error@1\",\"code\":\"cli_error\",\"message\":${geom.json_escape(folded)}}")
+        std.sys.Stdio.eprintln("{\"schema\":\"gmlewis/cad/error@1\",\"code\":${geom.json_escape(code)},\"message\":${geom.json_escape(folded)}}")
     } else {
         std.sys.Stdio.eprintln("error: $message")
+    }
+}
+
+fn emit_error(json_errors: bool, message: str) -> () needs { std.sys.Stdio } {
+    emit_error_code(json_errors, "cli_error", message)
+}
+
+fn emit_error_json_error(json_errors: bool, message: str) -> () needs { std.sys.Stdio } {
+    emit_error(json_errors, message)
+}
+
+fn usage_error_code(message: str) -> str {
+    if message.starts_with("unknown flag") {
+        "unknown_flag"
+    } else if message.starts_with("invalid ") {
+        "invalid_value"
+    } else {
+        "usage_error"
+    }
+}
+
+fn runtime_error_code(message: str) -> str {
+    if message.contains("no RL task") {
+        "no_rl_task"
+    } else if message.contains("Blender CLI not found") || message.contains("blender exited") ||
+        message.contains("failed to run Blender") {
+        "blend_export_failed"
+    } else {
+        "cli_error"
     }
 }
 
@@ -204,6 +243,20 @@ fn write_component_step(comp: cad.Component, path: str) -> () needs { kernel.Sol
     write_design_step(comp.to_design(), path)?
 }
 
+fn assembly_cap(plan: OutputPlan) -> Option<cad.DetailLevel> {
+    if plan.assembly_detail == "" {
+        Option.None
+    } else {
+        cad.parse_detail_level(plan.assembly_detail)
+    }
+}
+
+fn write_component_step_capped(
+    comp: cad.Component, path: str, cap: Option<cad.DetailLevel>,
+) -> () needs { kernel.Solidcore, std.sys.Fs, std.sys.Stdio } fails { kernel.Error, std.sys.IoError } {
+    write_design_step(comp.to_design_cap(cap), path)?
+}
+
 fn write_component_assembly(comp: cad.Component, path: str) -> () needs { kernel.Solidcore, std.sys.Fs, std.sys.Stdio } fails { kernel.Error, std.sys.IoError } {
     if path == "-" {
         write_text_output("-", comp.to_assembly_step()?)?
@@ -212,6 +265,103 @@ fn write_component_assembly(comp: cad.Component, path: str) -> () needs { kernel
     ensure_dir_for_file(path)?
     let n = comp.write_assembly_step(path)?
     std.sys.Stdio.eprintln("wrote ${path}: ${n} bytes")
+}
+
+fn write_component_assembly_capped(
+    comp: cad.Component, path: str, cap: Option<cad.DetailLevel>,
+) -> () needs { kernel.Solidcore, std.sys.Fs, std.sys.Stdio } fails { kernel.Error, std.sys.IoError } {
+    if path == "-" {
+        write_text_output("-", comp.to_assembly_step_cap(cap)?)?
+        return
+    }
+    ensure_dir_for_file(path)?
+    let n = comp.write_assembly_step_cap(path, cap)?
+    std.sys.Stdio.eprintln("wrote ${path}: ${n} bytes")
+}
+
+fn find_blender_cli() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let candidates: Vec<str> = []
+    match std.sys.Env.var("BLENDER") {
+        Option.Some(path) => if path != "" { candidates.push(path) }
+        Option.None => ()
+    }
+    match std.sys.Env.var("HOME") {
+        Option.Some(home) => if home != "" { candidates.push("${home}/tools/bin/blender") }
+        Option.None => ()
+    }
+    candidates.push("/Applications/Blender.app/Contents/MacOS/Blender")
+    candidates.push("/usr/local/bin/blender")
+    candidates.push("/opt/homebrew/bin/blender")
+    match std.sys.Env.var("PATH") {
+        Option.Some(path_value) => {
+            for dir in path_value.split(":") {
+                if dir != "" {
+                    candidates.push("${dir}/blender")
+                }
+            }
+        }
+        Option.None => ()
+    }
+    for candidate in candidates {
+        let exists = try {
+            std.sys.Fs.exists(candidate)?
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        if exists {
+            return Option.Some(candidate.clone())
+        }
+    }
+    Option.None
+}
+
+fn py_single_quote(s: str) -> str {
+    "'${s.replace("\\", "\\\\").replace("'", "\\'")}'"
+}
+
+fn write_design_blend(
+    d: brep.Design, path: str, name: str, chord: f64, mut err: Vec<str>,
+) -> () needs { std.sys.Host, kernel.Solidcore, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    ensure_dir_for_file(path)?
+    let blender = match find_blender_cli() {
+        Option.Some(bin) => bin
+        Option.None => {
+            err.push("Blender CLI not found (checked $$BLENDER, ~/tools/bin/blender, PATH, and standard install locations)")
+            return
+        }
+    }
+    let script = try {
+        d.to_blender_python(name, chord)?
+    } catch {
+        kernel.Error { message } => {
+            err.push("Blender Python script generation failed: $message")
+            return
+        }
+    }
+    let script_path = "${tmp_dir()}blood-cad-blend-${name}.py"
+    std.sys.Fs.write(script_path, std.bytes.of_str(script))?
+    let expr = "import bpy; bpy.ops.wm.save_as_mainfile(filepath=${py_single_quote(path)})"
+    let cmd = std.sys.argv_command([
+        blender.clone(), "--background", "--factory-startup",
+        "--python-exit-code", "1", "--python", script_path.clone(),
+        "--python-expr", expr,
+    ])
+    let ok = try {
+        let _ = std.sys.Process.run(cmd)?
+        true
+    } catch {
+        std.sys.IoError { .. } => {
+            err.push("failed to run Blender at ${blender}")
+            false
+        }
+        std.sys.Nonzero { .. } => {
+            err.push("failed to write '${path}': blender exited with a nonzero status")
+            false
+        }
+    }
+    if ok {
+        std.sys.Stdio.eprintln("wrote ${path}: ${file_size(path)} bytes")
+    }
 }
 
 fn write_design_stl(d: brep.Design, path: str, chord: f64) -> () needs { kernel.Solidcore, std.sys.Fs, std.sys.Stdio } fails { kernel.Error, std.sys.IoError } {
@@ -342,7 +492,7 @@ fn render_png_design(
 
 fn plan_has_prints(plan: OutputPlan, is_design: bool) -> bool {
     if plan.info { return true }
-    if plan.audit || plan.holes || plan.check { return true }
+    if plan.audit || plan.holes || plan.check || plan.collisions { return true }
     if !is_design && (plan.inspect_json || plan.analyze || plan.mass) { return true }
     false
 }
@@ -353,7 +503,8 @@ fn plan_has_outputs(plan: OutputPlan) -> bool {
     plan.threemf_path != "" || plan.urdf_path != "" || plan.bom_path != "" ||
     plan.plan_path != "" || plan.report_path != "" || plan.control_path != "" || plan.pins_path != "" || plan.inspect_json_path != "" || plan.svg_path != "" ||
     plan.sheet_path != "" || plan.png_path != "" || plan.gltf_path != "" ||
-    plan.bpy_path != "" || plan.posed_parts_dir != "" || plan.print_parts_dir != "" ||
+    plan.bpy_path != "" || plan.blend_path != "" || plan.rl_task_path != "" ||
+    plan.posed_parts_dir != "" || plan.print_parts_dir != "" ||
     plan.package_dir != "" || plan.bundle_dir != "" ||
     plan.view_requested
 }
@@ -426,27 +577,62 @@ fn run_inner(
             std.sys.Stdio.eprintln("warning: ${w}")
         }
     }
+    if plan.collisions {
+        let reports = comp.collision_reports_default(Map.new<str, f64>())
+        let collisions = 0u64
+        let contacts = 0u64
+        let fits = 0u64
+        let indeterminate = 0u64
+        for report in reports {
+            match report.kind {
+                collision.CollisionKind.Collision => {
+                    collisions += 1
+                    std.sys.Stdio.eprintln("collision: ${report.summary()}")
+                }
+                collision.CollisionKind.Contact => contacts += 1
+                collision.CollisionKind.InterferenceFit => fits += 1
+                collision.CollisionKind.Indeterminate => {
+                    indeterminate += 1
+                    std.sys.Stdio.eprintln("indeterminate: ${report.summary()}")
+                }
+                collision.CollisionKind.Clearance => ()
+            }
+        }
+        std.sys.Stdio.eprintln("collision analysis: ${collisions} collision(s), ${contacts} contact(s), ${fits} declared fit(s), ${indeterminate} indeterminate")
+    }
+    if plan.rl_task_path != "" {
+        match comp.rl_task {
+            Option.Some(_) => {
+                write_text_output(plan.rl_task_path, comp.rl_task_json_default())?
+            }
+            Option.None => {
+                emit_error_code(plan.json_errors, "no_rl_task", "this component has no RL task")
+                return 1
+            }
+        }
+    }
     if check_errors > 0 {
-        emit_error(plan.json_errors, "design checks found ${check_errors} error(s)")
+        emit_error_code(plan.json_errors, "design_check_failed", "design checks found ${check_errors} error(s)")
         return 1
     }
     let errors: Vec<str> = []
     let chord = plan.chord
+    let cap = assembly_cap(plan)
     let step_path = headless_step_target(plan)
     if step_path != "" {
-        write_component_step(comp, step_path)?
+        write_component_step_capped(comp, step_path, cap)?
     }
     if plan.bake_path != "" {
         write_component_step(comp, plan.bake_path)?
     }
     if plan.assembly_step_path != "" {
-        write_component_assembly(comp, plan.assembly_step_path)?
+        write_component_assembly_capped(comp, plan.assembly_step_path, cap)?
     }
     if plan.assembly_instanced_path != "" {
-        write_component_assembly(comp, plan.assembly_instanced_path)?
+        write_component_assembly_capped(comp, plan.assembly_instanced_path, cap)?
     }
     if plan.exploded_path != "" {
-        write_design_step(comp.to_exploded_design(1.0), plan.exploded_path)?
+        write_design_step(comp.to_exploded_design_cap(1.0, cap), plan.exploded_path)?
     }
     if plan.stl_path != "" {
         write_design_stl(comp.to_design(), plan.stl_path, chord)?
@@ -492,6 +678,9 @@ fn run_inner(
     if plan.bpy_path != "" {
         write_design_bpy(comp.to_design(), plan.bpy_path, plan.name, chord)?
     }
+    if plan.blend_path != "" {
+        write_design_blend(comp.to_design(), plan.blend_path, plan.name, chord, mut errors)?
+    }
     if plan.posed_parts_dir != "" {
         std.sys.Fs.make_dir_all(plan.posed_parts_dir)?
         let model = comp.compile()
@@ -530,7 +719,7 @@ fn run_inner(
     }
     if errors.len() > 0 {
         for e in errors {
-            emit_error(plan.json_errors, e)
+            emit_error_code(plan.json_errors, runtime_error_code(e), e)
         }
         return 1
     }
@@ -565,19 +754,19 @@ pub fn run_component(
         run_inner(comp, prog, description, default_name, args)?
     } catch {
         IoFail.Usage { message } => {
-            emit_error(json_errors, message)
+            emit_error_code(json_errors, usage_error_code(message.clone()), message)
             2
         }
         IoFail.Runtime { message } => {
-            emit_error(json_errors, message)
+            emit_error_code(json_errors, runtime_error_code(message.clone()), message)
             1
         }
         std.sys.IoError { path, .. } => {
-            emit_error(json_errors, "I/O failure on '${path}'")
+            emit_error_code(json_errors, "bad_output_path", "I/O failure on '${path}'")
             1
         }
         kernel.Error { message } => {
-            emit_error(json_errors, message)
+            emit_error_json_error(json_errors, message)
             1
         }
     }
@@ -641,6 +830,9 @@ fn run_design_inner(
     if plan.bpy_path != "" {
         write_design_bpy(d, plan.bpy_path, plan.name, chord)?
     }
+    if plan.blend_path != "" {
+        write_design_blend(d, plan.blend_path, plan.name, chord, mut errors)?
+    }
     if plan.view_requested {
         ensure_dir_for_file(plan.view_path)?
         write_design_step(d, plan.view_path)?
@@ -650,7 +842,7 @@ fn run_design_inner(
     }
     if errors.len() > 0 {
         for e in errors {
-            emit_error(plan.json_errors, e)
+            emit_error_code(plan.json_errors, runtime_error_code(e), e)
         }
         return 1
     }
@@ -677,19 +869,19 @@ pub fn run_design(
         run_design_inner(d, prog, description, default_name, args)?
     } catch {
         IoFail.Usage { message } => {
-            emit_error(json_errors, message)
+            emit_error_code(json_errors, usage_error_code(message.clone()), message)
             2
         }
         IoFail.Runtime { message } => {
-            emit_error(json_errors, message)
+            emit_error_code(json_errors, runtime_error_code(message.clone()), message)
             1
         }
         std.sys.IoError { path, .. } => {
-            emit_error(json_errors, "I/O failure on '${path}'")
+            emit_error_code(json_errors, "bad_output_path", "I/O failure on '${path}'")
             1
         }
         kernel.Error { message } => {
-            emit_error(json_errors, message)
+            emit_error_json_error(json_errors, message)
             1
         }
     }

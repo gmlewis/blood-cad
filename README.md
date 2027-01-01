@@ -119,9 +119,13 @@ Shared flags (`cadcli.run_component` and `cadcli.run_design`):
 | `--view [<path>]` | write STEP (default `_build/solidcraft-view/<name>.step`) and open it in SolidCraft |
 | `--headless`, `--no-open` | never launch SolidCraft; a bare run writes `/tmp/<name>.step` and prints `Generated <path>` |
 | `--gltf <path>` | Z-up glTF 2.0 JSON with embedded base64 POSITION/NORMAL buffers |
+| `--blend <path>` | create a `.blend` file through the Blender CLI (`$BLENDER`, `~/tools/bin/blender`, standard locations, `PATH`); a `.py` path writes the Blender Python script instead |
 | `--bpy <path>` / `--blender <path>` | self-contained Blender Python script |
+| `--detail <level>` | geometry detail level: `simplified` (default), `detailed`, or `fully-modeled` |
+| `--assembly-detail <level>` | cap the detail level of design/assembly/exploded STEP exports; bodies tagged above the cap are omitted, printable parts are unaffected |
+| `--threads <mode>` | thread representation override: `none`, `cosmetic`, or `helical` |
 | `--chord <mm>` / `--deflection <mm>` | tessellation chord tolerance (default 0.01) |
-| `--json-errors` | emit errors as one `gmlewis/cad/error@1` JSON line (`code: cli_error`) on stderr |
+| `--json-errors` | emit errors as one `gmlewis/cad/error@1` JSON line on stderr (`code` is `unknown_flag`, `invalid_value`, `usage_error`, `no_rl_task`, `design_check_failed`, `bad_output_path`, `blend_export_failed`, or `cli_error`) |
 | `--info` | bounds and volume (raw designs) or summary + inspection JSON (components) |
 | `--verbose`, `--release`, `--no-connectors`, `--` | compatibility flags and option terminator |
 | `--help` | usage text |
@@ -141,6 +145,8 @@ Component-only flags (`cadcli.run_component`):
 | `--bom <path\|->` | quoted bill-of-materials CSV (`-` prints to stdout) |
 | `--plan <path\|->` | ordered assembly plan (`-` prints to stdout) |
 | `--inspect-json`, `--analyze`, `--mass` | structured/printed reports (`gmlewis/cad/inspect@1`) |
+| `--rl-task <path>` | write the RL observation/action/reward contract (`gmlewis/cad/rl-task@1`) to `<path>`; exits 1 with code `no_rl_task` when no task is attached |
+| `--collisions` | analyze placed parts for unintended overlaps: prints `collision:`/`indeterminate:` lines and a `collision analysis: N collision(s), ...` summary on stderr; suppresses default STEP |
 | `--check` | assembly, fastener, port/fit, electronics, control, harness, wiring, and print-bed warnings on stderr (exits 0) |
 | `--report <path\|->` | power/IO/wiring budget report (`-` prints to stdout) |
 | `--control <path\|->` | `ros2_control` YAML (`-` prints to stdout) |
@@ -160,12 +166,14 @@ rejected for raw `brep.Design` examples. `--check` prints `warning: ...` lines f
 (duplicate fastener/port/fit names, missing PartMeta, fastener engagement/torque, fit bounds,
 electronics metadata, control bindings, cable routes, wire endpoints, print-bed fit).
 `--report`, `--control`, and `--pins` write `report_text()`, `to_ros2_control_yaml()`, and
-`to_pin_map_csv()`. `--rl-task` and `--collisions` currently exit 1
-with `<flag> is not implemented yet`.
+`to_pin_map_csv()`. `--collisions` runs `Component.collision_reports` over placed oriented
+bounding boxes (`pkg/collision`: AABB broad phase plus 15-axis separating-axis test), and
+`--rl-task` writes `Component.rl_task_json` (also emitted as `rl_task.json` by `--package`
+when a task is attached). `--3mf`/`--stl`/`--png` cannot be combined with `--package`/`--bundle`.
 
-`--package` writes the complete build package (17 text artifacts plus `printable/*.step`,
-`assembly.step`, `assembly.gltf`, `provenance.json`, and `bundle/`); `-b`/`--bundle` writes the
-ROS 2 URDF bundle alone. Both are component-only and build package generation requires the
+`--package` writes the complete build package (17 text artifacts, plus `rl_task.json` when an RL
+task is attached, plus `printable/*.step`, `assembly.step`, `assembly.gltf`, `provenance.json`,
+and `bundle/`); `-b`/`--bundle` writes the ROS 2 URDF bundle alone. Both are component-only and build package generation requires the
 SolidCore kernel for STEP/glTF content.
 `--print-parts` orients each fabricated part onto the print bed (`AutoFlatLargestFace` by
 default, or the part meta orientation), writes `<PART>.step` with the print-settings line in its
@@ -182,6 +190,7 @@ kernel/                  Rust staticlib: SolidCore C ABI bridge (Cargo.toml, src
 pkg/kernel/              Blood extern service `kernel.Solidcore` bound to libbloodcad_kernel.a
 pkg/geom/                Vec2/Vec3/Mat3/Transform/Plane/Aabb/Rgb/units/fmt
 pkg/sketch/              Seg2/Loop2/Profile2D/Sketch2D/PointPattern2D/HolePattern/Fit
+pkg/collision/           OBB/AABB placed-shape interference classification (SAT)
 pkg/brep/                fluent brep.Shape / SceneNode / Design, kernel evaluation, STEP/STL
 pkg/urdf/                Robot/Link/Joint/Inertial/FK/diagnostics/XML parser+writer/MJCF options/ROS 2 bundle
 pkg/step/                  STEP text formatting (step_str, ISO reals), tolerances, entity ids, raw entities

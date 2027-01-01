@@ -1,0 +1,486 @@
+namespace collision
+
+/// Named tolerance set used by geometric validation. Lengths are millimeters, angles are
+/// degrees, volumes are cubic millimeters.
+@derive(Copy)
+pub struct TolerancePolicy {
+    pub linear_mm: f64
+    pub angular_deg: f64
+    pub volume_mm3: f64
+    pub contact_mm: f64
+    pub surface_deviation_mm: f64
+}
+
+/// Default validation tolerances with a small (1 micrometer) contact tolerance so a nominal
+/// face-to-face joint is contact, not penetration.
+pub fn TolerancePolicy.default() -> TolerancePolicy {
+    TolerancePolicy {
+        linear_mm: step.TOL_1E6
+        angular_deg: step.TOL_1E6
+        volume_mm3: step.TOL_1E6
+        contact_mm: step.TOL_1E6
+        surface_deviation_mm: step.TOL_1E3
+    }
+}
+
+/// Looser tolerances for large assemblies or tessellated references.
+pub fn TolerancePolicy.coarse() -> TolerancePolicy {
+    TolerancePolicy {
+        linear_mm: step.TOL_1E3
+        angular_deg: step.TOL_1E3
+        volume_mm3: step.TOL_1E3
+        contact_mm: step.TOL_1E3
+        surface_deviation_mm: step.TOL_1E2
+    }
+}
+
+/// World-axis-aligned bounding box.
+@derive(Copy)
+pub struct Aabb {
+    pub min: geom.Vec3
+    pub max: geom.Vec3
+}
+
+/// Box volume (zero when degenerate).
+pub fn Aabb.volume(obj: Aabb) -> f64 {
+    let dx = obj.max.x - obj.min.x
+    let dy = obj.max.y - obj.min.y
+    let dz = obj.max.z - obj.min.z
+    if dx <= 0.0 || dy <= 0.0 || dz <= 0.0 { 0.0 } else { dx * dy * dz }
+}
+
+/// Overlapping box, or `None` when disjoint.
+pub fn Aabb.intersection(obj: Aabb, other: Aabb) -> Option<Aabb> {
+    let min = geom.Vec3 {
+        x: coll_max(obj.min.x, other.min.x)
+        y: coll_max(obj.min.y, other.min.y)
+        z: coll_max(obj.min.z, other.min.z)
+    }
+    let max = geom.Vec3 {
+        x: coll_min(obj.max.x, other.max.x)
+        y: coll_min(obj.max.y, other.max.y)
+        z: coll_min(obj.max.z, other.max.z)
+    }
+    if min.x > max.x || min.y > max.y || min.z > max.z {
+        Option.None
+    } else {
+        Option.Some(Aabb { min, max })
+    }
+}
+
+/// Broad-phase test with separation tolerance.
+pub fn Aabb.overlaps(obj: Aabb, other: Aabb, tol_mm: f64) -> bool {
+    obj.min.x <= other.max.x + tol_mm && obj.max.x >= other.min.x - tol_mm &&
+    obj.min.y <= other.max.y + tol_mm && obj.max.y >= other.min.y - tol_mm &&
+    obj.min.z <= other.max.z + tol_mm && obj.max.z >= other.min.z - tol_mm
+}
+
+/// Oriented bounding box: a local axis-aligned box transformed by a rigid placement. `axes`
+/// are unit world directions of the local X, Y and Z axes; `half_extents` are the half sizes
+/// along those axes.
+@derive(Copy)
+pub struct Obb {
+    pub center: geom.Vec3
+    pub half_extents: geom.Vec3
+    pub axes: (geom.Vec3, geom.Vec3, geom.Vec3)
+}
+
+/// Build an OBB from local bounds `(x0, x1, y0, y1, z0, z1)` (mm) and a rigid placement.
+pub fn Obb.from_placement(placement: geom.Transform, bounds: (f64, f64, f64, f64, f64, f64)) -> Obb {
+    let (x0, x1, y0, y1, z0, z1) = bounds
+    let local_center = geom.Vec3 {
+        x: (x0 + x1) / 2.0
+        y: (y0 + y1) / 2.0
+        z: (z0 + z1) / 2.0
+    }
+    let half_extents = geom.Vec3 {
+        x: (x1 - x0) / 2.0
+        y: (y1 - y0) / 2.0
+        z: (z1 - z0) / 2.0
+    }
+    let center = placement.apply_point(local_center)
+    let ax = placement.apply_dir(geom.Vec3.unit_x())
+    let ay = placement.apply_dir(geom.Vec3.unit_y())
+    let az = placement.apply_dir(geom.Vec3.unit_z())
+    Obb { center, half_extents, axes: (ax, ay, az) }
+}
+
+/// World-axis-aligned box enclosing the OBB.
+pub fn Obb.aabb(obj: Obb) -> Aabb {
+    let (ax, ay, az) = obj.axes
+    let (hx, hy, hz) = (obj.half_extents.x, obj.half_extents.y, obj.half_extents.z)
+    let ex = hx * std.f64.abs(ax.x) + hy * std.f64.abs(ay.x) + hz * std.f64.abs(az.x)
+    let ey = hx * std.f64.abs(ax.y) + hy * std.f64.abs(ay.y) + hz * std.f64.abs(az.y)
+    let ez = hx * std.f64.abs(ax.z) + hy * std.f64.abs(ay.z) + hz * std.f64.abs(az.z)
+    Aabb {
+        min: geom.Vec3 { x: obj.center.x - ex, y: obj.center.y - ey, z: obj.center.z - ez }
+        max: geom.Vec3 { x: obj.center.x + ex, y: obj.center.y + ey, z: obj.center.z + ez }
+    }
+}
+
+/// Box volume.
+pub fn Obb.volume(obj: Obb) -> f64 {
+    8.0 * obj.half_extents.x * obj.half_extents.y * obj.half_extents.z
+}
+
+/// Geometric relationship between two placed solids.
+@derive(Copy, Eq)
+pub enum CollisionKind {
+    Clearance
+    Contact
+    InterferenceFit
+    Collision
+    Indeterminate
+}
+
+/// Stable display token.
+pub fn CollisionKind.to_string(obj: CollisionKind) -> str {
+    match obj {
+        CollisionKind.Clearance => "clearance"
+        CollisionKind.Contact => "contact"
+        CollisionKind.InterferenceFit => "interference-fit"
+        CollisionKind.Collision => "collision"
+        CollisionKind.Indeterminate => "indeterminate"
+    }
+}
+
+/// Severity ordering from least to most serious.
+pub fn CollisionKind.severity(obj: CollisionKind) -> u64 {
+    match obj {
+        CollisionKind.Clearance => 0
+        CollisionKind.Contact => 1
+        CollisionKind.InterferenceFit => 2
+        CollisionKind.Collision => 3
+        CollisionKind.Indeterminate => 4
+    }
+}
+
+/// Narrow-phase result for one pair of OBBs.
+@derive(Copy)
+pub struct PairGeometry {
+    pub kind: CollisionKind
+    pub penetration_mm: f64
+    pub separation_mm: f64
+    pub overlap_volume_mm3: f64
+    pub overlap_region: Option<Aabb>
+}
+
+/// Separating-axis test on two oriented boxes using all 15 box axes.
+pub fn classify_obb_pair(a: Obb, b: Obb, tol: TolerancePolicy) -> PairGeometry {
+    let aa = [a.axes.0, a.axes.1, a.axes.2]
+    let ba = [b.axes.0, b.axes.1, b.axes.2]
+    let ha = [a.half_extents.x, a.half_extents.y, a.half_extents.z]
+    let hb = [b.half_extents.x, b.half_extents.y, b.half_extents.z]
+    let delta = b.center.sub(a.center)
+    let axes_to_test: Vec<geom.Vec3> = [aa[0], aa[1], aa[2], ba[0], ba[1], ba[2]]
+    for i in 0..3 {
+        for j in 0..3 {
+            let c = aa[i].cross(ba[j])
+            if c.length() > step.TOL_1E9 {
+                axes_to_test.push(c.normalize())
+            }
+        }
+    }
+    let min_overlap = 1.0e300
+    let separated = false
+    let best_gap = -1.0e300
+    for axis in axes_to_test {
+        let ra = ha[0] * std.f64.abs(aa[0].dot(axis)) +
+            ha[1] * std.f64.abs(aa[1].dot(axis)) +
+            ha[2] * std.f64.abs(aa[2].dot(axis))
+        let rb = hb[0] * std.f64.abs(ba[0].dot(axis)) +
+            hb[1] * std.f64.abs(ba[1].dot(axis)) +
+            hb[2] * std.f64.abs(ba[2].dot(axis))
+        let distance = std.f64.abs(delta.dot(axis))
+        let overlap = ra + rb - distance
+        if overlap < min_overlap {
+            min_overlap = overlap
+        }
+        if overlap < -tol.linear_mm {
+            separated = true
+            let gap = -overlap
+            if gap > best_gap {
+                best_gap = gap
+            }
+        }
+    }
+    let aabb_a = a.aabb()
+    let aabb_b = b.aabb()
+    let overlap_region = aabb_a.intersection(aabb_b)
+    let overlap_volume = match overlap_region.clone() {
+        Option.Some(r) => r.volume()
+        Option.None => 0.0
+    }
+    if separated {
+        let gap = if best_gap > 0.0 { best_gap } else { 0.0 }
+        if gap <= tol.contact_mm {
+            PairGeometry {
+                kind: CollisionKind.Contact
+                penetration_mm: 0.0
+                separation_mm: 0.0
+                overlap_volume_mm3: 0.0
+                overlap_region: Option.None
+            }
+        } else {
+            PairGeometry {
+                kind: CollisionKind.Clearance
+                penetration_mm: 0.0
+                separation_mm: gap
+                overlap_volume_mm3: 0.0
+                overlap_region: Option.None
+            }
+        }
+    } else if min_overlap <= tol.contact_mm {
+        PairGeometry {
+            kind: CollisionKind.Contact
+            penetration_mm: 0.0
+            separation_mm: 0.0
+            overlap_volume_mm3: 0.0
+            overlap_region: Option.None
+        }
+    } else {
+        PairGeometry {
+            kind: CollisionKind.Collision
+            penetration_mm: min_overlap
+            separation_mm: 0.0
+            overlap_volume_mm3: overlap_volume
+            overlap_region
+        }
+    }
+}
+
+/// One component layer placed in world coordinates.
+pub struct PlacedShape {
+    pub instance_name: str
+    pub layer_name: str
+    pub obb: Obb
+}
+
+/// Component-instance pairs whose overlap is an explicitly permitted interference fit.
+pub struct ContactPolicy {
+    pub permitted_interference: Vec<(str, str)>
+}
+
+pub fn ContactPolicy.none() -> ContactPolicy {
+    ContactPolicy { permitted_interference: [] }
+}
+
+/// Returns a policy that also permits the named pair.
+pub fn ContactPolicy.permit(obj: ContactPolicy, a: str, b: str) -> ContactPolicy {
+    let pairs = obj.permitted_interference.clone()
+    pairs.push((a.clone(), b.clone()))
+    ContactPolicy { permitted_interference: pairs }
+}
+
+fn interference_permitted(policy: ContactPolicy, a: str, b: str) -> bool {
+    for pair in policy.permitted_interference {
+        if (pair.0 == a && pair.1 == b) || (pair.0 == b && pair.1 == a) {
+            return true
+        }
+    }
+    false
+}
+
+/// Aggregated relationship between two component instances.
+pub struct CollisionReport {
+    pub instance_a: str
+    pub instance_b: str
+    pub kind: CollisionKind
+    pub penetration_mm: f64
+    pub separation_mm: f64
+    pub overlap_volume_mm3: f64
+    pub overlap_region: Option<Aabb>
+}
+
+/// True for an unintended positive-volume overlap.
+pub fn CollisionReport.is_collision(obj: CollisionReport) -> bool {
+    obj.kind == CollisionKind.Collision
+}
+
+/// True for contact within tolerance.
+pub fn CollisionReport.is_contact(obj: CollisionReport) -> bool {
+    obj.kind == CollisionKind.Contact
+}
+
+/// True for a declared permitted overlap.
+pub fn CollisionReport.is_interference_fit(obj: CollisionReport) -> bool {
+    obj.kind == CollisionKind.InterferenceFit
+}
+
+/// One-line diagnostic.
+pub fn CollisionReport.summary(obj: CollisionReport) -> str {
+    let region_text = match obj.overlap_region {
+        Option.Some(r) => " region=[(${geom.fmt_num(r.min.x)}, ${geom.fmt_num(r.min.y)}, ${geom.fmt_num(r.min.z)})..(${geom.fmt_num(r.max.x)}, ${geom.fmt_num(r.max.y)}, ${geom.fmt_num(r.max.z)})]"
+        Option.None => ""
+    }
+    "${obj.instance_a} vs ${obj.instance_b}: ${obj.kind.to_string()} penetration=${geom.fmt_num(obj.penetration_mm)}mm separation=${geom.fmt_num(obj.separation_mm)}mm overlap_volume<=${geom.fmt_num(obj.overlap_volume_mm3)}mm^3${region_text}"
+}
+
+struct Aggregate {
+    instance_a: str
+    instance_b: str
+    kind: CollisionKind
+    penetration_mm: f64
+    separation_mm: f64
+    overlap_volume_mm3: f64
+    region_min: geom.Vec3
+    region_max: geom.Vec3
+    has_region: bool
+}
+
+fn merge_aggregate(mut agg: Aggregate, p: PairGeometry) {
+    if p.kind.severity() > agg.kind.severity() {
+        agg.kind = p.kind
+        if !(p.kind == CollisionKind.Clearance) {
+            agg.separation_mm = 0.0
+        }
+    }
+    match p.kind {
+        CollisionKind.Collision => {
+            if p.penetration_mm > agg.penetration_mm {
+                agg.penetration_mm = p.penetration_mm
+            }
+            agg.overlap_volume_mm3 = agg.overlap_volume_mm3 + p.overlap_volume_mm3
+        }
+        CollisionKind.Clearance => {
+            if agg.kind == CollisionKind.Clearance {
+                if p.separation_mm < agg.separation_mm {
+                    agg.separation_mm = p.separation_mm
+                }
+            }
+        }
+        _ => ()
+    }
+    match p.overlap_region {
+        Option.Some(r) => {
+            if agg.has_region {
+                agg.region_min = geom.Vec3 {
+                    x: coll_min(agg.region_min.x, r.min.x)
+                    y: coll_min(agg.region_min.y, r.min.y)
+                    z: coll_min(agg.region_min.z, r.min.z)
+                }
+                agg.region_max = geom.Vec3 {
+                    x: coll_max(agg.region_max.x, r.max.x)
+                    y: coll_max(agg.region_max.y, r.max.y)
+                    z: coll_max(agg.region_max.z, r.max.z)
+                }
+            } else {
+                agg.region_min = r.min
+                agg.region_max = r.max
+                agg.has_region = true
+            }
+        }
+        Option.None => ()
+    }
+}
+
+fn aabb_gap(a: Aabb, b: Aabb) -> f64 {
+    let dx = coll_max(coll_max(a.min.x - b.max.x, b.min.x - a.max.x), 0.0)
+    let dy = coll_max(coll_max(a.min.y - b.max.y, b.min.y - a.max.y), 0.0)
+    let dz = coll_max(coll_max(a.min.z - b.max.z, b.min.z - a.max.z), 0.0)
+    std.f64.sqrt(dx * dx + dy * dy + dz * dz)
+}
+
+fn coll_max(a: f64, b: f64) -> f64 {
+    if a > b { a } else { b }
+}
+
+fn coll_min(a: f64, b: f64) -> f64 {
+    if a < b { a } else { b }
+}
+
+fn find_aggregate(aggs: Vec<Aggregate>, a: str, b: str) -> Option<u64> {
+    let n = aggs.len()
+    for i in 0..n {
+        if aggs[i].instance_a == a && aggs[i].instance_b == b {
+            return Option.Some(i)
+        }
+    }
+    Option.None
+}
+
+/// Validates every pair of distinct component instances, aggregating per instance pair.
+pub fn pair_reports(    shapes: Vec<PlacedShape>, tol: TolerancePolicy, policy: ContactPolicy,
+) -> Vec<CollisionReport> {
+    let out: Vec<CollisionReport> = []
+    if shapes.len() < 2 {
+        return out
+    }
+    let aggregates: Vec<Aggregate> = []
+    let aabbs: Vec<Aabb> = []
+    for s in shapes {
+        aabbs.push(s.obb.aabb())
+    }
+    let n = shapes.len()
+    for i in 0..n {
+        for j in (i + 1)..n {
+            if shapes[i].instance_name == shapes[j].instance_name {
+                continue
+            }
+            let broad = aabbs[i].overlaps(aabbs[j], tol.linear_mm)
+            let pg = if broad {
+                classify_obb_pair(shapes[i].obb, shapes[j].obb, tol)
+            } else {
+                PairGeometry {
+                    kind: CollisionKind.Clearance
+                    penetration_mm: 0.0
+                    separation_mm: aabb_gap(aabbs[i], aabbs[j])
+                    overlap_volume_mm3: 0.0
+                    overlap_region: Option.None
+                }
+            }
+            match find_aggregate(aggregates, shapes[i].instance_name, shapes[j].instance_name) {
+                Option.None => {
+                    let region_min = match pg.overlap_region {
+                        Option.Some(r) => r.min
+                        Option.None => geom.Vec3.zero()
+                    }
+                    let region_max = match pg.overlap_region {
+                        Option.Some(r) => r.max
+                        Option.None => geom.Vec3.zero()
+                    }
+                    aggregates.push(Aggregate {
+                        instance_a: shapes[i].instance_name.clone()
+                        instance_b: shapes[j].instance_name.clone()
+                        kind: pg.kind
+                        penetration_mm: pg.penetration_mm
+                        separation_mm: pg.separation_mm
+                        overlap_volume_mm3: pg.overlap_volume_mm3
+                        region_min
+                        region_max
+                        has_region: pg.overlap_region.is_some()
+                    })
+                }
+                Option.Some(k) => merge_aggregate(mut aggregates[k], pg)
+            }
+        }
+    }
+    for agg in move aggregates {
+        let kind = if agg.kind == CollisionKind.Collision &&
+            interference_permitted(policy, agg.instance_a, agg.instance_b) {
+            CollisionKind.InterferenceFit
+        } else {
+            agg.kind
+        }
+        let overlap_region: Option<Aabb> = if agg.has_region {
+            Option.Some(Aabb { min: agg.region_min, max: agg.region_max })
+        } else {
+            Option.None
+        }
+        out.push(CollisionReport {
+            instance_a: agg.instance_a
+            instance_b: agg.instance_b
+            kind
+            penetration_mm: agg.penetration_mm
+            separation_mm: agg.separation_mm
+            overlap_volume_mm3: agg.overlap_volume_mm3
+            overlap_region
+        })
+    }
+    out
+}
+
+/// Convenience wrapper using the default tolerances and an empty contact policy.
+pub fn pair_reports_default(shapes: Vec<PlacedShape>) -> Vec<CollisionReport> {
+    pair_reports(shapes, TolerancePolicy.default(), ContactPolicy.none())
+}

@@ -256,6 +256,14 @@ pub fn Joint.with_gear_reduction(
     j.with_mimic(JointMimic.new(driver_joint, mult, offset))
 }
 
+/// Couples this joint to `driver_joint` with `<mimic>` multiplier and offset:
+/// `q_this = multiplier * q_driver + offset`.
+pub fn Joint.mimic_joint(
+    move j: Joint, move driver_joint: str, multiplier: f64, offset: f64,
+) -> Joint {
+    j.with_mimic(JointMimic.new(driver_joint, multiplier, offset))
+}
+
 /// One joint entry in a transmission.
 @derive(Show)
 pub struct TransmissionJoint {

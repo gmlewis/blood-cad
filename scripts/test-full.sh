@@ -22,7 +22,7 @@ trap cleanup EXIT
 
 blood check
 blood lint
-blood test pkg/geom pkg/sketch pkg/step pkg/mechanisms pkg/urdf pkg/brep pkg/cad pkg/components pkg/view pkg/cli templates/starter
+blood test pkg/geom pkg/sketch pkg/step pkg/collision pkg/mechanisms pkg/urdf pkg/brep pkg/cad pkg/components pkg/view pkg/cli templates/starter
 
 echo "== examples"
 blood run bracket.main -- --info --step "$tmp/bracket.step" --svg "$tmp/bracket.svg"
@@ -79,7 +79,7 @@ if blood run bracket.main -- --bogus --json-errors 2> "$tmp/err.json"; then
     echo "expected usage failure" >&2; exit 1
 fi
 grep -q "gmlewis/cad/error@1" "$tmp/err.json"
-grep -q '"code":"cli_error"' "$tmp/err.json"
+grep -q '"code":"unknown_flag"' "$tmp/err.json"
 if blood run bracket.main -- --bogus 2> /dev/null; then
     echo "expected usage failure" >&2; exit 1
 fi
@@ -98,6 +98,28 @@ grep -q "(0.0, 0.0, -4.0)" "$tmp/holes.txt"
 grep -q "holes: 0 error(s)" "$tmp/holes.err"
 if blood run bracket.main -- --audit 2> /dev/null; then
     echo "expected --audit to be rejected for raw designs" >&2; exit 1
+fi
+blood run flange.main -- --collisions > "$tmp/coll.out" 2> "$tmp/coll.err"
+grep -q "collision analysis:" "$tmp/coll.err"
+! grep -q "ISO-10303-21" "$tmp/coll.out"
+if blood run flange.main -- --rl-task "$tmp/rl.json" --json-errors 2> "$tmp/rl.err"; then
+    echo "expected --rl-task without a task to fail" >&2; exit 1
+fi
+grep -q '"code":"no_rl_task"' "$tmp/rl.err"
+blood run flange.main -- --detail simplified --assembly-detail simplified --threads helical --step "$tmp/detail.step"
+test -s "$tmp/detail.step"
+if blood run flange.main -- --detail chunky 2> /dev/null; then
+    echo "expected invalid --detail to fail" >&2; exit 1
+fi
+if blood run flange.main -- --threads bogus 2> /dev/null; then
+    echo "expected invalid --threads to fail" >&2; exit 1
+fi
+if blood run flange.main -- --blend 2> "$tmp/blend.err"; then
+    echo "expected --blend without a path to fail" >&2; exit 1
+fi
+grep -q -- "--blend out.py" "$tmp/blend.err"
+if blood run flange.main -- --3mf --bundle "$tmp/bundle" 2> /dev/null; then
+    echo "expected --3mf with --bundle to fail" >&2; exit 1
 fi
 blood run templates/starter -- --check > "$tmp/check.out" 2> "$tmp/check.err"
 test ! -s "$tmp/check.out"

@@ -50,8 +50,13 @@ pub fn Origin.rpy_deg(rx_deg: f64, ry_deg: f64, rz_deg: f64) -> Origin {
     }
 }
 
+/// True when every translation and rotation component is within 1e-12 of zero.
+pub fn Origin.is_identity(o: Origin) -> bool {
+    o.is_identity_tol(1.0e-12)
+}
+
 /// True when both translation length and rotation vector length are within `tol`.
-pub fn Origin.is_identity(o: Origin, tol: f64) -> bool {
+pub fn Origin.is_identity_tol(o: Origin, tol: f64) -> bool {
     o.xyz.length() <= tol && o.rpy.length() <= tol
 }
 

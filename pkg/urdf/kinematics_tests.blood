@@ -1,0 +1,200 @@
+namespace urdf
+
+fn fk_ref_approx(a: geom.Transform, b: geom.Transform) -> bool {
+    let d = a.trans.sub(b.trans).length()
+    let e = a.rot.to_euler_deg().sub(b.rot.to_euler_deg()).length()
+    d <= 1.0e-9 && e <= 1.0e-7
+}
+
+/// Independent fixed-point scan reference for forward kinematics.
+fn fk_scan_reference(robot: Robot, joint_positions: Map<str, f64>) -> Map<str, geom.Transform> {
+    let q = Map.new<str, f64>()
+    for j in robot.joints {
+        match j.mimic {
+            Option.None => q.insert(j.name.clone(), joint_positions.lookup(j.name.clone()) ?? 0.0)
+            Option.Some(_) => ()
+        }
+    }
+    for _ in 0..robot.joints.len() + 1 {
+        for j in robot.joints {
+            match j.mimic {
+                Option.Some(m) => match q.lookup(m.joint.clone()) {
+                    Option.Some(qd) => q.insert(j.name.clone(), m.multiplier * qd + m.offset)
+                    Option.None => ()
+                }
+                Option.None => ()
+            }
+        }
+    }
+    let poses = Map.new<str, geom.Transform>()
+    for l in robot.links {
+        let is_child = false
+        for j in robot.joints {
+            if j.child == l.name {
+                is_child = true
+            }
+        }
+        if !is_child {
+            poses.insert(l.name.clone(), geom.Transform.identity())
+        }
+    }
+    let progress = true
+    let guard = 0
+    while progress && guard < robot.joints.len() + 2 {
+        progress = false
+        guard = guard + 1
+        for j in robot.joints {
+            match poses.lookup(j.parent.clone()) {
+                Option.Some(tp) => {
+                    if poses.lookup(j.child.clone()).is_none() {
+                        let t_origin = j.origin.to_transform()
+                        let qj = q.lookup(j.name.clone()) ?? 0.0
+                        let axis = j.axis.normalize()
+                        let motion = match j.joint_type {
+                            JointType.Revolute | JointType.Continuous => geom.Transform {
+                                rot: geom.Mat3.from_axis_angle_deg(axis, geom.rad_to_deg(qj))
+                                trans: geom.Vec3.zero()
+                            }
+                            JointType.Prismatic => geom.Transform {
+                                rot: geom.Mat3.identity()
+                                trans: axis.scale(qj)
+                            }
+                            _ => geom.Transform.identity()
+                        }
+                        poses.insert(j.child.clone(), tp.compose(t_origin.compose(motion)))
+                        progress = true
+                    }
+                }
+                Option.None => ()
+            }
+        }
+    }
+    for l in robot.links {
+        if poses.lookup(l.name.clone()).is_none() {
+            poses.insert(l.name.clone(), geom.Transform.identity())
+        }
+    }
+    poses
+}
+
+fn assert_fk_matches_scan(robot: Robot, q: Map<str, f64>) {
+    let reference = fk_scan_reference(robot, q)
+    let actual = robot.forward_kinematics(q)
+    assert reference.keys_view().len() == actual.keys_view().len()
+    let keys = reference.keys_view()
+    for i in 0..keys.len() {
+        let name = keys[i].clone()
+        let r = reference.lookup(name.clone()) ?? geom.Transform.identity()
+        let a = actual.lookup(name.clone()) ?? geom.Transform.identity()
+        assert fk_ref_approx(r, a)
+    }
+}
+
+test "Forward kinematics reversed chain, chained mimics and root order" {
+    let robot = Robot.new("chain")
+    for i in 0..65 {
+        robot = robot.add_link(Link.new("l${i}"))
+    }
+    robot = robot.add_link(Link.new("isolated"))
+    for k in 0..64 {
+        let i = 63 - k
+        let j = Joint.revolute(
+            "j${i}", "l${i}", "l${i + 1}",
+            JointLimit.new(Option.None, Option.None, 1.0, 1.0),
+        ).with_origin(Origin.new(geom.Vec3 { x: 0.01, y: 0.0, z: 0.0 }, geom.Vec3.zero()))
+        if i == 0 {
+            robot = robot.add_joint(j)
+        } else {
+            robot = robot.add_joint(j.mimic_joint("j${i - 1}", 0.5, 0.001))
+        }
+    }
+    let q = Map.new<str, f64>()
+    q.insert("j0", 0.75)
+    assert_fk_matches_scan(robot, q)
+}
+
+test "Forward kinematics preserves fallback for competing parents and unresolved mimics" {
+    let robot = Robot.new("ambiguous")
+        .add_links([Link.new("a"), Link.new("b"), Link.new("c")])
+        .add_joints([
+            Joint.fixed("j1", "a", "c").with_origin(
+                Origin.new(geom.Vec3 { x: 1.0, y: 0.0, z: 0.0 }, geom.Vec3.zero())),
+            Joint.fixed("j2", "b", "c").with_origin(
+                Origin.new(geom.Vec3 { x: 2.0, y: 0.0, z: 0.0 }, geom.Vec3.zero())),
+        ])
+    let extra: Vec<Joint> = []
+    for i in 0..20 {
+        extra.push(Joint.fixed("extra${i}", "a", "extra${i}"))
+    }
+    let ambiguous = robot.add_joints(extra)
+    let poses = ambiguous.forward_kinematics(Map.new<str, f64>())
+    let c_pose = poses.lookup("c") ?? geom.Transform.identity()
+    assert c_pose.trans.x == 1.0
+    assert_fk_matches_scan(ambiguous, Map.new<str, f64>())
+    let cycle = Robot.new("unresolved")
+        .add_links([Link.new("a"), Link.new("b"), Link.new("c")])
+        .add_joints([
+            Joint.revolute("j1", "a", "b", JointLimit.new(Option.None, Option.None, 1.0, 1.0))
+                .mimic_joint("j2", 1.0, 0.0),
+            Joint.revolute("j2", "b", "c", JointLimit.new(Option.None, Option.None, 1.0, 1.0))
+                .mimic_joint("j1", 1.0, 0.0),
+        ])
+    let q = Map.new<str, f64>()
+    q.insert("j1", 9.0)
+    assert_fk_matches_scan(cycle.add_joints(extra), q)
+}
+
+test "a reachable link keeps its origin when its mimic driver is missing" {
+    let links: Vec<Link> = []
+    for i in 0..16 {
+        links.push(Link.new("pad${i}"))
+    }
+    let joints: Vec<Joint> = []
+    for i in 0..16 {
+        joints.push(Joint.fixed("fixed${i}", "base", "pad${i}"))
+    }
+    let slide = Joint.prismatic("slide", "base", "tool", JointLimit.new(Option.None, Option.None, 1.0, 1.0))
+        .with_origin(Origin.new(geom.Vec3 { x: 1.0, y: 2.0, z: 3.0 }, geom.Vec3.zero()))
+        .with_axis(geom.Vec3.unit_y())
+        .mimic_joint("missing", 2.0, 4.0)
+    let robot = Robot.new("missing_driver")
+        .add_links([Link.new("base"), Link.new("tool")])
+        .add_links(links)
+        .add_joints(joints)
+        .add_joint(slide)
+    let q = Map.new<str, f64>()
+    q.insert("slide", 9.0)
+    let poses = robot.forward_kinematics(q)
+    let tool = poses.lookup("tool") ?? geom.Transform.identity()
+    assert std.f64.abs(tool.trans.x - 1.0) < 1.0e-12
+    assert std.f64.abs(tool.trans.y - 2.0) < 1.0e-12
+    assert std.f64.abs(tool.trans.z - 3.0) < 1.0e-12
+    assert_fk_matches_scan(robot, q)
+}
+
+test "kinematics matches the scan on interleaved trees and unresolved components" {
+    for seed in 0..48 {
+        let links: Vec<Link> = []
+        for i in 0..34 {
+            links.push(Link.new("l${i}"))
+        }
+        let joints: Vec<Joint> = []
+        for k in 0..31 {
+            let i = (11 * k + seed) % 31 + 1
+            let parent = if i % 9 == 0 { "missing" } else { "l${(i - 1) / 2}" }
+            let j = Joint.prismatic("j${i}", parent, "l${i}",
+                JointLimit.new(Option.None, Option.None, 1.0, 1.0))
+                .with_axis(geom.Vec3.unit_y())
+            if i % 3 != 1 {
+                joints.push(j.mimic_joint("j${i - 1}", 0.5, 0.01))
+            } else {
+                joints.push(j)
+            }
+        }
+        let robot = Robot.new("branches").add_links(links).add_joints(joints)
+        let q = Map.new<str, f64>()
+        q.insert("j1", 0.5)
+        q.insert("j4", 0.3)
+        assert_fk_matches_scan(robot, q)
+    }
+}

@@ -1,0 +1,214 @@
+namespace cad
+
+fn rl_has(warnings: Vec<str>, needle: str) -> bool {
+    for warning in warnings {
+        if warning.contains(needle) {
+            return true
+        }
+    }
+    false
+}
+
+fn rl_fixture() -> Component {
+    let arm_limit = urdf.JointLimit.new(Option.Some(-1.0), Option.Some(1.0), 30.0, 5.0)
+    let base = Component.new("base")
+        .add_body(BodyPart.box_mm("base_body", 40.0, 30.0, 20.0))
+        .attach(
+            "arm_joint", "origin",
+            Component.new("arm").add_body(BodyPart.box_mm("arm_body", 30.0, 10.0, 10.0)),
+            "origin",
+            JointSpec.revolute(arm_limit),
+        )
+        .attach(
+            "wheel_joint", "origin",
+            Component.new("wheel").add_body(BodyPart.box_mm("wheel_body", 20.0, 20.0, 20.0)),
+            "origin",
+            JointSpec.continuous_limit(20.0, 30.0),
+        )
+    base
+        .add_control_binding(ControlBinding.new("arm_joint").with_actuator("arm_drive").with_channel("can0:1"))
+        .add_control_binding(ControlBinding.new("wheel_joint").with_actuator("wheel_drive").with_channel("can0:2"))
+}
+
+fn rl_spec() -> RlTaskSpec {
+    let scales = Map.new<str, f64>()
+    scales.insert("arm_joint", 0.5)
+    scales.insert("wheel_joint", 4.0)
+    RlTaskSpec.new()
+        .with_kind(RlTaskKind.Balance)
+        .with_control_dt_s(0.01)
+        .with_episode_len_s(10.0)
+        .with_target_base_height_m(0.3)
+        .with_target_vel_x_mps(0.5)
+        .with_termination_tilt_deg(55.0)
+        .with_termination_min_z_m(0.15)
+        .with_imu_link("base")
+        .with_wheel_links(["wheel"])
+        .with_hip_joints(["arm_joint"])
+        .with_wheel_joints(["wheel_joint"])
+        .with_action_scales(scales)
+        .with_domain_rand(DomainRandSpec.new().with_push_impulse_ns(2.0).with_obs_noise_std(0.01))
+}
+
+test "rl task json exposes actuators, obs, action, rewards, and domain rand" {
+    let positions = Map.new<str, f64>()
+    positions.insert("arm_joint", 0.25)
+    let json = rl_fixture().with_rl_task(rl_spec()).rl_task_json(positions)
+    assert json.contains("\"schema\":\"gmlewis/cad/rl-task@1\"")
+    assert json.contains("\"kind\":\"balance\"")
+    assert json.contains("\"mjcf_path\":\"bundle/mjcf/base.xml\"")
+    assert json.contains("\"control_dt_s\":0.01")
+    assert json.contains("\"actuators\":[{\"joint\":\"arm_joint\",\"name\":\"arm_drive\",\"kind\":\"position\",\"ctrl_min\":-1,\"ctrl_max\":1,\"scale\":0.5,\"kp\":70,\"kv\":3,\"forcerange\":30},{\"joint\":\"wheel_joint\",\"name\":\"wheel_drive\",\"kind\":\"velocity\",\"ctrl_min\":-30,\"ctrl_max\":30,\"scale\":4,\"kv\":2,\"forcerange\":20}]")
+    assert json.contains("\"home_qpos\":{\"arm_joint\":0.25}")
+    assert json.contains("\"obs_spec\":{\"base_height\":1,\"projected_gravity\":3,\"base_ang_vel\":3,\"base_lin_vel\":3,\"joint_pos\":2,\"joint_vel\":2,\"prev_action\":2,\"dim\":16}")
+    assert json.contains("\"action_spec\":{\"dim\":2,\"joints\":")
+    assert json.contains("\"rewards\":{\"forward_vel\":1,\"target_height\":1,\"upright\":1,\"energy\":-0.01,\"smoothness\":-0.01,\"alive\":0.5}")
+    assert json.contains("\"domain_rand\":{\"mass_scale_range\":[0.9,1.1],\"friction_range\":[0.7,1.3],\"kp_scale_range\":[0.9,1.1],\"push_impulse_ns\":2,\"obs_noise_std\":0.01}")
+    assert json.contains("\"motion_names\":[]")
+    assert !json.contains("\"motions_path\"")
+}
+
+test "rl task json is null when no task is attached" {
+    assert Component.new("bare").rl_task_json_default() == "null"
+}
+
+test "rl task validation accepts a consistent spec" {
+    let warnings = rl_fixture().with_rl_task(rl_spec()).assembly_checks(PrintBedSpec.default())
+    let rl_warnings: Vec<str> = []
+    for warning in warnings {
+        if warning.contains("rl task") {
+            rl_warnings.push(warning.clone())
+        }
+    }
+    assert rl_warnings.len() == 0
+}
+
+test "rl task validation rejects invalid timing, actuators, and names" {
+    let scales = Map.new<str, f64>()
+    scales.insert("ghost_scale", 1.0)
+    let bad = RlTaskSpec.new()
+        .with_control_dt_s(0.0)
+        .with_imu_link("ghost_imu")
+        .with_hip_joints(["ghost_joint"])
+        .with_action_scales(scales)
+    let warnings = rl_fixture().with_rl_task(bad).assembly_checks(PrintBedSpec.default())
+    assert rl_has(warnings, "control_dt_s must be > 0")
+    assert rl_has(warnings, "hip joint 'ghost_joint' is not a commandable joint")
+    assert rl_has(warnings, "action scale refers to unknown joint 'ghost_scale'")
+    assert rl_has(warnings, "imu link 'ghost_imu' is not a robot link")
+    let no_bindings = Component.new("bare")
+        .add_body(BodyPart.box_mm("body", 10.0, 10.0, 10.0))
+        .with_rl_task(RlTaskSpec.new())
+    let warnings2 = no_bindings.assembly_checks(PrintBedSpec.default())
+    let has_no_actuators = for warning in warnings2 {
+        if warning.contains("no commandable actuators") {
+            break true
+        }
+    } else {
+        false
+    }
+    assert has_no_actuators
+}
+
+test "build package emits rl_task.json only when a task is attached" {
+    provide { kernel.Solidcore } {
+        let comp = rl_fixture().with_rl_task(rl_spec())
+        let files = comp.build_package_files("demo", PrintBedSpec.default(), Map.new<str, f64>())?
+        let found = ""
+        for file in files {
+            if file.path == "rl_task.json" {
+                found = file.content.clone()
+            }
+        }
+        assert found != ""
+        assert found.contains("\"schema\":\"gmlewis/cad/rl-task@1\"")
+        assert found.contains("\"kind\":\"balance\"")
+        let plain_files = rl_fixture().build_package_files("demo", PrintBedSpec.default(), Map.new<str, f64>())?
+        let named = for file in plain_files {
+            if file.path == "rl_task.json" {
+                break true
+            }
+        } else {
+            false
+        }
+        assert !named
+    }
+}
+
+test "detail levels parse and rank" {
+    assert parse_detail_level("simplified") == Option.Some(DetailLevel.Simplified)
+    assert parse_detail_level("detailed") == Option.Some(DetailLevel.Detailed)
+    assert parse_detail_level("fully-modeled") == Option.Some(DetailLevel.FullyModeled)
+    assert parse_detail_level("chunky") == Option.None
+    assert DetailLevel.Simplified.rank() < DetailLevel.Detailed.rank()
+    assert DetailLevel.Detailed.rank() < DetailLevel.FullyModeled.rank()
+    assert DetailLevel.name(DetailLevel.FullyModeled) == "fully-modeled"
+}
+
+test "threads representation parses and detail policy resolves" {
+    assert parse_thread_rep("none") == Option.Some(ThreadRepresentation.ThreadNone)
+    assert parse_thread_rep("cosmetic") == Option.Some(ThreadRepresentation.Cosmetic)
+    assert parse_thread_rep("helical") == Option.Some(ThreadRepresentation.Helical)
+    assert parse_thread_rep("bogus") == Option.None
+    assert ThreadRepresentation.Helical.name() == "helical"
+    let simplified = DetailPolicy.for_level(DetailLevel.Simplified)
+    assert simplified.threads == ThreadRepresentation.ThreadNone
+    assert simplified.circle_segments == 48
+    assert !simplified.include_small_features
+    let full = DetailPolicy.for_level(DetailLevel.FullyModeled)
+    assert full.threads == ThreadRepresentation.Helical
+    assert full.segments_per_turn == 24
+    assert full.circle_segments == 64
+    let overridden = full.with_threads(ThreadRepresentation.Cosmetic)
+    assert overridden.threads == ThreadRepresentation.Cosmetic
+    assert overridden.level == DetailLevel.FullyModeled
+}
+
+fn detail_cap_fixture() -> Component {
+    let tagged = BodyPart.box_mm("tagged_body", 8.0, 8.0, 8.0).with_part(
+        PartMeta.new("TAGGED-1").with_process("print").with_detail(DetailLevel.FullyModeled))
+    let plain = BodyPart.box_mm("plain_body", 8.0, 8.0, 8.0).with_part(
+        PartMeta.new("PLAIN-1").with_process("print"))
+    Component.new("cap_fixture").add_body(tagged).add_body(plain)
+}
+
+test "a FullyModeled-tagged body is absent from the capped assembly design" {
+    let comp = detail_cap_fixture()
+    let full = comp.to_design()
+    assert full.nodes.len() == 2
+    let capped = comp.to_design_cap(Option.Some(DetailLevel.Simplified))
+    assert capped.nodes.len() == 1
+    assert capped.nodes[0].name.contains("plain_body")
+    let detailed = comp.to_design_cap(Option.Some(DetailLevel.Detailed))
+    assert detailed.nodes.len() == 1
+    assert detailed.nodes[0].name.contains("plain_body")
+    let fully = comp.to_design_cap(Option.Some(DetailLevel.FullyModeled))
+    assert fully.nodes.len() == 2
+}
+
+test "the printable part set is unaffected by the assembly detail cap" {
+    let comp = detail_cap_fixture()
+    let parts = comp.printable_parts()
+    let names: Vec<str> = []
+    for part in parts {
+        names.push(part.part_number.clone())
+    }
+    names.sort()
+    assert names == ["PLAIN-1", "TAGGED-1"]
+    let exploded = comp.to_exploded_design_cap(1.0, Option.Some(DetailLevel.Simplified))
+    assert exploded.nodes.len() == 1
+}
+
+test "an untagged body survives any cap" {
+    let comp = detail_cap_fixture()
+    let capped = comp.to_design_cap(Option.Some(DetailLevel.Simplified))
+    let survives = for n in capped.nodes {
+        if n.name.contains("plain_body") {
+            break true
+        }
+    } else {
+        false
+    }
+    assert survives
+    assert body_passes_detail_cap(BodyPart.box_mm("x", 1.0, 1.0, 1.0), Option.Some(DetailLevel.Simplified))
+}

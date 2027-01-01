@@ -490,5 +490,9 @@ pub fn Component.build_package_files(
             part.design.to_step_text()?,
         ))
     }
+    match c.rl_task {
+        Option.Some(_) => files.push(BuildFile.new("rl_task.json", c.rl_task_json(joint_positions)))
+        Option.None => ()
+    }
     files
 }

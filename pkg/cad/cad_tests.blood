@@ -1585,3 +1585,61 @@ test "build manifest handles an empty component" {
     assert manifest.contains("BOM lines | 0")
     assert manifest.contains("Hardware warnings | 0")
 }
+
+test "collision: separated bodies report clearance and no collision" {
+    let base = Component.new("base").add_body(BodyPart.box_mm("base_body", 20.0, 20.0, 20.0))
+    let child = Component.new("child").add_body(BodyPart.box_mm("child_body", 10.0, 10.0, 10.0))
+    let comp = base.attach("child_joint", "origin", child, "origin", JointSpec.fixed().with_offset(50.0, 0.0))
+    let empty: Map<str, f64> = Map.new()
+    assert comp.collision_checks_default(empty).len() == 0
+    let reports = comp.collision_reports_default(empty)
+    assert reports.len() > 0
+    let text = comp.collision_report_text_default(empty)
+    assert text.contains("0 collision(s)")
+}
+
+test "collision: overlapping bodies report a collision" {
+    let base = Component.new("base").add_body(BodyPart.box_mm("base_body", 20.0, 20.0, 20.0))
+    let child = Component.new("child").add_body(BodyPart.box_mm("child_body", 10.0, 10.0, 10.0))
+    let comp = base.attach("child_joint", "origin", child, "origin", JointSpec.fixed())
+    let empty: Map<str, f64> = Map.new()
+    let warnings = comp.collision_checks_default(empty)
+    assert warnings.len() == 1
+    assert warnings[0].contains("COLLISION") || warnings[0].contains("collision")
+    let text = comp.collision_report_text_default(empty)
+    assert text.contains("1 collision(s)")
+}
+
+test "collision: bodies in one link are not cross-reported" {
+    let comp = Component.new("part")
+        .add_body(BodyPart.box_mm("body_a", 20.0, 20.0, 20.0))
+        .add_body(BodyPart.box_mm("body_b", 10.0, 10.0, 10.0))
+    let empty: Map<str, f64> = Map.new()
+    assert comp.collision_checks_default(empty).len() == 0
+}
+
+test "collision: placed shapes carry world poses" {
+    let base = Component.new("base").add_body(BodyPart.box_mm("base_body", 20.0, 20.0, 20.0))
+    let child = Component.new("child").add_body(BodyPart.box_mm("child_body", 10.0, 10.0, 10.0))
+    let comp = base.attach("child_joint", "origin", child, "origin", JointSpec.fixed().with_offset(50.0, 0.0))
+    let empty: Map<str, f64> = Map.new()
+    let shapes = comp.placed_shapes(empty)
+    assert shapes.len() == 2
+    let child_shape = shapes[1]
+    assert child_shape.obb.center.z > 40.0
+}
+
+test "inspect json interference summary reports overlapping and clear pairs" {
+    let base = Component.new("base").add_body(BodyPart.box_mm("base_body", 20.0, 20.0, 20.0))
+    let child = Component.new("child").add_body(BodyPart.box_mm("child_body", 10.0, 10.0, 10.0))
+    let overlapping = base.clone().attach("j", "origin", child.clone(), "origin", JointSpec.fixed())
+    let json = overlapping.inspect_json()
+    assert json.contains("\"interference_summary\": {\"collisions\": 1, \"contacts\": 0")
+    assert json.contains("\"pairs\": [{\"a\": \"base\", \"b\": \"child\", \"volume_mm3\": 1000}]")
+    assert json.contains("\"min_clearance_mm\": null")
+    let separated = base.attach("j", "origin", child, "origin", JointSpec.fixed().with_offset(50.0, 0.0))
+    let sep_json = separated.inspect_json()
+    assert sep_json.contains("\"interference_summary\": {\"collisions\": 0, \"contacts\": 0")
+    assert sep_json.contains("\"pairs\": []")
+    assert sep_json.contains("\"min_clearance_mm\": 35")
+}

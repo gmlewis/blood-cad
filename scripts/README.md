@@ -1,0 +1,12 @@
+# Scripts
+
+| Script | Purpose |
+| --- | --- |
+| `build-kernel.sh` | Build the Rust SolidCore bridge into `pkg/kernel/vendor/lib/libbloodcad_kernel.a` (honors `SOLIDCORE_ROOT`; default `../storytold/solidcraft`). |
+| `build-gpui.sh` | Fetch/build the public `gmlewis/blood-gpui` shim into `pkg/kernel/vendor/lib/libgpui_shim.a`. |
+| `new-example.sh` | Scaffold a new design package from `templates/starter`. |
+| `test-all.sh` | Fast gate: `blood check`, `blood lint`, and core package tests. |
+| `test-full.sh` | Full gate: all package tests, examples, studios, generated designs, CLI contract, and optional SolidCraft snapshot. |
+
+No Python scripts are used in this repository. Optional external tools (`solidcraft-cli`,
+Blender CLI) are checked at runtime and reported as errors when missing.

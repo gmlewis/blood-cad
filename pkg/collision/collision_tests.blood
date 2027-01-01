@@ -1,0 +1,144 @@
+namespace collision
+
+fn unit_box(half: f64) -> Obb {
+    Obb {
+        center: geom.Vec3.zero()
+        half_extents: geom.Vec3 { x: half, y: half, z: half }
+        axes: (geom.Vec3.unit_x(), geom.Vec3.unit_y(), geom.Vec3.unit_z())
+    }
+}
+
+fn translated_box(base: Obb, x: f64) -> Obb {
+    Obb {
+        center: geom.Vec3 { x: base.center.x + x, y: base.center.y, z: base.center.z }
+        half_extents: base.half_extents
+        axes: base.axes
+    }
+}
+
+test "identical boxes collide with full penetration" {
+    let a = unit_box(5.0)
+    let b = unit_box(5.0)
+    let result = classify_obb_pair(a, b, TolerancePolicy.default())
+    assert result.kind == CollisionKind.Collision
+    assert std.f64.abs(result.penetration_mm - 10.0) < 1.0e-9
+}
+
+test "face-sharing boxes are contact, not collision" {
+    let a = unit_box(5.0)
+    let b = translated_box(a, 10.0)
+    let result = classify_obb_pair(a, b, TolerancePolicy.default())
+    assert result.kind == CollisionKind.Contact
+    assert result.penetration_mm == 0.0
+}
+
+test "separated boxes report a positive clearance gap" {
+    let a = unit_box(5.0)
+    let b = translated_box(a, 12.0)
+    let result = classify_obb_pair(a, b, TolerancePolicy.default())
+    assert result.kind == CollisionKind.Clearance
+    assert std.f64.abs(result.separation_mm - 2.0) < 1.0e-9
+}
+
+test "one millimeter of envelope overlap is a collision" {
+    let a = unit_box(5.0)
+    let b = translated_box(a, 9.0)
+    let result = classify_obb_pair(a, b, TolerancePolicy.default())
+    assert result.kind == CollisionKind.Collision
+    assert std.f64.abs(result.penetration_mm - 1.0) < 1.0e-9
+}
+
+test "narrow phase rejects an AABB false positive" {
+    let a = Obb {
+        center: geom.Vec3 { x: 5.0, y: 0.0, z: 0.0 }
+        half_extents: geom.Vec3 { x: 5.0, y: 0.4, z: 0.4 }
+        axes: (geom.Vec3.unit_x(), geom.Vec3.unit_y(), geom.Vec3.unit_z())
+    }
+    let c = 0.7071067811865476
+    let b = Obb {
+        center: geom.Vec3 { x: 12.5, y: 1.0, z: 0.0 }
+        half_extents: geom.Vec3 { x: 5.0, y: 0.4, z: 0.4 }
+        axes: (
+            geom.Vec3 { x: c, y: c, z: 0.0 },
+            geom.Vec3 { x: -c, y: c, z: 0.0 },
+            geom.Vec3.unit_z()
+        )
+    }
+    assert a.aabb().overlaps(b.aabb(), 0.0)
+    let result = classify_obb_pair(a, b, TolerancePolicy.default())
+    assert result.kind == CollisionKind.Clearance
+    assert result.separation_mm > 0.3
+}
+
+test "OBB from placement applies rotation and translation" {
+    let placement = geom.Transform.from_euler_deg(0.0, 0.0, 90.0).with_translation(10.0, 20.0, 30.0)
+    let obb = Obb.from_placement(placement, (-1.0, 1.0, -2.0, 2.0, 0.0, 4.0))
+    let box = obb.aabb()
+    assert std.f64.abs(box.min.x - 8.0) < 1.0e-9
+    assert std.f64.abs(box.max.x - 12.0) < 1.0e-9
+    assert std.f64.abs(box.min.y - 19.0) < 1.0e-9
+    assert std.f64.abs(box.max.y - 21.0) < 1.0e-9
+    assert std.f64.abs(box.min.z - 30.0) < 1.0e-9
+    assert std.f64.abs(box.max.z - 34.0) < 1.0e-9
+}
+
+test "declared interference fit is classified separately" {
+    let a = PlacedShape { instance_name: "hub", layer_name: "body", obb: unit_box(5.0) }
+    let b = PlacedShape { instance_name: "shaft", layer_name: "body", obb: translated_box(unit_box(5.0), 9.0) }
+    let plain = pair_reports([a.clone(), b.clone()], TolerancePolicy.default(), ContactPolicy.none())
+    assert plain.len() == 1
+    assert plain[0].kind == CollisionKind.Collision
+    let policy = ContactPolicy.none().permit("hub", "shaft")
+    let declared = pair_reports([a, b], TolerancePolicy.default(), policy)
+    assert declared.len() == 1
+    assert declared[0].kind == CollisionKind.InterferenceFit
+    assert declared[0].is_interference_fit()
+    assert declared[0].penetration_mm > 0.0
+}
+
+test "an upgraded collision report has zero separation" {
+    let shapes: Vec<PlacedShape> = [
+        PlacedShape { instance_name: "A", layer_name: "a1", obb: unit_box(5.0) }
+        PlacedShape { instance_name: "A", layer_name: "a2", obb: translated_box(unit_box(5.0), 12.0) }
+        PlacedShape { instance_name: "B", layer_name: "b1", obb: translated_box(unit_box(5.0), 30.0) }
+        PlacedShape { instance_name: "B", layer_name: "b2", obb: translated_box(unit_box(5.0), 9.0) }
+    ]
+    let reports = pair_reports(shapes, TolerancePolicy.default(), ContactPolicy.none())
+    assert reports.len() == 1
+    assert reports[0].kind == CollisionKind.Collision
+    assert reports[0].separation_mm == 0.0
+    assert reports[0].penetration_mm > 0.0
+}
+
+test "Aabb helpers compute volume, intersection, overlaps and gap" {
+    let a = Aabb { min: geom.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, max: geom.Vec3 { x: 2.0, y: 2.0, z: 2.0 } }
+    let b = Aabb { min: geom.Vec3 { x: 1.0, y: 1.0, z: 1.0 }, max: geom.Vec3 { x: 3.0, y: 3.0, z: 3.0 } }
+    assert std.f64.abs(a.volume() - 8.0) < 1.0e-12
+    match a.intersection(b) {
+        Option.Some(r) => {
+            assert std.f64.abs(r.min.x - 1.0) < 1.0e-12
+            assert std.f64.abs(r.max.x - 2.0) < 1.0e-12
+            assert std.f64.abs(r.volume() - 1.0) < 1.0e-12
+        }
+        Option.None => assert false
+    }
+    let c = Aabb { min: geom.Vec3 { x: 4.0, y: 0.0, z: 0.0 }, max: geom.Vec3 { x: 6.0, y: 2.0, z: 2.0 } }
+    match a.intersection(c) {
+        Option.Some(_) => assert false
+        Option.None => ()
+    }
+    assert !a.overlaps(c, 1.5)
+    assert a.overlaps(c, 2.5)
+}
+
+test "CollisionKind tokens and severity order" {
+    assert CollisionKind.Clearance.to_string() == "clearance"
+    assert CollisionKind.Contact.to_string() == "contact"
+    assert CollisionKind.InterferenceFit.to_string() == "interference-fit"
+    assert CollisionKind.Collision.to_string() == "collision"
+    assert CollisionKind.Indeterminate.to_string() == "indeterminate"
+    assert CollisionKind.Clearance.severity() < CollisionKind.Contact.severity()
+    assert CollisionKind.Contact.severity() < CollisionKind.InterferenceFit.severity()
+    assert CollisionKind.InterferenceFit.severity() < CollisionKind.Collision.severity()
+    assert CollisionKind.Collision.severity() < CollisionKind.Indeterminate.severity()
+}

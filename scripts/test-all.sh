@@ -15,4 +15,4 @@ fi
 
 blood check
 blood lint
-blood test pkg/geom pkg/sketch pkg/step pkg/mechanisms pkg/urdf pkg/view pkg/brep pkg/cad pkg/cli templates/starter
+blood test pkg/geom pkg/sketch pkg/step pkg/collision pkg/mechanisms pkg/urdf pkg/view pkg/brep pkg/cad pkg/cli templates/starter

@@ -51,6 +51,14 @@ pub fn Link.with_body(move l: Link, geometry: Geometry, move name: str) -> Link 
     out.add_collision(Collision.new(geometry.clone()).with_name(name))
 }
 
+/// Shorthand for `Link.with_body` with an inline named color material.
+pub fn Link.with_colored_body(
+    move l: Link, geometry: Geometry, move color_name: str, color: geom.Rgba,
+) -> Link {
+    let out = l.add_visual(Visual.new(geometry.clone()).with_color(color_name, color))
+    out.add_collision(Collision.new(geometry.clone()))
+}
+
 /// A complete URDF robot model: kinematic tree of links and joints plus materials,
 /// transmissions, loop constraints, version and documentation.
 pub struct Robot {

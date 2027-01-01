@@ -1,0 +1,440 @@
+namespace cad
+
+/// The training objective a task targets.
+@derive(Eq)
+pub enum RlTaskKind {
+    Balance
+    WheeledLocomotion
+    QuadrupedWalk
+    JumpAndLevel
+    Custom { name: str }
+}
+
+/// Identifier exported as `kind` in `rl_task.json`; a `Custom` payload is passed through.
+pub fn RlTaskKind.to_string(k: RlTaskKind) -> str {
+    match k {
+        RlTaskKind.Balance => "balance"
+        RlTaskKind.WheeledLocomotion => "wheeled_locomotion"
+        RlTaskKind.QuadrupedWalk => "quadruped_walk"
+        RlTaskKind.JumpAndLevel => "jump_and_level"
+        RlTaskKind.Custom { name } => name.clone()
+    }
+}
+
+/// Domain randomization ranges and disturbances applied on reset.
+@derive(Copy)
+pub struct DomainRandSpec {
+    pub mass_scale_range: (f64, f64)
+    pub friction_range: (f64, f64)
+    pub kp_scale_range: (f64, f64)
+    pub push_impulse_ns: f64
+    pub obs_noise_std: f64
+}
+
+/// Defaults: mass [0.9, 1.1], friction [0.7, 1.3], kp [0.9, 1.1], no pushes, no noise.
+pub fn DomainRandSpec.new() -> DomainRandSpec {
+    DomainRandSpec {
+        mass_scale_range: (0.9, 1.1)
+        friction_range: (0.7, 1.3)
+        kp_scale_range: (0.9, 1.1)
+        push_impulse_ns: 0.0
+        obs_noise_std: 0.0
+    }
+}
+
+pub fn DomainRandSpec.with_mass_scale_range(
+    move s: DomainRandSpec, low: f64, high: f64,
+) -> DomainRandSpec {
+    DomainRandSpec { mass_scale_range: (low, high), ..s }
+}
+
+pub fn DomainRandSpec.with_friction_range(
+    move s: DomainRandSpec, low: f64, high: f64,
+) -> DomainRandSpec {
+    DomainRandSpec { friction_range: (low, high), ..s }
+}
+
+pub fn DomainRandSpec.with_kp_scale_range(
+    move s: DomainRandSpec, low: f64, high: f64,
+) -> DomainRandSpec {
+    DomainRandSpec { kp_scale_range: (low, high), ..s }
+}
+
+pub fn DomainRandSpec.with_push_impulse_ns(move s: DomainRandSpec, push_impulse_ns: f64) -> DomainRandSpec {
+    DomainRandSpec { push_impulse_ns, ..s }
+}
+
+pub fn DomainRandSpec.with_obs_noise_std(move s: DomainRandSpec, obs_noise_std: f64) -> DomainRandSpec {
+    DomainRandSpec { obs_noise_std, ..s }
+}
+
+/// Weighted reward terms. Negative weights penalize their quantity.
+@derive(Copy)
+pub struct RewardWeights {
+    pub forward_vel: f64
+    pub target_height: f64
+    pub upright: f64
+    pub energy: f64
+    pub smoothness: f64
+    pub alive: f64
+}
+
+/// Defaults: `forward_vel`/`target_height`/`upright` = 1.0, `energy`/`smoothness` = -0.01,
+/// and `alive` = 0.5.
+pub fn RewardWeights.new() -> RewardWeights {
+    RewardWeights {
+        forward_vel: 1.0
+        target_height: 1.0
+        upright: 1.0
+        energy: -0.01
+        smoothness: -0.01
+        alive: 0.5
+    }
+}
+
+pub fn RewardWeights.with_forward_vel(move w: RewardWeights, forward_vel: f64) -> RewardWeights {
+    RewardWeights { forward_vel, ..w }
+}
+
+pub fn RewardWeights.with_target_height(move w: RewardWeights, target_height: f64) -> RewardWeights {
+    RewardWeights { target_height, ..w }
+}
+
+pub fn RewardWeights.with_upright(move w: RewardWeights, upright: f64) -> RewardWeights {
+    RewardWeights { upright, ..w }
+}
+
+pub fn RewardWeights.with_energy(move w: RewardWeights, energy: f64) -> RewardWeights {
+    RewardWeights { energy, ..w }
+}
+
+pub fn RewardWeights.with_smoothness(move w: RewardWeights, smoothness: f64) -> RewardWeights {
+    RewardWeights { smoothness, ..w }
+}
+
+pub fn RewardWeights.with_alive(move w: RewardWeights, alive: f64) -> RewardWeights {
+    RewardWeights { alive, ..w }
+}
+
+/// One robot's RL contract.
+pub struct RlTaskSpec {
+    pub kind: RlTaskKind
+    pub control_dt_s: f64
+    pub episode_len_s: f64
+    pub target_base_height_m: f64
+    pub target_vel_x_mps: f64
+    pub termination_tilt_deg: f64
+    pub termination_min_z_m: f64
+    pub imu_link: str
+    pub wheel_links: Vec<str>
+    pub hip_joints: Vec<str>
+    pub wheel_joints: Vec<str>
+    pub action_scales: Map<str, f64>
+    pub rewards: RewardWeights
+    pub domain_rand: DomainRandSpec
+}
+
+/// Defaults target a wheeled-locomotion task at 100 Hz with 10 s episodes and 0.30 m /
+/// 0.5 m/s targets.
+pub fn RlTaskSpec.new() -> RlTaskSpec {
+    RlTaskSpec {
+        kind: RlTaskKind.WheeledLocomotion
+        control_dt_s: 0.01
+        episode_len_s: 10.0
+        target_base_height_m: 0.30
+        target_vel_x_mps: 0.5
+        termination_tilt_deg: 55.0
+        termination_min_z_m: 0.15
+        imu_link: ""
+        wheel_links: []
+        hip_joints: []
+        wheel_joints: []
+        action_scales: Map.new<str, f64>()
+        rewards: RewardWeights.new()
+        domain_rand: DomainRandSpec.new()
+    }
+}
+
+pub fn RlTaskSpec.with_kind(move s: RlTaskSpec, kind: RlTaskKind) -> RlTaskSpec {
+    RlTaskSpec { kind: kind.clone(), ..s }
+}
+
+pub fn RlTaskSpec.with_control_dt_s(move s: RlTaskSpec, control_dt_s: f64) -> RlTaskSpec {
+    RlTaskSpec { control_dt_s, ..s }
+}
+
+pub fn RlTaskSpec.with_episode_len_s(move s: RlTaskSpec, episode_len_s: f64) -> RlTaskSpec {
+    RlTaskSpec { episode_len_s, ..s }
+}
+
+pub fn RlTaskSpec.with_target_base_height_m(
+    move s: RlTaskSpec, target_base_height_m: f64,
+) -> RlTaskSpec {
+    RlTaskSpec { target_base_height_m, ..s }
+}
+
+pub fn RlTaskSpec.with_target_vel_x_mps(move s: RlTaskSpec, target_vel_x_mps: f64) -> RlTaskSpec {
+    RlTaskSpec { target_vel_x_mps, ..s }
+}
+
+pub fn RlTaskSpec.with_termination_tilt_deg(
+    move s: RlTaskSpec, termination_tilt_deg: f64,
+) -> RlTaskSpec {
+    RlTaskSpec { termination_tilt_deg, ..s }
+}
+
+pub fn RlTaskSpec.with_termination_min_z_m(
+    move s: RlTaskSpec, termination_min_z_m: f64,
+) -> RlTaskSpec {
+    RlTaskSpec { termination_min_z_m, ..s }
+}
+
+pub fn RlTaskSpec.with_imu_link(move s: RlTaskSpec, move imu_link: str) -> RlTaskSpec {
+    RlTaskSpec { imu_link, ..s }
+}
+
+pub fn RlTaskSpec.with_wheel_links(move s: RlTaskSpec, move wheel_links: Vec<str>) -> RlTaskSpec {
+    RlTaskSpec { wheel_links, ..s }
+}
+
+pub fn RlTaskSpec.with_hip_joints(move s: RlTaskSpec, move hip_joints: Vec<str>) -> RlTaskSpec {
+    RlTaskSpec { hip_joints, ..s }
+}
+
+pub fn RlTaskSpec.with_wheel_joints(move s: RlTaskSpec, move wheel_joints: Vec<str>) -> RlTaskSpec {
+    RlTaskSpec { wheel_joints, ..s }
+}
+
+pub fn RlTaskSpec.with_action_scales(
+    move s: RlTaskSpec, move action_scales: Map<str, f64>,
+) -> RlTaskSpec {
+    RlTaskSpec { action_scales, ..s }
+}
+
+pub fn RlTaskSpec.with_rewards(move s: RlTaskSpec, move rewards: RewardWeights) -> RlTaskSpec {
+    RlTaskSpec { rewards, ..s }
+}
+
+pub fn RlTaskSpec.with_domain_rand(move s: RlTaskSpec, move domain_rand: DomainRandSpec) -> RlTaskSpec {
+    RlTaskSpec { domain_rand, ..s }
+}
+
+/// Attaches `spec` as this component's RL task, replacing any existing one.
+pub fn Component.with_rl_task(move c: Component, move spec: RlTaskSpec) -> Component {
+    Component { rl_task: Option.Some(spec), ..c }
+}
+
+fn rl_reward_json(w: RewardWeights) -> str {
+    "{\"forward_vel\":${geom.fmt_num(w.forward_vel)},\"target_height\":${geom.fmt_num(w.target_height)},\"upright\":${geom.fmt_num(w.upright)},\"energy\":${geom.fmt_num(w.energy)},\"smoothness\":${geom.fmt_num(w.smoothness)},\"alive\":${geom.fmt_num(w.alive)}}"
+}
+
+fn rl_domain_rand_json(s: DomainRandSpec) -> str {
+    "{\"mass_scale_range\":[${geom.fmt_num(s.mass_scale_range.0)},${geom.fmt_num(s.mass_scale_range.1)}],\"friction_range\":[${geom.fmt_num(s.friction_range.0)},${geom.fmt_num(s.friction_range.1)}],\"kp_scale_range\":[${geom.fmt_num(s.kp_scale_range.0)},${geom.fmt_num(s.kp_scale_range.1)}],\"push_impulse_ns\":${geom.fmt_num(s.push_impulse_ns)},\"obs_noise_std\":${geom.fmt_num(s.obs_noise_std)}}"
+}
+
+fn rl_actuator_json(
+    robot: urdf.Robot, binding: ControlBinding, spec: RlTaskSpec,
+) -> Option<str> {
+    match robot.get_joint(binding.joint) {
+        Option.None => Option.None
+        Option.Some(joint) => {
+            let (effort, velocity, lower, upper): (f64, f64, Option<f64>, Option<f64>) = match joint.limit {
+                Option.Some(limit) => (limit.effort, limit.velocity, limit.lower, limit.upper)
+                Option.None => (0.0, 0.0, Option.None, Option.None)
+            }
+            let kind = match joint.joint_type {
+                urdf.JointType.Continuous => "velocity"
+                urdf.JointType.Revolute | urdf.JointType.Prismatic => "position"
+                _ => "motor"
+            }
+            let kp: f64 = match joint.joint_type {
+                urdf.JointType.Revolute | urdf.JointType.Prismatic => 70.0
+                _ => 0.0
+            }
+            let kv: f64 = match joint.joint_type {
+                urdf.JointType.Continuous => 2.0
+                urdf.JointType.Revolute | urdf.JointType.Prismatic => 3.0
+                _ => 0.0
+            }
+            let ctrl_min: f64 = match joint.joint_type {
+                urdf.JointType.Continuous => {
+                    let vmax = if velocity > 0.0 { velocity } else { 10.0 }
+                    -vmax
+                }
+                urdf.JointType.Revolute | urdf.JointType.Prismatic => match lower {
+                    Option.Some(value) => value
+                    Option.None => -std.f64.PI
+                }
+                _ => -effort
+            }
+            let ctrl_max: f64 = match joint.joint_type {
+                urdf.JointType.Continuous => {
+                    let vmax = if velocity > 0.0 { velocity } else { 10.0 }
+                    vmax
+                }
+                urdf.JointType.Revolute | urdf.JointType.Prismatic => match upper {
+                    Option.Some(value) => value
+                    Option.None => std.f64.PI
+                }
+                _ => effort
+            }
+            let name = if binding.actuator == "" {
+                "${joint.name}_${kind}"
+            } else {
+                binding.actuator.clone()
+            }
+            let scale = spec.action_scales.lookup(joint.name.clone()) ?? 1.0
+            let s = "{\"joint\":${geom.json_escape(joint.name)},\"name\":${geom.json_escape(name)},\"kind\":${geom.json_escape(kind)},\"ctrl_min\":${geom.fmt_num(ctrl_min)},\"ctrl_max\":${geom.fmt_num(ctrl_max)},\"scale\":${geom.fmt_num(scale)}"
+            if kp > 0.0 { s.push(",\"kp\":${geom.fmt_num(kp)}") }
+            if kv > 0.0 { s.push(",\"kv\":${geom.fmt_num(kv)}") }
+            if effort > 0.0 { s.push(",\"forcerange\":${geom.fmt_num(effort)}") }
+            s.push("}")
+            Option.Some(s)
+        }
+    }
+}
+
+fn rl_range_valid(range: (f64, f64)) -> bool {
+    range.0 >= 0.0 && range.0 <= range.1
+}
+
+/// Validation for an attached RL spec. Empty means consistent.
+pub fn Component.rl_task_checks(c: Component) -> Vec<str> {
+    let warnings: Vec<str> = []
+    let spec = match c.rl_task.clone() {
+        Option.Some(spec) => spec
+        Option.None => return warnings
+    }
+    let robot = c.to_robot()
+    let bindings = c.control_bindings()
+    let bound: Vec<str> = []
+    for binding in bindings {
+        bound.push(binding.joint.clone())
+    }
+    if spec.control_dt_s <= 0.0 {
+        warnings.push("${c.name}: rl task control_dt_s must be > 0")
+    }
+    if spec.episode_len_s <= 0.0 {
+        warnings.push("${c.name}: rl task episode_len_s must be > 0")
+    }
+    if spec.termination_tilt_deg <= 0.0 {
+        warnings.push("${c.name}: rl task termination tilt must be > 0")
+    }
+    if spec.termination_min_z_m < 0.0 {
+        warnings.push("${c.name}: rl task termination min z must be >= 0")
+    }
+    if bindings.len() == 0 {
+        warnings.push("${c.name}: rl task has no commandable actuators (add control bindings)")
+    }
+    for name in spec.hip_joints {
+        if !arr_has(bound, name) {
+            warnings.push("${c.name}: rl task hip joint '${name}' is not a commandable joint")
+        }
+    }
+    for name in spec.wheel_joints {
+        if !arr_has(bound, name) {
+            warnings.push("${c.name}: rl task wheel joint '${name}' is not a commandable joint")
+        }
+    }
+    let scale_names = spec.action_scales.keys_view()
+    for i in 0..scale_names.len() {
+        let name = scale_names[i].clone()
+        if !arr_has(bound, name) {
+            warnings.push("${c.name}: rl task action scale refers to unknown joint '${name}'")
+        }
+    }
+    if spec.imu_link != "" && robot.get_link(spec.imu_link).is_none() {
+        warnings.push("${c.name}: rl task imu link '${spec.imu_link}' is not a robot link")
+    }
+    if !rl_range_valid(spec.domain_rand.mass_scale_range) ||
+        spec.domain_rand.mass_scale_range.0 <= 0.0 {
+        warnings.push("${c.name}: rl task mass scale range is invalid")
+    }
+    if !rl_range_valid(spec.domain_rand.friction_range) {
+        warnings.push("${c.name}: rl task friction range is invalid")
+    }
+    if !rl_range_valid(spec.domain_rand.kp_scale_range) ||
+        spec.domain_rand.kp_scale_range.0 <= 0.0 {
+        warnings.push("${c.name}: rl task kp scale range is invalid")
+    }
+    if spec.domain_rand.push_impulse_ns < 0.0 {
+        warnings.push("${c.name}: rl task push impulse must be >= 0")
+    }
+    if spec.domain_rand.obs_noise_std < 0.0 {
+        warnings.push("${c.name}: rl task observation noise must be >= 0")
+    }
+    warnings
+}
+
+fn json_str_array(items: Vec<str>) -> str {
+    let s = "["
+    for i in 0..items.len() {
+        if i > 0 { s.push(",") }
+        s.push(geom.json_escape(items[i]))
+    }
+    s.push("]")
+    s
+}
+
+/// The RL task contract as a JSON document; `"null"` when no task is attached.
+pub fn Component.rl_task_json(c: Component, joint_positions: Map<str, f64>) -> str {
+    let spec = match c.rl_task.clone() {
+        Option.Some(spec) => spec
+        Option.None => return "null"
+    }
+    let robot = c.to_robot()
+    let bindings = c.control_bindings()
+    let actuators: Vec<str> = []
+    for binding in bindings {
+        match rl_actuator_json(robot, binding, spec) {
+            Option.Some(entry) => actuators.push(entry)
+            Option.None => ()
+        }
+    }
+    let count = actuators.len()
+    let obs_dim = 10 + 3 * count
+    let home = "{"
+    let pos_keys = joint_positions.keys_view()
+    for i in 0..pos_keys.len() {
+        if i > 0 { home.push(",") }
+        let key = pos_keys[i].clone()
+        let value = joint_positions.lookup(key.clone()) ?? 0.0
+        home.push("${geom.json_escape(key)}:${geom.fmt_num(value)}")
+    }
+    home.push("}")
+    let actuators_json = "["
+    for i in 0..actuators.len() {
+        if i > 0 { actuators_json.push(",") }
+        actuators_json.push(actuators[i].clone())
+    }
+    actuators_json.push("]")
+    let name = c.display_name()
+    let s = "{"
+    s.push("\"schema\":\"gmlewis/cad/rl-task@1\",")
+    s.push("\"name\":${geom.json_escape(name)},")
+    s.push("\"kind\":${geom.json_escape(spec.kind.to_string())},")
+    s.push("\"mjcf_path\":${geom.json_escape("bundle/mjcf/${name}.xml")},")
+    s.push("\"control_dt_s\":${geom.fmt_num(spec.control_dt_s)},")
+    s.push("\"episode_len_s\":${geom.fmt_num(spec.episode_len_s)},")
+    s.push("\"target_base_height_m\":${geom.fmt_num(spec.target_base_height_m)},")
+    s.push("\"target_vel_x_mps\":${geom.fmt_num(spec.target_vel_x_mps)},")
+    s.push("\"termination\":{\"tilt_deg\":${geom.fmt_num(spec.termination_tilt_deg)},\"min_z_m\":${geom.fmt_num(spec.termination_min_z_m)}},")
+    s.push("\"imu_link\":${geom.json_escape(spec.imu_link)},")
+    s.push("\"wheel_links\":${json_str_array(spec.wheel_links)},")
+    s.push("\"hip_joints\":${json_str_array(spec.hip_joints)},")
+    s.push("\"wheel_joints\":${json_str_array(spec.wheel_joints)},")
+    s.push("\"home_qpos\":${home},")
+    s.push("\"actuators\":${actuators_json},")
+    s.push("\"obs_spec\":{\"base_height\":1,\"projected_gravity\":3,\"base_ang_vel\":3,\"base_lin_vel\":3,\"joint_pos\":${count},\"joint_vel\":${count},\"prev_action\":${count},\"dim\":${obs_dim}},")
+    s.push("\"action_spec\":{\"dim\":${count},\"joints\":${actuators_json}},")
+    s.push("\"rewards\":${rl_reward_json(spec.rewards)},")
+    s.push("\"domain_rand\":${rl_domain_rand_json(spec.domain_rand)},")
+    s.push("\"motion_names\":[]")
+    s.push("}")
+    s
+}
+
+/// Zero-pose RL task JSON.
+pub fn Component.rl_task_json_default(c: Component) -> str {
+    c.rl_task_json(Map.new<str, f64>())
+}

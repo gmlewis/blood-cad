@@ -460,3 +460,141 @@ test "args: --package and --bundle parse directories" {
         _ => assert false
     }
 }
+
+test "args: --blend accepts python or blend paths and -o x.blend routes to blend" {
+    match parse_cli_args(["--blend"], "part", false) {
+        ParseOutcome.Usage { message } => {
+            assert message.contains("--blend out.py")
+            assert !message.contains("out.step")
+        }
+        _ => assert false
+    }
+    match parse_cli_args(["--blend", "out.py"], "part", false) {
+        ParseOutcome.Ok { plan } => {
+            assert plan.bpy_path == "out.py"
+            assert plan.blend_path == ""
+            assert plan.no_step_output
+        }
+        _ => assert false
+    }
+    match parse_cli_args(["--blend", "out.blend"], "part", false) {
+        ParseOutcome.Ok { plan } => {
+            assert plan.blend_path == "out.blend"
+            assert plan.bpy_path == ""
+            assert plan.no_step_output
+        }
+        _ => assert false
+    }
+    match parse_cli_args(["-o", "part.blend"], "part", false) {
+        ParseOutcome.Ok { plan } => {
+            assert plan.blend_path == "part.blend"
+            assert plan.bpy_path == ""
+            assert plan.no_step_output
+        }
+        _ => assert false
+    }
+    match parse_cli_args(["-o", "part.py"], "part", false) {
+        ParseOutcome.Ok { plan } => {
+            assert plan.bpy_path == "part.py"
+            assert plan.blend_path == ""
+            assert plan.no_step_output
+        }
+        _ => assert false
+    }
+}
+
+test "args: --rl-task and --collisions parse for components and reject raw designs" {
+    match parse_cli_args(["--rl-task", "out.json"], "demo", false) {
+        ParseOutcome.Ok { plan } => assert plan.rl_task_path == "out.json"
+        _ => assert false
+    }
+    match parse_cli_args(["--rl-task", "out.json"], "demo", true) {
+        ParseOutcome.Usage { message } => assert message.contains("not supported for raw brep.Design")
+        _ => assert false
+    }
+    match parse_cli_args(["--collisions"], "demo", false) {
+        ParseOutcome.Ok { plan } => assert plan.collisions
+        _ => assert false
+    }
+    match parse_cli_args(["--collisions"], "demo", true) {
+        ParseOutcome.Usage { message } => assert message.contains("not supported for raw brep.Design")
+        _ => assert false
+    }
+}
+
+test "args: --detail --assembly-detail and --threads validate values" {
+    match parse_cli_args(["--detail", "fully-modeled", "--assembly-detail", "simplified"], "demo", false) {
+        ParseOutcome.Ok { plan } => {
+            assert plan.detail == "fully-modeled"
+            assert plan.assembly_detail == "simplified"
+        }
+        _ => assert false
+    }
+    match parse_cli_args(["--detail", "chunky"], "demo", false) {
+        ParseOutcome.Usage { message } => {
+            assert message.contains("invalid --detail 'chunky'")
+            assert message.contains("expected simplified, detailed, or fully-modeled")
+        }
+        _ => assert false
+    }
+    match parse_cli_args(["--assembly-detail", "chunky"], "demo", false) {
+        ParseOutcome.Usage { message } => assert message.contains("invalid --assembly-detail 'chunky'")
+        _ => assert false
+    }
+    match parse_cli_args(["--threads", "helical"], "demo", false) {
+        ParseOutcome.Ok { plan } => assert plan.threads == "helical"
+        _ => assert false
+    }
+    match parse_cli_args(["--threads", "bogus"], "demo", false) {
+        ParseOutcome.Usage { message } => {
+            assert message.contains("invalid --threads 'bogus'")
+            assert message.contains("expected none, cosmetic, or helical")
+        }
+        _ => assert false
+    }
+}
+
+test "args: derived outputs cannot be combined with package or bundle" {
+    match parse_cli_args(["--3mf", "--bundle", "out_dir"], "demo", false) {
+        ParseOutcome.Runtime { message } => assert message.contains("cannot be combined")
+        _ => assert false
+    }
+    match parse_cli_args(["--stl", "--package", "out_dir"], "demo", false) {
+        ParseOutcome.Runtime { message } => assert message.contains("cannot be combined")
+        _ => assert false
+    }
+}
+
+test "help lists the blend, rl-task, collisions, detail, and threads flags" {
+    let h = help_text("demo", "desc", "demo")
+    for flag in ["--blend", "--rl-task", "--collisions", "--detail", "--assembly-detail", "--threads"] {
+        assert h.contains(flag)
+    }
+    let d = design_help("demo", "desc", "demo")
+    for flag in ["--blend", "--detail", "--assembly-detail", "--threads"] {
+        assert d.contains(flag)
+    }
+}
+
+test "cli run: --rl-task exits 1 without an attached task and writes json with one" {
+    provide { kernel.Solidcore, std.sys.Host } {
+    let bare = cad.Component.new("bare").add_body(cad.BodyPart.box_mm("box", 10.0, 10.0, 10.0))
+    assert run_component(bare, "test", "desc", "bare", ["--rl-task", "/tmp/blood-cad-rl-missing.json"]) == 1
+    let with_task = cad.Component.new("tasked")
+        .add_body(cad.BodyPart.box_mm("box", 10.0, 10.0, 10.0))
+        .with_rl_task(cad.RlTaskSpec.new())
+    assert run_component(with_task, "test", "desc", "tasked", ["--rl-task", "/tmp/blood-cad-rl-task.json"]) == 0
+    let text = std.sys.Fs.read_text("/tmp/blood-cad-rl-task.json") ?? ""
+    assert text.contains("\"schema\":\"gmlewis/cad/rl-task@1\"")
+    assert text.contains("\"kind\":\"wheeled_locomotion\"")
+    }
+}
+
+test "cli run: --collisions reports overlapping parts without emitting step" {
+    provide { kernel.Solidcore, std.sys.Host } {
+    let base = cad.Component.new("base").add_body(cad.BodyPart.box_mm("base_body", 20.0, 20.0, 20.0))
+    let child = cad.Component.new("child").add_body(cad.BodyPart.box_mm("child_body", 10.0, 10.0, 10.0))
+    let comp = base.attach("j", "origin", child, "origin", cad.JointSpec.fixed())
+    assert run_component(comp, "test", "desc", "collide", ["--collisions"]) == 0
+    }
+}

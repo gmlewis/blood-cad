@@ -87,14 +87,14 @@ fn demo_arm_robot() -> Robot {
 
 test "origin identity and mm/deg conversions" {
     let id = Origin.identity()
-    assert id.is_identity(1.0e-12)
+    assert id.is_identity()
     assert approx(id.xyz.x, 0.0, 0.0) && approx(id.rpy.z, 0.0, 0.0)
     let o = Origin.from_mm_deg(100.0, -50.0, 25.0, 0.0, 0.0, 90.0)
     assert approx(o.xyz.x, 0.1, 1.0e-15)
     assert approx(o.xyz.y, -0.05, 1.0e-15)
     assert approx(o.xyz.z, 0.025, 1.0e-15)
     assert approx(o.rpy.z, std.f64.PI / 2.0, 1.0e-15)
-    assert !o.is_identity(1.0e-12)
+    assert !o.is_identity()
     let t = o.to_transform()
     let p = t.apply_point(geom.Vec3 { x: 1.0, y: 0.0, z: 0.0 })
     assert approx(p.x, 0.1, 1.0e-12)
@@ -196,7 +196,7 @@ test "box inertia matches analytic formula" {
     let m = 2.0
     let b = Inertial.from_box(0.1, 0.2, 0.3, m)
     assert approx(b.mass, m, 0.0)
-    assert b.origin.is_identity(1.0e-12)
+    assert b.origin.is_identity()
     let ixx = m * (0.2 * 0.2 + 0.3 * 0.3) / 12.0
     let iyy = m * (0.1 * 0.1 + 0.3 * 0.3) / 12.0
     let izz = m * (0.1 * 0.1 + 0.2 * 0.2) / 12.0

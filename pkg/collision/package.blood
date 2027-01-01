@@ -1,0 +1,8 @@
+/// `collision`: placed oriented bounding boxes and separating-axis interference
+/// classification ported from the sibling `gmlewis/step` `components/collision` package.
+Package {
+    name: "collision"
+    version: "0.1.0"
+    deps: [Dep { name: "geom" }, Dep { name: "step" }]
+    caps: []
+}

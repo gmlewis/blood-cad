@@ -1,0 +1,18 @@
+# Boundaries and architectural deviations
+
+`blood-cad` evaluates real B-rep geometry through the SolidCore kernel (`kernel/` →
+`pkg/kernel` → `pkg/brep` → `pkg/cad`) instead of the nominal/CSG evaluator used by the
+MoonBit sibling repositories. The following differences are intentional and covered by tests
+where noted.
+
+| Area | Sibling behaviour | blood-cad behaviour |
+| --- | --- | --- |
+| Solid evaluation | Nominal CSG / STEP tree parsed and evaluated in-library | Kernel evaluates every solid through `brep.Shape` / `brep.SceneNode`; no nominal CSG ABI (`solidcore_abi_version`, `eval_csg_step_native`, `design_csg_layers_json`, `eval_design_step_native` are absent) |
+| STEP import | Full Part-21 parser/repository with 156 typed entities and `ImportedStep` query/edit APIs | `brep.Shape.imported_step(text)` sends STEP text to the kernel importer, unions solids and discards graph/names/colors; `pkg/step` provides formatting, tolerances, version and raw entity helpers only |
+| glTF export | Nominal proxy shapes and `gltf_needs_proxy` / `to_gltf_checked` | Every body is tessellated by the kernel, so the proxy pass is unnecessary; `inspect_json` reports `"gltf_proxies": false` (tested in `pkg/cad/cad_tests.blood`) |
+| `--assembly-instanced` | Deduplicated instanced product hierarchy | Same product hierarchy as `--assembly` (documented in `README.md` CLI table and exercised by the CLI contract) |
+| `--view` | Live SolidCraft streaming with `--verbose` per-command progress and optional preprocess scripts | Writes the STEP document, then opens it in SolidCraft (`open -a SolidCraft`, `xdg-open`, or `BLOOD_CAD_NO_OPEN=1`); `--verbose` is accepted for compatibility |
+| Blender `.blend` | Runs the Blender CLI (`$BLENDER`, `~/tools/bin/blender`, standard install locations, `PATH`) | Same lookup and CLI invocation; when Blender is unavailable the run exits 1 with a `blend_export_failed` JSON error code |
+| Detailing | Nominal detail levels drive CSG feature generation | `--detail` / `--assembly-detail` parse and validate levels; `--assembly-detail` omits bodies tagged with `PartMeta.detail` above the cap from design/assembly/exploded STEP (printable parts are unaffected) |
+| External checks | OCCT / Python / MuJoCo scripts for interference, sections, golden screenshots, RL simulation | Not ported under the no-Python rule; overlap analysis uses `pkg/collision` (placed OBB SAT test). Mesh/volume/section work goes through the SolidCore kernel or `solidcraft-cli` |
+| Motions | `MotionClip` / `motions@1` keyframes in URDF bundles and `rl_task.json` | `rl_task_json` emits `"motion_names":[]` and omits `motions_path` because components carry no motion clips yet |

@@ -13,6 +13,12 @@ pub struct OutputPlan {
     pub audit: bool
     pub holes: bool
     pub check: bool
+    pub collisions: bool
+    pub rl_task_path: str
+    pub blend_path: str
+    pub detail: str
+    pub assembly_detail: str
+    pub threads: str
     pub step_path: str
     pub assembly_step_path: str
     pub assembly_instanced_path: str
@@ -219,6 +225,12 @@ pub fn parse_cli_args(args: Vec<str>, default_name: str, is_design: bool) -> Par
     let do_audit = false
     let do_holes = false
     let do_check = false
+    let do_collisions = false
+    let rl_task_path = ""
+    let blend_path = ""
+    let detail = "simplified"
+    let assembly_detail = ""
+    let threads = ""
     let step_path = ""
     let assembly_step_path = ""
     let assembly_instanced_path = ""
@@ -404,7 +416,7 @@ pub fn parse_cli_args(args: Vec<str>, default_name: str, is_design: bool) -> Par
                 bpy_path = p
                 no_step_output = true
             } else if kind == "blend" {
-                bpy_path = p
+                blend_path = p
                 no_step_output = true
             } else if kind == "json" {
                 inspect_json_path = p
@@ -439,15 +451,46 @@ pub fn parse_cli_args(args: Vec<str>, default_name: str, is_design: bool) -> Par
             if is_design {
                 return ParseOutcome.Usage { message: "option '$a' is not supported for raw brep.Design examples" }
             }
-            return ParseOutcome.Runtime { message: "${a} is not implemented yet" }
+            do_collisions = true
+            i += 1
+        } else if a == "--detail" || a == "--assembly-detail" {
+            if !(i + 1 < tokens.len()) || option_like(tokens[i + 1]) {
+                return ParseOutcome.Usage { message: "${a} expects a level (simplified, detailed, or fully-modeled)" }
+            }
+            let level = tokens[i + 1].clone()
+            match cad.parse_detail_level(level) {
+                Option.None => {
+                    return ParseOutcome.Usage { message: "invalid ${a} '${level}' (expected simplified, detailed, or fully-modeled)" }
+                }
+                Option.Some(_) => ()
+            }
+            if a == "--detail" {
+                detail = level
+            } else {
+                assembly_detail = level
+            }
+            i += 2
+        } else if a == "--threads" {
+            if !(i + 1 < tokens.len()) || option_like(tokens[i + 1]) {
+                return ParseOutcome.Usage { message: "--threads expects a mode (none, cosmetic, or helical)" }
+            }
+            let mode = tokens[i + 1].clone()
+            match cad.parse_thread_rep(mode) {
+                Option.None => {
+                    return ParseOutcome.Usage { message: "invalid --threads '${mode}' (expected none, cosmetic, or helical)" }
+                }
+                Option.Some(_) => ()
+            }
+            threads = mode
+            i += 2
         } else if a == "--assembly" || a == "--assembly-step" || a == "--assembly-instanced" ||
             a == "--exploded" ||
             a == "--urdf" || a == "-u" || a == "--bom" || a == "--plan" || a == "--report" ||
             a == "--control" || a == "--pins" || a == "--posed-parts" || a == "--print-parts" ||
             a == "--package" || a == "-b" || a == "--bundle" || a == "--gltf" ||
-            a == "--bpy" || a == "--blender" || a == "--rl-task" {
+            a == "--blend" || a == "--bpy" || a == "--blender" || a == "--rl-task" {
             if is_design {
-                let design_allowed = a == "--gltf" || a == "--bpy" || a == "--blender"
+                let design_allowed = a == "--gltf" || a == "--blend" || a == "--bpy" || a == "--blender"
                 if !design_allowed {
                     return ParseOutcome.Usage { message: "option '$a' is not supported for raw brep.Design examples" }
                 }
@@ -486,11 +529,18 @@ pub fn parse_cli_args(args: Vec<str>, default_name: str, is_design: bool) -> Par
             } else if a == "--gltf" {
                 gltf_path = p
                 no_step_output = true
+            } else if a == "--blend" {
+                if out_ext(p) == "py" {
+                    bpy_path = p.clone()
+                } else {
+                    blend_path = p.clone()
+                }
+                no_step_output = true
             } else if a == "--bpy" || a == "--blender" {
-                bpy_path = p
+                bpy_path = p.clone()
                 no_step_output = true
             } else if a == "--rl-task" {
-                return ParseOutcome.Runtime { message: "--rl-task is not implemented yet" }
+                rl_task_path = p.clone()
             }
             out_requested = true
             i += 2
@@ -577,6 +627,9 @@ pub fn parse_cli_args(args: Vec<str>, default_name: str, is_design: bool) -> Par
     if derived_requested && no_step_output {
         return ParseOutcome.Runtime { message: "--stl, --3mf, and --png need a STEP file, which --gltf, --urdf, --blend, and --bpy replace." }
     }
+    if derived_requested && (package_dir != "" || bundle_dir != "") {
+        return ParseOutcome.Runtime { message: "--stl, --3mf, and --png cannot be combined with --package/--bundle." }
+    }
     if view_requested && view_path == "" {
         if step_path != "" {
             view_path = step_path.clone()
@@ -605,8 +658,10 @@ pub fn parse_cli_args(args: Vec<str>, default_name: str, is_design: bool) -> Par
         exploded_path != "" || bake_path != "" || stl_requested || threemf_requested ||
         png_requested || svg_requested || sheet_requested || urdf_path != "" ||
         bom_path != "" || plan_path != "" || gltf_path != "" || bpy_path != "" ||
+        blend_path != "" || rl_task_path != "" ||
         print_parts_dir != "" || posed_parts_dir != "" || inspect_json_path != "" ||
-        do_inspect || do_analyze || do_mass || do_info || do_audit || do_holes || do_check
+        do_inspect || do_analyze || do_mass || do_info || do_audit || do_holes || do_check ||
+        do_collisions
     if headless && !view_requested && step_path == "" && !no_step_output && !other_output {
         step_path = "/tmp/${name}.step"
     }
@@ -623,6 +678,12 @@ pub fn parse_cli_args(args: Vec<str>, default_name: str, is_design: bool) -> Par
             audit: do_audit,
             holes: do_holes,
             check: do_check,
+            collisions: do_collisions,
+            rl_task_path: rl_task_path.clone(),
+            blend_path: blend_path.clone(),
+            detail: detail.clone(),
+            assembly_detail: assembly_detail.clone(),
+            threads: threads.clone(),
             step_path: step_path.clone(),
             assembly_step_path: assembly_step_path.clone(),
             assembly_instanced_path: assembly_instanced_path.clone(),

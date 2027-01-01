@@ -54,14 +54,17 @@ Every CLI-backed design (`cadcli.run_component` / `cadcli.run_design`) accepts s
 `--stl [path]` (alias `-stl`, binary STL), `--3mf [path]` (alias `-3mf`, native 3MF with
 provenance), `--svg [path]`, `--sheet`/`--svg-sheet [path]`, `--png [path]` (alias `-png`),
 `--png-view <name>`, `--size <px>`, `--chord <mm>`/`--deflection <mm>` (default 0.01),
-`--gltf <path>`, `--bpy`/`--blender <path>`, `--view [path]` (default
+`--gltf <path>`, `--blend <path>` (Blender CLI; a `.py` path writes the script),
+`--bpy`/`--blender <path>`, `--detail <level>`, `--assembly-detail <level>`,
+`--threads <none|cosmetic|helical>`, `--view [path]` (default
 `_build/solidcraft-view/<name>.step`, open in SolidCraft), `--headless`/`--no-open`,
 `--json-errors`, `--info`, `--help`. With no output flags STEP is written to stdout; file
 outputs report `wrote <path>: N bytes` on stderr. `blood run` requires `--` before program
 options; use `./run-example.sh <example> [flags]` as a convenience wrapper. Component-only
 flags: `--assembly`/`--assembly-step`, `--assembly-instanced`, `--exploded`, `--urdf`/`-u`,
 `--bom <path|->`, `--plan <path|->`, `--inspect-json`, `--analyze`, `--mass`, `--audit`,
-`--holes`, `--check`, `--posed-parts <dir>`, `--print-parts <dir>`. `--step` writes a flat design STEP;
+`--holes`, `--check`, `--collisions`, `--rl-task <path>`, `--posed-parts <dir>`,
+`--print-parts <dir>`. `--step` writes a flat design STEP;
 `--assembly` writes the AP242 multi-product hierarchy. `--audit` reports every body's world
 bounding box/mass, stale placeholder inertials, and floating bodies; `--holes` reports every
 extruded-profile hole's world entry/exit centers, containment errors, and thin walls. Both

@@ -57,6 +57,7 @@ pub struct Component {
     pub control: Vec<ControlBinding>
     pub analysis_poses: Vec<(str, Map<str, f64>)>
     pub loops: Vec<urdf.LoopConstraint>
+    pub rl_task: Option<RlTaskSpec>
 }
 
 fn origin_mate() -> MateConnector {
@@ -98,6 +99,7 @@ pub fn Component.new(move name: str) -> Component {
         control: []
         analysis_poses: []
         loops: []
+        rl_task: Option.None
     }
 }
 

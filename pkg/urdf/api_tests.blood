@@ -1,0 +1,300 @@
+namespace urdf
+
+fn unit_approx(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 1.0e-9 }
+
+test "length converts between meters millimeters and inches" {
+    assert unit_approx(geom.Length.mm(250.0).to_m(), 0.25)
+    assert unit_approx(geom.Length.mm(250.0).to_mm(), 250.0)
+    assert unit_approx(geom.Length.cm(12.5).to_m(), 0.125)
+    assert unit_approx(geom.Length.inches(1.0).to_m(), 0.0254)
+    assert unit_approx(geom.Length.inches(10.0).to_mm(), 254.0)
+}
+
+test "length arithmetic" {
+    let a = geom.Length.m(0.5)
+    let b = geom.Length.cm(25.0)
+    assert unit_approx(a.add(b).to_m(), 0.75)
+    assert unit_approx(a.sub(b).to_m(), 0.25)
+    assert unit_approx(a.neg().to_m(), -0.5)
+    assert unit_approx(a.scale(3.0).to_m(), 1.5)
+}
+
+test "angle converts between radians and degrees" {
+    assert unit_approx(geom.Angle.deg(180.0).to_rad(), std.f64.PI)
+    assert unit_approx(geom.Angle.rad(std.f64.PI / 2.0).to_deg(), 90.0)
+    assert unit_approx(geom.Angle.deg(30.0).add(geom.Angle.deg(60.0)).to_deg(), 90.0)
+    assert unit_approx(geom.Angle.deg(90.0).sub(geom.Angle.deg(45.0)).to_deg(), 45.0)
+    assert unit_approx(geom.Angle.deg(45.0).neg().to_deg(), -45.0)
+}
+
+test "mass converts between kilograms grams and pounds" {
+    assert unit_approx(geom.Mass.grams(500.0).to_kg(), 0.5)
+    assert unit_approx(geom.Mass.lbs(1.0).to_kg(), 0.45359237)
+    assert unit_approx(geom.Mass.kg(2.0).to_grams(), 2000.0)
+    assert unit_approx(geom.Mass.kg(1.0).add(geom.Mass.grams(250.0)).to_kg(), 1.25)
+    assert unit_approx(geom.Mass.kg(1.0).sub(geom.Mass.grams(250.0)).to_kg(), 0.75)
+    assert unit_approx(geom.Mass.lbs(1.0).to_lbs(), 1.0)
+    assert unit_approx(geom.Mass.kg(1.0).neg().to_kg(), -1.0)
+}
+
+test "density conversions and material presets" {
+    assert unit_approx(geom.Density.g_per_cm3(1.24).to_kg_per_m3(), 1240.0)
+    assert unit_approx(geom.Density.pla().to_kg_per_m3(), 1240.0)
+    assert unit_approx(geom.Density.petg().to_kg_per_m3(), 1270.0)
+    assert unit_approx(geom.Density.abs().to_kg_per_m3(), 1040.0)
+    assert unit_approx(geom.Density.tpu().to_kg_per_m3(), 1210.0)
+    assert unit_approx(geom.Density.carbon_fiber().to_kg_per_m3(), 1600.0)
+    assert unit_approx(geom.Density.aluminum_6061().to_kg_per_m3(), 2700.0)
+    assert unit_approx(geom.Density.steel_mild().to_kg_per_m3(), 7850.0)
+    assert unit_approx(geom.Density.titanium().to_kg_per_m3(), 4430.0)
+}
+
+test "origin identity and mm deg conversion" {
+    assert Origin.identity().is_identity()
+    let o = Origin.from_mm_deg(250.0, 0.0, 0.0, 0.0, 0.0, 90.0)
+    assert unit_approx(o.xyz.x, 0.25)
+    assert unit_approx(o.rpy.z, std.f64.PI / 2.0)
+    assert !o.is_identity()
+    assert !Origin.new(geom.Vec3 { x: 1.0e-6, y: 0.0, z: 0.0 }, geom.Vec3.zero()).is_identity()
+}
+
+test "geometry constructors convert millimeters" {
+    match Geometry.box_mm(2.0, 4.0, 6.0) {
+        Geometry.Box { sx, sy, sz } => {
+            assert unit_approx(sx, 0.002)
+            assert unit_approx(sy, 0.004)
+            assert unit_approx(sz, 0.006)
+        }
+        _ => assert false
+    }
+    match Geometry.cylinder_mm(10.0, 20.0) {
+        Geometry.Cylinder { radius, length } => {
+            assert unit_approx(radius, 0.01)
+            assert unit_approx(length, 0.02)
+        }
+        _ => assert false
+    }
+    match Geometry.sphere_mm(5.0) {
+        Geometry.Sphere { radius } => assert unit_approx(radius, 0.005)
+        _ => assert false
+    }
+    match Geometry.mesh_mm("a.stl") {
+        Geometry.Mesh { filename, scale } => {
+            assert filename == "a.stl"
+            match scale {
+                Option.Some(sx) => assert unit_approx(sx.x, 0.001)
+                Option.None => assert false
+            }
+        }
+        _ => assert false
+    }
+}
+
+test "joint type roundtrip" {
+    let all: Vec<JointType> = [
+        JointType.Revolute, JointType.Continuous, JointType.Prismatic,
+        JointType.Fixed, JointType.Floating, JointType.Planar,
+    ]
+    for jt in all {
+        let s = jt.to_urdf_str()
+        assert JointType.from_urdf_str(s) == Option.Some(jt)
+    }
+    assert JointType.from_urdf_str("bogus") == Option.None
+}
+
+test "inertia constructors" {
+    let z = Inertia.zero()
+    assert unit_approx(z.ixx, 0.0)
+    let d = Inertia.diagonal(1.0, 2.0, 3.0)
+    assert unit_approx(d.iyy, 2.0)
+    assert unit_approx(d.ixy, 0.0)
+    let m = Inertia.new(4.0, 0.1, 0.2, 5.0, 0.3, 6.0)
+    assert unit_approx(m.ixz, 0.2)
+    assert unit_approx(m.iyz, 0.3)
+}
+
+test "material and joint helpers" {
+    let mat = Material.color_only("red", geom.Rgba.red())
+    assert mat.name == "red"
+    assert mat.color.is_some()
+    assert mat.texture.is_none()
+    let lim = JointLimit.new(Option.None, Option.None, 1.0, 2.0)
+    assert lim.lower == Option.None
+    let mimic = JointMimic.new("other", 1.0, 0.0)
+    assert unit_approx(mimic.multiplier, 1.0)
+    assert unit_approx(JointDynamics.new(0.5, 0.0).friction, 0.0)
+}
+
+test "visual builder chain" {
+    let v = Visual.new(Geometry.box_mm(10.0, 20.0, 30.0))
+        .with_name("body")
+        .with_origin(Origin.from_mm_deg(5.0, 0.0, 0.0, 0.0, 0.0, 0.0))
+        .with_color("orange", geom.Rgba.orange())
+    assert v.name == "body"
+    assert !v.origin.is_identity()
+    match v.material {
+        Option.Some(m) => {
+            assert m.name == "orange"
+            assert m.color.is_some()
+        }
+        Option.None => assert false
+    }
+}
+
+test "link builders are immutable" {
+    let base = Link.new("base")
+    let with_visual = base.clone().add_visual(Visual.new(Geometry.sphere_mm(10.0)))
+    let with_collision = with_visual.clone().add_collision(Collision.new(Geometry.sphere_mm(9.0)))
+    assert base.visuals.len() == 0
+    assert base.collisions.len() == 0
+    assert with_visual.visuals.len() == 1
+    assert with_visual.collisions.len() == 0
+    assert with_collision.collisions.len() == 1
+    let inertial = Inertial.new(1.0, Inertia.zero())
+    let with_inertial = base.clone().with_inertial(inertial)
+    assert base.inertial.is_none()
+    assert with_inertial.inertial.is_some()
+}
+
+test "joint convenience constructors" {
+    let f = Joint.fixed("j0", "base", "arm")
+    assert f.joint_type == JointType.Fixed
+    let r = Joint.revolute("j1", "base", "arm", JointLimit.new(Option.None, Option.None, 10.0, 2.0))
+        .with_axis(geom.Vec3.unit_y())
+    assert r.joint_type == JointType.Revolute
+    assert r.limit.is_some()
+    let c = Joint.continuous("j2", "a", "b")
+    assert c.joint_type == JointType.Continuous
+    assert c.limit.is_none()
+    let p = Joint.prismatic("j3", "a", "b", JointLimit.new(Option.None, Option.None, 1.0, 1.0))
+    assert p.joint_type == JointType.Prismatic
+    let fl = Joint.floating("j4", "a", "b")
+    assert fl.joint_type == JointType.Floating
+    let pl = Joint.planar("j5", "a", "b")
+    assert pl.joint_type == JointType.Planar
+}
+
+test "joint fluent modifiers" {
+    let j = Joint.continuous("j", "a", "b")
+        .with_origin(Origin.from_mm_deg(0.0, 0.0, 10.0, 0.0, 0.0, 0.0))
+        .with_axis(geom.Vec3.unit_x())
+        .with_limit(JointLimit.new(Option.None, Option.None, 3.0, 4.0))
+        .with_dynamics(JointDynamics.new(0.1, 0.2))
+        .with_mimic(JointMimic.new("other", -2.0, 0.0))
+    assert j.limit.is_some()
+    assert j.dynamics.is_some()
+    match j.mimic {
+        Option.Some(m) => assert std.f64.abs(m.multiplier + 2.0) < 1.0e-12
+        Option.None => assert false
+    }
+}
+
+test "robot builders and lookups are immutable" {
+    let robot = Robot.new("r")
+        .with_documentation("doc")
+        .add_material(Material.color_only("red", geom.Rgba.red()))
+        .add_link(Link.new("base"))
+        .add_links([Link.new("a"), Link.new("b")])
+        .add_joint(Joint.fixed("j", "base", "a"))
+        .add_transmission(Transmission.simple("t", "j", "actuator", 10.0))
+    assert robot.links.len() == 3
+    assert robot.joints.len() == 1
+    assert robot.materials.len() == 1
+    assert robot.transmissions.len() == 1
+    assert (robot.get_link("b") ?? Link.new("")).name == "b"
+    assert robot.get_link("missing").is_none()
+    assert robot.get_joint("j").is_some()
+    let copy = robot.clone().with_version("1.0")
+    assert robot.version.is_none()
+    assert copy.version == Option.Some("1.0")
+    let with_extra = robot.clone().add_extra(RawXmlNode.new("gazebo"))
+    assert robot.extra.len() == 0
+    assert with_extra.extra.len() == 1
+}
+
+test "Link.with_colored_body and with_colored_body add paired visual and collision" {
+    let cyl = Geometry.cylinder(0.04, 0.10)
+    let base = Link.new("base")
+        .with_colored_body(cyl, "slate", geom.Rgba.new(0.2, 0.25, 0.3, 1.0))
+        .with_inertial(Inertial.from_cylinder(0.04, 0.10, 0.5))
+    assert base.visuals.len() == 1
+    assert base.collisions.len() == 1
+    assert base.visuals[0].material.is_some()
+}
+
+test "Joint.with_gear_reduction and mimic_joint configure mimic accurately" {
+    let j_out = Joint.continuous("carrier_out", "housing", "carrier")
+        .with_gear_reduction("sun_in", 5.0, 0.0)
+    match j_out.mimic {
+        Option.Some(m) => {
+            assert m.joint == "sun_in"
+            assert std.f64.abs(m.multiplier - 0.2) < 1.0e-9
+        }
+        Option.None => assert false
+    }
+    let j_rev = Joint.continuous("planet_rev", "carrier", "planet")
+        .mimic_joint("sun_in", -0.5, 0.1)
+    match j_rev.mimic {
+        Option.Some(m2) => {
+            assert std.f64.abs(m2.multiplier + 0.5) < 1.0e-9
+            assert std.f64.abs(m2.offset - 0.1) < 1.0e-9
+        }
+        Option.None => assert false
+    }
+}
+
+test "Robot.attach builds valid multi-link kinematic chain with transmissions" {
+    let cyl = Geometry.cylinder(0.03, 0.12)
+    let base = Link.new("base")
+        .with_body(cyl, "base_body")
+        .with_inertial(Inertial.from_cylinder(0.03, 0.12, 0.4))
+    let upper = Link.new("upper_arm")
+        .with_body(cyl, "upper_body")
+        .with_inertial(Inertial.from_cylinder(0.03, 0.12, 0.3))
+    let tool = Link.new("tool")
+        .with_body(Geometry.box(0.04, 0.04, 0.04), "tool_body")
+        .with_inertial(Inertial.from_box(0.04, 0.04, 0.04, 0.1))
+    let limit = JointLimit.new(
+        Option.Some(-std.f64.PI / 2.0), Option.Some(std.f64.PI / 2.0), 10.0, 5.0,
+    )
+    let robot = Robot.new("fluent_arm")
+        .add_link(base)
+        .attach_revolute("base", "shoulder", upper, limit,
+            Origin.new(geom.Vec3 { x: 0.0, y: 0.0, z: 0.06 }, geom.Vec3.zero()), geom.Vec3.unit_z())
+        .attach_fixed("upper_arm", "tool_mount", tool,
+            Origin.new(geom.Vec3 { x: 0.0, y: 0.0, z: 0.12 }, geom.Vec3.zero()))
+    assert robot.links.len() == 3
+    assert robot.joints.len() == 2
+    assert !robot.has_errors()
+    let xml = robot.to_urdf_xml()
+    assert xml.contains("<robot name=\"fluent_arm\">")
+    assert xml.contains("tool_mount")
+}
+
+test "checked urdf file export and write_text_file" {
+    provide { std.sys.Host } {
+        let robot = Robot.new("demo").add_link(Link.new("base"))
+        let text = robot.to_urdf_file_checked()?
+        assert text.contains("<robot name=\"demo\">")
+        let path = "/tmp/blood-cad-urdf-write.urdf"
+        robot.write_urdf_file(path, true)?
+        let written = std.sys.Fs.read_text(path)?
+        assert written == text
+        let invalid = Robot.new("empty")
+        let failed = try {
+            let _ = invalid.to_urdf_file_checked()?
+            false
+        } catch {
+            UrdfError { message } => message.contains("no links")
+        }
+        assert failed
+        let caught = try {
+            invalid.write_urdf_file("/tmp/blood-cad-urdf-invalid.urdf", true)?
+            false
+        } catch {
+            UrdfError { .. } => true
+            std.sys.IoError { .. } => false
+        }
+        assert caught
+    }
+}

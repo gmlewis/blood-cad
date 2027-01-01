@@ -12,5 +12,6 @@ Package {
         Dep { name: "brep", allow_ffi: true }
         Dep { name: "urdf" }
         Dep { name: "kernel", allow_ffi: true }
+        Dep { name: "collision" }
     ]
 }

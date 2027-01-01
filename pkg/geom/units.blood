@@ -91,3 +91,33 @@ pub fn Density.steel() -> Density { Density { kg_per_m3: 7850.0 } }
 pub fn Density.brass() -> Density { Density { kg_per_m3: 8500.0 } }
 
 pub fn Density.rubber() -> Density { Density { kg_per_m3: 1150.0 } }
+
+/// Negated length.
+pub fn Length.neg(a: Length) -> Length { Length { mm: -a.mm } }
+
+/// Sum of two angles.
+pub fn Angle.add(a: Angle, b: Angle) -> Angle { Angle { deg: a.deg + b.deg } }
+
+/// Difference of two angles.
+pub fn Angle.sub(a: Angle, b: Angle) -> Angle { Angle { deg: a.deg - b.deg } }
+
+/// Negated angle.
+pub fn Angle.neg(a: Angle) -> Angle { Angle { deg: -a.deg } }
+
+/// Mass in avoirdupois pounds (1 lb = 0.45359237 kg).
+pub fn Mass.lbs(v: f64) -> Mass { Mass { kg: v * 0.45359237 } }
+
+/// Mass converted to avoirdupois pounds.
+pub fn Mass.to_lbs(m: Mass) -> f64 { m.kg / 0.45359237 }
+
+/// Sum of two masses.
+pub fn Mass.add(a: Mass, b: Mass) -> Mass { Mass { kg: a.kg + b.kg } }
+
+/// Difference of two masses.
+pub fn Mass.sub(a: Mass, b: Mass) -> Mass { Mass { kg: a.kg - b.kg } }
+
+/// Negated mass.
+pub fn Mass.neg(a: Mass) -> Mass { Mass { kg: -a.kg } }
+
+/// Density converted to kilograms per cubic meter.
+pub fn Density.to_kg_per_m3(d: Density) -> f64 { d.kg_per_m3 }

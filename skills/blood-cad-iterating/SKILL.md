@@ -86,10 +86,11 @@ let b = build(PlanetaryParams.new().with_planet_count(3))
 assert b.total_mass_kg() < a.total_mass_kg()
 ```
 
-For geometric interference between parts of the same component, compare world AABBs
-(`comp.compile().links[i].world`) or export posed parts (`--print-parts dir`) and inspect with
-SolidCraft (`measure`, `inspect_design`, `--collisions` style checks). SolidCraft MCP tools can
-measure exact distances and volumes on the exported STEP.
+For geometric interference between parts of the same component, run `--collisions` (or
+`comp.collision_checks_default(Map.new())` / `comp.collision_report_text_default(Map.new())`):
+placed oriented bounding boxes are tested in the posed tree with an AABB broad phase and a
+15-axis separating-axis test. Export posed parts (`--print-parts dir`) for exact SolidCraft
+(`measure`, `inspect_design`) checks of distances and volumes on the STEP.
 
 ## Repository hygiene
 

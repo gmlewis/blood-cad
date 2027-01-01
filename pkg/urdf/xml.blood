@@ -50,7 +50,7 @@ fn sanitize_comment(text: str) -> str {
 
 /// `<origin xyz=".." rpy=".."/>` line, omitted when identity unless `always`.
 fn origin_line(level: u64, o: Origin, always: bool) -> str {
-    if !always && o.is_identity(1.0e-12) {
+    if !always && o.is_identity_tol(1.0e-12) {
         return ""
     }
     let s = indent(level)
@@ -432,3 +432,32 @@ pub fn Robot.to_urdf_xml(r: Robot) -> str {
 
 /// Alias of `Robot.to_urdf_xml`.
 pub fn Robot.to_string(r: Robot) -> str { r.to_urdf_xml() }
+
+/// Writes text to `path`; an empty path or `"-"` writes to stdout.
+pub fn write_text_file(text: str, path: str) -> () needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if path == "" || path == "-" {
+        std.sys.Stdio.write_out(text)?
+    } else {
+        std.sys.Fs.write(path, std.bytes.of_str(text))?
+    }
+}
+
+/// Writes the robot's URDF XML to a file (empty path or `"-"` for stdout). When `checked` is
+/// true, the first error diagnostic fails the write.
+pub fn Robot.write_urdf_file(
+    r: Robot, path: str, checked: bool,
+) -> () needs { std.sys.Fs, std.sys.Stdio } fails { UrdfError, std.sys.IoError } {
+    let text = if checked {
+        r.to_urdf_file_checked()?
+    } else {
+        r.to_urdf_xml()
+    }
+    write_text_file(text, path)?
+}
+
+/// Alias of `Robot.write_urdf_file`.
+pub fn Robot.write_urdf(
+    r: Robot, path: str, checked: bool,
+) -> () needs { std.sys.Fs, std.sys.Stdio } fails { UrdfError, std.sys.IoError } {
+    r.write_urdf_file(path, checked)?
+}

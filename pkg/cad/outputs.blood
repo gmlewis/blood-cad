@@ -3,9 +3,25 @@ namespace cad
 /// Library version reported in provenance metadata.
 pub fn get_version() -> str { "0.1.0" }
 
+/// Whether a body may appear in a design exported at detail `cap`. A `None` cap keeps
+/// everything; a body tagged with a level above the cap is dropped. Untagged bodies are
+/// always kept.
+pub fn body_passes_detail_cap(body: BodyPart, cap: Option<DetailLevel>) -> bool {
+    match cap {
+        Option.None => true
+        Option.Some(cap_level) => match body.part {
+            Option.None => true
+            Option.Some(part) => match part.detail {
+                Option.None => true
+                Option.Some(level) => level.rank() <= cap_level.rank()
+            }
+        }
+    }
+}
+
 /// World-posed solid design nodes for every body of a compiled model (`scale` applies
 /// explosion offsets; 0 gives the assembled view).
-fn model_to_design(m: CompiledModel, scale_offset: bool) -> brep.Design {
+fn model_to_design(m: CompiledModel, scale_offset: bool, cap: Option<DetailLevel>) -> brep.Design {
     let nodes: Vec<brep.SceneNode> = []
     for link in m.links {
         let world = if scale_offset {
@@ -14,6 +30,9 @@ fn model_to_design(m: CompiledModel, scale_offset: bool) -> brep.Design {
             link.world
         }
         for b in link.bodies {
+            if !body_passes_detail_cap(b, cap) {
+                continue
+            }
             let name = if b.name.is_empty() { "${link.name}_body" } else { "${link.name}_${b.name}" }
             let old = b.body.placement
             let node = b.body.clone().with_name(name).with_placement(world.compose(old))
@@ -25,13 +44,26 @@ fn model_to_design(m: CompiledModel, scale_offset: bool) -> brep.Design {
 
 /// Compile the component tree into a world-posed `brep.Design` (zero joint pose).
 pub fn Component.to_design(c: Component) -> brep.Design {
-    model_to_design(c.compile(), false)
+    model_to_design(c.compile(), false, Option.None)
+}
+
+/// Compile the component tree into a world-posed `brep.Design`, omitting bodies tagged above
+/// `cap`.
+pub fn Component.to_design_cap(c: Component, cap: Option<DetailLevel>) -> brep.Design {
+    model_to_design(c.compile(), false, cap)
 }
 
 /// Compile the component tree into an exploded `brep.Design`; attachment explosion rules
 /// are scaled by `scale` (1.0 = as declared).
 pub fn Component.to_exploded_design(c: Component, scale: f64) -> brep.Design {
-    model_to_design(c.compile_exploded(scale), true)
+    model_to_design(c.compile_exploded(scale), true, Option.None)
+}
+
+/// Exploded design with an assembly detail cap.
+pub fn Component.to_exploded_design_cap(
+    c: Component, scale: f64, cap: Option<DetailLevel>,
+) -> brep.Design {
+    model_to_design(c.compile_exploded(scale), true, cap)
 }
 
 /// Compile the component tree into a `brep.Design` posed at `joint_positions`
@@ -534,7 +566,7 @@ pub fn Component.inspect_json(c: Component) -> str {
         if pp_written > 0 { s.push("\n") }
         s.push("  ],\n")
     }
-    s.push("  \"interference_summary\": {\"collisions\": 0, \"contacts\": 0, \"fits\": 0, \"indeterminate\": 0, \"pairs\": [], \"min_clearance_mm\": null},\n")
+    s.push("  \"interference_summary\": ${c.interference_summary_json()},\n")
     s.push("  \"bom\": {\"lines\": ${bom.lines.len()}, \"purchased\": ${purchased}, \"estimated_cost_usd\": ${geom.fmt_num(purchased_cost)}},\n")
     s.push("  \"views\": [\"iso\", \"front\", \"left\", \"top\", \"exploded\"],\n")
     s.push("  \"view_files\": [\"views/iso.png\", \"views/front.png\", \"views/left.png\", \"views/top.png\", \"views/exploded.png\"]\n")
@@ -700,6 +732,13 @@ pub fn Component.to_urdf_xml(c: Component) -> str {
 /// Build a multi-product STEP assembly spec from a compiled model: product 0 is the top-level
 /// assembly, each link becomes a child product placed by its world transform.
 pub fn CompiledModel.to_assembly_spec(m: CompiledModel) -> brep.AssemblySpec {
+    m.to_assembly_spec_cap(Option.None)
+}
+
+/// Assembly spec with an optional detail cap on bodies.
+pub fn CompiledModel.to_assembly_spec_cap(
+    m: CompiledModel, cap: Option<DetailLevel>,
+) -> brep.AssemblySpec {
     let root_name = if m.name.is_empty() { "assembly" } else { m.name.clone() }
     let root = brep.AssemblyProduct.new(root_name.clone())
     let products: Vec<brep.AssemblyProduct> = [root]
@@ -707,6 +746,9 @@ pub fn CompiledModel.to_assembly_spec(m: CompiledModel) -> brep.AssemblySpec {
     for link in m.links {
         let prod = brep.AssemblyProduct.new(link.name.clone()).with_part_number(link.component_name.clone())
         for b in link.bodies.clone() {
+            if !body_passes_detail_cap(b, cap) {
+                continue
+            }
             let name = if b.name.is_empty() { "${link.name}_body" } else { b.name.clone() }
             let old = b.body.placement
             let node = b.body.clone().with_name(name).with_placement(old)
@@ -725,9 +767,23 @@ pub fn Component.to_assembly_step(c: Component) -> str needs { kernel.Solidcore 
     c.compile().to_assembly_spec().to_step_text()?
 }
 
+/// Render the component as an AP242 STEP assembly with an assembly detail cap.
+pub fn Component.to_assembly_step_cap(
+    c: Component, cap: Option<DetailLevel>,
+) -> str needs { kernel.Solidcore } fails { kernel.Error } {
+    c.compile().to_assembly_spec_cap(cap).to_step_text()?
+}
+
 /// Write the component as an AP242 STEP assembly with one child product per link.
 pub fn Component.write_assembly_step(c: Component, path: str) -> i32 needs { kernel.Solidcore } fails { kernel.Error } {
     c.compile().to_assembly_spec().write_step(path)?
+}
+
+/// Write the component as an AP242 STEP assembly with an assembly detail cap.
+pub fn Component.write_assembly_step_cap(
+    c: Component, path: str, cap: Option<DetailLevel>,
+) -> i32 needs { kernel.Solidcore } fails { kernel.Error } {
+    c.compile().to_assembly_spec_cap(cap).write_step(path)?
 }
 
 /// Builds a ROS 2 URDF bundle with per-link glTF meshes and printable STEP

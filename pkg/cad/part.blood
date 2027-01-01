@@ -24,6 +24,78 @@ pub fn DetailLevel.name(d: DetailLevel) -> str {
     }
 }
 
+/// Parses a detail level name (`simplified`, `detailed`, `fully-modeled`).
+pub fn parse_detail_level(s: str) -> Option<DetailLevel> {
+    if s == "simplified" { Option.Some(DetailLevel.Simplified) }
+    else if s == "detailed" { Option.Some(DetailLevel.Detailed) }
+    else if s == "fully-modeled" { Option.Some(DetailLevel.FullyModeled) }
+    else { Option.None }
+}
+
+/// How threads are represented in generated geometry.
+@derive(Copy, Show, Eq)
+pub enum ThreadRepresentation {
+    ThreadNone
+    Cosmetic
+    Helical
+}
+
+pub fn ThreadRepresentation.name(t: ThreadRepresentation) -> str {
+    match t {
+        ThreadRepresentation.ThreadNone => "none"
+        ThreadRepresentation.Cosmetic => "cosmetic"
+        ThreadRepresentation.Helical => "helical"
+    }
+}
+
+/// Parses a thread representation name (`none`, `cosmetic`, `helical`).
+pub fn parse_thread_rep(s: str) -> Option<ThreadRepresentation> {
+    if s == "none" { Option.Some(ThreadRepresentation.ThreadNone) }
+    else if s == "cosmetic" { Option.Some(ThreadRepresentation.Cosmetic) }
+    else if s == "helical" { Option.Some(ThreadRepresentation.Helical) }
+    else { Option.None }
+}
+
+/// Resolved interpretation of a detail level for one component family.
+@derive(Copy)
+pub struct DetailPolicy {
+    pub level: DetailLevel
+    pub threads: ThreadRepresentation
+    pub segments_per_turn: u64
+    pub circle_segments: u64
+    pub include_small_features: bool
+}
+
+pub fn DetailPolicy.for_level(level: DetailLevel) -> DetailPolicy {
+    match level {
+        DetailLevel.Simplified => DetailPolicy {
+            level
+            threads: ThreadRepresentation.ThreadNone
+            segments_per_turn: 24
+            circle_segments: 48
+            include_small_features: false
+        }
+        DetailLevel.Detailed => DetailPolicy {
+            level
+            threads: ThreadRepresentation.ThreadNone
+            segments_per_turn: 32
+            circle_segments: 64
+            include_small_features: true
+        }
+        DetailLevel.FullyModeled => DetailPolicy {
+            level
+            threads: ThreadRepresentation.Helical
+            segments_per_turn: 24
+            circle_segments: 64
+            include_small_features: true
+        }
+    }
+}
+
+pub fn DetailPolicy.with_threads(p: DetailPolicy, threads: ThreadRepresentation) -> DetailPolicy {
+    DetailPolicy { threads, ..p }
+}
+
 /// Purchasing and manufacturing metadata attached to a body or component.
 pub struct PartMeta {
     pub part_number: str
@@ -36,7 +108,7 @@ pub struct PartMeta {
     pub unit_cost_usd: f64
     pub notes: str
     pub bom_quantity: u64
-    pub detail: DetailLevel
+    pub detail: Option<DetailLevel>
     pub print_bed_orient: PrintBedOrient
     pub single_body_print: bool
 }
@@ -53,7 +125,7 @@ pub fn PartMeta.new(move part_number: str) -> PartMeta {
         unit_cost_usd: 0.0
         notes: ""
         bom_quantity: 1
-        detail: DetailLevel.Detailed
+        detail: Option.None
         print_bed_orient: PrintBedOrient.AutoFlatLargestFace
         single_body_print: false
     }
@@ -92,7 +164,7 @@ pub fn PartMeta.with_bom_quantity(move p: PartMeta, bom_quantity: u64) -> PartMe
 }
 
 pub fn PartMeta.with_detail(move p: PartMeta, detail: DetailLevel) -> PartMeta {
-    PartMeta { detail, ..p }
+    PartMeta { detail: Option.Some(detail), ..p }
 }
 
 pub fn PartMeta.with_single_body_print(move p: PartMeta, single_body_print: bool) -> PartMeta {

@@ -1,0 +1,157 @@
+namespace cad
+
+/// Every body in the posed component tree as a placed oriented bounding box. Bodies inside
+/// one link are treated as one rigid instance; merged fasteners and bearings are therefore
+/// not reported against their host.
+pub fn Component.placed_shapes(
+    c: Component, joint_positions: Map<str, f64>,
+) -> Vec<collision.PlacedShape> {
+    let model = c.compile()
+    let worlds = posed_link_worlds_mm(model, joint_positions)
+    let shapes: Vec<collision.PlacedShape> = []
+    for link in model.links {
+        let world = worlds.lookup(link.name.clone()) ?? geom.Transform.identity()
+        for body in link.bodies {
+            let ext = node_ext(body.body)
+            if !ext.has {
+                continue
+            }
+            let bounds = (ext.lo.x, ext.hi.x, ext.lo.y, ext.hi.y, ext.lo.z, ext.hi.z)
+            shapes.push(collision.PlacedShape {
+                instance_name: link.name.clone()
+                layer_name: body.name.clone()
+                obb: collision.Obb.from_placement(world, bounds)
+            })
+        }
+    }
+    shapes
+}
+
+/// Classifies every pair of distinct link instances in the posed tree.
+pub fn Component.collision_reports(
+    c: Component, joint_positions: Map<str, f64>,
+    tol: collision.TolerancePolicy, policy: collision.ContactPolicy,
+) -> Vec<collision.CollisionReport> {
+    collision.pair_reports(c.placed_shapes(joint_positions), tol, policy)
+}
+
+/// One-line summaries of unintended positive-volume overlaps only.
+pub fn Component.collision_checks(
+    c: Component, joint_positions: Map<str, f64>,
+    tol: collision.TolerancePolicy, policy: collision.ContactPolicy,
+) -> Vec<str> {
+    let warnings: Vec<str> = []
+    for report in c.collision_reports(joint_positions, tol, policy) {
+        if report.is_collision() {
+            warnings.push(report.summary())
+        }
+    }
+    warnings
+}
+
+/// A text report of every contact, interference, and collision pair.
+pub fn Component.collision_report_text(
+    c: Component, joint_positions: Map<str, f64>,
+    tol: collision.TolerancePolicy, policy: collision.ContactPolicy,
+) -> str {
+    let reports = c.collision_reports(joint_positions, tol, policy)
+    let collisions = 0u64
+    let contacts = 0u64
+    let fits = 0u64
+    let indeterminate = 0u64
+    let out = "Interference analysis\n---------------------\n"
+    for report in reports {
+        match report.kind {
+            collision.CollisionKind.Collision => {
+                collisions += 1
+                out.push("COLLISION | ${report.summary()}\n")
+            }
+            collision.CollisionKind.Contact => {
+                contacts += 1
+                out.push("contact | ${report.summary()}\n")
+            }
+            collision.CollisionKind.InterferenceFit => {
+                fits += 1
+                out.push("fit | ${report.summary()}\n")
+            }
+            collision.CollisionKind.Indeterminate => {
+                indeterminate += 1
+                out.push("indeterminate | ${report.summary()}\n")
+            }
+            collision.CollisionKind.Clearance => ()
+        }
+    }
+    out.push("summary: ${collisions} collision(s), ${contacts} contact(s), ${fits} declared fit(s), ${indeterminate} indeterminate\n")
+    out
+}
+
+/// Convenience wrappers using the default tolerances and an empty contact policy.
+pub fn Component.collision_reports_default(
+    c: Component, joint_positions: Map<str, f64>,
+) -> Vec<collision.CollisionReport> {
+    c.collision_reports(joint_positions, collision.TolerancePolicy.default(), collision.ContactPolicy.none())
+}
+
+pub fn Component.collision_checks_default(
+    c: Component, joint_positions: Map<str, f64>,
+) -> Vec<str> {
+    c.collision_checks(joint_positions, collision.TolerancePolicy.default(), collision.ContactPolicy.none())
+}
+
+pub fn Component.collision_report_text_default(
+    c: Component, joint_positions: Map<str, f64>,
+) -> str {
+    c.collision_report_text(joint_positions, collision.TolerancePolicy.default(), collision.ContactPolicy.none())
+}
+
+/// The inspect@1 `interference_summary` JSON object for the zero pose.
+pub fn Component.interference_summary_json(c: Component) -> str {
+    let reports = c.collision_reports_default(Map.new<str, f64>())
+    let collisions = 0u64
+    let contacts = 0u64
+    let fits = 0u64
+    let indeterminate = 0u64
+    let overlapping: Vec<collision.CollisionReport> = []
+    let min_clearance: Option<f64> = Option.None
+    for report in reports {
+        match report.kind {
+            collision.CollisionKind.Collision => collisions += 1
+            collision.CollisionKind.Contact => contacts += 1
+            collision.CollisionKind.InterferenceFit => fits += 1
+            collision.CollisionKind.Indeterminate => indeterminate += 1
+            collision.CollisionKind.Clearance => ()
+        }
+        if report.overlap_volume_mm3 > 0.0 {
+            overlapping.push(report.clone())
+        }
+        if report.separation_mm > 0.0 {
+            match min_clearance {
+                Option.None => min_clearance = Option.Some(report.separation_mm)
+                Option.Some(current) => {
+                    if report.separation_mm < current {
+                        min_clearance = Option.Some(report.separation_mm)
+                    }
+                }
+            }
+        }
+    }
+    overlapping.sort_by { a, b =>
+        if a.overlap_volume_mm3 > b.overlap_volume_mm3 { .Less }
+        else if a.overlap_volume_mm3 < b.overlap_volume_mm3 { .Greater }
+        else { .Equal }
+    }
+    let s = "{\"collisions\": ${collisions}, \"contacts\": ${contacts}, \"fits\": ${fits}, \"indeterminate\": ${indeterminate}, \"pairs\": ["
+    let cap = if overlapping.len() > 25 { 25 } else { overlapping.len() }
+    for i in 0..cap {
+        if i > 0 { s.push(", ") }
+        let r = overlapping[i]
+        s.push("{\"a\": ${geom.json_escape(r.instance_a)}, \"b\": ${geom.json_escape(r.instance_b)}, \"volume_mm3\": ${geom.fmt_num(r.overlap_volume_mm3)}}")
+    }
+    s.push("], \"min_clearance_mm\": ")
+    match min_clearance {
+        Option.Some(v) => s.push("${geom.fmt_num(v)}")
+        Option.None => s.push("null")
+    }
+    s.push("}")
+    s
+}

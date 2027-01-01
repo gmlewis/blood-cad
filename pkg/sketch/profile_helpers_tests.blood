@@ -1,0 +1,147 @@
+namespace sketch
+
+fn ph_approx(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 1.0e-6 }
+
+fn ph_hole_center(hole: Loop2) -> geom.Vec2 {
+    let pts = hole.polyline(16)
+    let n = pts.len().to_f64()
+    let sx = 0.0
+    let sy = 0.0
+    for p in pts {
+        sx += p.x
+        sy += p.y
+    }
+    geom.Vec2 { x: sx / n, y: sy / n }
+}
+
+test "fit values are per face" {
+    assert ph_approx(Fit.Nominal.per_face_mm(), 0.0)
+    assert ph_approx(Fit.Close.per_face_mm(), 0.10)
+    assert ph_approx(Fit.Free.per_face_mm(), 0.25)
+    assert ph_approx(Fit.Press.per_face_mm(), -0.05)
+}
+
+test "free fit grows the hole radius" {
+    let pts = Profile2D.circle_with_fit(10.0, Fit.Free).outer.polyline(16)
+    for p in pts {
+        let r = std.f64.sqrt(p.x * p.x + p.y * p.y)
+        assert ph_approx(r, 5.25)
+    }
+}
+
+test "press fit shrinks the hole" {
+    let pts = Profile2D.circle_with_fit(10.0, Fit.Press).outer.polyline(16)
+    for p in pts {
+        let r = std.f64.sqrt(p.x * p.x + p.y * p.y)
+        assert ph_approx(r, 4.95)
+    }
+}
+
+test "nominal fit equals circle" {
+    let a = Profile2D.circle_with_fit(10.0, Fit.Nominal).outer.polyline(16)
+    let b = Profile2D.circle(10.0).outer.polyline(16)
+    assert a.len() == b.len()
+    for i in 0..a.len() {
+        assert ph_approx(a[i].x, b[i].x)
+        assert ph_approx(a[i].y, b[i].y)
+    }
+}
+
+test "hole_with_fit winds clockwise" {
+    let hole = Profile2D.hole_with_fit(10.0, Fit.Free)
+    assert hole.signed_area() < 0.0
+    assert ph_approx(std.f64.abs(hole.signed_area()), std.f64.PI * 5.25 * 5.25)
+}
+
+test "tangent_rect matches a rounded rect" {
+    let a = Profile2D.tangent_rect(20.0, 10.0, 3.0).outer.polyline(8)
+    let b = Loop2.rounded_rect(20.0, 10.0, 3.0).polyline(8)
+    assert a.len() == b.len()
+    for i in 0..a.len() {
+        assert ph_approx(a[i].x, b[i].x)
+        assert ph_approx(a[i].y, b[i].y)
+    }
+}
+
+test "hole pattern validate accepts valid and rejects invalid" {
+    assert HolePattern.bolt_circle(4, 40.0, 4.4, 12.7, 0.0).validate().is_ok()
+    assert HolePattern.bolt_circle(4, -1.0, 4.4, 12.7, 0.0).validate().is_err()
+    assert HolePattern.bolt_circle(4, 40.0, 0.0, 12.7, 0.0).validate().is_err()
+    assert HolePattern.bolt_circle(4, 40.0, 4.4, -1.0, 0.0).validate().is_err()
+    assert HolePattern.bearing_seat(28.575, 12.7).validate().is_ok()
+    assert HolePattern.bearing_seat(10.0, 12.0).validate().is_err()
+    assert HolePattern.single_bore(5.0).validate().is_ok()
+    assert HolePattern.single_bore(-5.0).validate().is_err()
+}
+
+test "sketch2d constructors make closed positive-area loops" {
+    let sketches: Vec<Sketch2D> = [
+        Sketch2D.polygon([geom.Vec2.new(0.0, 0.0), geom.Vec2.new(10.0, 0.0), geom.Vec2.new(10.0, 10.0)])
+        Sketch2D.rect(20.0, 10.0)
+        Sketch2D.rounded_rect(20.0, 10.0, 3.0)
+        Sketch2D.circle(5.0)
+        Sketch2D.slot(30.0, 10.0)
+        Sketch2D.stadium_link(geom.Vec2.new(0.0, 0.0), geom.Vec2.new(40.0, 0.0), 8.0, 8.0)
+        Sketch2D.link_arc(geom.Vec2.new(0.0, 0.0), geom.Vec2.new(40.0, 0.0), 8.0, 6.0, 12.0)
+        Sketch2D.spoked_wheel(50.0, 12.0, 4.0, 6, 5.0)
+    ]
+    for sketch in sketches {
+        assert sketch.outer.polyline(16).len() >= 3
+        assert polygon_area_2d(sketch.outer.polyline(16)) > 0.0
+    }
+    assert Sketch2D.spoked_wheel(50.0, 12.0, 4.0, 6, 5.0).holes.len() == 6
+}
+
+test "sketch2d hole modifiers add holes at the requested positions" {
+    let base = Sketch2D.rect(100.0, 100.0)
+    let one = base.clone().with_hole_circle(10.0, 0.0, 20.0)
+    assert one.holes.len() == 1
+    let center = ph_hole_center(one.holes[0].clone())
+    assert ph_approx(center.x, 10.0)
+    assert ph_approx(center.y, 0.0)
+    let bolts = base.clone().with_bolt_circle(0.0, 0.0, 4, 40.0, 4.0, 0.0)
+    assert bolts.holes.len() == 4
+    for hole in bolts.holes {
+        let c = ph_hole_center(hole)
+        let radius = std.f64.sqrt(c.x * c.x + c.y * c.y)
+        assert ph_approx(radius, 20.0)
+    }
+    let poly = base.clone().with_hole_polygon([
+        geom.Vec2.new(0.0, 0.0), geom.Vec2.new(5.0, 0.0), geom.Vec2.new(5.0, 5.0),
+    ])
+    assert poly.holes.len() == 1
+    let slot = base.with_hole_slot(0.0, 0.0, 20.0, 5.0, 30.0)
+    assert slot.holes.len() == 1
+}
+
+test "punch_mate_holes adds a bolt circle and pilot bore" {
+    let pattern = HolePattern.bolt_circle(4, 40.0, 4.4, 12.7, 0.0)
+    let punched = Sketch2D.rounded_rect(100.0, 100.0, 10.0).punch_mate_holes(0.0, 0.0, pattern, 0.0)
+    assert punched.holes.len() == 5
+    let pilot = ph_hole_center(punched.holes[0].clone())
+    assert ph_approx(pilot.x, 0.0)
+    assert ph_approx(pilot.y, 0.0)
+    for i in 1..=4 {
+        let c = ph_hole_center(punched.holes[i].clone())
+        let radius = std.f64.sqrt(c.x * c.x + c.y * c.y)
+        assert ph_approx(radius, 20.0)
+    }
+}
+
+test "punch_mate_holes handles bearing seats and single bores" {
+    let base = Sketch2D.rect(100.0, 100.0)
+    let seat = base.clone().punch_mate_holes(0.0, 0.0, HolePattern.bearing_seat(28.575, 12.7), 0.0)
+    assert seat.holes.len() == 1
+    let seat_center = ph_hole_center(seat.holes[0].clone())
+    assert ph_approx(seat_center.x, 0.0)
+    let p0 = seat.holes[0].polyline(16)[0]
+    let seat_radius = std.f64.sqrt(p0.x * p0.x + p0.y * p0.y)
+    assert ph_approx(seat_radius, 28.575 / 2.0)
+    let bore = base.punch_mate_holes(10.0, 0.0, HolePattern.single_bore(12.7), 0.2)
+    assert bore.holes.len() == 1
+    let c = ph_hole_center(bore.holes[0].clone())
+    assert ph_approx(c.x, 10.0)
+    let p = bore.holes[0].polyline(16)[0]
+    let r = std.f64.sqrt((p.x - 10.0) * (p.x - 10.0) + p.y * p.y)
+    assert ph_approx(r, 12.7 / 2.0 + 0.1)
+}
