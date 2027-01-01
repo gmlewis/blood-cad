@@ -141,7 +141,10 @@ Component-only flags (`cadcli.run_component`):
 | `--bom <path\|->` | quoted bill-of-materials CSV (`-` prints to stdout) |
 | `--plan <path\|->` | ordered assembly plan (`-` prints to stdout) |
 | `--inspect-json`, `--analyze`, `--mass` | structured/printed reports (`gmlewis/cad/inspect@1`) |
-| `--check` | assembly, fastener, port/fit, and print-bed warnings on stderr (exits 0) |
+| `--check` | assembly, fastener, port/fit, electronics, control, harness, wiring, and print-bed warnings on stderr (exits 0) |
+| `--report <path\|->` | power/IO/wiring budget report (`-` prints to stdout) |
+| `--control <path\|->` | `ros2_control` YAML (`-` prints to stdout) |
+| `--pins <path\|->` | firmware pin-map CSV (`-` prints to stdout) |
 | `--audit` | world bounding boxes and mass of every body, stale-inertial errors, floating-body advisories |
 | `--holes` | world entry/exit centers of every extruded-profile hole, containment errors, thin-wall advisories |
 | `--posed-parts <dir>` | world-posed one STEP per link into `<dir>` |
@@ -151,9 +154,12 @@ Component-only flags (`cadcli.run_component`):
 `<name>: E error(s), W advisory` counts on stderr; any error exits 1 with
 `design checks found N error(s)`. Both suppress the default STEP-to-stdout output and are
 rejected for raw `brep.Design` examples. `--check` prints `warning: ...` lines from
-`Component.assembly_checks` (duplicate fastener/port/fit names, missing PartMeta, fastener
-engagement/torque, fit bounds, print-bed fit). `--report`, `--control`, `--pins`, `--package`,
-`--bundle`, `--rl-task` and `--collisions` currently exit 1 with `<flag> is not implemented yet`.
+`Component.assembly_checks` plus `control_checks`, `harness_checks`, and `wiring_checks`
+(duplicate fastener/port/fit names, missing PartMeta, fastener engagement/torque, fit bounds,
+electronics metadata, control bindings, cable routes, wire endpoints, print-bed fit).
+`--report`, `--control`, and `--pins` write `report_text()`, `to_ros2_control_yaml()`, and
+`to_pin_map_csv()`. `--package`, `--bundle`, `--rl-task` and `--collisions` currently exit 1
+with `<flag> is not implemented yet`.
 
 `--print-parts` orients each fabricated part onto the print bed (`AutoFlatLargestFace` by
 default, or the part meta orientation), writes `<PART>.step` with the print-settings line in its

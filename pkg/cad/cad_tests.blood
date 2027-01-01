@@ -983,3 +983,357 @@ test "transform scene node applies urdf pose" {
     assert std.f64.abs(e.lo.y + 201.0) < 1.0e-6
     assert std.f64.abs(e.hi.y + 199.0) < 1.0e-6
 }
+
+test "power budget aggregates actuators, sensors, ports, and wiring" {
+    let motor = Component.new("motor")
+        .with_actuator(ActuatorSpec.new(ActuatorKind.Bldc, "QDD-96")
+            .with_voltage_v(48.0).with_current_rated_a(8.0).with_current_stall_a(20.0)
+            .with_torque_rated_nm(45.0).with_driver("ODrive").with_interface("CAN")
+            .with_encoder("magnetic 14-bit"))
+        .add_port(Port.new("power", PortKind.Power).with_spec("48 V, 8 A"))
+    let sensor = Component.new("sensor").with_sensor(
+        SensorSpec.new(SensorKind.LimitSwitch, "microswitch")
+            .with_interface("GPIO").with_voltage_v(5.0).with_current_ma(10.0)
+            .with_range("5 mm").with_resolution("binary"))
+    let board = Component.new("board")
+        .with_pcb(PcbSpec.new("CTRL-40x30").with_outline_mm(40.0, 30.0)
+            .with_thickness_mm(1.6).with_mounting_holes(4, 2.7)
+            .with_max_component_height_mm(12.0).with_connectors(["power"]))
+        .add_wire_run(WireRun.new("home_signal").from("sensor", "signal").to("board", "limit_home")
+            .with_gauge_awg(26).with_length_mm(100.0))
+    let root = Component.new("root")
+        .attach("motor_mount", "origin", motor, "origin", JointSpec.fixed())
+        .attach("sensor_mount", "origin", sensor, "origin", JointSpec.fixed())
+        .attach("board_mount", "origin", board, "origin", JointSpec.fixed())
+    let budget = root.power_budget()
+    assert budget.actuators.len() == 1
+    assert budget.sensors.len() == 1
+    assert budget.ports.len() == 1
+    assert budget.wires.len() == 1
+    let text = root.report_text()
+    assert text.contains("Power and IO budget")
+    assert text.contains("48 V")
+    assert text.contains("QDD-96")
+    assert text.contains("5 V")
+    assert text.contains("AWG 26")
+}
+
+test "assembly checks flag invalid electronics metadata" {
+    let bad = Component.new("bad")
+        .with_actuator(ActuatorSpec.new(ActuatorKind.Bldc, "").with_voltage_v(0.0)
+            .with_current_rated_a(10.0).with_current_stall_a(5.0))
+        .with_sensor(SensorSpec.new(SensorKind.Imu, "").with_current_ma(-1.0))
+        .with_pcb(PcbSpec.new("").with_outline_mm(0.0, 0.0).with_thickness_mm(0.0)
+            .with_mounting_holes(0, 2.7).with_max_component_height_mm(0.0))
+        .add_wire_run(WireRun.new("bad_wire").with_gauge_awg(40).with_length_mm(0.0))
+    let warnings = bad.assembly_checks(PrintBedSpec.default())
+    let has_voltage = false
+    let has_stall = false
+    let has_torque = false
+    let has_iface = false
+    let has_neg = false
+    let has_outline = false
+    let has_source = false
+    let has_gauge = false
+    let has_length = false
+    for w in warnings {
+        if w.contains("no supply voltage") { has_voltage = true }
+        if w.contains("stall current is below rated current") { has_stall = true }
+        if w.contains("no rated torque") { has_torque = true }
+        if w.contains("no control interface") { has_iface = true }
+        if w.contains("negative current draw") { has_neg = true }
+        if w.contains("no outline") { has_outline = true }
+        if w.contains("no source") { has_source = true }
+        if w.contains("invalid gauge") { has_gauge = true }
+        if w.contains("no length") { has_length = true }
+    }
+    assert has_voltage
+    assert has_stall
+    assert has_torque
+    assert has_iface
+    assert has_neg
+    assert has_outline
+    assert has_source
+    assert has_gauge
+    assert has_length
+}
+
+test "cable route length and wire-length checks" {
+    let pts: Vec<(f64, f64, f64)> = [(0.0, 0.0, 0.0), (30.0, 0.0, 0.0), (30.0, 40.0, 0.0)]
+    let comp = Component.new("root")
+        .add_wire_run(WireRun.new("motor_power").from("controller", "power").to("motor", "power")
+            .with_gauge_awg(20).with_length_mm(100.0))
+        .add_cable_route(CableRoute.new("harness").with_points(pts)
+            .with_jacket_diameter_mm(6.0).with_wire_names(["motor_power"]).with_material("PVC"))
+    let routes = comp.cable_routes()
+    assert routes.len() == 1
+    assert std.f64.abs(routes[0].length_mm() - 70.0) < 1.0e-9
+    assert comp.harness_checks().len() == 0
+}
+
+test "harness checks flag short wires, unknown wires, and bad routes" {
+    let p0: Vec<(f64, f64, f64)> = [(0.0, 0.0, 0.0), (70.0, 0.0, 0.0)]
+    let p1: Vec<(f64, f64, f64)> = [(0.0, 0.0, 0.0)]
+    let p2: Vec<(f64, f64, f64)> = [(0.0, 0.0, 0.0), (10.0, 0.0, 0.0)]
+    let comp = Component.new("root")
+        .add_wire_run(WireRun.new("short_wire").from("a", "p").to("b", "q")
+            .with_gauge_awg(26).with_length_mm(50.0))
+        .add_cable_route(CableRoute.new("long_route").with_points(p0)
+            .with_jacket_diameter_mm(4.0).with_wire_names(["short_wire", "ghost_wire"]).with_material("PVC"))
+        .add_cable_route(CableRoute.new("one_point").with_points(p1))
+        .add_cable_route(CableRoute.new("long_route").with_points(p2)
+            .with_jacket_diameter_mm(4.0).with_wire_names(["short_wire"]))
+    let warnings = comp.harness_checks()
+    let has_short = false
+    let has_unknown = false
+    let has_few = false
+    let has_dup = false
+    let has_jacket = false
+    for w in warnings {
+        if w.contains("is shorter") { has_short = true }
+        if w.contains("unknown wire 'ghost_wire'") { has_unknown = true }
+        if w.contains("fewer than two points") { has_few = true }
+        if w.contains("duplicate cable route name 'long_route'") { has_dup = true }
+        if w.contains("has no jacket diameter") { has_jacket = true }
+    }
+    assert has_short
+    assert has_unknown
+    assert has_few
+    assert has_dup
+    assert has_jacket
+    assert Component.new("root").harness_checks().len() == 0
+}
+
+test "wiring checks resolve components, ports, and route endpoints" {
+    let controller = Component.new("controller")
+        .add_port(Port.new("power", PortKind.Power))
+        .add_port(Port.new("motor", PortKind.Signal))
+    let motor = Component.new("motor")
+        .add_port(Port.new("power", PortKind.Power))
+        .add_port(Port.new("step_dir", PortKind.Signal))
+    let pts: Vec<(f64, f64, f64)> = [(0.0, 0.0, 0.0), (40.0, 0.0, 0.0)]
+    let root = Component.new("root")
+        .attach("controller_mount", "origin", controller, "origin", JointSpec.fixed())
+        .attach("motor_mount", "origin", motor, "origin", JointSpec.fixed())
+        .add_wire_run(WireRun.new("power_wire").from("controller", "power").to("motor", "power")
+            .with_gauge_awg(20).with_length_mm(100.0))
+        .add_wire_run(WireRun.new("step_wire").from("controller", "motor").to("motor", "step_dir")
+            .with_gauge_awg(26).with_length_mm(100.0))
+        .add_cable_route(CableRoute.new("bundle").with_points(pts)
+            .with_jacket_diameter_mm(5.0).with_wire_names(["power_wire"]).with_material("PVC")
+            .from("controller", "").to("motor", ""))
+    assert root.wiring_checks().len() == 0
+}
+
+test "wiring checks flag bad endpoints and route mismatches" {
+    let controller = Component.new("controller").add_port(Port.new("power", PortKind.Power))
+    let motor = Component.new("motor").add_port(Port.new("power", PortKind.Power))
+    let other = Component.new("other").add_port(Port.new("signal", PortKind.Signal))
+    let pts: Vec<(f64, f64, f64)> = [(0.0, 0.0, 0.0), (40.0, 0.0, 0.0)]
+    let root = Component.new("root")
+        .attach("controller_mount", "origin", controller, "origin", JointSpec.fixed())
+        .attach("motor_mount", "origin", motor, "origin", JointSpec.fixed())
+        .attach("other_mount", "origin", other, "origin", JointSpec.fixed())
+        .add_wire_run(WireRun.new("bad_component").from("controller", "power").to("ghost", "power")
+            .with_gauge_awg(20).with_length_mm(100.0))
+        .add_wire_run(WireRun.new("bad_port").from("controller", "power").to("motor", "missing_port")
+            .with_gauge_awg(20).with_length_mm(100.0))
+        .add_wire_run(WireRun.new("self_wire").from("controller", "power").to("controller", "power")
+            .with_gauge_awg(20).with_length_mm(100.0))
+        .add_wire_run(WireRun.new("wrong_route").from("controller", "power").to("other", "signal")
+            .with_gauge_awg(26).with_length_mm(100.0))
+        .add_cable_route(CableRoute.new("route").with_points(pts)
+            .with_jacket_diameter_mm(5.0).with_wire_names(["wrong_route"]).with_material("PVC")
+            .from("controller", "").to("motor", "missing_port"))
+    let warnings = root.wiring_checks()
+    let has_comp = false
+    let has_port = false
+    let has_self = false
+    let has_route = false
+    let has_other = false
+    for w in warnings {
+        if w.contains("unknown component 'ghost'") { has_comp = true }
+        if w.contains("unknown port 'missing_port' on component 'motor'") { has_port = true }
+        if w.contains("connects a component to itself") { has_self = true }
+        if w.contains("carries wire 'wrong_route'") { has_route = true }
+        if w.contains("to 'other'") { has_other = true }
+    }
+    assert has_comp
+    assert has_port
+    assert has_self
+    assert has_route
+    assert has_other
+}
+
+fn control_arm(move name: str) -> Component {
+    let body_name = "${name}_body"
+    Component.new(name).add_body(BodyPart.box_mm(body_name, 20.0, 10.0, 10.0))
+}
+
+test "ros2 control yaml and pin map map every binding" {
+    let base = Component.new("base")
+        .add_body(BodyPart.box_mm("base_body", 20.0, 20.0, 10.0))
+        .attach("arm_joint", "origin", control_arm("arm"), "origin",
+            JointSpec.revolute_deg(-57.3, 57.3, 10.0, 2.0))
+        .add_control_binding(ControlBinding.new("arm_joint").with_actuator("arm")
+            .with_channel("can0:1").with_gear_ratio(6.0).with_soft_limits(-1.0, 1.0))
+    let yaml = base.to_ros2_control_yaml()
+    assert yaml.contains("joint_trajectory_controller")
+    assert yaml.contains("\"arm_joint\"")
+    assert yaml.contains("channel: \"can0:1\"")
+    assert yaml.contains("gear_ratio: 6")
+    assert yaml.contains("sensors:")
+    let csv = base.to_pin_map_csv()
+    assert csv.contains("\"joint\",\"actuator\"")
+    assert csv.contains("\"arm_joint\",\"arm\",\"can0:1\"")
+    assert base.control_checks().len() == 0
+}
+
+test "control checks require a binding for every commandable joint" {
+    let base = Component.new("base")
+        .add_body(BodyPart.box_mm("base_body", 20.0, 20.0, 10.0))
+        .attach("arm_a_joint", "origin", control_arm("arm_a"), "origin",
+            JointSpec.revolute_deg(-57.3, 57.3, 10.0, 2.0))
+        .attach("arm_b_joint", "origin", control_arm("arm_b"), "origin",
+            JointSpec.revolute_deg(-57.3, 57.3, 10.0, 2.0))
+        .add_control_binding(ControlBinding.new("arm_a_joint").with_actuator("arm_a").with_channel("can0:1"))
+    let warnings = base.control_checks()
+    let has = false
+    for w in warnings {
+        if w.contains("arm_b_joint' has no control binding") { has = true }
+    }
+    assert has
+}
+
+test "control checks flag invalid bindings" {
+    let base = Component.new("base")
+        .add_body(BodyPart.box_mm("base_body", 20.0, 20.0, 10.0))
+        .attach("arm_joint", "origin", control_arm("arm"), "origin",
+            JointSpec.revolute_deg(-57.3, 57.3, 10.0, 2.0))
+        .add_control_binding(ControlBinding.new("ghost_joint").with_actuator("missing_actuator")
+            .with_channel("can9:99").with_direction("sideways").with_gear_ratio(0.0)
+            .with_soft_limits(2.0, 1.0).with_homing_input("missing_port"))
+    let warnings = base.control_checks()
+    let has_joint = false
+    let has_act = false
+    let has_dir = false
+    let has_ratio = false
+    let has_soft = false
+    let has_home = false
+    let has_unbound = false
+    for w in warnings {
+        if w.contains("unknown joint 'ghost_joint'") { has_joint = true }
+        if w.contains("unknown actuator 'missing_actuator'") { has_act = true }
+        if w.contains("has direction 'sideways'") { has_dir = true }
+        if w.contains("has gear ratio 0") { has_ratio = true }
+        if w.contains("soft lower > upper") { has_soft = true }
+        if w.contains("unknown homing input 'missing_port'") { has_home = true }
+        if w.contains("arm_joint' has no control binding") { has_unbound = true }
+    }
+    assert has_joint
+    assert has_act
+    assert has_dir
+    assert has_ratio
+    assert has_soft
+    assert has_home
+    assert has_unbound
+}
+
+test "firmware header lists bindings, pins, and sensors" {
+    let comp = Component.new("base")
+        .add_body(BodyPart.box_mm("base_body", 20.0, 20.0, 10.0))
+        .attach("arm_joint", "origin", control_arm("arm"), "origin",
+            JointSpec.revolute_deg(-1.0, 1.0, 10.0, 2.0))
+        .with_sensor(SensorSpec.new(SensorKind.LimitSwitch, "microswitch")
+            .with_interface("GPIO").with_voltage_v(5.0).with_current_ma(10.0))
+        .add_control_binding(ControlBinding.new("arm_joint").with_actuator("arm")
+            .with_channel("can0:1").with_gear_ratio(1.0))
+    let header = comp.firmware_header()
+    assert header.contains("MB_JOINT_COUNT 1")
+    assert header.contains("MB_SENSOR_COUNT 1")
+    assert header.contains("arm_joint")
+    assert header.contains("can0:1")
+    assert header.contains("1.0f")
+    assert header.contains("microswitch")
+}
+
+test "build procedure text covers assembly, torque, checkout, and test sequence" {
+    let comp = Component.new("base")
+        .add_body(BodyPart.box_mm("plate", 20.0, 20.0, 5.0))
+        .attach("arm_joint", "origin", control_arm("arm"), "origin",
+            JointSpec.revolute_deg(-1.0, 1.0, 10.0, 2.0))
+        .add_fastener(Fastener.new("bolts", FastenerKind.Screw).with_thread("M3")
+            .with_length_mm(12.0).with_engagement_mm(6.0).with_quantity(4)
+            .with_torque_nm(1.2).with_references(["plate"]))
+        .with_sensor(SensorSpec.new(SensorKind.LimitSwitch, "microswitch")
+            .with_interface("GPIO").with_voltage_v(5.0).with_current_ma(10.0))
+        .add_control_binding(ControlBinding.new("arm_joint").with_actuator("arm")
+            .with_channel("can0:1"))
+    let text = comp.build_procedure_text()
+    assert text.contains("Assembly and test procedure")
+    assert text.contains("Fastener torque table")
+    assert text.contains("bolts | 4 x M3 x 12 mm | 1.2")
+    assert text.contains("Electrical checkout")
+    assert text.contains("arm_joint: actuator arm, channel can0:1")
+    assert text.contains("limit switch, GPIO, 5 V, 10 mA")
+    assert text.contains("Test sequence")
+}
+
+test "pattern_ring_mm and pattern_rect_mm produce exact coordinates" {
+    let ring = pattern_ring_mm(4, 40.0, 0.0, 0.0, 0.0)
+    assert ring.len() == 4
+    assert std.f64.abs(ring[0].0 - 20.0) < 1.0e-9
+    assert std.f64.abs(ring[0].1) < 1.0e-9
+    assert std.f64.abs(ring[1].0) < 1.0e-9
+    assert std.f64.abs(ring[1].1 - 20.0) < 1.0e-9
+    let rect = pattern_rect_mm(32.0, 32.0, 0.0, 0.0)
+    assert rect.len() == 4
+    assert std.f64.abs(rect[0].0 - 16.0) < 1.0e-9
+    assert std.f64.abs(rect[0].1 + 16.0) < 1.0e-9
+    assert pattern_grid_mm(2, 3, 10.0, 20.0, 0.0, 0.0).len() == 6
+    let line = pattern_line_mm(3, 15.0, 0.0, 0.0, 0.0)
+    assert line.len() == 3
+    assert std.f64.abs(line[0].0 + 15.0) < 1.0e-9
+    assert std.f64.abs(line[1].0) < 1.0e-9
+    assert std.f64.abs(line[2].0 - 15.0) < 1.0e-9
+}
+
+fn attach_test_insert(i: i64) -> Component {
+    Component.new("insert_${i}")
+        .add_body(BodyPart.cylinder_mm("brass_${i}", 4.6, 5.7))
+        .with_part(PartMeta.new("M3-INS").with_description("M3 heat-set insert")
+            .with_supplier("McMaster", "").with_cost_usd(0.15))
+        .add_mate_mm_deg("mount", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3 { x: 0.0, y: 0.0, z: -1.0 })
+}
+
+test "Component.attach_ring attaches N fasteners with mates and BOM" {
+    let plate = Component.new("plate")
+        .add_body(BodyPart.cylinder_mm("plate_body", 50.0, 6.0))
+    let assembled = plate.attach_ring("insert", 4, 38.0, attach_test_insert,
+        0.0, 0.0, 0.0, 3.0, geom.Vec3.unit_z(), "mount", JointSpec.merge_rigid(), true,
+        Option.Some(ExplodeSpec.along_mate(15.0, 1)))
+    assert assembled.attachments.len() == 4
+    assert assembled.get_mate("insert_mate_0") is Option.Some(_)
+    assert assembled.get_mate("insert_mate_3") is Option.Some(_)
+    let bom = assembled.bom()
+    let ins_qty = 0u64
+    for line in bom.lines {
+        if line.part_number == "M3-INS" { ins_qty = line.quantity }
+    }
+    assert ins_qty == 4
+}
+
+fn attach_test_standoff(i: i64) -> Component {
+    Component.new("standoff_${i}")
+        .add_body(BodyPart.cylinder_mm("hex_${i}", 5.0, 10.0))
+        .add_mate_mm_deg("mount", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3 { x: 0.0, y: 0.0, z: -1.0 })
+}
+
+test "Component.attach_rect mounts 4 standoffs cleanly" {
+    let board = Component.new("motor_plate").add_body(BodyPart.box_mm("plate", 46.0, 46.0, 5.0))
+    let with_standoffs = board.attach_rect("standoff", 32.0, 32.0, attach_test_standoff,
+        0.0, 0.0, -2.5, geom.Vec3.unit_z(), "mount", JointSpec.merge_rigid(), true, Option.None)
+    assert with_standoffs.attachments.len() == 4
+    let design = with_standoffs.to_design()
+    assert design.nodes.len() == 5
+}

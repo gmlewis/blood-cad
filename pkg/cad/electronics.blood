@@ -1,0 +1,517 @@
+namespace cad
+
+/// The kind of actuator a component represents.
+@derive(Copy, Show, Eq)
+pub enum ActuatorKind {
+    Stepper
+    Bldc
+    Servo
+    Hub
+}
+
+/// Electrical and mechanical ratings for one actuator.
+pub struct ActuatorSpec {
+    pub kind: ActuatorKind
+    pub model: str
+    pub voltage_v: f64
+    pub current_rated_a: f64
+    pub current_stall_a: f64
+    pub torque_rated_nm: f64
+    pub driver: str
+    pub interface: str
+    pub encoder: str
+}
+
+pub fn ActuatorSpec.new(move kind: ActuatorKind, move model: str) -> ActuatorSpec {
+    ActuatorSpec {
+        kind
+        model
+        voltage_v: 0.0
+        current_rated_a: 0.0
+        current_stall_a: 0.0
+        torque_rated_nm: 0.0
+        driver: ""
+        interface: ""
+        encoder: ""
+    }
+}
+
+pub fn ActuatorSpec.with_voltage_v(move s: ActuatorSpec, voltage_v: f64) -> ActuatorSpec {
+    ActuatorSpec { voltage_v, ..s }
+}
+
+pub fn ActuatorSpec.with_current_rated_a(move s: ActuatorSpec, current_rated_a: f64) -> ActuatorSpec {
+    ActuatorSpec { current_rated_a, ..s }
+}
+
+pub fn ActuatorSpec.with_current_stall_a(move s: ActuatorSpec, current_stall_a: f64) -> ActuatorSpec {
+    ActuatorSpec { current_stall_a, ..s }
+}
+
+pub fn ActuatorSpec.with_torque_rated_nm(move s: ActuatorSpec, torque_rated_nm: f64) -> ActuatorSpec {
+    ActuatorSpec { torque_rated_nm, ..s }
+}
+
+pub fn ActuatorSpec.with_driver(move s: ActuatorSpec, move driver: str) -> ActuatorSpec {
+    ActuatorSpec { driver, ..s }
+}
+
+pub fn ActuatorSpec.with_interface(move s: ActuatorSpec, move interface: str) -> ActuatorSpec {
+    ActuatorSpec { interface, ..s }
+}
+
+pub fn ActuatorSpec.with_encoder(move s: ActuatorSpec, move encoder: str) -> ActuatorSpec {
+    ActuatorSpec { encoder, ..s }
+}
+
+/// The kind of sensor a component represents.
+@derive(Copy, Show, Eq)
+pub enum SensorKind {
+    LimitSwitch
+    Encoder
+    Imu
+    Camera
+    Force
+}
+
+/// Electrical and measuring characteristics for one sensor.
+pub struct SensorSpec {
+    pub kind: SensorKind
+    pub model: str
+    pub interface: str
+    pub voltage_v: f64
+    pub current_ma: f64
+    pub range: str
+    pub resolution: str
+}
+
+pub fn SensorSpec.new(move kind: SensorKind, move model: str) -> SensorSpec {
+    SensorSpec { kind, model, interface: "", voltage_v: 0.0, current_ma: 0.0, range: "", resolution: "" }
+}
+
+pub fn SensorSpec.with_interface(move s: SensorSpec, move interface: str) -> SensorSpec {
+    SensorSpec { interface, ..s }
+}
+
+pub fn SensorSpec.with_voltage_v(move s: SensorSpec, voltage_v: f64) -> SensorSpec {
+    SensorSpec { voltage_v, ..s }
+}
+
+pub fn SensorSpec.with_current_ma(move s: SensorSpec, current_ma: f64) -> SensorSpec {
+    SensorSpec { current_ma, ..s }
+}
+
+pub fn SensorSpec.with_range(move s: SensorSpec, move range: str) -> SensorSpec {
+    SensorSpec { range, ..s }
+}
+
+pub fn SensorSpec.with_resolution(move s: SensorSpec, move resolution: str) -> SensorSpec {
+    SensorSpec { resolution, ..s }
+}
+
+/// One component placement from a KiCad position file or equivalent.
+pub struct PcbPlacement {
+    pub reference: str
+    pub value: str
+    pub footprint: str
+    pub x_mm: f64
+    pub y_mm: f64
+    pub rotation_deg: f64
+    pub side: str
+}
+
+pub fn PcbPlacement.new(move reference: str) -> PcbPlacement {
+    PcbPlacement { reference, value: "", footprint: "", x_mm: 0.0, y_mm: 0.0, rotation_deg: 0.0, side: "" }
+}
+
+pub fn PcbPlacement.with_value(move p: PcbPlacement, move value: str) -> PcbPlacement {
+    PcbPlacement { value, ..p }
+}
+
+pub fn PcbPlacement.with_footprint(move p: PcbPlacement, move footprint: str) -> PcbPlacement {
+    PcbPlacement { footprint, ..p }
+}
+
+pub fn PcbPlacement.at_mm(move p: PcbPlacement, x_mm: f64, y_mm: f64, rotation_deg: f64) -> PcbPlacement {
+    PcbPlacement { x_mm, y_mm, rotation_deg, ..p }
+}
+
+pub fn PcbPlacement.with_side(move p: PcbPlacement, move side: str) -> PcbPlacement {
+    PcbPlacement { side, ..p }
+}
+
+/// A PCB envelope: outline, thickness, mounting holes, height limit, and the
+/// connectors that must be reachable.
+pub struct PcbSpec {
+    pub model: str
+    pub length_mm: f64
+    pub width_mm: f64
+    pub thickness_mm: f64
+    pub mounting_holes: i64
+    pub mounting_hole_diam_mm: f64
+    pub max_component_height_mm: f64
+    pub connectors: Vec<str>
+    pub placements: Vec<PcbPlacement>
+}
+
+pub fn PcbSpec.new(move model: str) -> PcbSpec {
+    PcbSpec {
+        model
+        length_mm: 0.0
+        width_mm: 0.0
+        thickness_mm: 1.6
+        mounting_holes: 4
+        mounting_hole_diam_mm: 2.7
+        max_component_height_mm: 0.0
+        connectors: []
+        placements: []
+    }
+}
+
+pub fn PcbSpec.with_outline_mm(move p: PcbSpec, length_mm: f64, width_mm: f64) -> PcbSpec {
+    PcbSpec { length_mm, width_mm, ..p }
+}
+
+pub fn PcbSpec.with_thickness_mm(move p: PcbSpec, thickness_mm: f64) -> PcbSpec {
+    PcbSpec { thickness_mm, ..p }
+}
+
+pub fn PcbSpec.with_mounting_holes(move p: PcbSpec, mounting_holes: i64, mounting_hole_diam_mm: f64) -> PcbSpec {
+    PcbSpec { mounting_holes, mounting_hole_diam_mm, ..p }
+}
+
+pub fn PcbSpec.with_max_component_height_mm(move p: PcbSpec, max_component_height_mm: f64) -> PcbSpec {
+    PcbSpec { max_component_height_mm, ..p }
+}
+
+pub fn PcbSpec.with_connectors(move p: PcbSpec, move connectors: Vec<str>) -> PcbSpec {
+    PcbSpec { connectors, ..p }
+}
+
+pub fn PcbSpec.with_placements(move p: PcbSpec, move placements: Vec<PcbPlacement>) -> PcbSpec {
+    PcbSpec { placements, ..p }
+}
+
+/// One point-to-point cable run.
+pub struct WireRun {
+    pub name: str
+    pub from_component: str
+    pub from_port: str
+    pub to_component: str
+    pub to_port: str
+    pub gauge_awg: i64
+    pub length_mm: f64
+    pub notes: str
+}
+
+pub fn WireRun.new(move name: str) -> WireRun {
+    WireRun {
+        name
+        from_component: ""
+        from_port: ""
+        to_component: ""
+        to_port: ""
+        gauge_awg: 24
+        length_mm: 0.0
+        notes: ""
+    }
+}
+
+pub fn WireRun.from(move w: WireRun, move component: str, move port: str) -> WireRun {
+    WireRun { from_component: component, from_port: port, ..w }
+}
+
+pub fn WireRun.to(move w: WireRun, move component: str, move port: str) -> WireRun {
+    WireRun { to_component: component, to_port: port, ..w }
+}
+
+pub fn WireRun.with_gauge_awg(move w: WireRun, gauge_awg: i64) -> WireRun {
+    WireRun { gauge_awg, ..w }
+}
+
+pub fn WireRun.with_length_mm(move w: WireRun, length_mm: f64) -> WireRun {
+    WireRun { length_mm, ..w }
+}
+
+pub fn WireRun.with_notes(move w: WireRun, move notes: str) -> WireRun {
+    WireRun { notes, ..w }
+}
+
+/// One actuator line in the power budget.
+pub struct ActuatorLine {
+    pub path: str
+    pub spec: ActuatorSpec
+}
+
+/// One sensor line in the power budget.
+pub struct SensorLine {
+    pub path: str
+    pub spec: SensorSpec
+}
+
+/// One port line in the IO map.
+pub struct PortLine {
+    pub path: str
+    pub name: str
+    pub kind: str
+    pub spec: str
+}
+
+/// One wire line in the harness report.
+pub struct WireLine {
+    pub path: str
+    pub run: WireRun
+}
+
+/// One routed cable bundle in the harness report.
+pub struct RouteLine {
+    pub path: str
+    pub route: CableRoute
+}
+
+/// The electrical budget for a component tree.
+pub struct PowerBudget {
+    pub actuators: Vec<ActuatorLine>
+    pub sensors: Vec<SensorLine>
+    pub ports: Vec<PortLine>
+    pub wires: Vec<WireLine>
+    pub routes: Vec<RouteLine>
+}
+
+pub fn PowerBudget.new() -> PowerBudget {
+    PowerBudget { actuators: [], sensors: [], ports: [], wires: [], routes: [] }
+}
+
+fn e_fmt(value: f64) -> str { geom.fmt_num(value) }
+
+fn e_round2(value: f64) -> f64 {
+    std.f64.round(value * 100.0) / 100.0
+}
+
+fn e_join(items: Vec<str>, sep: str) -> str {
+    let out = ""
+    for i in 0..items.len() {
+        if i > 0 { out.push(sep) }
+        out.push(items[i])
+    }
+    out
+}
+
+fn e_route_label(path: str, name: str) -> str {
+    let component = leaf_name_pub(path)
+    if component == name { name } else { "${component}/${name}" }
+}
+
+/// Renders the power, IO, and wiring report.
+pub fn PowerBudget.to_text(b: PowerBudget) -> str {
+    let out = "Power and IO budget\n===================\n\nActuators\n---------\n"
+    if b.actuators.len() == 0 {
+        out.push("(none)\n")
+    }
+    for line in b.actuators {
+        let spec = line.spec
+        out.push("${leaf_name_pub(line.path)} | ${spec.model} | ${actuator_kind_name(spec.kind)} | ${e_fmt(spec.voltage_v)} V | ${e_fmt(spec.current_rated_a)} A rated / ${e_fmt(spec.current_stall_a)} A stall | ${e_fmt(spec.torque_rated_nm)} N\u{00b7}m | ${spec.driver} | ${spec.interface} | ${spec.encoder}\n")
+    }
+    out.push("\nPower summary\n-------------\n")
+    let voltages: Vec<f64> = []
+    for line in b.actuators {
+        push_unique_voltage(mut voltages, line.spec.voltage_v)
+    }
+    for line in b.sensors {
+        push_unique_voltage(mut voltages, line.spec.voltage_v)
+    }
+    if voltages.len() == 0 {
+        out.push("(none)\n")
+    }
+    for voltage in voltages {
+        let actuator_count = 0u64
+        let sensor_count = 0u64
+        let rated_a = 0.0
+        let stall_a = 0.0
+        let sensor_ma = 0.0
+        for line in b.actuators {
+            if line.spec.voltage_v == voltage {
+                actuator_count += 1
+                rated_a += line.spec.current_rated_a
+                stall_a += line.spec.current_stall_a
+            }
+        }
+        for line in b.sensors {
+            if line.spec.voltage_v == voltage {
+                sensor_count += 1
+                sensor_ma += line.spec.current_ma
+            }
+        }
+        out.push("${e_fmt(voltage)} V: ${actuator_count} actuator(s), ${sensor_count} sensor(s) | ${e_fmt(rated_a)} A rated (${e_fmt(e_round2(voltage * rated_a))} W), ${e_fmt(stall_a)} A stall (${e_fmt(e_round2(voltage * stall_a))} W), sensors ${e_fmt(sensor_ma)} mA\n")
+    }
+    out.push("\nSensors\n-------\n")
+    if b.sensors.len() == 0 {
+        out.push("(none)\n")
+    }
+    for line in b.sensors {
+        let spec = line.spec
+        out.push("${leaf_name_pub(line.path)} | ${spec.model} | ${sensor_kind_name(spec.kind)} | ${spec.interface} | ${e_fmt(spec.voltage_v)} V | ${e_fmt(spec.current_ma)} mA | ${spec.range} | ${spec.resolution}\n")
+    }
+    out.push("\nPorts\n-----\n")
+    if b.ports.len() == 0 {
+        out.push("(none)\n")
+    }
+    for port in b.ports {
+        out.push("${leaf_name_pub(port.path)} | ${port.name} | ${port.kind} | ${port.spec}\n")
+    }
+    out.push("\nWiring\n------\n")
+    if b.wires.len() == 0 {
+        out.push("(none)\n")
+    }
+    for wire in b.wires {
+        let run = wire.run
+        out.push("${run.name} | ${run.from_component}.${run.from_port} -> ${run.to_component}.${run.to_port} | AWG ${run.gauge_awg} | ${e_fmt(run.length_mm)} mm | ${run.notes}\n")
+    }
+    out.push("\nCable routes\n------------\n")
+    if b.routes.len() == 0 {
+        out.push("(none)\n")
+    }
+    for entry in b.routes {
+        let route = entry.route
+        out.push("${e_route_label(entry.path, route.name)} | jacket ${e_fmt(route.jacket_diameter_mm)} mm | ${e_fmt(e_round2(route.length_mm()))} mm | ${route.material} | wires: ${e_join(route.wire_names, ", ")}\n")
+    }
+    out
+}
+
+fn actuator_kind_name(kind: ActuatorKind) -> str {
+    match kind {
+        ActuatorKind.Stepper => "stepper"
+        ActuatorKind.Bldc => "bldc"
+        ActuatorKind.Servo => "servo"
+        ActuatorKind.Hub => "hub"
+    }
+}
+
+fn sensor_kind_name(kind: SensorKind) -> str {
+    match kind {
+        SensorKind.LimitSwitch => "limit switch"
+        SensorKind.Encoder => "encoder"
+        SensorKind.Imu => "imu"
+        SensorKind.Camera => "camera"
+        SensorKind.Force => "force"
+    }
+}
+
+fn port_kind_name(kind: PortKind) -> str {
+    match kind {
+        PortKind.Mechanical => "mechanical"
+        PortKind.Power => "power"
+        PortKind.Signal => "signal"
+        PortKind.Bus => "bus"
+        PortKind.Fluid => "fluid"
+        PortKind.Sensor => "sensor"
+        PortKind.Ground => "ground"
+    }
+}
+
+fn push_unique_voltage(mut voltages: Vec<f64>, voltage: f64) {
+    let seen = false
+    for v in voltages {
+        if v == voltage { seen = true }
+    }
+    if !seen {
+        voltages.push(voltage)
+    }
+}
+
+fn collect_power_budget(c: Component, path: str, mut b: PowerBudget) {
+    match c.actuator {
+        Option.Some(spec) => b.actuators.push(ActuatorLine { path: path.clone(), spec: spec.clone() })
+        Option.None => ()
+    }
+    match c.sensor {
+        Option.Some(spec) => b.sensors.push(SensorLine { path: path.clone(), spec: spec.clone() })
+        Option.None => ()
+    }
+    for port in c.ports {
+        b.ports.push(PortLine { path: path.clone(), name: port.name.clone(), kind: port_kind_name(port.kind), spec: port.spec.clone() })
+    }
+    for run in c.wiring {
+        b.wires.push(WireLine { path: path.clone(), run: run.clone() })
+    }
+    for route in c.cables {
+        b.routes.push(RouteLine { path: path.clone(), route: route.clone() })
+    }
+    for att in c.attachments {
+        collect_power_budget(att.child, "${path}/${att.child.name}", mut b)
+    }
+}
+
+/// Walks the tree and collects actuator, sensor, port, and wire data.
+pub fn Component.power_budget(c: Component) -> PowerBudget {
+    let budget = PowerBudget.new()
+    collect_power_budget(c, c.name, mut budget)
+    budget
+}
+
+/// The full power/IO/wiring report for this component tree.
+pub fn Component.report_text(c: Component) -> str {
+    c.power_budget().to_text()
+}
+
+pub fn Component.with_actuator(move c: Component, move actuator: ActuatorSpec) -> Component {
+    Component { actuator: Option.Some(actuator), ..c }
+}
+
+pub fn Component.with_sensor(move c: Component, move sensor: SensorSpec) -> Component {
+    Component { sensor: Option.Some(sensor), ..c }
+}
+
+pub fn Component.with_pcb(move c: Component, move pcb: PcbSpec) -> Component {
+    Component { pcb: Option.Some(pcb), ..c }
+}
+
+pub fn Component.add_wire_run(move c: Component, move run: WireRun) -> Component {
+    let wiring = c.wiring.clone()
+    wiring.push(run)
+    Component { wiring, ..c }
+}
+
+fn collect_electronics_checks(c: Component, path: str, mut warnings: Vec<str>) {
+    match c.actuator {
+        Option.Some(spec) => {
+            if spec.voltage_v <= 0.0 { warnings.push("${path}: actuator has no supply voltage") }
+            if spec.current_rated_a <= 0.0 { warnings.push("${path}: actuator has no rated current") }
+            if spec.current_stall_a < spec.current_rated_a { warnings.push("${path}: actuator stall current is below rated current") }
+            if spec.torque_rated_nm <= 0.0 { warnings.push("${path}: actuator has no rated torque") }
+            if spec.interface == "" { warnings.push("${path}: actuator has no control interface") }
+        }
+        Option.None => ()
+    }
+    match c.sensor {
+        Option.Some(spec) => {
+            if spec.voltage_v <= 0.0 { warnings.push("${path}: sensor has no supply voltage") }
+            if spec.current_ma < 0.0 { warnings.push("${path}: sensor has negative current draw") }
+            if spec.interface == "" { warnings.push("${path}: sensor has no interface") }
+        }
+        Option.None => ()
+    }
+    match c.pcb {
+        Option.Some(spec) => {
+            if spec.length_mm <= 0.0 || spec.width_mm <= 0.0 { warnings.push("${path}: PCB has no outline") }
+            if spec.thickness_mm <= 0.0 { warnings.push("${path}: PCB has no thickness") }
+            if spec.mounting_holes < 0 { warnings.push("${path}: PCB has a negative mounting-hole count") }
+            if spec.max_component_height_mm <= 0.0 { warnings.push("${path}: PCB has no component height limit") }
+        }
+        Option.None => ()
+    }
+    for run in c.wiring {
+        if run.from_component == "" || run.from_port == "" {
+            warnings.push("${path}: wire '${run.name}' has no source")
+        }
+        if run.to_component == "" || run.to_port == "" {
+            warnings.push("${path}: wire '${run.name}' has no destination")
+        }
+        if run.gauge_awg < 10 || run.gauge_awg > 30 {
+            warnings.push("${path}: wire '${run.name}' has an invalid gauge")
+        }
+        if run.length_mm <= 0.0 {
+            warnings.push("${path}: wire '${run.name}' has no length")
+        }
+    }
+}

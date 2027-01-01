@@ -31,6 +31,9 @@ pub fn help_text(prog: str, description: str, default_name: str) -> str {
     s.push("  --blender <path>       Alias of --bpy\n")
     s.push("  --bom <path|->         Write bill of materials CSV ('-' for stdout)\n")
     s.push("  --plan <path|->        Write ordered assembly plan ('-' for stdout)\n")
+    s.push("  --report <path|->      Write power/IO/wiring report ('-' for stdout)\n")
+    s.push("  --control <path|->     Write ros2_control YAML ('-' for stdout)\n")
+    s.push("  --pins <path|->        Write firmware pin-map CSV ('-' for stdout)\n")
     s.push("  --inspect-json         Print the inspection JSON summary\n")
     s.push("  --analyze              Print static mass and torque analysis\n")
     s.push("  --audit                Print every body's world bounding box and mass\n")
@@ -304,7 +307,7 @@ fn plan_has_outputs(plan: OutputPlan) -> bool {
     plan.step_path != "" || plan.assembly_step_path != "" || plan.assembly_instanced_path != "" ||
     plan.exploded_path != "" || plan.bake_path != "" || plan.stl_path != "" ||
     plan.threemf_path != "" || plan.urdf_path != "" || plan.bom_path != "" ||
-    plan.plan_path != "" || plan.inspect_json_path != "" || plan.svg_path != "" ||
+    plan.plan_path != "" || plan.report_path != "" || plan.control_path != "" || plan.pins_path != "" || plan.inspect_json_path != "" || plan.svg_path != "" ||
     plan.sheet_path != "" || plan.png_path != "" || plan.gltf_path != "" ||
     plan.bpy_path != "" || plan.posed_parts_dir != "" || plan.print_parts_dir != "" ||
     plan.view_requested
@@ -368,6 +371,15 @@ fn run_inner(
         for w in comp.assembly_checks(cad.PrintBedSpec.default()) {
             std.sys.Stdio.eprintln("warning: ${w}")
         }
+        for w in comp.control_checks() {
+            std.sys.Stdio.eprintln("warning: ${w}")
+        }
+        for w in comp.harness_checks() {
+            std.sys.Stdio.eprintln("warning: ${w}")
+        }
+        for w in comp.wiring_checks() {
+            std.sys.Stdio.eprintln("warning: ${w}")
+        }
     }
     if check_errors > 0 {
         emit_error(plan.json_errors, "design checks found ${check_errors} error(s)")
@@ -402,6 +414,15 @@ fn run_inner(
     }
     if plan.plan_path != "" {
         write_text_output(plan.plan_path, comp.assembly_plan_text())?
+    }
+    if plan.report_path != "" {
+        write_text_output(plan.report_path, comp.report_text())?
+    }
+    if plan.control_path != "" {
+        write_text_output(plan.control_path, comp.to_ros2_control_yaml())?
+    }
+    if plan.pins_path != "" {
+        write_text_output(plan.pins_path, comp.to_pin_map_csv())?
     }
     if plan.inspect_json_path != "" {
         write_text_output(plan.inspect_json_path, comp.inspect_json())?

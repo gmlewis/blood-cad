@@ -49,6 +49,12 @@ pub struct Component {
     pub ports: Vec<Port>
     pub fits: Vec<Fit>
     pub stack_chain: Option<StackChain>
+    pub actuator: Option<ActuatorSpec>
+    pub sensor: Option<SensorSpec>
+    pub pcb: Option<PcbSpec>
+    pub wiring: Vec<WireRun>
+    pub cables: Vec<CableRoute>
+    pub control: Vec<ControlBinding>
     pub loops: Vec<urdf.LoopConstraint>
 }
 
@@ -83,6 +89,12 @@ pub fn Component.new(move name: str) -> Component {
         ports: []
         fits: []
         stack_chain: Option.None
+        actuator: Option.None
+        sensor: Option.None
+        pcb: Option.None
+        wiring: []
+        cables: []
+        control: []
         loops: []
     }
 }

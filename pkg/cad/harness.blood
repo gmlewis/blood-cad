@@ -1,0 +1,265 @@
+namespace cad
+
+/// One routed cable bundle. Points are in the owning component's local frame,
+/// in millimeters.
+pub struct CableRoute {
+    pub name: str
+    pub points: Vec<(f64, f64, f64)>
+    pub jacket_diameter_mm: f64
+    pub wire_names: Vec<str>
+    pub material: str
+    pub from_component: str
+    pub from_port: str
+    pub to_component: str
+    pub to_port: str
+}
+
+pub fn CableRoute.new(move name: str) -> CableRoute {
+    CableRoute {
+        name
+        points: []
+        jacket_diameter_mm: 0.0
+        wire_names: []
+        material: ""
+        from_component: ""
+        from_port: ""
+        to_component: ""
+        to_port: ""
+    }
+}
+
+pub fn CableRoute.with_points(move r: CableRoute, move points: Vec<(f64, f64, f64)>) -> CableRoute {
+    CableRoute { points, ..r }
+}
+
+pub fn CableRoute.with_jacket_diameter_mm(move r: CableRoute, jacket_diameter_mm: f64) -> CableRoute {
+    CableRoute { jacket_diameter_mm, ..r }
+}
+
+pub fn CableRoute.with_wire_names(move r: CableRoute, move wire_names: Vec<str>) -> CableRoute {
+    CableRoute { wire_names, ..r }
+}
+
+pub fn CableRoute.with_material(move r: CableRoute, move material: str) -> CableRoute {
+    CableRoute { material, ..r }
+}
+
+pub fn CableRoute.from(move r: CableRoute, move component: str, move port: str) -> CableRoute {
+    CableRoute { from_component: component, from_port: port, ..r }
+}
+
+pub fn CableRoute.to(move r: CableRoute, move component: str, move port: str) -> CableRoute {
+    CableRoute { to_component: component, to_port: port, ..r }
+}
+
+fn cable_segment_length(from: (f64, f64, f64), to: (f64, f64, f64)) -> f64 {
+    let dx = to.0 - from.0
+    let dy = to.1 - from.1
+    let dz = to.2 - from.2
+    std.f64.sqrt(dx * dx + dy * dy + dz * dz)
+}
+
+/// Total routed length, in millimeters.
+pub fn CableRoute.length_mm(r: CableRoute) -> f64 {
+    let total = 0.0
+    for i in 1..r.points.len() {
+        total += cable_segment_length(r.points[i - 1], r.points[i])
+    }
+    total
+}
+
+fn h_round2(value: f64) -> f64 {
+    std.f64.round(value * 100.0) / 100.0
+}
+
+/// Sets the routed cable bundles for this component.
+pub fn Component.with_cable_route(move c: Component, move route: CableRoute) -> Component {
+    Component { cables: [route], ..c }
+}
+
+/// Adds a routed cable bundle to this component.
+pub fn Component.add_cable_route(move c: Component, move route: CableRoute) -> Component {
+    let cables = c.cables.clone()
+    cables.push(route)
+    Component { cables, ..c }
+}
+
+fn collect_cable_routes(c: Component, mut routes: Vec<CableRoute>) {
+    for route in c.cables {
+        routes.push(route.clone())
+    }
+    for att in c.attachments {
+        collect_cable_routes(att.child, mut routes)
+    }
+}
+
+/// All cable routes declared anywhere in this component tree.
+pub fn Component.cable_routes(c: Component) -> Vec<CableRoute> {
+    let routes: Vec<CableRoute> = []
+    collect_cable_routes(c, mut routes)
+    routes
+}
+
+fn collect_cable_entries(c: Component, path: str, mut routes: Vec<(str, CableRoute)>) {
+    for route in c.cables {
+        routes.push((path.clone(), route.clone()))
+    }
+    for att in c.attachments {
+        collect_cable_entries(att.child, "${path}/${att.child.name}", mut routes)
+    }
+}
+
+fn collect_wire_entries(c: Component, path: str, mut wires: Vec<(str, WireRun)>) {
+    for run in c.wiring {
+        wires.push((path.clone(), run.clone()))
+    }
+    for att in c.attachments {
+        collect_wire_entries(att.child, "${path}/${att.child.name}", mut wires)
+    }
+}
+
+fn wire_named(wires: Vec<(str, WireRun)>, name: str) -> Option<WireRun> {
+    for entry in wires {
+        if entry.1.name == name {
+            return Option.Some(entry.1.clone())
+        }
+    }
+    Option.None
+}
+
+/// Checks cable routes: valid geometry, known wire names, and wire runs that
+/// are long enough for the route they follow.
+pub fn Component.harness_checks(c: Component) -> Vec<str> {
+    let warnings: Vec<str> = []
+    let routes: Vec<(str, CableRoute)> = []
+    collect_cable_entries(c, c.name, mut routes)
+    if routes.len() == 0 {
+        return warnings
+    }
+    let wires: Vec<(str, WireRun)> = []
+    collect_wire_entries(c, c.name, mut wires)
+    let seen: Vec<str> = []
+    for entry in routes {
+        let path = entry.0
+        let route = entry.1
+        let label = e_route_label(path, route.name)
+        if arr_has(seen, route.name) {
+            warnings.push("duplicate cable route name '${route.name}'")
+        } else {
+            seen.push(route.name.clone())
+        }
+        if route.points.len() < 2 {
+            warnings.push("cable route '${label}' has fewer than two points")
+        }
+        if route.jacket_diameter_mm <= 0.0 {
+            warnings.push("cable route '${label}' has no jacket diameter")
+        }
+        let route_length = route.length_mm()
+        if route_length <= 0.0 {
+            warnings.push("cable route '${label}' has no length")
+        }
+        if route.wire_names.len() == 0 {
+            warnings.push("cable route '${label}' carries no wires")
+        }
+        for name in route.wire_names {
+            match wire_named(wires, name) {
+                Option.Some(run) => {
+                    if route_length > 0.0 && run.length_mm < route_length {
+                        warnings.push("wire '${name}' is shorter (${geom.fmt_num(run.length_mm)} mm) than cable route '${label}' (${geom.fmt_num(h_round2(route_length))} mm)")
+                    }
+                }
+                Option.None => warnings.push("cable route '${label}' references unknown wire '${name}'")
+            }
+        }
+    }
+    warnings
+}
+
+fn collect_component_ports(c: Component, mut entries: Vec<(str, Vec<str>)>) {
+    let ports: Vec<str> = []
+    for port in c.ports {
+        ports.push(port.name.clone())
+    }
+    entries.push((c.name.clone(), ports))
+    for att in c.attachments {
+        collect_component_ports(att.child, mut entries)
+    }
+}
+
+fn ports_for(entries: Vec<(str, Vec<str>)>, component: str) -> Option<Vec<str>> {
+    for entry in entries {
+        if entry.0 == component {
+            return Option.Some(entry.1.clone())
+        }
+    }
+    Option.None
+}
+
+struct ConnectorCheck {
+    owner: str
+    end: str
+    component: str
+    port: str
+}
+
+fn check_connector(mut warnings: Vec<str>, components: Vec<(str, Vec<str>)>, c: ConnectorCheck) {
+    if c.component == "" {
+        warnings.push("${c.owner} has no ${c.end} component")
+        return
+    }
+    match ports_for(components, c.component) {
+        Option.Some(ports) => {
+            if c.port != "" && !arr_has(ports, c.port) {
+                warnings.push("${c.owner} ${c.end} references unknown port '${c.port}' on component '${c.component}'")
+            }
+        }
+        Option.None => warnings.push("${c.owner} ${c.end} references unknown component '${c.component}'")
+    }
+}
+
+/// Connector mating checks: every wire and cable-route endpoint must resolve to
+/// a component and (when given) a port, and every wire carried by a route must
+/// actually connect that route's two components.
+pub fn Component.wiring_checks(c: Component) -> Vec<str> {
+    let warnings: Vec<str> = []
+    let components: Vec<(str, Vec<str>)> = []
+    collect_component_ports(c, mut components)
+    let wires: Vec<(str, WireRun)> = []
+    collect_wire_entries(c, c.name, mut wires)
+    for entry in wires {
+        let run = entry.1
+        let owner = "wire '${run.name}'"
+        check_connector(mut warnings, components, ConnectorCheck { owner: owner.clone(), end: "source", component: run.from_component.clone(), port: run.from_port.clone() })
+        check_connector(mut warnings, components, ConnectorCheck { owner: owner.clone(), end: "destination", component: run.to_component.clone(), port: run.to_port.clone() })
+        if run.from_component != "" && run.from_component == run.to_component {
+            warnings.push("${owner} connects a component to itself")
+        }
+    }
+    let routes: Vec<(str, CableRoute)> = []
+    collect_cable_entries(c, c.name, mut routes)
+    for entry in routes {
+        let route = entry.1
+        let owner = "cable route '${route.name}'"
+        if route.from_component != "" || route.from_port != "" {
+            check_connector(mut warnings, components, ConnectorCheck { owner: owner.clone(), end: "source", component: route.from_component.clone(), port: route.from_port.clone() })
+        }
+        if route.to_component != "" || route.to_port != "" {
+            check_connector(mut warnings, components, ConnectorCheck { owner: owner.clone(), end: "destination", component: route.to_component.clone(), port: route.to_port.clone() })
+        }
+        if route.from_component != "" && route.to_component != "" {
+            for name in route.wire_names {
+                match wire_named(wires, name) {
+                    Option.Some(run) => {
+                        let forward = run.from_component == route.from_component && run.to_component == route.to_component
+                        let reverse = run.from_component == route.to_component && run.to_component == route.from_component
+                        if !forward && !reverse {
+                            warnings.push("${owner} carries wire '${name}', which connects '${run.from_component}' to '${run.to_component}'")
+                        }
+                    }
+                    Option.None => ()
+                }
+            }
+        }
+    }
+    warnings
+}

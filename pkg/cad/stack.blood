@@ -244,6 +244,7 @@ fn collect_assembly_checks(
             }
         }
     }
+    collect_electronics_checks(c, path, mut warnings)
     for att in c.attachments {
         let child_covered = if att.bom_external { false } else { self_covered }
         collect_assembly_checks(att.child, "${path}/${att.child.name}", child_covered, mut warnings)

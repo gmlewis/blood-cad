@@ -102,6 +102,13 @@ fi
 blood run templates/starter -- --check > "$tmp/check.out" 2> "$tmp/check.err"
 test ! -s "$tmp/check.out"
 grep -q "warning:" "$tmp/check.err"
+blood run flange.main -- --report - > "$tmp/report.txt" 2>/dev/null
+grep -q "Power and IO budget" "$tmp/report.txt"
+! grep -q "ISO-10303-21" "$tmp/report.txt"
+blood run flange.main -- --control - > "$tmp/control.yaml" 2>/dev/null
+grep -q "ros2_control" "$tmp/control.yaml"
+blood run flange.main -- --pins - > "$tmp/pins.csv" 2>/dev/null
+grep -q '"joint","actuator","channel","mcu_pins"' "$tmp/pins.csv"
 blood run flange.main -- --print-parts "$tmp/printable" > /dev/null 2>&1
 test -f "$tmp/printable/FLANGE-90.step"
 grep -q "ISO-10303-21" "$tmp/printable/FLANGE-90.step"

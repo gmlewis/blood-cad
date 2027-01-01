@@ -572,3 +572,55 @@ pub fn Component.fastener_table_csv(c: Component) -> str {
     }
     out
 }
+
+fn fastener_table_text(c: Component) -> str {
+    let entries: Vec<(str, Fastener)> = []
+    collect_fasteners(c, c.name, mut entries)
+    if entries.len() == 0 {
+        return "(none)\n"
+    }
+    let out = ""
+    for entry in entries {
+        let path = entry.0
+        let fastener = entry.1
+        out.push("${leaf_name_pub(path)} | ${fastener.name} | ${fastener.quantity} x ${fastener.thread} x ${geom.fmt_num(fastener.length_mm)} mm | ${geom.fmt_num(fastener.torque_nm)} N\u{00b7}m | ${array_join_pub(fastener.references, "; ")}\n")
+    }
+    out
+}
+
+/// Assembly, torque, electrical-checkout, and test procedure.
+pub fn Component.build_procedure_text(c: Component) -> str {
+    let out = "Assembly and test procedure\n===========================\n\n"
+    out.push(c.assembly_plan_text())
+    out.push("\nFastener torque table\n---------------------\n")
+    out.push(fastener_table_text(c))
+    out.push("\nElectrical checkout\n-------------------\n")
+    for binding in c.control_bindings() {
+        out.push("${binding.joint}: actuator ${binding.actuator}, channel ${binding.channel}, gear ${geom.fmt_num(binding.gear_ratio)}:1")
+        if binding.mcu_pins != "" {
+            out.push(", pins ${binding.mcu_pins}")
+        }
+        match binding.homing_input {
+            Option.Some(input) => out.push(", home with ${input}")
+            Option.None => ()
+        }
+        match binding.limit_input {
+            Option.Some(input) => out.push(", limit ${input}")
+            Option.None => ()
+        }
+        out.push("\n")
+    }
+    for line in c.power_budget().sensors {
+        out.push("${leaf_name_pub(line.path)}: ${sensor_kind_name(line.spec.kind)}, ${line.spec.interface}, ${geom.fmt_num(line.spec.voltage_v)} V, ${geom.fmt_num(line.spec.current_ma)} mA\n")
+    }
+    out.push("\nTest sequence\n-------------\n")
+    out.push("1. Verify every joint moves in its commanded direction; reverse\n")
+    out.push("   direction in control.yaml if it does not.\n")
+    out.push("2. Home each joint that declares a homing input, then verify the\n")
+    out.push("   far-end limit and the soft limits.\n")
+    out.push("3. Confirm mimic joints follow their driver (the gripper jaw travel\n")
+    out.push("   follows the motor lead).\n")
+    out.push("4. Run the power/IO report and confirm each bus stays within the\n")
+    out.push("   rated current totals.\n")
+    out
+}

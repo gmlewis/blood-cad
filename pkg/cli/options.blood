@@ -23,6 +23,9 @@ pub struct OutputPlan {
     pub urdf_path: str
     pub bom_path: str
     pub plan_path: str
+    pub report_path: str
+    pub control_path: str
+    pub pins_path: str
     pub inspect_json_path: str
     pub svg_path: str
     pub sheet_path: str
@@ -224,6 +227,9 @@ pub fn parse_cli_args(args: Vec<str>, default_name: str, is_design: bool) -> Par
     let urdf_path = ""
     let bom_path = ""
     let plan_path = ""
+    let report_path = ""
+    let control_path = ""
+    let pins_path = ""
     let inspect_json_path = ""
     let svg_path = ""
     let sheet_path = ""
@@ -460,11 +466,11 @@ pub fn parse_cli_args(args: Vec<str>, default_name: str, is_design: bool) -> Par
             } else if a == "--plan" {
                 plan_path = p
             } else if a == "--report" {
-                return ParseOutcome.Runtime { message: "--report is not implemented yet" }
+                report_path = p
             } else if a == "--control" {
-                return ParseOutcome.Runtime { message: "--control is not implemented yet" }
+                control_path = p
             } else if a == "--pins" {
-                return ParseOutcome.Runtime { message: "--pins is not implemented yet" }
+                pins_path = p
             } else if a == "--posed-parts" {
                 posed_parts_dir = p
             } else if a == "--print-parts" {
@@ -623,6 +629,9 @@ pub fn parse_cli_args(args: Vec<str>, default_name: str, is_design: bool) -> Par
             urdf_path: urdf_path.clone(),
             bom_path: bom_path.clone(),
             plan_path: plan_path.clone(),
+            report_path: report_path.clone(),
+            control_path: control_path.clone(),
+            pins_path: pins_path.clone(),
             inspect_json_path: inspect_json_path.clone(),
             svg_path: svg_path.clone(),
             sheet_path: sheet_path.clone(),

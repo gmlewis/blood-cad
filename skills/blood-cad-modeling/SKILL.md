@@ -155,7 +155,12 @@ let comp = cad.Component.new("base_link")
 `.print_list_csv(bed)`, `.sourcing_csv()`, `.fastener_table_csv()`,
 `.audit_bodies(joint_positions)`, `.audit_report(filter, joint_positions)`,
 `.audit_neighbors(filter, radius_mm, joint_positions)`,
-`.profile_holes(joint_positions)`, `.hole_report(filter, min_wall_mm, joint_positions)`.
+`.profile_holes(joint_positions)`, `.hole_report(filter, min_wall_mm, joint_positions)`,
+`.with_actuator(ActuatorSpec)`, `.with_sensor(SensorSpec)`, `.with_pcb(PcbSpec)`,
+`.add_wire_run(WireRun)`, `.add_cable_route(CableRoute)`, `.cable_routes()`,
+`.add_control_binding(ControlBinding)`, `.control_bindings()`, `.power_budget()`,
+`.report_text()`, `.to_ros2_control_yaml()`, `.to_pin_map_csv()`, `.firmware_header()`,
+`.control_checks()`, `.harness_checks()`, `.wiring_checks()`.
 
 Mates: `cad.MateConnector.new(name).at(x,y,z).with_axis(v).with_kind(MateKind.CylindricalBore)
 .with_gender(MateGender.Female).with_diameter(20.0).with_depth(8.0).with_fit(sketch.Fit.Press)
@@ -186,6 +191,16 @@ Assembly metadata: `cad.Fastener.new(name, FastenerKind.Screw)` + `.with_thread/
 `cad.parse_double_list/int_list/string_list(text, count, label)` return `Result` and repeat the
 last value; `cad.parse_supplier_links(text)` parses `part | supplier | url | notes | cost` lines and
 `cad.merge_supplier_links(defaults, overrides)` overlays them.
+Patterns: `cad.pattern_ring_mm(count, diam_mm, phase_deg, cx, cy)`,
+`pattern_rect_mm(w, h, cx, cy)`, `pattern_grid_mm(cols, rows, pitch_x, pitch_y, cx, cy)`,
+`pattern_line_mm(count, pitch_mm, angle_deg, cx, cy)`; attach with
+`Component.attach_pattern(prefix, points, fn(i) { ... }, z_mm, axis, child_mate, spec,
+bom_external, explode)`, `.attach_ring(...)`, `.attach_rect(...)`.
+Electronics: `ActuatorSpec.new(kind, model).with_voltage_v/...`, `SensorSpec.new(kind, model)`,
+`PcbSpec.new(model).with_outline_mm/...`, `PcbPlacement`, `WireRun.new(name).from(c, port).to(c, port)
+.with_gauge_awg/.with_length_mm`, `CableRoute.new(name).with_points/.with_jacket_diameter_mm/
+.with_wire_names/.from/.to`, `ControlBinding.new(joint).with_actuator/.with_channel/.with_mcu_pins/
+.with_direction/.with_gear_ratio/.with_soft_limits/.with_homing_input/.with_limit_input`.
 Bridging/primitives: `cad.rgb_to_rgba(c, a)`, `cad.rgba_to_rgb(c)`,
 `cad.urdf_to_step_transform(t)` / `cad.step_to_urdf_transform(t)`,
 `cad.transform_scene_node_urdf(node, t)`, `cad.urdf_transform_from_mm_deg(...)`,
