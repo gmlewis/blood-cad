@@ -69,6 +69,10 @@ including herringbone lofted gears and full cycloidal/harmonic mechanisms), two-
 cartridges (`cartridge.blood`), motor presets (`motors.blood`), `StageSpec` + recommendation
 search (`stages.blood`), and the motorized actuator assembler (`actuator.blood`).
 
+### `step` — STEP text helpers
+ISO 10303-21 string quoting (`step_str`), conforming real formatting (`fmt_num`), shared numeric
+tolerances, entity ids/references and verbatim raw entities.
+
 ### `mechanisms` — pure-math linkage solvers
 Ackermann steering, planar four-bar and five-bar kinematic solves, crank sweeps with dead-zone
 and transmission-angle diagnostics, workspace reach reports with JSON output, and belt/lead-screw

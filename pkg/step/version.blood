@@ -1,0 +1,4 @@
+namespace step
+
+/// Library version string.
+pub fn get_version() -> str { "0.1.0" }

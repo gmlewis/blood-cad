@@ -1,0 +1,29 @@
+namespace step
+
+test "fmt_num emits STEP-conforming reals" {
+    assert fmt_num(10.0) == "10.0"
+    assert fmt_num(2.5) == "2.5"
+    assert fmt_num(0.0) == "0.0"
+    assert fmt_num(-0.0) == "0.0"
+    assert fmt_num(1.0e-16) == "0.0"
+    assert fmt_num(-4.1779407933722266e-15) == "0.0"
+    assert fmt_num(1.0e-9) == "1.0E-9"
+    assert fmt_num(-1.25e-7) == "-1.25E-7"
+}
+
+test "step_str quotes strings and doubles apostrophes" {
+    assert step_str("simple") == "'simple'"
+    assert step_str("O'Brien") == "'O''Brien'"
+    assert step_str("a''b") == "'a''''b'"
+}
+
+test "raw entities re-emit verbatim and tolerances/version exist" {
+    let raw = RawEntity.new("CARTESIAN_POINT", "('p',#1)")
+    assert raw.to_step() == "CARTESIAN_POINT('p',#1)"
+    let id = EntityId { value: 3 }
+    let r = Ref { id }
+    assert r.id.value == 3
+    assert std.f64.abs(TOL_1E9 - 1.0e-9) == 0.0
+    assert std.f64.abs(TOL_1E24 - 1.0e-24) == 0.0
+    assert get_version().len() > 0
+}

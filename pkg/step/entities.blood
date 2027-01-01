@@ -1,0 +1,29 @@
+namespace step
+
+/// STEP entity instance id (`#<id>` in the file).
+@derive(Copy, Show, Eq)
+pub struct EntityId {
+    pub value: i64
+}
+
+/// Reference to another entity in the same repository, by `EntityId`.
+@derive(Copy, Show, Eq)
+pub struct Ref {
+    pub id: EntityId
+}
+
+/// An untyped STEP entity captured verbatim from the source file.
+pub struct RawEntity {
+    pub name: str
+    pub args: str
+}
+
+/// Construct a raw entity from its name and raw argument list (including parentheses).
+pub fn RawEntity.new(move name: str, move args: str) -> RawEntity {
+    RawEntity { name, args }
+}
+
+/// Re-emit the entity unchanged.
+pub fn RawEntity.to_step(r: RawEntity) -> str {
+    "${r.name}${r.args}"
+}

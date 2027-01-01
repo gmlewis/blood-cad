@@ -1,0 +1,15 @@
+namespace step
+
+/// Shared numeric tolerances for STEP geometry.
+pub const TOL_1E2: f64 = 1.0e-2
+pub const TOL_1E3: f64 = 1.0e-3
+pub const TOL_1E4: f64 = 1.0e-4
+pub const TOL_1E6: f64 = 1.0e-6
+pub const TOL_1E7: f64 = 1.0e-7
+pub const TOL_1E8: f64 = 1.0e-8
+pub const TOL_1E9: f64 = 1.0e-9
+pub const TOL_1E12: f64 = 1.0e-12
+pub const TOL_1E14: f64 = 1.0e-14
+pub const TOL_1E15: f64 = 1.0e-15
+pub const TOL_1E18: f64 = 1.0e-18
+pub const TOL_1E24: f64 = 1.0e-24
