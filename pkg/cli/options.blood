@@ -26,6 +26,8 @@ pub struct OutputPlan {
     pub report_path: str
     pub control_path: str
     pub pins_path: str
+    pub package_dir: str
+    pub bundle_dir: str
     pub inspect_json_path: str
     pub svg_path: str
     pub sheet_path: str
@@ -230,6 +232,8 @@ pub fn parse_cli_args(args: Vec<str>, default_name: str, is_design: bool) -> Par
     let report_path = ""
     let control_path = ""
     let pins_path = ""
+    let package_dir = ""
+    let bundle_dir = ""
     let inspect_json_path = ""
     let svg_path = ""
     let sheet_path = ""
@@ -476,9 +480,9 @@ pub fn parse_cli_args(args: Vec<str>, default_name: str, is_design: bool) -> Par
             } else if a == "--print-parts" {
                 print_parts_dir = p
             } else if a == "--package" {
-                return ParseOutcome.Runtime { message: "--package is not implemented yet" }
+                package_dir = p
             } else if a == "-b" || a == "--bundle" {
-                return ParseOutcome.Runtime { message: "--bundle is not implemented yet" }
+                bundle_dir = p
             } else if a == "--gltf" {
                 gltf_path = p
                 no_step_output = true
@@ -632,6 +636,8 @@ pub fn parse_cli_args(args: Vec<str>, default_name: str, is_design: bool) -> Par
             report_path: report_path.clone(),
             control_path: control_path.clone(),
             pins_path: pins_path.clone(),
+            package_dir: package_dir.clone(),
+            bundle_dir: bundle_dir.clone(),
             inspect_json_path: inspect_json_path.clone(),
             svg_path: svg_path.clone(),
             sheet_path: sheet_path.clone(),

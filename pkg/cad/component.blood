@@ -55,6 +55,7 @@ pub struct Component {
     pub wiring: Vec<WireRun>
     pub cables: Vec<CableRoute>
     pub control: Vec<ControlBinding>
+    pub analysis_poses: Vec<(str, Map<str, f64>)>
     pub loops: Vec<urdf.LoopConstraint>
 }
 
@@ -95,6 +96,7 @@ pub fn Component.new(move name: str) -> Component {
         wiring: []
         cables: []
         control: []
+        analysis_poses: []
         loops: []
     }
 }

@@ -361,3 +361,318 @@ pub fn Component.firmware_header(c: Component) -> str {
     out.push("};\n")
     out
 }
+
+/// One joint's exported control constants.
+pub struct ControlJointConstants {
+    pub joint: str
+    pub actuator: str
+    pub channel: str
+    pub gear_ratio: f64
+    pub lower: Option<f64>
+    pub upper: Option<f64>
+    pub effort: f64
+    pub velocity: f64
+}
+
+/// Whole-robot constants for firmware and LQR/EKF models.
+pub struct ControlConstants {
+    pub robot_name: str
+    pub total_mass_kg: f64
+    pub com_x_m: f64
+    pub com_y_m: f64
+    pub com_z_m: f64
+    pub ixx_kgm2: f64
+    pub iyy_kgm2: f64
+    pub izz_kgm2: f64
+    pub ground_z_m: f64
+    pub joints: Vec<ControlJointConstants>
+}
+
+/// One LQR operating point derived from a statics pose.
+pub struct LqrPose {
+    pub name: str
+    pub com_height_m: f64
+    pub a_theta: f64
+    pub b_torque: f64
+    pub k_theta: f64
+    pub k_theta_dot: f64
+}
+
+fn lqr_gain_2x2(a: f64, b: f64, q1: f64, q2: f64, r: f64) -> (f64, f64) {
+    let b2_over_r = b * b / r
+    let q = (a + std.f64.sqrt(a * a + b2_over_r * q1)) * r / (b * b)
+    let r2 = std.f64.sqrt((2.0 * q + q2) * r / (b * b))
+    (b * q / r, b * r2 / r)
+}
+
+fn analysis_ground_z(contacts: Vec<ContactAlignment>) -> f64 {
+    if contacts.len() == 0 {
+        return 0.0
+    }
+    let lowest = contacts[0].min_z_m
+    for contact in contacts {
+        if contact.min_z_m < lowest { lowest = contact.min_z_m }
+    }
+    lowest
+}
+
+/// Inverted-pendulum linearization and LQR gains for every declared analysis
+/// pose (or for `joint_positions` when given).
+pub fn Component.lqr_poses(c: Component, joint_positions: Map<str, f64>) -> Vec<LqrPose> {
+    let poses: Vec<(str, Map<str, f64>)> = if c.analysis_poses.len() > 0 {
+        c.analysis_poses.clone()
+    } else if joint_positions.len() > 0 {
+        [("default", joint_positions.clone())]
+    } else {
+        [("default", Map.new<str, f64>())]
+    }
+    let out: Vec<LqrPose> = []
+    for pose in move poses {
+        let analysis = analyze_robot(c, [pose])
+        let p = analysis.poses[0].clone()
+        let ground_z = analysis_ground_z(p.contacts)
+        let raw_length = p.com_m.2 - ground_z
+        let length = if raw_length < 1.0e-3 { 1.0e-3 } else { raw_length }
+        let mass = if p.total_mass_kg > 0.0 { p.total_mass_kg } else { 1.0e-6 }
+        let inertia_raw = p.inertia.iyy + mass * length * length
+        let inertia = if inertia_raw < 1.0e-6 { 1.0e-6 } else { inertia_raw }
+        let a = mass * 9.80665 * length / inertia
+        let b = 1.0 / inertia
+        let (k0, k1) = lqr_gain_2x2(a, b, 10.0, 1.0, 1.0)
+        out.push(LqrPose {
+            name: p.name
+            com_height_m: length
+            a_theta: a
+            b_torque: b
+            k_theta: k0
+            k_theta_dot: k1
+        })
+    }
+    for i in 1..out.len() {
+        let cur = out[i].clone()
+        let j = i
+        while j > 0 && out[j - 1].com_height_m > cur.com_height_m {
+            out[j] = out[j - 1].clone()
+            j -= 1
+        }
+        out[j] = cur
+    }
+    out
+}
+
+/// Builds the control constants from the current component tree.
+pub fn Component.control_constants(c: Component, joint_positions: Map<str, f64>) -> ControlConstants {
+    let analysis = analyze_robot(c, [("default", joint_positions.clone())])
+    let pose = analysis.poses[0].clone()
+    let robot = c.to_robot()
+    let bindings = c.control_bindings()
+    let joints: Vec<ControlJointConstants> = []
+    for binding in bindings {
+        let lower: Option<f64> = Option.None
+        let upper: Option<f64> = Option.None
+        let effort = 0.0
+        let velocity = 0.0
+        match robot.get_joint(binding.joint) {
+            Option.Some(joint) => {
+                match joint.limit {
+                    Option.Some(limit) => {
+                        lower = limit.lower
+                        upper = limit.upper
+                        effort = limit.effort
+                        velocity = limit.velocity
+                    }
+                    Option.None => ()
+                }
+            }
+            Option.None => ()
+        }
+        joints.push(ControlJointConstants {
+            joint: binding.joint.clone()
+            actuator: binding.actuator.clone()
+            channel: binding.channel.clone()
+            gear_ratio: binding.gear_ratio
+            lower
+            upper
+            effort
+            velocity
+        })
+    }
+    let ground_z = analysis_ground_z(pose.contacts)
+    ControlConstants {
+        robot_name: c.display_name()
+        total_mass_kg: pose.total_mass_kg
+        com_x_m: pose.com_m.0
+        com_y_m: pose.com_m.1
+        com_z_m: pose.com_m.2
+        ixx_kgm2: pose.inertia.ixx
+        iyy_kgm2: pose.inertia.iyy
+        izz_kgm2: pose.inertia.izz
+        ground_z_m: ground_z
+        joints
+    }
+}
+
+fn c_optional_number(value: Option<f64>) -> str {
+    match value {
+        Option.Some(number) => c_float(number)
+        Option.None => "NAN"
+    }
+}
+
+/// A C/C++ header with the robot's mass, CoM, inertia, and joint constants.
+pub fn Component.control_params_header(c: Component, joint_positions: Map<str, f64>) -> str {
+    let constants = c.control_constants(joint_positions)
+    let out = "// Generated by gmlewis/cad for ${constants.robot_name}\n#pragma once\n\n#include <math.h>\n#include <stddef.h>\n#include <stdint.h>\n\n"
+    out.push("#define ROBOT_TOTAL_MASS_KG ${c_float(constants.total_mass_kg)}\n")
+    out.push("#define ROBOT_COM_X_M ${c_float(constants.com_x_m)}\n")
+    out.push("#define ROBOT_COM_Y_M ${c_float(constants.com_y_m)}\n")
+    out.push("#define ROBOT_COM_Z_M ${c_float(constants.com_z_m)}\n")
+    out.push("#define ROBOT_IXX_KGM2 ${c_float(constants.ixx_kgm2)}\n")
+    out.push("#define ROBOT_IYY_KGM2 ${c_float(constants.iyy_kgm2)}\n")
+    out.push("#define ROBOT_IZZ_KGM2 ${c_float(constants.izz_kgm2)}\n")
+    out.push("#define ROBOT_GROUND_Z_M ${c_float(constants.ground_z_m)}\n")
+    out.push("#define ROBOT_JOINT_COUNT ${constants.joints.len()}\n\n")
+    out.push("typedef struct {\n")
+    out.push("  const char *joint;\n")
+    out.push("  const char *actuator;\n")
+    out.push("  const char *can_id;\n")
+    out.push("  float gear_ratio;\n")
+    out.push("  uint8_t has_limits;\n")
+    out.push("  float lower;\n")
+    out.push("  float upper;\n")
+    out.push("  float effort_nm;\n")
+    out.push("  float velocity_rad_s;\n")
+    out.push("} robot_joint_constants;\n\n")
+    out.push("static const robot_joint_constants robot_joints[ROBOT_JOINT_COUNT] = {\n")
+    for joint in constants.joints {
+        let has_limits = match joint.lower {
+            Option.Some(_) => match joint.upper { Option.Some(_) => true, Option.None => false }
+            Option.None => false
+        }
+        out.push("  {${c_string(joint.joint)}, ${c_string(joint.actuator)}, ${c_string(joint.channel)}, ${c_float(joint.gear_ratio)}, ${if has_limits { "1" } else { "0" }}, ${c_optional_number(joint.lower)}, ${c_optional_number(joint.upper)}, ${c_float(joint.effort)}, ${c_float(joint.velocity)}},\n")
+    }
+    out.push("};\n")
+    let poses = c.lqr_poses(joint_positions)
+    out.push("\n/* Height-scheduled LQR operating points (com heights above ground, meters). */\n")
+    out.push("#define ROBOT_LQR_POSE_COUNT ${poses.len()}\n")
+    out.push("static const char *const ROBOT_LQR_POSE_NAMES[ROBOT_LQR_POSE_COUNT] = {")
+    for i in 0..poses.len() {
+        if i > 0 { out.push(", ") }
+        out.push(c_string(poses[i].name))
+    }
+    out.push("};\n")
+    out.push("static const float ROBOT_LQR_POSE_COM_HEIGHTS_M[ROBOT_LQR_POSE_COUNT] = {")
+    for i in 0..poses.len() {
+        if i > 0 { out.push(", ") }
+        out.push(c_float(poses[i].com_height_m))
+    }
+    out.push("};\n")
+    out
+}
+
+fn py_number(value: f64) -> str {
+    let text = geom.fmt_num(value)
+    if text.contains(".") || text.contains("e") || text.contains("E") { text } else { "${text}.0" }
+}
+
+fn py_optional(value: Option<f64>) -> str {
+    match value {
+        Option.Some(number) => py_number(number)
+        Option.None => "None"
+    }
+}
+
+fn py_str(value: str) -> str {
+    "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+}
+
+/// A ready-to-run Python module with the same constants and a linearized
+/// inverted-pendulum state-space helper.
+pub fn Component.lqr_model_python(c: Component, joint_positions: Map<str, f64>) -> str {
+    let constants = c.control_constants(joint_positions)
+    let out = "\"\"\"Generated by gmlewis/cad for ${constants.robot_name}.\"\"\"\n\nfrom dataclasses import dataclass\n\nGRAVITY = 9.80665\n\n\n"
+    out.push("@dataclass(frozen=True)\nclass RobotConstants:\n")
+    out.push("    name: str = ${py_str(constants.robot_name)}\n")
+    out.push("    total_mass_kg: float = ${py_number(constants.total_mass_kg)}\n")
+    out.push("    com_x_m: float = ${py_number(constants.com_x_m)}\n")
+    out.push("    com_y_m: float = ${py_number(constants.com_y_m)}\n")
+    out.push("    com_z_m: float = ${py_number(constants.com_z_m)}\n")
+    out.push("    ixx_kgm2: float = ${py_number(constants.ixx_kgm2)}\n")
+    out.push("    iyy_kgm2: float = ${py_number(constants.iyy_kgm2)}\n")
+    out.push("    izz_kgm2: float = ${py_number(constants.izz_kgm2)}\n")
+    out.push("    ground_z_m: float = ${py_number(constants.ground_z_m)}\n\n\n")
+    out.push("@dataclass(frozen=True)\nclass JointConstants:\n")
+    out.push("    joint: str\n")
+    out.push("    actuator: str\n")
+    out.push("    can_id: str\n")
+    out.push("    gear_ratio: float\n")
+    out.push("    lower: float | None\n")
+    out.push("    upper: float | None\n")
+    out.push("    effort_nm: float\n")
+    out.push("    velocity_rad_s: float\n\n\n")
+    out.push("ROBOT = RobotConstants()\n\n")
+    out.push("JOINTS: list[JointConstants] = [\n")
+    for joint in constants.joints {
+        out.push("    JointConstants(\n")
+        out.push("        joint=${py_str(joint.joint)},\n")
+        out.push("        actuator=${py_str(joint.actuator)},\n")
+        out.push("        can_id=${py_str(joint.channel)},\n")
+        out.push("        gear_ratio=${py_number(joint.gear_ratio)},\n")
+        out.push("        lower=${py_optional(joint.lower)},\n")
+        out.push("        upper=${py_optional(joint.upper)},\n")
+        out.push("        effort_nm=${py_number(joint.effort)},\n")
+        out.push("        velocity_rad_s=${py_number(joint.velocity)},\n")
+        out.push("    ),\n")
+    }
+    out.push("]\n\n\n")
+    out.push("def inverted_pendulum_AB(robot: RobotConstants = ROBOT, gravity: float = GRAVITY):\n")
+    out.push("    \"\"\"Linearized upright inverted-pendulum state space.\n\n")
+    out.push("    State is (theta, theta_dot) with theta measured from upright;\n")
+    out.push("    input is joint torque about the ground contact. Use it as a\n")
+    out.push("    starting point for LQR.\n")
+    out.push("    \"\"\"\n")
+    out.push("    length = max(robot.com_z_m - robot.ground_z_m, 1.0e-3)\n")
+    out.push("    inertia = max(robot.iyy_kgm2 + robot.total_mass_kg * length * length, 1.0e-6)\n")
+    out.push("    a = robot.total_mass_kg * gravity * length / inertia\n")
+    out.push("    return [[0.0, 1.0], [a, 0.0]], [[0.0], [1.0 / inertia]]\n")
+    out.push("\n\n")
+    let poses = c.lqr_poses(joint_positions)
+    let pose_names = ""
+    for i in 0..poses.len() {
+        if i > 0 { pose_names.push(", ") }
+        pose_names.push(poses[i].name)
+    }
+    out.push("# LQR gains for the named operating points, computed at generation\n")
+    out.push("# time from the inverted_pendulum_AB linearization at each pose\n")
+    out.push("# (2x2 algebraic Riccati equation, Q = diag(10.0, 1.0), R = 1.0).\n")
+    out.push("# Source poses: ${pose_names}.\n")
+    out.push("POSES = (\n")
+    for pose in poses {
+        out.push("    (${py_str(pose.name)}, ${py_number(pose.com_height_m)}, (${py_number(pose.k_theta)}, ${py_number(pose.k_theta_dot)})),\n")
+    }
+    out.push(")\n\n\n")
+    out.push("def k_at_height(com_height_m):\n")
+    out.push("    \"\"\"Linearly interpolated LQR gain K = (k_theta, k_theta_dot).\n\n")
+    out.push("    Interpolates between the adjacent pose operating points in POSES.\n")
+    out.push("    At or below the lowest pose returns that pose's gain; at or above the\n")
+    out.push("    highest pose returns that pose's gain. Falls back to the single pose\n")
+    out.push("    when POSES holds fewer than two entries (the shipped default for\n")
+    out.push("    robots without a pose override).\n")
+    out.push("    \"\"\"\n")
+    out.push("    if len(POSES) == 0:\n")
+    out.push("        raise ValueError(\"no LQR operating points were generated\")\n")
+    out.push("    if len(POSES) == 1:\n")
+    out.push("        return POSES[0][2]\n")
+    out.push("    first, last = POSES[0], POSES[-1]\n")
+    out.push("    if com_height_m <= first[1]:\n")
+    out.push("        return first[2]\n")
+    out.push("    if com_height_m >= last[1]:\n")
+    out.push("        return last[2]\n")
+    out.push("    for lo, hi in zip(POSES, POSES[1:]):\n")
+    out.push("        if lo[1] <= com_height_m <= hi[1]:\n")
+    out.push("            span = hi[1] - lo[1]\n")
+    out.push("            t = 0.0 if span <= 0.0 else (com_height_m - lo[1]) / span\n")
+    out.push("            return tuple(a + t * (b - a) for a, b in zip(lo[2], hi[2]))\n")
+    out.push("    return last[2]\n")
+    out
+}

@@ -729,3 +729,36 @@ pub fn Component.to_assembly_step(c: Component) -> str needs { kernel.Solidcore 
 pub fn Component.write_assembly_step(c: Component, path: str) -> i32 needs { kernel.Solidcore } fails { kernel.Error } {
     c.compile().to_assembly_spec().write_step(path)?
 }
+
+/// Builds a ROS 2 URDF bundle with per-link glTF meshes and printable STEP
+/// parts.
+pub fn Component.to_urdf_bundle(
+    c: Component, package_name: str, include_step_parts: bool, joint_positions: Map<str, f64>,
+) -> urdf.UrdfBundle needs { kernel.Solidcore } fails { kernel.Error } {
+    let pkg = if package_name == "" { c.display_name() } else { package_name.clone() }
+    let model = c.compile()
+    let robot = model.to_robot().with_name(pkg.clone())
+    let bundle = urdf.UrdfBundle.new(pkg, robot).with_mjcf_options(urdf.MjcfOptions.default())
+    for link in model.links {
+        if link.bodies.len() > 0 {
+            let design = brep.Design.new(link.name.clone())
+            let out = design
+            for body in link.bodies {
+                out = out.add(body.body.clone())
+            }
+            bundle = bundle.add_mesh_text("meshes/${link.name}.gltf", out.to_gltf(link.name, 0.01)?)
+            if include_step_parts {
+                bundle = bundle.add_mesh_text("parts/${link.name}.step", out.to_step_text()?)
+            }
+        }
+    }
+    if include_step_parts {
+        for part in c.printable_parts() {
+            bundle = bundle.add_mesh_text(
+                "printable/${sanitize_part_number(part.part_number)}.step",
+                part.design.to_step_text()?,
+            )
+        }
+    }
+    bundle
+}

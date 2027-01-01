@@ -116,6 +116,20 @@ grep -q '"part_number","description","quantity"' "$tmp/printable/print-list.csv"
 grep -q '"FLANGE-90"' "$tmp/printable/print-list.csv"
 grep -q "gmlewis/cad/provenance@1" "$tmp/printable/provenance.json"
 test ! -f "$tmp/printable/HUB-50.step" || true
+blood run flange.main -- --package "$tmp/pkg" > /dev/null 2>&1
+test -f "$tmp/pkg/START-HERE.md"
+test -f "$tmp/pkg/print-list.csv"
+test -f "$tmp/pkg/control_params.h"
+test -f "$tmp/pkg/printable/FLANGE-90.step"
+test -f "$tmp/pkg/assembly.step"
+test -f "$tmp/pkg/assembly.gltf"
+test -f "$tmp/pkg/bundle/urdf/flange.urdf"
+test -f "$tmp/pkg/bundle/package.xml"
+blood run flange.main -- -b "$tmp/bundle" > /dev/null 2>&1
+test -f "$tmp/bundle/urdf/flange.urdf"
+test -f "$tmp/bundle/mjcf/flange.xml"
+test -f "$tmp/bundle/CMakeLists.txt"
+test -f "$tmp/bundle/meshes/flange.gltf"
 
 echo "== studios"
 blood run gearbox_studio.main -- --info

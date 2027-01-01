@@ -352,7 +352,7 @@ test "help text lists every supported flag" {
         "--assembly-instanced", "--exploded", "--stl", "--3mf", "--svg", "--sheet", "--svg-sheet",
         "--png", "--png-view", "--size", "--chord", "--deflection", "--view", "--headless",
         "--no-open", "--gltf", "--urdf", "--bpy", "--blender", "--bom", "--plan", "--inspect-json",
-        "--analyze", "--audit", "--holes", "--check", "--report", "--control", "--pins", "--mass", "--info", "--posed-parts", "--print-parts", "--verbose",
+        "--analyze", "--audit", "--holes", "--check", "--report", "--control", "--pins", "--package", "--bundle", "--mass", "--info", "--posed-parts", "--print-parts", "--verbose",
         "--release", "--json-errors", "--help"] {
         assert h.contains(flag)
     }
@@ -439,6 +439,22 @@ test "args: --report --control --pins parse paths" {
         _ => assert false
     }
     let dargs: Vec<str> = ["--pins", "out.csv"]
+    match parse_cli_args(dargs, "demo", true) {
+        ParseOutcome.Usage { message } => assert message.contains("not supported for raw brep.Design")
+        _ => assert false
+    }
+}
+
+test "args: --package and --bundle parse directories" {
+    let args: Vec<str> = ["--package", "outdir", "-b", "bundledir"]
+    match parse_cli_args(args, "demo", false) {
+        ParseOutcome.Ok { plan } => {
+            assert plan.package_dir == "outdir"
+            assert plan.bundle_dir == "bundledir"
+        }
+        _ => assert false
+    }
+    let dargs: Vec<str> = ["--package", "outdir"]
     match parse_cli_args(dargs, "demo", true) {
         ParseOutcome.Usage { message } => assert message.contains("not supported for raw brep.Design")
         _ => assert false

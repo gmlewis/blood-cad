@@ -160,7 +160,14 @@ let comp = cad.Component.new("base_link")
 `.add_wire_run(WireRun)`, `.add_cable_route(CableRoute)`, `.cable_routes()`,
 `.add_control_binding(ControlBinding)`, `.control_bindings()`, `.power_budget()`,
 `.report_text()`, `.to_ros2_control_yaml()`, `.to_pin_map_csv()`, `.firmware_header()`,
-`.control_checks()`, `.harness_checks()`, `.wiring_checks()`.
+`.control_checks()`, `.harness_checks()`, `.wiring_checks()`, `.build_procedure_text()`,
+`.start_here_text(name, bed)`, `.name_key_text(name)`, `.build_manifest(name)`,
+`.link_parts_csv()`, `.pcb_placements_csv()`, `.control_params_header(joint_positions)`,
+`.lqr_model_python(joint_positions)`, `.lqr_poses(joint_positions)`,
+`.control_constants(joint_positions)`, `.to_urdf_bundle(package_name, include_step_parts,
+joint_positions)`, `.build_package_files(name, bed, joint_positions)`.
+`cad.analyze_robot(component, poses)` returns per-pose `PoseAnalysis` with mass, CoM, inertia,
+joint static torques/safety margins, and wheel/foot contact alignment.
 
 Mates: `cad.MateConnector.new(name).at(x,y,z).with_axis(v).with_kind(MateKind.CylindricalBore)
 .with_gender(MateGender.Female).with_diameter(20.0).with_depth(8.0).with_fit(sketch.Fit.Press)

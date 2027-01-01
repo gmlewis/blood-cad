@@ -1337,3 +1337,251 @@ test "Component.attach_rect mounts 4 standoffs cleanly" {
     let design = with_standoffs.to_design()
     assert design.nodes.len() == 5
 }
+
+fn analysis_arm_fixture(effort: f64, with_joint_mate_axis_y: bool) -> Component {
+    let body_node = brep.Shape.box(1.0, 0.1, 0.1).with_name("arm_body")
+    let arm_body = BodyPart {
+        name: "arm_body"
+        body: body_node
+        density: geom.Density.aluminum_6061()
+        inertial: urdf.Inertial.from_box_at(1.0, 0.1, 0.1, 2.0,
+            urdf.Origin.new(geom.Vec3 { x: 0.5, y: 0.0, z: 0.0 }, geom.Vec3.zero()))
+        part: Option.None
+        part_group: Option.None
+    }
+    let base = if with_joint_mate_axis_y {
+        Component.new("lqr_base").add_mate_mm_deg("joint", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_y())
+    } else {
+        Component.new("base").add_mate_mm_deg("joint", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_y())
+    }
+    let arm = Component.new("arm").add_body(arm_body)
+    base.attach("arm_joint", "joint", arm, "origin",
+        JointSpec.revolute(urdf.JointLimit.new(Option.Some(-3.0), Option.Some(3.0), effort, 1.0)))
+}
+
+test "control constants header and lqr model reflect the tree" {
+    let base = analysis_arm_fixture(30.0, false)
+        .add_control_binding(ControlBinding.new("arm_joint").with_actuator("arm")
+            .with_channel("can0:1").with_gear_ratio(6.0))
+    let header = base.control_params_header(Map.new<str, f64>())
+    assert header.contains("#define ROBOT_TOTAL_MASS_KG 2.0f")
+    assert header.contains("#define ROBOT_COM_X_M 0.5f")
+    assert header.contains("#define ROBOT_IYY_KGM2")
+    assert header.contains("#define ROBOT_GROUND_Z_M 0.0f")
+    assert header.contains("#define ROBOT_JOINT_COUNT 1")
+    assert header.contains("\"arm_joint\"")
+    assert header.contains("\"can0:1\"")
+    assert header.contains("6.0f")
+    assert header.contains("30.0f")
+    let py = base.lqr_model_python(Map.new<str, f64>())
+    assert py.contains("class RobotConstants")
+    assert py.contains("total_mass_kg: float = 2.0")
+    assert py.contains("ground_z_m: float = 0.0")
+    assert py.contains("class JointConstants")
+    assert py.contains("can_id=\"can0:1\"")
+    assert py.contains("def inverted_pendulum_AB")
+    assert py.contains("return [[0.0, 1.0], [a, 0.0]], [[0.0], [1.0 / inertia]]")
+}
+
+test "control constants list only commandable joints" {
+    let header = analysis_arm_fixture(10.0, false).control_params_header(Map.new<str, f64>())
+    assert header.contains("#define ROBOT_JOINT_COUNT 0")
+    assert !header.contains("arm_joint")
+}
+
+fn lqr_fixture() -> Component {
+    let poses: Vec<(str, Map<str, f64>)> = []
+    let high = Map.new<str, f64>()
+    high.insert("arm_joint", -std.f64.PI / 2.0)
+    let low = Map.new<str, f64>()
+    low.insert("arm_joint", 0.0)
+    poses.push(("high", high))
+    poses.push(("low", low))
+    analysis_arm_fixture(10.0, true).with_analysis_poses(poses)
+}
+
+test "control params header carries the LQR pose table" {
+    let header = lqr_fixture().control_params_header(Map.new<str, f64>())
+    assert header.contains("ROBOT_LQR_POSE_COUNT 2")
+    assert header.contains("ROBOT_LQR_POSE_NAMES")
+    assert header.contains("ROBOT_LQR_POSE_COM_HEIGHTS_M")
+    let low_at = header.find("\"low\"") ?? 0
+    let high_at = header.find("\"high\"") ?? 0
+    assert low_at < high_at
+    assert header.contains("#define ROBOT_JOINT_COUNT")
+}
+
+test "lqr model embeds a pose table and k_at_height" {
+    let py = lqr_fixture().lqr_model_python(Map.new<str, f64>())
+    assert py.contains("POSES = (")
+    assert py.contains("(\"low\",")
+    assert py.contains("(\"high\",")
+    assert py.contains("def k_at_height(com_height_m):")
+    assert py.contains("if len(POSES) == 1:")
+    assert py == lqr_fixture().lqr_model_python(Map.new<str, f64>())
+}
+
+test "lqr poses are sorted by height and carry finite gains" {
+    let poses = lqr_fixture().lqr_poses(Map.new<str, f64>())
+    assert poses.len() == 2
+    assert poses[0].com_height_m <= poses[1].com_height_m
+    assert poses[0].name == "low"
+    assert poses[1].name == "high"
+    for pose in poses {
+        assert pose.k_theta > 0.0
+        assert pose.k_theta_dot > 0.0
+    }
+}
+
+test "default component emits a single-pose fallback" {
+    let base = analysis_arm_fixture(30.0, false)
+    let header = base.control_params_header(Map.new<str, f64>())
+    assert header.contains("ROBOT_LQR_POSE_COUNT 1")
+    let py = base.lqr_model_python(Map.new<str, f64>())
+    assert py.contains("POSES = (")
+    assert py.contains("(\"default\",")
+}
+
+fn build_test_component() -> Component {
+    let motor_part = PartMeta.new("MOTOR-1").with_description("motor")
+        .with_supplier("generic", "https://example.com/motor").with_material("mixed")
+        .with_process("purchased").with_cost_usd(10.0)
+    let plate_part = PartMeta.new("PLATE-1").with_description("printed plate")
+        .with_supplier("in-house", "").with_material("PLA").with_process("print").with_cost_usd(2.0)
+    let screw_part = PartMeta.new("SCREW-M3x12").with_description("screw")
+        .with_supplier("generic", "https://example.com/screw").with_material("steel")
+        .with_process("purchased").with_cost_usd(0.3)
+    let sensor = Component.new("sensor")
+        .add_body(BodyPart.box_mm("sensor_body", 10.0, 10.0, 6.0))
+        .with_part(PartMeta.new("SENSOR-1").with_description("sensor")
+            .with_supplier("generic", "https://example.com/sensor").with_material("mixed")
+            .with_process("purchased").with_cost_usd(5.0))
+        .with_sensor(SensorSpec.new(SensorKind.LimitSwitch, "microswitch")
+            .with_interface("GPIO").with_voltage_v(5.0).with_current_ma(10.0))
+    let arm = Component.new("arm").add_body(BodyPart.box_mm("arm_body", 10.0, 10.0, 10.0))
+    let root = Component.new("base")
+        .add_body(BodyPart.box_mm("motor_body", 20.0, 20.0, 10.0).with_part(motor_part))
+        .add_body(BodyPart.box_mm("plate_body", 20.0, 20.0, 5.0).at(0.0, 0.0, 10.0).with_part(plate_part))
+        .add_fastener(Fastener.new("bolts", FastenerKind.Screw).with_thread("M3")
+            .with_length_mm(12.0).with_engagement_mm(6.0).with_quantity(4).with_torque_nm(1.2)
+            .with_references(["motor_body"]).with_part(screw_part))
+        .attach("sensor_mount", "origin", sensor, "origin", JointSpec.fixed())
+        .attach("arm_joint", "origin", arm, "origin", JointSpec.revolute_deg(-1.0, 1.0, 1.0, 1.0))
+        .add_control_binding(ControlBinding.new("arm_joint").with_actuator("arm").with_channel("can0:1"))
+    root
+}
+
+test "build package files cover sourcing, print list, torque, and procedure" {
+    let root = build_test_component()
+    let sourcing = root.sourcing_csv()
+    assert sourcing.contains("https://example.com/motor")
+    assert sourcing.contains("PLATE-1")
+    let print_list = root.print_list_csv(PrintBedSpec.default())
+    assert print_list.contains("PLATE-1")
+    assert print_list.contains("largest flat face down")
+    assert print_list.contains("0.20")
+    assert !print_list.contains("MOTOR-1")
+    let fasteners = root.fastener_table_csv()
+    assert fasteners.contains("\"bolts\"")
+    assert fasteners.contains("SCREW-M3x12")
+    assert fasteners.contains("1.2")
+    let procedure = root.build_procedure_text()
+    assert procedure.contains("Fastener torque table")
+    assert procedure.contains("Electrical checkout")
+    assert procedure.contains("arm_joint")
+    assert procedure.contains("sensor")
+    let manifest = root.build_manifest("demo")
+    assert manifest.contains("# Build package: demo")
+    assert manifest.contains("`sourcing.csv`")
+    assert manifest.contains("bundle/parts")
+    provide { kernel.Solidcore } {
+        let files = root.build_package_files("demo", PrintBedSpec.default(), Map.new<str, f64>())?
+        assert files.len() == 18
+        let names: Vec<str> = []
+        for file in files {
+            names.push(file.path.clone())
+        }
+        for name in ["START-HERE.md", "NAME-KEY.md", "README.md", "bom.csv", "sourcing.csv",
+            "print-list.csv", "fasteners.csv", "assembly.txt", "report.txt", "control.yaml",
+            "pins.csv", "control_params.h", "lqr_model.py", "inspect.json"] {
+            assert names.contains(name)
+        }
+    }
+}
+
+test "build package control constants follow the requested pose" {
+    provide { kernel.Solidcore } {
+    let base = analysis_arm_fixture(10.0, false)
+        .add_control_binding(ControlBinding.new("arm_joint").with_actuator("arm").with_channel("can0:1"))
+    let positions = Map.new<str, f64>()
+    positions.insert("arm_joint", -std.f64.PI / 2.0)
+    let files = base.build_package_files("demo", PrintBedSpec.default(), positions)?
+    let header = ""
+    for file in files {
+        if file.path == "control_params.h" { header = file.content.clone() }
+    }
+    assert header.contains("ROBOT_COM_Z_M 0.5")
+    assert header.contains("ROBOT_GROUND_Z_M 0.0f")
+    }
+}
+
+test "name key maps assembly names to parts" {
+    let root = build_test_component()
+    let key = root.name_key_text("demo")
+    assert key.contains("# Name key \u{2014} demo")
+    assert key.contains("SCREW-M3x12")
+    assert key.contains("SENSOR-1")
+}
+
+test "start-here guide covers print, buy, and assemble" {
+    let root = build_test_component()
+    let guide = root.start_here_text("demo", PrintBedSpec.default())
+    assert guide.contains("# Start here \u{2014} demo")
+    assert guide.contains("## 1. 3D-print these files")
+    assert guide.contains("printable/PLATE-1.step")
+    assert guide.contains("## 2. Buy these parts")
+    assert guide.contains("SCREW-M3x12")
+    assert guide.contains("## 3. Assemble it")
+    assert guide.contains("Assembly and test procedure")
+    assert guide.contains("Fastener torque table")
+}
+
+test "start-here guide embeds a visual overview gallery" {
+    let root = build_test_component()
+    let guide = root.start_here_text("demo", PrintBedSpec.default())
+    assert guide.contains("## Visual overview")
+    for view in ["views/iso.png", "views/front.png", "views/left.png", "views/top.png", "views/exploded.png"] {
+        assert guide.contains(view)
+    }
+    assert guide.contains("onerror")
+}
+
+test "printable parts export standalone step files in the package" {
+    provide { kernel.Solidcore } {
+    let root = build_test_component()
+    let files = root.build_package_files("demo", PrintBedSpec.default(), Map.new<str, f64>())?
+    let names: Vec<str> = []
+    for file in files {
+        names.push(file.path.clone())
+        if file.path == "printable/PLATE-1.step" {
+            assert file.content.contains("ISO-10303-21;")
+            assert file.content.contains("CARTESIAN_POINT")
+            assert file.content.contains("layer_height_mm=0.20")
+            assert file.content.contains("infill_pct=20")
+            assert file.content.contains("nozzle_mm=0.4")
+            assert file.content.contains("support=tree")
+            assert file.content.contains("maker=")
+        }
+    }
+    assert names.contains("printable/PLATE-1.step")
+    assert !names.contains("printable/MOTOR-1.step")
+    assert !names.contains("printable/SENSOR-1.step")
+    }
+}
+
+test "build manifest handles an empty component" {
+    let empty = Component.new("empty")
+    let manifest = empty.build_manifest("empty")
+    assert manifest.contains("BOM lines | 0")
+    assert manifest.contains("Hardware warnings | 0")
+}

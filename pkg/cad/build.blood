@@ -1,0 +1,494 @@
+namespace cad
+
+fn md_cell(text: str) -> str {
+    text.replace("|", "\\|").replace("\n", " ")
+}
+
+fn html_escape_b(text: str) -> str {
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+}
+
+fn viewer_display_name(raw_name: str) -> str {
+    let buf = ""
+    for ch in raw_name.chars() {
+        if ch == '/' || ch == '[' || ch == ']' || ch == '.' || ch == ':' || ch == ' ' {
+            continue
+        }
+        buf.push_scalar(ch)
+    }
+    let trimmed = if buf.starts_with("bldc_actuator_bldc_actuator_") {
+        buf[28..].clone()
+    } else if buf.starts_with("bldc_actuator_") {
+        buf[14..].clone()
+    } else {
+        buf
+    }
+    trimmed.replace("_", " ")
+}
+
+fn collect_link_parts(c: Component, mut rows: Vec<(str, str, u64, bool)>) {
+    let part_numbers: Vec<str> = []
+    let fabricated = false
+    match c.part {
+        Option.Some(part) => {
+            part_numbers.push(part.part_number.clone())
+            if part.process != "purchased" { fabricated = true }
+        }
+        Option.None => ()
+    }
+    for body in c.bodies {
+        match body.part {
+            Option.Some(part) => {
+                if !arr_has(part_numbers, part.part_number) {
+                    part_numbers.push(part.part_number.clone())
+                    if part.process != "purchased" { fabricated = true }
+                }
+            }
+            Option.None => ()
+        }
+    }
+    rows.push((c.name.clone(), array_join_pub(part_numbers, "; "), c.bodies.len(), fabricated))
+    for att in c.attachments {
+        collect_link_parts(att.child, mut rows)
+    }
+}
+
+/// Maps each exportable link (component) to the BOM part numbers of its bodies.
+pub fn Component.link_parts_csv(c: Component) -> str {
+    let header = csv_row_pub([
+        csv_field_pub("link"), csv_field_pub("part_numbers"),
+        csv_field_pub("body_count"), csv_field_pub("fabricated"),
+    ])
+    let out = "${header}\n"
+    let entries: Vec<(str, str, u64, bool)> = []
+    collect_link_parts(c, mut entries)
+    for entry in entries {
+        out.push(csv_row_pub([
+            csv_field_pub(entry.0),
+            csv_field_pub(entry.1),
+            "${entry.2}",
+            csv_field_pub(if entry.3 { "true" } else { "false" }),
+        ]))
+        out.push("\n")
+    }
+    out
+}
+
+fn collect_pcb_specs(c: Component, path: str, mut rows: Vec<(str, PcbSpec)>) {
+    match c.pcb {
+        Option.Some(spec) => rows.push((path.clone(), spec.clone()))
+        Option.None => ()
+    }
+    for att in c.attachments {
+        collect_pcb_specs(att.child, "${path}/${att.child.name}", mut rows)
+    }
+}
+
+/// KiCad/PCB placement map: one row per imported connector placement.
+pub fn Component.pcb_placements_csv(c: Component) -> str {
+    let header = csv_row_pub([
+        csv_field_pub("component"), csv_field_pub("reference"), csv_field_pub("value"),
+        csv_field_pub("footprint"), csv_field_pub("x_mm"), csv_field_pub("y_mm"),
+        csv_field_pub("rotation_deg"), csv_field_pub("side"),
+    ])
+    let out = "${header}\n"
+    let specs: Vec<(str, PcbSpec)> = []
+    collect_pcb_specs(c, c.name, mut specs)
+    for entry in specs {
+        for placement in entry.1.placements {
+            out.push(csv_row_pub([
+                csv_field_pub(leaf_name_pub(entry.0)),
+                csv_field_pub(placement.reference),
+                csv_field_pub(placement.value),
+                csv_field_pub(placement.footprint),
+                csv_field_pub(geom.fmt_num(placement.x_mm)),
+                csv_field_pub(geom.fmt_num(placement.y_mm)),
+                csv_field_pub(geom.fmt_num(placement.rotation_deg)),
+                csv_field_pub(placement.side),
+            ]))
+            out.push("\n")
+        }
+    }
+    out
+}
+
+fn collect_viewer_part_names(link_name: str, body_name: str, part_number: str, mut out: Map<str, Vec<str>>) {
+    let vname = viewer_display_name("${link_name}_${body_name}")
+    let list: Vec<str> = match out.lookup(part_number.clone()) {
+        Option.Some(existing) => existing.clone()
+        Option.None => []
+    }
+    if !arr_has(list, vname) {
+        list.push(vname)
+    }
+    out.insert(part_number.clone(), list)
+}
+
+fn part_viewer_name_map(c: Component) -> Map<str, Vec<str>> {
+    let out = Map.new<str, Vec<str>>()
+    let model = c.compile()
+    for link in model.links {
+        for body in link.bodies {
+            match body.part {
+                Option.Some(meta) => collect_viewer_part_names(link.name, body.name, meta.part_number, mut out)
+                Option.None => ()
+            }
+        }
+    }
+    out
+}
+
+fn format_viewer_names_cell(names: Vec<str>) -> str {
+    if names.len() == 0 {
+        return "\u{2014}"
+    }
+    let out = ""
+    for i in 0..names.len() {
+        if i > 0 { out.push(", ") }
+        let esc = html_escape_b(names[i])
+        out.push("<a class=\"part-focus-link\" href=\"#model-panel\" data-focus-part=\"${esc}\" title=\"Focus in 3D viewer\">${esc}</a>")
+    }
+    out
+}
+
+fn viewer_html() -> str {
+    "<div class=\"model-panel\" id=\"model-panel\">\n  <img class=\"model-fallback\" src=\"views/iso.png\" alt=\"Isometric assembly view\">\n  <canvas hidden aria-label=\"Interactive 3D assembly view\"></canvas>\n  <div class=\"model-hint\" hidden></div>\n</div>\n<script type=\"importmap\">{\"imports\":{\"three\":\"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js\",\"three/addons/\":\"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/\"}}</script>\n<script type=\"module\" src=\"viewer.js\"></script>\n\n"
+}
+
+fn view_gallery_html() -> str {
+    let views: Vec<(str, str)> = [
+        ("iso", "Isometric"), ("front", "Front"), ("left", "Left"), ("top", "Top"), ("exploded", "Exploded"),
+    ]
+    let out = "## Visual overview\n\nShaded renders of the assembled package (and the exploded view when one is generated). `moon run scripts/render-views --` refreshes these images on every build when `solidcraft-cli` is on `PATH`.\n\n<div class=\"view-grid\">\n"
+    for view in views {
+        out.push("<figure><a href=\"views/${view.0}.png\"><img src=\"views/${view.0}.png\" alt=\"${view.1} view\" onerror=\"this.closest('figure').style.display='none'\"></a><figcaption>${view.1}</figcaption></figure>\n")
+    }
+    out.push("</div>\n\n")
+    out
+}
+
+fn embedded_part_labels_html(c: Component) -> str {
+    let model = c.compile()
+    let entries: Vec<str> = []
+    let seen = Map.new<str, bool>()
+    for link in model.links {
+        for body in link.bodies {
+            match body.part {
+                Option.Some(meta) => {
+                    let raw = "${link.name}_${body.name}"
+                    let buf = ""
+                    for ch in raw.chars() {
+                        if ch == '/' || ch == '[' || ch == ']' || ch == '.' || ch == ':' || ch == ' ' {
+                            continue
+                        }
+                        buf.push_scalar(ch)
+                    }
+                    if !seen.contains(buf.clone()) {
+                        seen.insert(buf.clone(), true)
+                        let pnum = meta.part_number.replace("\\", "\\\\").replace("\"", "\\\"")
+                        let key = buf.replace("\\", "\\\\").replace("\"", "\\\"")
+                        entries.push("\"${key}\":\"${pnum}\"")
+                    }
+                }
+                Option.None => ()
+            }
+        }
+    }
+    if entries.len() == 0 {
+        return ""
+    }
+    "<script id=\"embedded-part-labels\" type=\"application/json\">{${array_join_pub(entries, ",")}}</script>\n"
+}
+
+fn render_procedure_html(procedure: str) -> str {
+    let lines: Vec<str> = []
+    for raw in procedure.split("\n") {
+        lines.push(raw.clone())
+    }
+    let out = "```{=html}\n<section class=\"assembly-procedure\">\n"
+    let i = 0
+    while i < lines.len() {
+        let line = lines[i].clone()
+        let trimmed = line.trim().clone()
+        if trimmed == "" {
+            i += 1
+            continue
+        }
+        if i + 1 < lines.len() {
+            let next_trim = lines[i + 1].trim().clone()
+            if next_trim.len() >= 3 && (next_trim.starts_with("===") || next_trim.starts_with("---")) {
+                let tag = if next_trim.starts_with("===") { "h3" } else { "h4" }
+                out.push("<${tag}>${html_escape_b(trimmed)}</${tag}>\n")
+                i += 2
+                continue
+            }
+        }
+        out.push("<p class=\"assembly-step\">${html_escape_b(line)}</p>\n")
+        i += 1
+    }
+    out.push("</section>\n```\n\n")
+    out
+}
+
+fn collect_name_key_entries(c: Component, procedure: str, mut out: Vec<(str, str)>, mut seen: Map<str, bool>) {
+    let name = c.name.clone()
+    if procedure.contains(name) && !seen.contains(name.clone()) {
+        match c.part {
+            Option.Some(meta) => {
+                seen.insert(name.clone(), true)
+                out.push((name.clone(), "${meta.part_number} \u{2014} ${meta.description}"))
+            }
+            Option.None => {
+                let first = ""
+                for body in c.bodies {
+                    match body.part {
+                        Option.Some(meta) => {
+                            if first == "" {
+                                first = "${meta.part_number} \u{2014} ${meta.description}"
+                            }
+                        }
+                        Option.None => ()
+                    }
+                }
+                if first != "" {
+                    seen.insert(name.clone(), true)
+                    out.push((name.clone(), first))
+                }
+            }
+        }
+    }
+    for body in c.bodies {
+        if procedure.contains(body.name) && !seen.contains(body.name) {
+            match body.part {
+                Option.Some(meta) => {
+                    seen.insert(body.name.clone(), true)
+                    out.push((body.name.clone(), "${meta.part_number} \u{2014} ${meta.description}"))
+                }
+                Option.None => ()
+            }
+        }
+    }
+    for fastener in c.fasteners {
+        if procedure.contains(fastener.name) && !seen.contains(fastener.name) {
+            match fastener.part {
+                Option.Some(meta) => {
+                    seen.insert(fastener.name.clone(), true)
+                    out.push((fastener.name.clone(), "${meta.part_number} \u{2014} ${meta.description}"))
+                }
+                Option.None => ()
+            }
+        }
+    }
+    for att in c.attachments {
+        collect_name_key_entries(att.child, procedure, mut out, mut seen)
+    }
+}
+
+/// Maps the CAD names used in the assembly steps to the part a builder picks up.
+pub fn Component.name_key_text(c: Component, name: str) -> str {
+    let package_name = if name == "" { c.display_name() } else { name.clone() }
+    let procedure = c.build_procedure_text()
+    let name_key: Vec<(str, str)> = []
+    let seen = Map.new<str, bool>()
+    collect_name_key_entries(c, procedure, mut name_key, mut seen)
+    let out = "# Name key \u{2014} ${package_name}\n\n"
+    out.push("The assembly steps use the CAD names below. Find the name in the first column to see the part it means.\n\n")
+    if name_key.len() == 0 {
+        out.push("No named parts were found.\n")
+        return out
+    }
+    out.push("| Name in the steps | Part |\n| --- | --- |\n")
+    let shown = if name_key.len() > 80 { 80 } else { name_key.len() }
+    for i in 0..shown {
+        let entry = name_key[i].clone()
+        out.push("| `${md_cell(entry.0)}` | ${md_cell(entry.1)} |\n")
+    }
+    if name_key.len() > shown {
+        out.push("\nThe rest of the names are in `bom.csv` and `link-parts.csv`.\n")
+    }
+    out.push("\nFiles: `print-list.csv` (printed parts), `bom.csv` (all parts), `assembly.txt` (steps).\n")
+    out
+}
+
+/// The one-page beginner guide shipped at the root of every build package.
+pub fn Component.start_here_text(c: Component, name: str, bed: PrintBedSpec) -> str {
+    let package_name = if name == "" { c.display_name() } else { name.clone() }
+    let bom = c.bom()
+    let printable = c.printable_parts()
+    let printable_files = Map.new<str, bool>()
+    for part in printable.clone() {
+        printable_files.insert(sanitize_part_number(part.part_number), true)
+    }
+    let out = "# Start here \u{2014} ${package_name}\n\n"
+    out.push("This folder contains everything you need. Do these three steps in order.\n\n")
+    let exploded_view = c.parameters.lookup("exploded_view") ?? ""
+    if exploded_view != "" {
+        out.push("**Want to see every part?** Open `${exploded_view}` in a STEP viewer for the exploded, color-coded view.\n\n")
+    }
+    out.push("**Interactive 3D preview** \u{2014} drag to orbit and scroll to zoom; the static\ngallery below stays available offline.\n\n")
+    out.push(viewer_html())
+    out.push(embedded_part_labels_html(c))
+    out.push(view_gallery_html())
+    out.push("## 1. 3D-print these files\n\n")
+    out.push("Open the `printable/` folder. Print one copy of each file unless the Qty column says more. Use the material and infill below, and put the largest flat face on the build plate.\n\n")
+    let viewer_names_by_part = part_viewer_name_map(c)
+    out.push("| File to print | 3D Viewer Name | What it is | Qty | Material | Profile | Infill | Orientation | Size (mm) | Fits bed | Est. mass | Est. time |\n")
+    out.push("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
+    let part_map = printable_part_map(printable)
+    let printed_count = 0u64
+    for line in bom.lines.clone() {
+        if line.process != "purchased" && printable_files.contains(sanitize_part_number(line.part_number)) {
+            printed_count += line.quantity
+            let infill = print_infill(line)
+            let profile = if line.process.contains("print") { print_profile(line) } else { md_cell(line.process) }
+            let viewer_names = match viewer_names_by_part.lookup(line.part_number.clone()) {
+                Option.Some(v) => v.clone()
+                Option.None => []
+            }
+            let viewer_cell = format_viewer_names_cell(viewer_names)
+            let size = "\u{2014}"
+            let bed_fit = "\u{2014}"
+            let mass = "\u{2014}"
+            let time = "\u{2014}"
+            match part_map.lookup(line.part_number.clone()) {
+                Option.Some(part) => {
+                    size = part.bbox_label()
+                    bed_fit = if part.fits_bed(bed) { "YES" } else { "**NO**" }
+                    if line.process.contains("print") {
+                        mass = "${fmt1(part.est_mass_g(line))} g"
+                        time = "${fmt1(part.est_print_min(line))} min"
+                    }
+                }
+                Option.None => ()
+            }
+            let infill_cell = if infill == "" { "\u{2014}" } else { "${infill}%" }
+            out.push("| `printable/${sanitize_part_number(line.part_number)}.step` | ${viewer_cell} | ${md_cell(line.description)} | ${line.quantity} | ${md_cell(line.material)} | ${profile} | ${infill_cell} | ${md_cell(print_orientation(line))} | ${size} | ${bed_fit} | ${mass} | ${time} |\n")
+        }
+    }
+    out.push("\nThat is **${printed_count} printed pieces**. `print-list.csv` has the same list with layer height and support notes.\n\n")
+    out.push("## 2. Buy these parts\n\n")
+    out.push("| Qty | What to buy | 3D Viewer Name | Supplier | Unit price | Line total | Link | Notes |\n")
+    out.push("| --- | --- | --- | --- | --- | --- | --- | --- |\n")
+    let purchase_total = 0.0
+    for line in bom.lines.clone() {
+        if line.process == "purchased" {
+            purchase_total += line.total_cost_usd
+            let viewer_names = match viewer_names_by_part.lookup(line.part_number.clone()) {
+                Option.Some(v) => v.clone()
+                Option.None => []
+            }
+            let viewer_cell = format_viewer_names_cell(viewer_names)
+            let link = if line.supplier_url == "" { "\u{2014}" } else { "[open](${line.supplier_url})" }
+            let supplier_cell = if line.supplier == "" { "any" } else { md_cell(line.supplier) }
+            out.push("| ${line.quantity} | ${md_cell(line.description)} (${md_cell(line.part_number)}) | ${viewer_cell} | ${supplier_cell} | $${geom.fmt_num(round2(line.unit_cost_usd))} | $${geom.fmt_num(round2(line.total_cost_usd))} | ${link} | ${md_cell(line.notes)} |\n")
+        }
+    }
+    out.push("\n**Estimated purchase total: $${geom.fmt_num(round2(purchase_total))}** (per-part estimate plus shipping; linked kits may include spares, so the cart total can differ). `sourcing.csv` has the same list in spreadsheet form.\n\n")
+    out.push("## 3. Assemble it\n\n")
+    out.push("Check that all printed pieces are cleaned up and all purchased parts are on the bench. You will need a 3D printer (step 1), a clean bench, and these hex keys: ")
+    let procedure = c.build_procedure_text()
+    let keys: Vec<str> = []
+    for size in ["2", "2.5", "3", "4", "5", "6", "8", "10"] {
+        if procedure.contains("[${size} mm hex key") {
+            keys.push("${size} mm")
+        }
+    }
+    if keys.len() == 0 {
+        out.push("none listed in the steps.\n\n")
+    } else {
+        out.push("${array_join_pub(keys, ", ")}.\n\n")
+    }
+    out.push("Click any highlighted part name below (or in the tables above) to jump to the 3D viewer and lock focus on it while scrubbing the explosion slider. If a step uses a name you do not recognize, open `NAME-KEY.md`; it maps every name to the part it means.\n\n")
+    out.push(render_procedure_html(procedure))
+    out.push("---\n\nAdvanced files: `README.md` (manifest), `bom.csv`, `sourcing.csv`, `print-list.csv`, `fasteners.csv`, `assembly.txt`, and `bundle/` (URDF/glTF).\n")
+    out
+}
+
+/// The package manifest: part counts, cost, step count, warnings, and files.
+pub fn Component.build_manifest(c: Component, name: str) -> str {
+    let package_name = if name == "" { c.display_name() } else { name.clone() }
+    let bom = c.bom()
+    let fabricated = 0u64
+    let purchased = 0u64
+    for line in bom.lines.clone() {
+        if line.process == "purchased" { purchased += 1 } else { fabricated += 1 }
+    }
+    let assembly_warnings = c.assembly_checks(PrintBedSpec.default())
+    let control_warnings = c.control_checks()
+    let harness_warnings = c.harness_checks()
+    let wiring_warnings = c.wiring_checks()
+    let out = "# Build package: ${package_name}\n\nGenerated by gmlewis/cad.\n\n"
+    out.push("| Metric | Value |\n| --- | --- |\n")
+    out.push("| BOM lines | ${bom.lines.len()} |\n")
+    out.push("| Fabricated parts | ${fabricated} |\n")
+    out.push("| Purchased parts | ${purchased} |\n")
+    out.push("| Estimated cost | $${geom.fmt_num(round2(bom.total_cost_usd))} |\n")
+    out.push("| Assembly steps | 0 |\n")
+    let fastener_count = 0u64
+    for f in c.fasteners { fastener_count += 1 }
+    out.push("| Fastener entries | ${fastener_count} |\n")
+    out.push("| Control bindings | ${c.control_bindings().len()} |\n")
+    out.push("| Sensors | ${c.power_budget().sensors.len()} |\n")
+    out.push("| Cable routes | ${c.cable_routes().len()} |\n")
+    out.push("| Wire runs | ${c.power_budget().wires.len()} |\n")
+    let pcb_count = 0u64
+    let specs: Vec<(str, PcbSpec)> = []
+    collect_pcb_specs(c, c.name, mut specs)
+    for entry in specs { pcb_count += entry.1.placements.len() }
+    out.push("| PCB placements | ${pcb_count} |\n")
+    out.push("| Hardware warnings | ${assembly_warnings.len() + control_warnings.len() + harness_warnings.len() + wiring_warnings.len()} |\n")
+    out.push("\n## Files\n\n")
+    out.push("| File | Contents |\n| --- | --- |\n")
+    out.push("| `START-HERE.md` | Beginner guide: what to print, what to buy, and how to assemble. |\n")
+    out.push("| `NAME-KEY.md` | Maps the CAD names in the assembly steps to real parts. |\n")
+    out.push("| `bom.csv` | Aggregated bill of materials. |\n")
+    out.push("| `sourcing.csv` | Suppliers, links, quantities, and costs. |\n")
+    out.push("| `print-list.csv` | Fabricated parts with print/cut settings. |\n")
+    out.push("| `fasteners.csv` | Fastener schedule and torque table. |\n")
+    out.push("| `assembly.txt` | Ordered assembly, torque, and test procedure. |\n")
+    out.push("| `report.txt` | Power, IO, and wiring budget. |\n")
+    out.push("| `control.yaml` | `ros2_control` configuration. |\n")
+    out.push("| `pins.csv` | Firmware pin map. |\n")
+    out.push("| `pcb-connectors.csv` | Imported PCB connector placements. |\n")
+    out.push("| `link-parts.csv` | Link-to-part map for drawing generation. |\n")
+    out.push("| `firmware.h` | C header with joint bindings and sensor interfaces. |\n")
+    out.push("| `bundle/` | URDF, `package.xml`, glTF meshes, and per-link STEP parts. |\n")
+    out.push("\n## Validation\n\n```bash\n")
+    out.push("moon run scripts/validate-step -- --no-mesh bundle/parts/<part>.step\n")
+    out.push("moon run scripts/validate-urdf -- --check-meshes bundle/urdf/*.urdf\n")
+    out.push("moon run scripts/validate-control -- control.yaml bundle/urdf/*.urdf --pins pins.csv\n")
+    out.push("```\n")
+    out
+}
+
+/// Every text file in the build package, ready to write into a directory.
+pub fn Component.build_package_files(
+    c: Component, name: str, bed: PrintBedSpec, joint_positions: Map<str, f64>,
+) -> Vec<BuildFile> needs { kernel.Solidcore } fails { kernel.Error } {
+    let files: Vec<BuildFile> = [
+        BuildFile.new("START-HERE.md", c.start_here_text(name, bed)),
+        BuildFile.new("NAME-KEY.md", c.name_key_text(name)),
+        BuildFile.new("README.md", c.build_manifest(name)),
+        BuildFile.new("bom.csv", c.to_bom_csv()),
+        BuildFile.new("sourcing.csv", c.sourcing_csv()),
+        BuildFile.new("print-list.csv", c.print_list_csv(bed)),
+        BuildFile.new("fasteners.csv", c.fastener_table_csv()),
+        BuildFile.new("assembly.txt", c.build_procedure_text()),
+        BuildFile.new("report.txt", c.report_text()),
+        BuildFile.new("control.yaml", c.to_ros2_control_yaml()),
+        BuildFile.new("pins.csv", c.to_pin_map_csv()),
+        BuildFile.new("pcb-connectors.csv", c.pcb_placements_csv()),
+        BuildFile.new("link-parts.csv", c.link_parts_csv()),
+        BuildFile.new("firmware.h", c.firmware_header()),
+        BuildFile.new("control_params.h", c.control_params_header(joint_positions)),
+        BuildFile.new("lqr_model.py", c.lqr_model_python(joint_positions)),
+        BuildFile.new("inspect.json", c.inspect_json()),
+    ]
+    for part in c.printable_parts() {
+        files.push(BuildFile.new(
+            "printable/${sanitize_part_number(part.part_number)}.step",
+            part.design.to_step_text()?,
+        ))
+    }
+    files
+}

@@ -1,0 +1,254 @@
+namespace cad
+
+/// Static gravity torque and actuator margin at one joint.
+pub struct JointTorque {
+    pub joint: str
+    pub tau_static_nm: f64
+    pub tau_rated_nm: f64
+    pub safety_factor: f64
+    pub passive: bool
+    pub ok: bool
+}
+
+/// Minimum world Z of one wheel or foot contact link.
+pub struct ContactAlignment {
+    pub name: str
+    pub min_z_m: f64
+}
+
+/// Whole-robot statics at one pose.
+pub struct PoseAnalysis {
+    pub name: str
+    pub total_mass_kg: f64
+    pub com_m: (f64, f64, f64)
+    pub inertia: urdf.Inertia
+    pub joints: Vec<JointTorque>
+    pub contacts: Vec<ContactAlignment>
+    pub contact_misalignment_m: f64
+}
+
+/// Statics across every requested pose.
+pub struct RobotAnalysis {
+    pub total_mass_kg: f64
+    pub poses: Vec<PoseAnalysis>
+    pub warnings: Vec<str>
+}
+
+/// Sets explicit analysis poses (name, joint positions) used by `analyze_robot`
+/// and the LQR/control-parameter exports when no poses are passed.
+pub fn Component.with_analysis_poses(
+    move c: Component, move poses: Vec<(str, Map<str, f64>)>,
+) -> Component {
+    Component { analysis_poses: poses, ..c }
+}
+
+fn analysis_children(mut children: Map<str, Vec<str>>, parent: str, child: str) {
+    let list: Vec<str> = match children.lookup(parent) {
+        Option.Some(v) => v.clone()
+        Option.None => []
+    }
+    list.push(child.clone())
+    children.insert(parent.clone(), list)
+}
+
+fn analysis_subtree(children: Map<str, Vec<str>>, link_name: str, mut out: Vec<str>) {
+    out.push(link_name.clone())
+    match children.lookup(link_name.clone()) {
+        Option.Some(names) => {
+            for child in names {
+                analysis_subtree(children, child, mut out)
+            }
+        }
+        Option.None => ()
+    }
+}
+
+fn contact_group_key(name: str) -> str {
+    let n = std.text.ascii_lower_str(name)
+    if n.starts_with("left_") {
+        n[5..].clone()
+    } else if n.starts_with("right_") {
+        n[6..].clone()
+    } else if n.starts_with("l_") || n.starts_with("r_") {
+        n[2..].clone()
+    } else {
+        n
+    }
+}
+
+fn contact_link_min_z(links: Vec<CompiledLink>, fk: Map<str, geom.Transform>, link_name: str) -> Option<f64> {
+    let world = match fk.lookup(link_name.clone()) {
+        Option.Some(t) => t
+        Option.None => geom.Transform.identity()
+    }
+    let found = false
+    let min_z = 1.0e18
+    for link in links {
+        if link.name != link_name { continue }
+        for body in link.bodies {
+            let placed = transform_scene_node_urdf(body.body.clone(), world)
+            let e = node_ext(placed)
+            let z = e.lo.z / 1000.0
+            if e.has && z < min_z { min_z = z }
+            found = true
+        }
+    }
+    if found { Option.Some(min_z) } else { Option.None }
+}
+
+fn analyze_pose(
+    robot: urdf.Robot, links: Vec<CompiledLink>, joint_positions: Map<str, f64>, pose_name: str,
+) -> PoseAnalysis {
+    let fk = robot.forward_kinematics(joint_positions)
+    let world_inertials: Vec<urdf.Inertial> = []
+    let link_world = Map.new<str, urdf.Inertial>()
+    for link in robot.links {
+        match link.inertial {
+            Option.Some(inertial) => {
+                let world = match fk.lookup(link.name.clone()) {
+                    Option.Some(t) => t
+                    Option.None => geom.Transform.identity()
+                }
+                let transformed = inertial.transform_by(world)
+                world_inertials.push(transformed)
+                link_world.insert(link.name.clone(), transformed)
+            }
+            Option.None => ()
+        }
+    }
+    let combined = urdf.Inertial.combine(world_inertials)
+    let total_mass = combined.mass
+    let com = combined.origin.xyz
+    let children = Map.new<str, Vec<str>>()
+    for joint in robot.joints {
+        analysis_children(mut children, joint.parent, joint.child)
+    }
+    let gravity = 9.80665
+    let joints: Vec<JointTorque> = []
+    for joint in robot.joints {
+        let revolute = match joint.joint_type {
+            urdf.JointType.Revolute | urdf.JointType.Continuous => true
+            _ => false
+        }
+        if !revolute { continue }
+        let child_world = match fk.lookup(joint.child.clone()) {
+            Option.Some(t) => t
+            Option.None => geom.Transform.identity()
+        }
+        let r_joint = child_world.trans
+        let axis_world = child_world.apply_dir(joint.axis)
+        let subtree: Vec<str> = []
+        analysis_subtree(children, joint.child, mut subtree)
+        let moment = geom.Vec3.zero()
+        for name in subtree {
+            match link_world.lookup(name) {
+                Option.Some(inertial) => {
+                    if inertial.mass > 0.0 {
+                        let r = inertial.origin.xyz.sub(r_joint)
+                        let force = geom.Vec3 { x: 0.0, y: 0.0, z: -inertial.mass * gravity }
+                        moment = moment.add(r.cross(force))
+                    }
+                }
+                Option.None => ()
+            }
+        }
+        let tau = moment.dot(axis_world).abs()
+        let rated = match joint.limit {
+            Option.Some(limit) => limit.effort
+            Option.None => 0.0
+        }
+        let passive = rated <= 0.0
+        let safety = if passive { 0.0 } else { rated / (if tau > 1.0e-6 { tau } else { 1.0e-6 }) }
+        joints.push(JointTorque {
+            joint: joint.name.clone()
+            tau_static_nm: tau
+            tau_rated_nm: rated
+            safety_factor: safety
+            passive
+            ok: if passive { true } else { safety >= 1.5 }
+        })
+    }
+    let contacts: Vec<ContactAlignment> = []
+    let group_min = Map.new<str, f64>()
+    for link in links.clone() {
+        let lower = std.text.ascii_lower_str(link.name)
+        if lower.contains("_rotor") { continue }
+        if lower.contains("wheel") || lower.contains("foot") || lower.contains("tire") {
+            match contact_link_min_z(links, fk, link.name) {
+                Option.Some(min_z) => {
+                    contacts.push(ContactAlignment { name: link.name.clone(), min_z_m: min_z })
+                    let key = contact_group_key(link.name)
+                    match group_min.lookup(key.clone()) {
+                        Option.Some(existing) => {
+                            if min_z < existing { group_min.insert(key, min_z) }
+                        }
+                        Option.None => group_min.insert(key, min_z)
+                    }
+                }
+                Option.None => ()
+            }
+        }
+    }
+    let misalignment = 0.0
+    let group_max = Map.new<str, f64>()
+    for contact in contacts.clone() {
+        let key = contact_group_key(contact.name)
+        match group_max.lookup(key.clone()) {
+            Option.Some(existing) => {
+                if contact.min_z_m > existing { group_max.insert(key, contact.min_z_m) }
+            }
+            Option.None => group_max.insert(key, contact.min_z_m)
+        }
+    }
+    let keys = group_min.keys_view()
+    for i in 0..keys.len() {
+        let key = keys[i].clone()
+        match group_min.lookup(key.clone()) {
+            Option.Some(minimum) => {
+                match group_max.lookup(key) {
+                    Option.Some(maximum) => {
+                        let delta = maximum - minimum
+                        if delta > misalignment { misalignment = delta }
+                    }
+                    Option.None => ()
+                }
+            }
+            Option.None => ()
+        }
+    }
+    PoseAnalysis {
+        name: pose_name.clone()
+        total_mass_kg: total_mass
+        com_m: (com.x, com.y, com.z)
+        inertia: combined.inertia
+        joints
+        contacts
+        contact_misalignment_m: misalignment
+    }
+}
+
+/// Analyzes whole-robot statics at every requested pose: composite mass and
+/// CoM, static gravity torque at each revolute/continuous joint versus the
+/// URDF effort limit, safety margins, and wheel/foot ground-contact alignment.
+pub fn analyze_robot(component: Component, poses: Vec<(str, Map<str, f64>)>) -> RobotAnalysis {
+    let model = component.compile()
+    let robot = model.to_robot()
+    let requested = if poses.len() == 0 { component.analysis_poses.clone() } else { poses }
+    let pose_analyzes: Vec<PoseAnalysis> = []
+    for entry in requested {
+        pose_analyzes.push(analyze_pose(robot, model.links, entry.1, entry.0))
+    }
+    let total_mass = if pose_analyzes.len() > 0 { pose_analyzes[0].total_mass_kg } else { 0.0 }
+    let warnings: Vec<str> = []
+    for pose in pose_analyzes.clone() {
+        for joint in pose.joints.clone() {
+            if !joint.ok {
+                warnings.push("${pose.name}: joint '${joint.joint}' safety factor ${geom.fmt_num(joint.safety_factor)} < 1.5 (static ${geom.fmt_num(joint.tau_static_nm)} Nm, rated ${geom.fmt_num(joint.tau_rated_nm)} Nm)")
+            }
+        }
+        if pose.contact_misalignment_m > 1.0e-3 {
+            warnings.push("${pose.name}: wheel/foot ground contacts differ by ${geom.fmt_num(pose.contact_misalignment_m * 1000.0)} mm")
+        }
+    }
+    RobotAnalysis { total_mass_kg: total_mass, poses: pose_analyzes, warnings }
+}

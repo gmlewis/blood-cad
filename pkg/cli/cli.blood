@@ -34,6 +34,8 @@ pub fn help_text(prog: str, description: str, default_name: str) -> str {
     s.push("  --report <path|->      Write power/IO/wiring report ('-' for stdout)\n")
     s.push("  --control <path|->     Write ros2_control YAML ('-' for stdout)\n")
     s.push("  --pins <path|->        Write firmware pin-map CSV ('-' for stdout)\n")
+    s.push("  --package <dir>        Write the complete build package to <dir>\n")
+    s.push("  -b, --bundle <dir>     Write the ROS 2 URDF bundle to <dir>\n")
     s.push("  --inspect-json         Print the inspection JSON summary\n")
     s.push("  --analyze              Print static mass and torque analysis\n")
     s.push("  --audit                Print every body's world bounding box and mass\n")
@@ -240,6 +242,48 @@ fn write_design_bpy(
     write_text_output(path, text)?
 }
 
+fn write_component_bundle(
+    comp: cad.Component, dir: str, name: str,
+) -> () needs { std.sys.Fs, kernel.Solidcore } fails { IoFail, std.sys.IoError, kernel.Error } {
+    let bundle = comp.to_urdf_bundle(name, true, Map.new<str, f64>())?
+    let files = try {
+        bundle.files(true)?
+    } catch {
+        urdf.BundleError { message } => fail IoFail.Runtime { message: message.clone() }
+    }
+    std.sys.Fs.make_dir_all(dir)?
+    for i in 0..files.len() {
+        let entry = files[i].clone()
+        let full = std.path.join(dir, entry.0)
+        ensure_dir_for_file(full)?
+        std.sys.Fs.write(full, entry.1)?
+    }
+}
+
+fn write_component_package(
+    comp: cad.Component, dir: str, name: str, chord: f64,
+) -> () needs { std.sys.Fs, std.sys.Stdio, kernel.Solidcore } fails { IoFail, std.sys.IoError, kernel.Error } {
+    std.sys.Fs.make_dir_all(dir)?
+    let prov = "{\n  \"schema\": \"gmlewis/cad/provenance@1\",\n  \"component\": ${geom.json_escape(comp.display_name())},\n  \"version\": ${geom.json_escape(cad.get_version())}\n}\n"
+    std.sys.Fs.write(std.path.join(dir, "provenance.json"), std.bytes.of_str(prov))?
+    let files = comp.build_package_files(name, cad.PrintBedSpec.default(), Map.new<str, f64>())?
+    for i in 0..files.len() {
+        let file = files[i].clone()
+        let full = std.path.join(dir, file.path)
+        ensure_dir_for_file(full)?
+        std.sys.Fs.write(full, std.bytes.of_str(file.content))?
+    }
+    let design = comp.to_design()
+    let asm_path = std.path.join(dir, "assembly.step")
+    if design.nodes.len() > 1 {
+        write_component_assembly(comp, asm_path)?
+    } else {
+        write_component_step(comp, asm_path)?
+    }
+    write_design_gltf(comp.to_design(), std.path.join(dir, "assembly.gltf"), name, chord)?
+    write_component_bundle(comp, std.path.join(dir, "bundle"), name)?
+}
+
 fn render_png_component(
     comp: cad.Component, png_path: str, view: str, size: u64, default_name: str, mut err: Vec<str>,
 ) -> () needs { std.sys.Host, kernel.Solidcore } fails { std.sys.IoError } {
@@ -310,6 +354,7 @@ fn plan_has_outputs(plan: OutputPlan) -> bool {
     plan.plan_path != "" || plan.report_path != "" || plan.control_path != "" || plan.pins_path != "" || plan.inspect_json_path != "" || plan.svg_path != "" ||
     plan.sheet_path != "" || plan.png_path != "" || plan.gltf_path != "" ||
     plan.bpy_path != "" || plan.posed_parts_dir != "" || plan.print_parts_dir != "" ||
+    plan.package_dir != "" || plan.bundle_dir != "" ||
     plan.view_requested
 }
 
@@ -469,6 +514,12 @@ fn run_inner(
         let prov = "{\n  \"schema\": \"gmlewis/cad/provenance@1\",\n  \"component\": ${geom.json_escape(comp.display_name())},\n  \"version\": ${geom.json_escape(cad.get_version())}\n}\n"
         let prov_path = std.path.join(plan.print_parts_dir, "provenance.json")
         write_text_output(prov_path, prov)?
+    }
+    if plan.bundle_dir != "" {
+        write_component_bundle(comp, plan.bundle_dir, plan.name)?
+    }
+    if plan.package_dir != "" {
+        write_component_package(comp, plan.package_dir, plan.name, chord)?
     }
     if plan.view_requested {
         ensure_dir_for_file(plan.view_path)?

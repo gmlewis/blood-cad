@@ -149,6 +149,8 @@ Component-only flags (`cadcli.run_component`):
 | `--holes` | world entry/exit centers of every extruded-profile hole, containment errors, thin-wall advisories |
 | `--posed-parts <dir>` | world-posed one STEP per link into `<dir>` |
 | `--print-parts <dir>` | standalone printable parts (`<PART>.step`), `print-list.csv`, and `provenance.json` |
+| `--package <dir>` | complete build package: START-HERE/NAME-KEY/README, CSVs, `assembly.txt`, `report.txt`, `control.yaml`, `pins.csv`, `pcb-connectors.csv`, `link-parts.csv`, `firmware.h`, `control_params.h`, `lqr_model.py`, `inspect.json`, `printable/*.step`, `assembly.step`, `assembly.gltf`, `bundle/`, `provenance.json` |
+| `-b, --bundle <dir>` / `--bundle <dir>` | ROS 2 URDF bundle (`urdf/<robot>.urdf`, `mjcf/<robot>.xml`, `package.xml`, `CMakeLists.txt`, glTF/STEP meshes, printable STEP parts) |
 
 `--audit` and `--holes` print `=== audit ===` / `=== holes ===` tables on stdout and
 `<name>: E error(s), W advisory` counts on stderr; any error exits 1 with
@@ -158,9 +160,13 @@ rejected for raw `brep.Design` examples. `--check` prints `warning: ...` lines f
 (duplicate fastener/port/fit names, missing PartMeta, fastener engagement/torque, fit bounds,
 electronics metadata, control bindings, cable routes, wire endpoints, print-bed fit).
 `--report`, `--control`, and `--pins` write `report_text()`, `to_ros2_control_yaml()`, and
-`to_pin_map_csv()`. `--package`, `--bundle`, `--rl-task` and `--collisions` currently exit 1
+`to_pin_map_csv()`. `--rl-task` and `--collisions` currently exit 1
 with `<flag> is not implemented yet`.
 
+`--package` writes the complete build package (17 text artifacts plus `printable/*.step`,
+`assembly.step`, `assembly.gltf`, `provenance.json`, and `bundle/`); `-b`/`--bundle` writes the
+ROS 2 URDF bundle alone. Both are component-only and build package generation requires the
+SolidCore kernel for STEP/glTF content.
 `--print-parts` orients each fabricated part onto the print bed (`AutoFlatLargestFace` by
 default, or the part meta orientation), writes `<PART>.step` with the print-settings line in its
 STEP header, and emits `print-list.csv` plus `provenance.json` (`gmlewis/cad/provenance`).
