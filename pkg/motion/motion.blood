@@ -1,0 +1,812 @@
+namespace motion
+
+/// How a `MotionPartTransform` target string matches body names.
+@derive(Copy, Eq, Show)
+pub enum MotionMatchMode {
+    Exact
+    Contains
+    Prefix
+}
+
+pub fn MotionMatchMode.to_string(m: MotionMatchMode) -> str {
+    match m {
+        MotionMatchMode.Exact => "exact"
+        MotionMatchMode.Contains => "contains"
+        MotionMatchMode.Prefix => "prefix"
+    }
+}
+
+/// Coordinate frame of `MotionPartTransform.pivot_mm`.
+@derive(Copy, Eq, Show)
+pub enum MotionPivotMode {
+    Local
+    World
+}
+
+pub fn MotionPivotMode.to_string(m: MotionPivotMode) -> str {
+    match m {
+        MotionPivotMode.Local => "local"
+        MotionPivotMode.World => "world"
+    }
+}
+
+/// Unit quaternion `(x, y, z, w)` representing a 3D rotation.
+@derive(Copy, Show, Eq)
+pub struct Quat {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub w: f64
+}
+
+pub fn Quat.identity() -> Quat {
+    Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+}
+
+pub fn Quat.normalize(q: Quat) -> Quat {
+    let norm = std.f64.sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w)
+    if norm < 1.0e-15 {
+        return Quat.identity()
+    }
+    Quat { x: q.x / norm, y: q.y / norm, z: q.z / norm, w: q.w / norm }
+}
+
+pub fn Quat.conjugate(q: Quat) -> Quat {
+    Quat { x: -q.x, y: -q.y, z: -q.z, w: q.w }
+}
+
+pub fn Quat.from_axis_angle(axis: geom.Vec3, angle_rad: f64) -> Quat {
+    let len = axis.length()
+    if len < 1.0e-15 {
+        return Quat.identity()
+    }
+    let half = angle_rad * 0.5
+    let s = std.f64.sin(half) / len
+    let c = std.f64.cos(half)
+    Quat { x: axis.x * s, y: axis.y * s, z: axis.z * s, w: c }.normalize()
+}
+
+pub fn Quat.from_matrix(m: geom.Mat3) -> Quat {
+    let trace = m.m00 + m.m11 + m.m22
+    if trace > 0.0 {
+        let s = std.f64.sqrt(trace + 1.0) * 2.0
+        return Quat {
+            x: (m.m21 - m.m12) / s
+            y: (m.m02 - m.m20) / s
+            z: (m.m10 - m.m01) / s
+            w: 0.25 * s
+        }.normalize()
+    }
+    if m.m00 > m.m11 && m.m00 > m.m22 {
+        let s = std.f64.sqrt(1.0 + m.m00 - m.m11 - m.m22) * 2.0
+        return Quat {
+            x: 0.25 * s
+            y: (m.m01 + m.m10) / s
+            z: (m.m02 + m.m20) / s
+            w: (m.m21 - m.m12) / s
+        }.normalize()
+    }
+    if m.m11 > m.m22 {
+        let s = std.f64.sqrt(1.0 + m.m11 - m.m00 - m.m22) * 2.0
+        return Quat {
+            x: (m.m01 + m.m10) / s
+            y: 0.25 * s
+            z: (m.m12 + m.m21) / s
+            w: (m.m02 - m.m20) / s
+        }.normalize()
+    }
+    let s = std.f64.sqrt(1.0 + m.m22 - m.m00 - m.m11) * 2.0
+    Quat {
+        x: (m.m02 + m.m20) / s
+        y: (m.m12 + m.m21) / s
+        z: 0.25 * s
+        w: (m.m10 - m.m01) / s
+    }.normalize()
+}
+
+/// Hamilton product `a * b` (rotation `b` applied first, then `a`).
+pub fn Quat.multiply(a: Quat, b: Quat) -> Quat {
+    Quat {
+        x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y
+        y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x
+        z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w
+        w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
+    }
+}
+
+pub fn Quat.rotate_vec(q: Quat, v: geom.Vec3) -> geom.Vec3 {
+    let tx = 2.0 * (q.y * v.z - q.z * v.y)
+    let ty = 2.0 * (q.z * v.x - q.x * v.z)
+    let tz = 2.0 * (q.x * v.y - q.y * v.x)
+    geom.Vec3 {
+        x: v.x + q.w * tx + (q.y * tz - q.z * ty)
+        y: v.y + q.w * ty + (q.z * tx - q.x * tz)
+        z: v.z + q.w * tz + (q.x * ty - q.y * tx)
+    }
+}
+
+pub fn Quat.slerp(a: Quat, b: Quat, t: f64) -> Quat {
+    let qa = a.normalize()
+    let qb0 = b.normalize()
+    let dot = qa.x * qb0.x + qa.y * qb0.y + qa.z * qb0.z + qa.w * qb0.w
+    let qb = if dot < 0.0 {
+        Quat { x: -qb0.x, y: -qb0.y, z: -qb0.z, w: -qb0.w }
+    } else {
+        qb0
+    }
+    let ad = std.f64.abs(dot)
+    if ad > 0.999995 {
+        let s0 = 1.0 - t
+        return Quat {
+            x: qa.x * s0 + qb.x * t
+            y: qa.y * s0 + qb.y * t
+            z: qa.z * s0 + qb.z * t
+            w: qa.w * s0 + qb.w * t
+        }.normalize()
+    }
+    let theta = std.f64.acos(std.f64.clamp(ad, -1.0, 1.0))
+    let sin_theta = std.f64.sin(theta)
+    let w0 = std.f64.sin((1.0 - t) * theta) / sin_theta
+    let w1 = std.f64.sin(t * theta) / sin_theta
+    Quat {
+        x: qa.x * w0 + qb.x * w1
+        y: qa.y * w0 + qb.y * w1
+        z: qa.z * w0 + qb.z * w1
+        w: qa.w * w0 + qb.w * w1
+    }.normalize()
+}
+
+/// Rigid delta transform applied to a matched part at one instant.
+pub struct MotionPartTransform {
+    pub target: str
+    pub match_mode: MotionMatchMode
+    pub pivot_mm: geom.Vec3
+    pub pivot_mode: MotionPivotMode
+    pub translation_mm: geom.Vec3
+    pub rotation: Quat
+}
+
+pub fn MotionPartTransform.new(
+    move target: str, match_mode: MotionMatchMode, pivot_mm: geom.Vec3,
+    pivot_mode: MotionPivotMode, translation_mm: geom.Vec3, rotation: Quat,
+) -> MotionPartTransform {
+    MotionPartTransform { target, match_mode, pivot_mm, pivot_mode, translation_mm, rotation }
+}
+
+pub fn MotionPartTransform.rotation_about(
+    move target: str, pivot_mm: geom.Vec3, axis: geom.Vec3, angle_rad: f64,
+    match_mode: MotionMatchMode, pivot_mode: MotionPivotMode,
+) -> MotionPartTransform {
+    MotionPartTransform {
+        target
+        match_mode
+        pivot_mm
+        pivot_mode
+        translation_mm: geom.Vec3.zero()
+        rotation: Quat.from_axis_angle(axis, angle_rad)
+    }
+}
+
+pub fn MotionPartTransform.translation(
+    move target: str, delta_mm: geom.Vec3, match_mode: MotionMatchMode,
+    pivot_mode: MotionPivotMode,
+) -> MotionPartTransform {
+    MotionPartTransform {
+        target
+        match_mode
+        pivot_mm: geom.Vec3.zero()
+        pivot_mode
+        translation_mm: delta_mm
+        rotation: Quat.identity()
+    }
+}
+
+/// Evaluated part transforms and named scalar joint values at one instant.
+pub struct MotionSample {
+    pub parts: Vec<MotionPartTransform>
+    pub joints: Map<str, f64>
+}
+
+pub fn MotionSample.empty() -> MotionSample {
+    MotionSample { parts: [], joints: Map.new<str, f64>() }
+}
+
+pub fn MotionSample.with_part(move s: MotionSample, move part: MotionPartTransform) -> MotionSample {
+    let parts = s.parts.clone()
+    parts.push(part)
+    MotionSample { parts, joints: s.joints.clone() }
+}
+
+pub fn MotionSample.with_joint(move s: MotionSample, move name: str, value: f64) -> MotionSample {
+    let joints = s.joints.clone()
+    joints.insert(name, value)
+    MotionSample { parts: s.parts.clone(), joints }
+}
+
+/// Merges parts with the same target and match mode (summing translations, composing rotations)
+/// and overrides joint values.
+pub fn MotionSample.merge(a: MotionSample, b: MotionSample) -> MotionSample {
+    let parts = a.parts.clone()
+    for incoming in b.parts.clone() {
+        let merged = for i in 0..parts.len() {
+            if parts[i].target == incoming.target &&
+                parts[i].match_mode == incoming.match_mode {
+                let existing = parts[i].clone()
+                let translation_mm = existing.translation_mm.add(incoming.translation_mm)
+                let rotation = Quat.multiply(incoming.rotation, existing.rotation).normalize()
+                parts[i] = MotionPartTransform { translation_mm, rotation, ..existing }
+                break true
+            }
+        } else {
+            false
+        }
+        if !merged {
+            parts.push(incoming.clone())
+        }
+    }
+    let joints = a.joints.clone()
+    let keys = b.joints.keys_view()
+    for i in 0..keys.len() {
+        let k = keys[i].clone()
+        joints.insert(k.clone(), b.joints.lookup(k) ?? 0.0)
+    }
+    MotionSample { parts, joints }
+}
+
+/// Evaluation context passed to a clip evaluator.
+@derive(Copy, Show)
+pub struct MotionEvalContext {
+    pub time_s: f64
+    pub normalized_t: f64
+    pub duration_s: f64
+    pub reversed: bool
+}
+
+/// Where a clip's samples come from.
+pub enum MotionSource {
+    Evaluator { callback: fn(MotionEvalContext) -> MotionSample }
+    Callback { callback: fn(f64) -> MotionSample }
+    Joints { callback: fn(f64) -> Map<str, f64> }
+    Combined { clips: Vec<MotionClip> }
+    Sequenced { clips: Vec<MotionClip> }
+    Reversed { base: Box<MotionClip> }
+    TimeScaled { base: Box<MotionClip>, factor: f64 }
+    Precomputed { times: Vec<f64>, samples: Vec<MotionSample> }
+}
+
+/// Immutable, named kinematic animation clip mapping time in seconds to a `MotionSample`.
+pub struct MotionClip {
+    pub name_value: str
+    pub label: str
+    pub description: str
+    pub duration_s: f64
+    pub fps: u64
+    pub default_loop: bool
+    pub reversible: bool
+    pub supports_exploded: bool
+    pub tags: Vec<str>
+    pub source: MotionSource
+}
+
+fn clean_label(name: str, label: str) -> str {
+    if label == "" { name.clone() } else { label }
+}
+
+fn clean_duration(duration_s: f64) -> f64 {
+    if duration_s < 0.0 { 0.0 } else { duration_s }
+}
+
+fn clean_fps(fps: u64) -> u64 {
+    if fps < 1 { 1 } else { fps }
+}
+
+/// Constructs a clip from metadata and a context evaluator.
+pub fn MotionClip.new(
+    move name: str, move label: str, move description: str, duration_s: f64, fps: u64,
+    default_loop: bool, reversible: bool, supports_exploded: bool, move tags: Vec<str>,
+    callback: fn(MotionEvalContext) -> MotionSample,
+) -> MotionClip {
+    MotionClip {
+        name_value: name.clone()
+        label: clean_label(name, label)
+        description
+        duration_s: clean_duration(duration_s)
+        fps: clean_fps(fps)
+        default_loop
+        reversible
+        supports_exploded
+        tags
+        source: MotionSource.Evaluator { callback }
+    }
+}
+
+pub fn MotionClip.from_callback(
+    move name: str, move label: str, move description: str, duration_s: f64, fps: u64,
+    callback: fn(f64) -> MotionSample,
+) -> MotionClip {
+    MotionClip {
+        name_value: name.clone()
+        label: clean_label(name, label)
+        description
+        duration_s: clean_duration(duration_s)
+        fps: clean_fps(fps)
+        default_loop: true
+        reversible: true
+        supports_exploded: true
+        tags: []
+        source: MotionSource.Callback { callback }
+    }
+}
+
+pub fn MotionClip.from_joints(
+    move name: str, move label: str, move description: str, duration_s: f64, fps: u64,
+    callback: fn(f64) -> Map<str, f64>,
+) -> MotionClip {
+    MotionClip {
+        name_value: name.clone()
+        label: clean_label(name, label)
+        description
+        duration_s: clean_duration(duration_s)
+        fps: clean_fps(fps)
+        default_loop: true
+        reversible: true
+        supports_exploded: true
+        tags: []
+        source: MotionSource.Joints { callback }
+    }
+}
+
+fn evaluate_precomputed(times: Vec<f64>, samples: Vec<MotionSample>, t: f64) -> MotionSample {
+    let n = times.len()
+    if n == 0 {
+        return MotionSample.empty()
+    }
+    for i in 0..n {
+        if std.f64.abs(times[i] - t) < 1.0e-9 {
+            return samples[i].clone()
+        }
+    }
+    if n == 1 || t <= times[0] {
+        return samples[0].clone()
+    }
+    if t >= times[n - 1] {
+        return samples[n - 1].clone()
+    }
+    let idx = 0u64
+    for i in 0..n - 1 {
+        if t >= times[i] && t <= times[i + 1] {
+            idx = i
+            break
+        }
+    }
+    let t0 = times[idx]
+    let t1 = times[idx + 1]
+    let frac = if t1 > t0 { (t - t0) / (t1 - t0) } else { 0.0 }
+    let s0 = samples[idx].clone()
+    let s1 = samples[idx + 1].clone()
+    let s0_parts = s0.parts.clone()
+    let s1_parts = s1.parts.clone()
+    let out_parts: Vec<MotionPartTransform> = []
+    for p in s0_parts {
+        let found: Option<MotionPartTransform> = Option.None
+        for q in s1_parts {
+            if p.target == q.target && p.match_mode == q.match_mode {
+                found = Option.Some(MotionPartTransform {
+                    translation_mm: p.translation_mm.add(q.translation_mm.sub(p.translation_mm).scale(frac))
+                    rotation: Quat.slerp(p.rotation, q.rotation, frac)
+                    ..p.clone()
+                })
+                break
+            }
+        }
+        match found {
+            Option.Some(fp) => out_parts.push(fp)
+            Option.None => out_parts.push(p.clone())
+        }
+    }
+    let joints = s0.joints.clone()
+    let keys = s1.joints.keys_view()
+    for i in 0..keys.len() {
+        let k = keys[i].clone()
+        let v0 = s0.joints.lookup(k.clone()) ?? 0.0
+        let v1 = s1.joints.lookup(k.clone()) ?? 0.0
+        joints.insert(k, v0 + (v1 - v0) * frac)
+    }
+    MotionSample { parts: out_parts, joints }
+}
+
+/// Evaluates the clip at `time_s`, looping or clamping and optionally reversing.
+pub fn MotionClip.evaluate(c: MotionClip, time_s: f64, reversed: bool) -> MotionSample {
+    let d = c.duration_s
+    let is_rev = reversed && c.reversible
+    let t_base = if d <= 0.0 {
+        0.0
+    } else if time_s >= 0.0 && time_s <= d {
+        time_s
+    } else if c.default_loop {
+        let m = time_s - d * std.f64.floor(time_s / d)
+        if m < 0.0 { m + d } else { m }
+    } else if time_s < 0.0 {
+        0.0
+    } else {
+        d
+    }
+    let t_eff = if d <= 0.0 { 0.0 } else if is_rev { d - t_base } else { t_base }
+    let normalized_t = if d > 0.0 { t_eff / d } else { 0.0 }
+    let ctx = MotionEvalContext {
+        time_s: t_eff
+        normalized_t
+        duration_s: d
+        reversed: is_rev
+    }
+    let src = c.clone().source
+    match src {
+        MotionSource.Evaluator { callback } => callback(ctx).clone()
+        MotionSource.Callback { callback } => callback(t_eff).clone()
+        MotionSource.Joints { callback } => {
+            let joints = callback(t_eff).clone()
+            MotionSample { parts: [], joints }
+        }
+        MotionSource.Combined { clips } => evaluate_combined(clips, t_eff)
+        MotionSource.Sequenced { clips } => evaluate_sequenced(clips, t_eff)
+        MotionSource.Reversed { base } => {
+            let inner = base.get().clone()
+            inner.evaluate(d - t_eff, false).clone()
+        }
+        MotionSource.TimeScaled { base, factor } => {
+            let inner = base.get().clone()
+            inner.evaluate(t_eff * factor, false).clone()
+        }
+        MotionSource.Precomputed { times, samples } => evaluate_precomputed(times, samples, t_eff).clone()
+    }
+}
+
+fn evaluate_combined(clips: Vec<MotionClip>, t: f64) -> MotionSample {
+    let out = MotionSample.empty()
+    for c in clips {
+        out = out.merge(c.evaluate(t, false))
+    }
+    out
+}
+
+fn evaluate_sequenced(clips: Vec<MotionClip>, t: f64) -> MotionSample {
+    if clips.len() == 0 {
+        return MotionSample.empty()
+    }
+    let elapsed = 0.0
+    for i in 0..clips.len() {
+        let c = clips[i].clone()
+        let is_last = i == clips.len() - 1
+        if t <= elapsed + c.duration_s || is_last {
+            return c.evaluate(t - elapsed, false)
+        }
+        elapsed += c.duration_s
+    }
+    MotionSample.empty()
+}
+
+/// Superposes clips in parallel; duration is the maximum child duration.
+pub fn MotionClip.combine(
+    move name: str, move label: str, move description: str, move clips: Vec<MotionClip>,
+) -> MotionClip {
+    let max_dur = 0.0
+    let max_fps = 30u64
+    if clips.len() > 0 {
+        max_fps = 1
+        for c in clips.clone() {
+            if c.duration_s > max_dur { max_dur = c.duration_s }
+            if c.fps > max_fps { max_fps = c.fps }
+        }
+    }
+    MotionClip {
+        name_value: name.clone()
+        label: clean_label(name, label)
+        description
+        duration_s: max_dur
+        fps: max_fps
+        default_loop: true
+        reversible: true
+        supports_exploded: true
+        tags: []
+        source: MotionSource.Combined { clips }
+    }
+}
+
+/// Chains clips back-to-back; total duration is the sum of child durations.
+pub fn MotionClip.sequence(
+    move name: str, move label: str, move description: str, move clips: Vec<MotionClip>,
+) -> MotionClip {
+    let total_dur = 0.0
+    let max_fps = 30u64
+    if clips.len() > 0 {
+        max_fps = 1
+        for c in clips.clone() {
+            total_dur += c.duration_s
+            if c.fps > max_fps { max_fps = c.fps }
+        }
+    }
+    MotionClip {
+        name_value: name.clone()
+        label: clean_label(name, label)
+        description
+        duration_s: total_dur
+        fps: max_fps
+        default_loop: true
+        reversible: true
+        supports_exploded: true
+        tags: []
+        source: MotionSource.Sequenced { clips }
+    }
+}
+
+pub fn MotionClip.reversed(c: MotionClip, move name: str, move label: str) -> MotionClip {
+    let out_name = if name == "" { "${c.name_value}_reverse" } else { name }
+    let out_label = if label == "" { "${c.label} (Reverse)" } else { label }
+    MotionClip {
+        name_value: out_name
+        label: out_label
+        description: c.description.clone()
+        duration_s: c.duration_s
+        fps: c.fps
+        default_loop: c.default_loop
+        reversible: c.reversible
+        supports_exploded: c.supports_exploded
+        tags: c.tags.clone()
+        source: MotionSource.Reversed { base: Box.new(c.clone()) }
+    }
+}
+
+pub fn MotionClip.time_scaled(c: MotionClip, factor: f64, move name: str, move label: str) -> MotionClip {
+    let safe_factor = if factor > 0.0 { factor } else { 1.0 }
+    let out_name = if name == "" { c.name_value.clone() } else { name }
+    let out_label = if label == "" { c.label.clone() } else { label }
+    MotionClip {
+        name_value: out_name
+        label: out_label
+        description: c.description.clone()
+        duration_s: c.duration_s / safe_factor
+        fps: c.fps
+        default_loop: c.default_loop
+        reversible: c.reversible
+        supports_exploded: c.supports_exploded
+        tags: c.tags.clone()
+        source: MotionSource.TimeScaled { base: Box.new(c.clone()), factor: safe_factor }
+    }
+}
+
+pub fn MotionClip.with_loop(move c: MotionClip, enabled: bool) -> MotionClip {
+    MotionClip { default_loop: enabled, ..c }
+}
+
+pub fn MotionClip.with_reversible(move c: MotionClip, enabled: bool) -> MotionClip {
+    MotionClip { reversible: enabled, ..c }
+}
+
+pub fn MotionClip.with_supports_exploded(move c: MotionClip, enabled: bool) -> MotionClip {
+    MotionClip { supports_exploded: enabled, ..c }
+}
+
+pub fn MotionClip.with_tags(move c: MotionClip, move tags: Vec<str>) -> MotionClip {
+    MotionClip { tags, ..c }
+}
+
+pub fn MotionClip.with_fps(move c: MotionClip, fps: u64) -> MotionClip {
+    MotionClip { fps: clean_fps(fps), ..c }
+}
+
+pub fn MotionClip.name(c: MotionClip) -> str { c.name_value.clone() }
+
+pub fn MotionClip.label(c: MotionClip) -> str { c.label.clone() }
+
+pub fn MotionClip.description(c: MotionClip) -> str { c.description.clone() }
+
+pub fn MotionClip.duration_s(c: MotionClip) -> f64 { c.duration_s }
+
+pub fn MotionClip.fps(c: MotionClip) -> u64 { c.fps }
+
+pub fn MotionClip.default_loop(c: MotionClip) -> bool { c.default_loop }
+
+pub fn MotionClip.reversible(c: MotionClip) -> bool { c.reversible }
+
+pub fn MotionClip.supports_exploded(c: MotionClip) -> bool { c.supports_exploded }
+
+pub fn MotionClip.tags(c: MotionClip) -> Vec<str> { c.tags.clone() }
+
+/// Inclusive sample count: `round(duration_s * fps) + 1`, minimum 1.
+pub fn MotionClip.sample_count(c: MotionClip) -> u64 {
+    if c.duration_s <= 0.0 {
+        return 1
+    }
+    let n = std.f64.round(c.duration_s * c.fps.to_f64()).to_i64() + 1
+    if n < 1 { 1 } else { n.to_u64() }
+}
+
+/// Creates a clip from precomputed samples at `times` (used for baked URDF part clips).
+pub fn MotionClip.precomputed(
+    move name: str, move label: str, move description: str, duration_s: f64, fps: u64,
+    default_loop: bool, reversible: bool, supports_exploded: bool, move tags: Vec<str>,
+    move times: Vec<f64>, move samples: Vec<MotionSample>,
+) -> MotionClip {
+    MotionClip {
+        name_value: name.clone()
+        label: clean_label(name, label)
+        description
+        duration_s: clean_duration(duration_s)
+        fps: clean_fps(fps)
+        default_loop
+        reversible
+        supports_exploded
+        tags
+        source: MotionSource.Precomputed { times, samples }
+    }
+}
+
+fn fmt_motion_num(v: f64) -> str {
+    if std.f64.is_nan(v) || !std.f64.is_finite(v) {
+        return "0.0"
+    }
+    let scaled = std.f64.round(v * 1000000.0)
+    if scaled == 0.0 {
+        return "0.0"
+    }
+    let rounded = scaled / 1000000.0
+    let s = "${rounded}"
+    if s == "-0" || s == "-0.0" {
+        "0.0"
+    } else if s.contains(".") || s.contains("e") || s.contains("E") {
+        s
+    } else {
+        "${s}.0"
+    }
+}
+
+fn fmt_vec3_json(v: geom.Vec3) -> str {
+    "[${fmt_motion_num(v.x)}, ${fmt_motion_num(v.y)}, ${fmt_motion_num(v.z)}]"
+}
+
+fn fmt_quat_json(q: Quat) -> str {
+    "[${fmt_motion_num(q.x)}, ${fmt_motion_num(q.y)}, ${fmt_motion_num(q.z)}, ${fmt_motion_num(q.w)}]"
+}
+
+fn json_str(s: str) -> str { geom.json_escape(s) }
+
+fn json_str_array(items: Vec<str>) -> str {
+    let s = "["
+    for i in 0..items.len() {
+        if i > 0 { s.push(", ") }
+        s.push(json_str(items[i].clone()))
+    }
+    s.push("]")
+    s
+}
+
+priv struct TrackAcc {
+    target: str
+    match_mode: MotionMatchMode
+    pivot_mode: MotionPivotMode
+    pivot_mm: geom.Vec3
+    translations: Vec<geom.Vec3>
+    rotations: Vec<Quat>
+}
+
+/// Serializes clips for `component_name` into deterministic `gmlewis/step/motions@1` JSON.
+pub fn motions_to_json(component_name: str, clips: Vec<MotionClip>) -> str {
+    let s = "{\n"
+    s.push("  \"schema\": \"gmlewis/step/motions@1\",\n")
+    s.push("  \"component\": ${json_str(component_name)},\n")
+    s.push("  \"motions\": [")
+    if clips.len() > 0 { s.push("\n") }
+    for ci in 0..clips.len() {
+        let clip = clips[ci].clone()
+        let sample_count = clip.sample_count()
+        let dur = clip.duration_s()
+        let samples: Vec<MotionSample> = []
+        for si in 0..sample_count {
+            let t = if sample_count <= 1 { 0.0 } else {
+                dur * si.to_f64() / (sample_count - 1).to_f64()
+            }
+            samples.push(clip.evaluate(t, false))
+        }
+        let tracks: Vec<TrackAcc> = []
+        let track_index = Map.new<str, u64>()
+        let joint_names_set = Map.new<str, bool>()
+        for si in 0..sample_count {
+            let sample = samples[si].clone()
+            for part in sample.parts.clone() {
+                let key = "${part.target}\u{0}${part.match_mode.to_string()}\u{0}${part.pivot_mode.to_string()}"
+                let tidx = match track_index.lookup(key.clone()) {
+                    Option.Some(idx) => idx
+                    Option.None => {
+                        let idx = tracks.len()
+                        track_index.insert(key, idx)
+                        let translations: Vec<geom.Vec3> = []
+                        let rotations: Vec<Quat> = []
+                        for _ in 0..sample_count {
+                            translations.push(geom.Vec3.zero())
+                            rotations.push(Quat.identity())
+                        }
+                        tracks.push(TrackAcc {
+                            target: part.target.clone()
+                            match_mode: part.match_mode
+                            pivot_mode: part.pivot_mode
+                            pivot_mm: part.pivot_mm
+                            translations
+                            rotations
+                        })
+                        idx
+                    }
+                }
+                tracks[tidx].translations[si] = part.translation_mm
+                tracks[tidx].rotations[si] = part.rotation
+            }
+            let jkeys = sample.joints.keys_view()
+            for i in 0..jkeys.len() {
+                joint_names_set.insert(jkeys[i].clone(), true)
+            }
+        }
+        let joint_names: Vec<str> = []
+        let jn = joint_names_set.keys_view()
+        for i in 0..jn.len() {
+            joint_names.push(jn[i].clone())
+        }
+        joint_names.sort()
+        s.push("    {\n")
+        s.push("      \"name\": ${json_str(clip.name())},\n")
+        s.push("      \"label\": ${json_str(clip.label())},\n")
+        s.push("      \"description\": ${json_str(clip.description())},\n")
+        s.push("      \"duration_s\": ${fmt_motion_num(dur)},\n")
+        s.push("      \"fps\": ${clip.fps()},\n")
+        s.push("      \"sample_count\": ${sample_count},\n")
+        s.push("      \"loop\": ${clip.default_loop()},\n")
+        s.push("      \"reversible\": ${clip.reversible()},\n")
+        s.push("      \"supports_exploded\": ${clip.supports_exploded()},\n")
+        s.push("      \"tags\": ${json_str_array(clip.tags())},\n")
+        s.push("      \"tracks\": [")
+        if tracks.len() > 0 { s.push("\n") }
+        for ti in 0..tracks.len() {
+            let tr = tracks[ti].clone()
+            s.push("        {\n")
+            s.push("          \"target\": ${json_str(tr.target)},\n")
+            s.push("          \"match_mode\": ${json_str(tr.match_mode.to_string())},\n")
+            s.push("          \"pivot_mode\": ${json_str(tr.pivot_mode.to_string())},\n")
+            s.push("          \"pivot_mm\": ${fmt_vec3_json(tr.pivot_mm)},\n")
+            let trans_json = ""
+            for i in 0..tr.translations.len() {
+                if i > 0 { trans_json.push(", ") }
+                trans_json.push(fmt_vec3_json(tr.translations[i]))
+            }
+            s.push("          \"translation_mm\": [${trans_json}],\n")
+            let rot_json = ""
+            for i in 0..tr.rotations.len() {
+                if i > 0 { rot_json.push(", ") }
+                rot_json.push(fmt_quat_json(tr.rotations[i]))
+            }
+            s.push("          \"rotation_quat\": [${rot_json}]\n")
+            s.push("        }")
+            if ti + 1 < tracks.len() { s.push(",") }
+            s.push("\n")
+        }
+        if tracks.len() == 0 { s.push("],\n") } else { s.push("      ],\n") }
+        s.push("      \"joint_tracks\": {")
+        if joint_names.len() > 0 { s.push("\n") }
+        for ji in 0..joint_names.len() {
+            let jname = joint_names[ji].clone()
+            let vals = ""
+            for si in 0..sample_count {
+                if si > 0 { vals.push(", ") }
+                let v = samples[si].joints.lookup(jname) ?? 0.0
+                vals.push(fmt_motion_num(v))
+            }
+            s.push("        ${json_str(jname)}: [${vals}]")
+            if ji + 1 < joint_names.len() { s.push(",") }
+            s.push("\n")
+        }
+        if joint_names.len() == 0 { s.push("}\n") } else { s.push("      }\n") }
+        s.push("    }")
+        if ci + 1 < clips.len() { s.push(",") }
+        s.push("\n")
+    }
+    if clips.len() == 0 { s.push("]\n") } else { s.push("  ]\n") }
+    s.push("}\n")
+    s
+}

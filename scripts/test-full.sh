@@ -22,7 +22,7 @@ trap cleanup EXIT
 
 blood check
 blood lint
-blood test pkg/geom pkg/sketch pkg/step pkg/collision pkg/mechanisms pkg/urdf pkg/brep pkg/cad pkg/components pkg/view pkg/cli templates/starter
+blood test pkg/geom pkg/sketch pkg/step pkg/collision pkg/motion pkg/mechanisms pkg/urdf pkg/brep pkg/cad pkg/components pkg/view pkg/cli templates/starter
 
 echo "== examples"
 blood run bracket.main -- --info --step "$tmp/bracket.step" --svg "$tmp/bracket.svg"
@@ -135,6 +135,10 @@ blood run flange.main -- --control - > "$tmp/control.yaml" 2>/dev/null
 grep -q "ros2_control" "$tmp/control.yaml"
 blood run flange.main -- --pins - > "$tmp/pins.csv" 2>/dev/null
 grep -q '"joint","actuator","channel","mcu_pins"' "$tmp/pins.csv"
+blood run flange.main -- --list-motions > "$tmp/list-motions.txt" 2>/dev/null
+grep -q "No motions defined." "$tmp/list-motions.txt"
+blood run flange.main -- --motions "$tmp/motions.json" > /dev/null 2>&1
+grep -q "gmlewis/step/motions@1" "$tmp/motions.json"
 blood run flange.main -- --print-parts "$tmp/printable" > /dev/null 2>&1
 test -f "$tmp/printable/FLANGE-90.step"
 grep -q "ISO-10303-21" "$tmp/printable/FLANGE-90.step"

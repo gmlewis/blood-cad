@@ -498,5 +498,8 @@ pub fn Component.build_package_files(
     if fea_cases.len() > 0 {
         files.push(BuildFile.new("fea/load-cases.json", fea_load_cases_to_json(fea_cases)))
     }
+    if c.motions.len() > 0 {
+        files.push(BuildFile.new("motions.json", c.motions_json()))
+    }
     files
 }

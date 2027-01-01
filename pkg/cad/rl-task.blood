@@ -429,7 +429,10 @@ pub fn Component.rl_task_json(c: Component, joint_positions: Map<str, f64>) -> s
     s.push("\"action_spec\":{\"dim\":${count},\"joints\":${actuators_json}},")
     s.push("\"rewards\":${rl_reward_json(spec.rewards)},")
     s.push("\"domain_rand\":${rl_domain_rand_json(spec.domain_rand)},")
-    s.push("\"motion_names\":[]")
+    s.push("\"motion_names\":${motion_names_json(c)}")
+    if c.motions.len() > 0 {
+        s.push(",\"motions_path\":\"motions.json\"")
+    }
     s.push("}")
     s
 }

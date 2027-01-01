@@ -1059,3 +1059,22 @@ pub fn Robot.to_mjcf_with_options(r: Robot, options: MjcfOptions) -> str {
 pub fn Robot.to_mjcf_string(r: Robot) -> str {
     r.to_mjcf_with_options(MjcfOptions.default())
 }
+
+/// Returns a copy with start (`"<clip>_start"`) and midpoint (`"<clip>_mid"`) keyframes sampled
+/// from each clip; only samples with at least one joint position are added.
+pub fn MjcfOptions.with_motion_keyframes(
+    move o: MjcfOptions, clips: Vec<motion.MotionClip>,
+) -> MjcfOptions {
+    let keyframes = o.keyframes.clone()
+    for clip in clips {
+        let start_sample = clip.evaluate(0.0, false)
+        if start_sample.joints.len() > 0 {
+            keyframes.insert("${clip.name()}_start", start_sample.joints.clone())
+        }
+        let mid_sample = clip.evaluate(clip.duration_s() * 0.5, false)
+        if mid_sample.joints.len() > 0 {
+            keyframes.insert("${clip.name()}_mid", mid_sample.joints.clone())
+        }
+    }
+    MjcfOptions { keyframes, ..o }
+}

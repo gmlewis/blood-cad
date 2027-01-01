@@ -829,7 +829,12 @@ pub fn Component.to_urdf_bundle(
     let pkg = if package_name == "" { c.display_name() } else { package_name.clone() }
     let model = c.compile()
     let robot = c.to_robot_with_meshes(pkg).with_name(pkg.clone())
-    let bundle = urdf.UrdfBundle.new(pkg, robot).with_mjcf_options(c.mjcf_options(joint_positions))
+    let base_bundle = urdf.UrdfBundle.new(pkg, robot).with_mjcf_options(c.mjcf_options(joint_positions))
+    let bundle = if c.motions.len() > 0 {
+        base_bundle.with_motions(c.motions_json())
+    } else {
+        base_bundle
+    }
     for link in model.links {
         if link.bodies.len() > 0 {
             let design = brep.Design.new(link.name.clone())

@@ -1,0 +1,102 @@
+namespace urdf
+
+/// Sample timestamps for `clip`: `sample_count()` evenly spaced values over `[0, duration_s]`.
+pub fn motion_sample_timestamps(clip: motion.MotionClip) -> Vec<f64> {
+    let n = clip.sample_count()
+    let d = clip.duration_s()
+    if n <= 1 || d <= 0.0 {
+        return [0.0]
+    }
+    let out: Vec<f64> = []
+    let denom = (n - 1).to_f64()
+    for i in 0..n {
+        out.push(d * i.to_f64() / denom)
+    }
+    out
+}
+
+/// Samples FK across clip duration; returns `(time_s, link poses)` per sample.
+pub fn Robot.evaluate_motion(
+    r: Robot, clip: motion.MotionClip, reversed: bool,
+) -> Vec<(f64, Map<str, geom.Transform>)> {
+    let out: Vec<(f64, Map<str, geom.Transform>)> = []
+    for t in motion_sample_timestamps(clip) {
+        let sample = clip.evaluate(t, reversed)
+        let poses = r.forward_kinematics(sample.joints)
+        out.push((t, poses))
+    }
+    out
+}
+
+/// Samples clip at its timestamps and extracts scalar joint values in `joint_order`, defaulting
+/// missing joints to 0.0.
+pub fn Robot.sample_motion_qpos(
+    r: Robot, clip: motion.MotionClip, joint_order: Vec<str>, reversed: bool,
+) -> Vec<(f64, Vec<f64>)> {
+    let _ = r
+    let out: Vec<(f64, Vec<f64>)> = []
+    for t in motion_sample_timestamps(clip) {
+        let sample = clip.evaluate(t, reversed)
+        let row: Vec<f64> = []
+        for name in joint_order {
+            row.push(sample.joints.lookup(name) ?? 0.0)
+        }
+        out.push((t, row))
+    }
+    out
+}
+
+/// Converts a joint-space clip into a baked part-and-joint clip via FK relative to
+/// `base_joint_positions`.
+pub fn Robot.motion_to_part_clip(
+    r: Robot, clip: motion.MotionClip,
+    base_joint_positions: Map<str, f64>, link_target_prefixes: Map<str, str>,
+    match_mode: motion.MotionMatchMode,
+) -> motion.MotionClip {
+    let rest_fk = r.forward_kinematics(base_joint_positions)
+    let child_names = Map.new<str, bool>()
+    for joint in r.joints {
+        child_names.insert(joint.child.clone(), true)
+    }
+    let moving_links: Vec<str> = []
+    for link in r.links {
+        if child_names.contains(link.name.clone()) && rest_fk.contains(link.name.clone()) {
+            moving_links.push(link.name.clone())
+        }
+    }
+    let times = motion_sample_timestamps(clip)
+    let samples: Vec<motion.MotionSample> = []
+    for t in times.clone() {
+        let sample = clip.evaluate(t, false)
+        let merged_joints = base_joint_positions.clone()
+        let jkeys = sample.joints.keys_view()
+        for i in 0..jkeys.len() {
+            let k = jkeys[i].clone()
+            merged_joints.insert(k.clone(), sample.joints.lookup(k) ?? 0.0)
+        }
+        let cur_fk = r.forward_kinematics(merged_joints)
+        let parts = sample.parts.clone()
+        for link_name in moving_links.clone() {
+            match (rest_fk.lookup(link_name.clone()), cur_fk.lookup(link_name.clone())) {
+                (Option.Some(rest), Option.Some(cur)) => {
+                    let r_delta = cur.rot.mul(rest.rot.transpose())
+                    let rot = motion.Quat.from_matrix(r_delta)
+                    let pivot_mm = rest.trans.scale(1000.0)
+                    let translation_mm = cur.trans.sub(rest.trans).scale(1000.0)
+                    let target = link_target_prefixes.lookup(link_name.clone()) ?? link_name.clone()
+                    parts.push(motion.MotionPartTransform.new(
+                        target, match_mode, pivot_mm, motion.MotionPivotMode.World,
+                        translation_mm, rot,
+                    ))
+                }
+                _ => ()
+            }
+        }
+        samples.push(motion.MotionSample { parts, joints: sample.joints.clone() })
+    }
+    motion.MotionClip.precomputed(
+        clip.name(), clip.label(), clip.description(), clip.duration_s(), clip.fps(),
+        clip.default_loop(), clip.reversible(), clip.supports_exploded(), clip.tags(),
+        times, samples,
+    )
+}

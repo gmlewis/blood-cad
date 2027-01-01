@@ -1,0 +1,111 @@
+namespace cad
+
+fn link_target_prefix_map(robot: urdf.Robot) -> Map<str, str> {
+    let prefixes = Map.new<str, str>()
+    for link in robot.links {
+        prefixes.insert(link.name.clone(), "${link.name}_")
+    }
+    prefixes
+}
+
+fn motion_clip_entries(c: Component) -> Vec<(str, motion.MotionClip)> {
+    let out: Vec<(str, motion.MotionClip)> = []
+    let keys = c.motions.keys_view()
+    for i in 0..keys.len() {
+        let k = keys[i].clone()
+        match c.motions.lookup(k.clone()) {
+            Option.Some(clip) => out.push((k, clip))
+            Option.None => ()
+        }
+    }
+    out
+}
+
+/// Attaches a motion clip to this component, replacing any existing clip with the same name.
+pub fn Component.with_motion(move c: Component, clip: motion.MotionClip) -> Component {
+    let motions = c.motions.clone()
+    motions.insert(clip.name(), clip.clone())
+    Component { motions, ..c }
+}
+
+/// Attaches multiple motion clips in order, replacing matching names.
+pub fn Component.with_motions(move c: Component, move clips: Vec<motion.MotionClip>) -> Component {
+    let motions = c.motions.clone()
+    for clip in move clips {
+        let name = clip.name()
+        motions.insert(name, clip)
+    }
+    Component { motions, ..c }
+}
+
+/// Converts a joint-space clip into a combined part-and-joint clip via URDF forward kinematics
+/// relative to `base_joint_positions` and attaches it.
+pub fn Component.with_joint_motion(
+    move c: Component, clip: motion.MotionClip, base_joint_positions: Map<str, f64>,
+) -> Component {
+    let robot = c.to_robot()
+    let prefixes = link_target_prefix_map(robot)
+    let baked = robot.motion_to_part_clip(
+        clip, base_joint_positions, prefixes, motion.MotionMatchMode.Prefix)
+    c.with_motion(baked)
+}
+
+/// Converts multiple joint-space clips via URDF forward kinematics and attaches them in order.
+pub fn Component.with_joint_motions(
+    move c: Component, move clips: Vec<motion.MotionClip>, base_joint_positions: Map<str, f64>,
+) -> Component {
+    let robot = c.to_robot()
+    let prefixes = link_target_prefix_map(robot)
+    let baked: Vec<motion.MotionClip> = []
+    for clip in move clips {
+        baked.push(robot.motion_to_part_clip(
+            clip, base_joint_positions, prefixes, motion.MotionMatchMode.Prefix))
+    }
+    c.with_motions(baked)
+}
+
+/// Shallow copy of the motion clips attached to this component, keyed by canonical name.
+pub fn Component.motions(c: Component) -> Map<str, motion.MotionClip> {
+    let out = Map.new<str, motion.MotionClip>()
+    for entry in move motion_clip_entries(c) {
+        out.insert(entry.0, entry.1)
+    }
+    out
+}
+
+/// Serializes all attached motion clips as `motions@1` JSON.
+pub fn Component.motions_json(c: Component) -> str {
+    let clips: Vec<motion.MotionClip> = []
+    for entry in move motion_clip_entries(c) {
+        clips.push(entry.1)
+    }
+    motion.motions_to_json(c.display_name(), clips)
+}
+
+fn motion_names_json(c: Component) -> str {
+    let s = "["
+    let keys = c.motions.keys_view()
+    for i in 0..keys.len() {
+        if i > 0 { s.push(",") }
+        s.push(geom.json_escape(keys[i].clone()))
+    }
+    s.push("]")
+    s
+}
+
+/// Derives a screw/revolute/prismatic part transform from a mate connector: rotation by
+/// `angle_rad` and translation by `slide_mm` along the mate axis, pivoted at the mate origin.
+pub fn motion_part_from_mate(
+    move target: str, mate: MateConnector, angle_rad: f64, slide_mm: f64,
+    match_mode: motion.MotionMatchMode, pivot_mode: motion.MotionPivotMode,
+) -> motion.MotionPartTransform {
+    let u = mate.axis.normalize()
+    motion.MotionPartTransform {
+        target
+        match_mode
+        pivot_mm: mate.placement.trans
+        pivot_mode
+        translation_mm: u.scale(slide_mm)
+        rotation: motion.Quat.from_axis_angle(u, angle_rad)
+    }
+}

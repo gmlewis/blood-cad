@@ -1,0 +1,112 @@
+namespace sketch
+
+fn pct_square() -> Vec<geom.Vec2> {
+    [
+        geom.Vec2 { x: 0.0, y: 0.0 }
+        geom.Vec2 { x: 1.0, y: 0.0 }
+        geom.Vec2 { x: 1.0, y: 1.0 }
+        geom.Vec2 { x: 0.0, y: 1.0 }
+    ]
+}
+
+fn pct_area(pts: Vec<geom.Vec2>) -> f64 {
+    polygon_area_2d(pts)
+}
+
+fn pct_unwrap(move r: Result<Vec<geom.Vec2>, ProfileOpError>) -> Vec<geom.Vec2> {
+    match r {
+        .Ok(v) => v
+        .Err(_) => {
+            assert false
+            []
+        }
+    }
+}
+
+fn pct_close(a: f64, b: f64) -> bool {
+    std.f64.abs(a - b) < 1.0e-9
+}
+
+fn pct_is_err(r: Result<Vec<geom.Vec2>, ProfileOpError>) -> bool {
+    match r {
+        .Ok(_) => false
+        .Err(_) => true
+    }
+}
+
+test "chamfer a unit square with a 0.1 chamfer on all four corners" {
+    let square = pct_square()
+    assert square.len() == 4
+    let result = pct_unwrap(Profile2D.chamfer_vertices(square, 0.1, Option.None, VertexSelection.All))
+    assert result.len() == 8
+    let expected = 1.0 - 4.0 * 0.5 * 0.1 * 0.1
+    assert std.f64.abs(pct_area(result) - expected) < 1.0e-9
+    assert Profile2D.is_simple_points(result)
+}
+
+test "chamfer rejects an oversized offset and non-positive sizes" {
+    let square = pct_square()
+    assert pct_is_err(Profile2D.chamfer_vertices(square, 0.6, Option.None, VertexSelection.All))
+    assert pct_is_err(Profile2D.chamfer_vertices(square, 0.0, Option.None, VertexSelection.All))
+    assert pct_is_err(Profile2D.chamfer_vertices(square, -1.0, Option.None, VertexSelection.All))
+}
+
+test "fillet a unit square corner with the analytic tangent distance" {
+    let square = pct_square()
+    let result = pct_unwrap(Profile2D.fillet_vertices(square, 0.2, 8, VertexSelection.All))
+    assert result.len() > 4
+    let removed = 0.2 * 0.2 - 0.25 * std.f64.PI * 0.2 * 0.2
+    let expected = 1.0 - 4.0 * removed
+    assert std.f64.abs(pct_area(result) - expected) < 2.0e-3
+    assert Profile2D.is_simple_points(result)
+    assert pct_is_err(Profile2D.fillet_vertices(square, 0.6, 8, VertexSelection.All))
+}
+
+test "convex-only selection leaves the reflex vertex sharp" {
+    let lshape: Vec<geom.Vec2> = [
+        geom.Vec2 { x: 0.0, y: 0.0 }
+        geom.Vec2 { x: 2.0, y: 0.0 }
+        geom.Vec2 { x: 2.0, y: 1.0 }
+        geom.Vec2 { x: 1.0, y: 1.0 }
+        geom.Vec2 { x: 1.0, y: 2.0 }
+        geom.Vec2 { x: 0.0, y: 2.0 }
+    ]
+    let result = pct_unwrap(Profile2D.chamfer_vertices(lshape, 0.1, Option.None, VertexSelection.ConvexOnly))
+    assert result.len() == 5 * 2 + 1
+    assert Profile2D.is_simple_points(result)
+}
+
+test "explicit index selection chamfers only the requested vertex" {
+    let square = pct_square()
+    let result = pct_unwrap(Profile2D.chamfer_vertices(square, 0.1, Option.None,
+        VertexSelection.Indices { indices: [0] }))
+    assert result.len() == 5
+}
+
+test "clockwise input keeps its winding after chamfering" {
+    let square = pct_square()
+    let cw = force_cw(square)
+    let result = pct_unwrap(Profile2D.chamfer_vertices(cw, 0.1, Option.None, VertexSelection.All))
+    assert pct_area(result) < 0.0
+}
+
+test "chamfer with an explicit angle produces an asymmetric leg" {
+    let square = pct_square()
+    let result = pct_unwrap(Profile2D.chamfer_vertices(square, 0.1, Option.Some(30.0),
+        VertexSelection.Indices { indices: [0] }))
+    assert result.len() == 5
+    let has_in = for p in result.clone() {
+        if pct_close(p.y, 0.1) { break true }
+    } else {
+        false
+    }
+    let out_leg = 0.1 * std.f64.sin(30.0 * std.f64.PI / 180.0) /
+        std.f64.sin(120.0 * std.f64.PI / 180.0)
+    let has_out = for p in result {
+        if pct_close(p.x, out_leg) { break true }
+    } else {
+        false
+    }
+    assert has_in
+    assert has_out
+}

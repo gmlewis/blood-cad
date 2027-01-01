@@ -94,7 +94,7 @@ pub fn Component.mjcf_options(c: Component, joint_positions: Map<str, f64>) -> u
             freeze_joints.push(joint.name.clone())
         }
     }
-    urdf.MjcfOptions.default()
+    let opts = urdf.MjcfOptions.default()
         .with_mesh_dir("../meshes")
         .with_home_qpos(joint_positions.clone())
         .with_actuators(actuators)
@@ -102,6 +102,15 @@ pub fn Component.mjcf_options(c: Component, joint_positions: Map<str, f64>) -> u
         .with_default_damping(0.5)
         .with_default_armature(0.01)
         .with_exclude_adjacent_contacts(true)
+    if c.motions.len() > 0 {
+        let clips: Vec<motion.MotionClip> = []
+        for entry in move motion_clip_entries(c) {
+            clips.push(entry.1)
+        }
+        opts.with_motion_keyframes(clips)
+    } else {
+        opts
+    }
 }
 
 /// Robot whose link visuals are glTF mesh references (`package://<pkg>/meshes/<link>.gltf`)

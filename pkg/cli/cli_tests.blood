@@ -614,3 +614,47 @@ test "documented deviation: --assembly-instanced writes the same hierarchy as --
         assert a == b
     }
 }
+
+fn cli_motion_q(t: f64) -> Map<str, f64> {
+    let m = Map.new<str, f64>()
+    m.insert("q", t)
+    m
+}
+
+test "args: --motions and --list-motions parse and reject raw designs" {
+    match parse_cli_args(["--motions", "out.json"], "demo", false) {
+        ParseOutcome.Ok { plan } => assert plan.motions_path == "out.json"
+        _ => assert false
+    }
+    match parse_cli_args(["--list-motions"], "demo", false) {
+        ParseOutcome.Ok { plan } => assert plan.list_motions
+        _ => assert false
+    }
+    match parse_cli_args(["--motions", "out.json"], "demo", true) {
+        ParseOutcome.Usage { message } => assert message.contains("not supported for raw brep.Design")
+        _ => assert false
+    }
+    match parse_cli_args(["--list-motions"], "demo", true) {
+        ParseOutcome.Usage { message } => assert message.contains("not supported for raw brep.Design")
+        _ => assert false
+    }
+    let h = help_text("demo", "desc", "demo")
+    assert h.contains("--motions")
+    assert h.contains("--list-motions")
+}
+
+test "cli run: --motions writes motions json and --list-motions exits 0" {
+    provide { kernel.Solidcore, std.sys.Host } {
+        let clip = motion.MotionClip.from_joints("sweep", "Sweep", "A sweep", 1.0, 4, cli_motion_q)
+        let comp = cad.Component.new("mover")
+            .add_body(cad.BodyPart.box_mm("box", 10.0, 10.0, 10.0))
+            .with_motion(clip)
+        assert run_component(comp, "test", "desc", "mover", ["--motions", "/tmp/blood-cad-motions.json"]) == 0
+        let text = std.sys.Fs.read_text("/tmp/blood-cad-motions.json") ?? ""
+        assert text.contains("\"schema\": \"gmlewis/step/motions@1\"")
+        assert text.contains("\"name\": \"sweep\"")
+        assert run_component(comp, "test", "desc", "mover", ["--list-motions"]) == 0
+        let bare = cad.Component.new("bare").add_body(cad.BodyPart.box_mm("box", 10.0, 10.0, 10.0))
+        assert run_component(bare, "test", "desc", "bare", ["--list-motions"]) == 0
+    }
+}

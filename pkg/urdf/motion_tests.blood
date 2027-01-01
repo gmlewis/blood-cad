@@ -1,0 +1,184 @@
+namespace urdf
+
+fn mt_arm_robot() -> Robot {
+    let limit = JointLimit.new(Option.Some(-3.141592653589793), Option.Some(3.141592653589793), 10.0, 5.0)
+    let base = Link.new("base")
+        .with_inertial(Inertial.from_box(0.2, 0.2, 0.1, 2.0))
+        .add_collision(Collision.new(Geometry.box(0.2, 0.2, 0.1)))
+    let upper = Link.new("upper_arm")
+        .with_inertial(Inertial.from_box(0.3, 0.05, 0.05, 0.8))
+        .add_collision(Collision.new(Geometry.box(0.3, 0.05, 0.05)))
+    let forearm = Link.new("forearm")
+        .with_inertial(Inertial.from_box(0.2, 0.04, 0.04, 0.4))
+        .add_collision(Collision.new(Geometry.box(0.2, 0.04, 0.04)))
+    let j1 = Joint.revolute("shoulder", "base", "upper_arm", limit)
+        .with_origin(Origin.new(
+            geom.Vec3 { x: 0.0, y: 0.0, z: 0.1 },
+            geom.Vec3 { x: 0.1, y: -0.2, z: 0.3 }))
+        .with_axis(geom.Vec3.unit_z())
+    let j2 = Joint.revolute("elbow", "upper_arm", "forearm", limit)
+        .with_origin(Origin.new(
+            geom.Vec3 { x: 0.3, y: 0.0, z: 0.0 },
+            geom.Vec3 { x: 0.0, y: 0.25, z: 0.0 }))
+        .with_axis(geom.Vec3.unit_y())
+    Robot.new("arm_bot")
+        .add_link(base).add_link(upper).add_link(forearm)
+        .add_joint(j1).add_joint(j2)
+}
+
+fn mt_approx(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+fn mt_approx_v3(a: geom.Vec3, b: geom.Vec3, tol: f64) -> bool {
+    mt_approx(a.x, b.x, tol) && mt_approx(a.y, b.y, tol) && mt_approx(a.z, b.z, tol)
+}
+
+fn mt_sweep_joints(t: f64) -> Map<str, f64> {
+    let m = Map.new<str, f64>()
+    m.insert("shoulder", t * std.f64.PI / 2.0)
+    m.insert("elbow", t * 0.5)
+    m
+}
+
+fn mt_wave_joints(t: f64) -> Map<str, f64> {
+    let m = Map.new<str, f64>()
+    m.insert("shoulder", t * 0.5)
+    m
+}
+
+fn mt_reach_joints(t: f64) -> Map<str, f64> {
+    let m = Map.new<str, f64>()
+    m.insert("shoulder", 0.2 + t * 0.9)
+    m.insert("elbow", -0.15 + t * 0.7)
+    m
+}
+
+fn mt_curl_joints(t: f64) -> Map<str, f64> {
+    let m = Map.new<str, f64>()
+    m.insert("shoulder", 0.25 + t * 0.5)
+    m.insert("elbow", -0.5 + t * 0.25)
+    m
+}
+
+test "evaluate_motion samples FK across clip duration and reverse" {
+    let robot = mt_arm_robot()
+    let clip = motion.MotionClip.from_joints("sweep", "", "", 1.0, 4, mt_sweep_joints)
+    let frames = robot.evaluate_motion(clip, false)
+    assert frames.len() == 5
+    assert mt_approx(frames[0].0, 0.0, 1.0e-9)
+    assert mt_approx(frames[4].0, 1.0, 1.0e-9)
+    let q = Map.new<str, f64>()
+    q.insert("shoulder", std.f64.PI / 2.0)
+    q.insert("elbow", 0.5)
+    let expected_end = robot.forward_kinematics(q)
+    let got_end = frames[4].1.lookup("forearm") ?? geom.Transform.identity()
+    let exp_end = expected_end.lookup("forearm") ?? geom.Transform.identity()
+    assert mt_approx_v3(got_end.trans, exp_end.trans, 1.0e-6)
+    let rev_frames = robot.evaluate_motion(clip, true)
+    assert rev_frames.len() == 5
+    let rev_start = rev_frames[0].1.lookup("forearm") ?? geom.Transform.identity()
+    assert mt_approx_v3(rev_start.trans, exp_end.trans, 1.0e-6)
+}
+
+test "sample_motion_qpos extracts ordered joint vectors with zero defaults" {
+    let robot = mt_arm_robot()
+    let clip = motion.MotionClip.from_joints("wave", "", "", 2.0, 2, mt_wave_joints)
+    let rows = robot.sample_motion_qpos(clip, ["elbow", "shoulder", "missing"], false)
+    assert rows.len() == 5
+    assert mt_approx(rows[0].0, 0.0, 1.0e-9)
+    assert mt_approx(rows[0].1[0], 0.0, 1.0e-9)
+    assert mt_approx(rows[0].1[1], 0.0, 1.0e-9)
+    assert mt_approx(rows[0].1[2], 0.0, 1.0e-9)
+    assert mt_approx(rows[4].0, 2.0, 1.0e-9)
+    assert mt_approx(rows[4].1[0], 0.0, 1.0e-9)
+    assert mt_approx(rows[4].1[1], 1.0, 1.0e-9)
+    assert mt_approx(rows[4].1[2], 0.0, 1.0e-9)
+}
+
+test "motion_to_part_clip maps rest world points to exact FK animated points" {
+    let robot = mt_arm_robot()
+    let base_q = Map.new<str, f64>()
+    base_q.insert("shoulder", 0.2)
+    base_q.insert("elbow", -0.15)
+    let clip = motion.MotionClip.from_joints("reach", "Reach Forward", "", 1.0, 10, mt_reach_joints)
+    let prefixes = Map.new<str, str>()
+    prefixes.insert("forearm", "link_forearm_")
+    let part_clip = robot.motion_to_part_clip(
+        clip, base_q, prefixes, motion.MotionMatchMode.Prefix)
+    assert part_clip.name() == "reach"
+    let t = 0.7
+    let sample = part_clip.evaluate(t, false)
+    assert sample.parts.len() == 2
+    assert mt_approx(sample.joints.lookup("shoulder") ?? 0.0, 0.2 + t * 0.9, 1.0e-9)
+    let rest_fk = robot.forward_kinematics(base_q)
+    let cur_fk = robot.forward_kinematics(sample.joints)
+    let forearm_part = sample.parts[1].clone()
+    assert forearm_part.target == "link_forearm_"
+    assert forearm_part.match_mode == motion.MotionMatchMode.Prefix
+    assert forearm_part.pivot_mode == motion.MotionPivotMode.World
+    let x_m = geom.Vec3 { x: 0.37, y: -0.12, z: 0.29 }
+    let x_mm = x_m.scale(1000.0)
+    let p0 = forearm_part.pivot_mm
+    let rel = x_mm.sub(p0)
+    let rot_rel = forearm_part.rotation.rotate_vec(rel)
+    let d = forearm_part.translation_mm
+    let animated_mm = p0.add(rot_rel).add(d)
+    let rest_t = rest_fk.lookup("forearm") ?? geom.Transform.identity()
+    let cur_t = cur_fk.lookup("forearm") ?? geom.Transform.identity()
+    let expected_m = cur_t.apply_point(rest_t.inverse().apply_point(x_m))
+    let expected_mm = expected_m.scale(1000.0)
+    assert mt_approx_v3(animated_mm, expected_mm, 1.0e-4)
+    let rev_at_0 = part_clip.evaluate(0.0, true)
+    let fwd_at_1 = part_clip.evaluate(1.0, false)
+    assert mt_approx(rev_at_0.joints.lookup("shoulder") ?? 0.0, fwd_at_1.joints.lookup("shoulder") ?? 0.0, 1.0e-9)
+}
+
+test "mjcf with_motion_keyframes emits sorted named key elements" {
+    let robot = mt_arm_robot()
+    let clip = motion.MotionClip.from_joints("curl", "", "", 2.0, 10, mt_curl_joints)
+    let home = Map.new<str, f64>()
+    home.insert("shoulder", 0.0)
+    home.insert("elbow", 0.0)
+    let custom = Map.new<str, f64>()
+    custom.insert("shoulder", 1.0)
+    let opts = MjcfOptions.default()
+        .with_home_qpos(home)
+        .with_root_z(0.5)
+        .with_keyframe("z_custom", custom)
+        .with_motion_keyframes([clip])
+    let xml = robot.to_mjcf_with_options(opts)
+    assert xml.contains("<keyframe>")
+    assert xml.contains("<key name=\"home\" qpos=\"0 0 0.5 1 0 0 0 0 0\"/>")
+    assert xml.contains("<key name=\"curl_mid\" qpos=\"0 0 0.5 1 0 0 0 0.75 -0.25\"/>")
+    assert xml.contains("<key name=\"curl_start\" qpos=\"0 0 0.5 1 0 0 0 0.25 -0.5\"/>")
+    assert xml.contains("<key name=\"z_custom\" qpos=\"0 0 0.5 1 0 0 0 1 0\"/>")
+    let i_home = xml.find("name=\"home\"") ?? 0
+    let i_mid = xml.find("name=\"curl_mid\"") ?? 0
+    let i_start = xml.find("name=\"curl_start\"") ?? 0
+    let i_custom = xml.find("name=\"z_custom\"") ?? 0
+    assert i_home < i_mid
+    assert i_mid < i_start
+    assert i_start < i_custom
+}
+
+test "motion clip combining sequencing reversing and time scaling" {
+    let clip = motion.MotionClip.from_joints("a", "A", "", 1.0, 2, mt_sweep_joints)
+    let combined = motion.MotionClip.combine("ab", "AB", "", [clip.clone(), clip.clone()])
+    assert combined.duration_s() == 1.0
+    assert combined.fps() == 2
+    let seq = motion.MotionClip.sequence("seq", "Seq", "", [clip.clone(), clip.clone()])
+    assert seq.duration_s() == 2.0
+    assert seq.sample_count() == 5
+    let rev = clip.reversed("", "")
+    assert rev.name() == "a_reverse"
+    assert mt_approx(rev.evaluate(0.0, false).joints.lookup("shoulder") ?? 0.0,
+        clip.evaluate(1.0, false).joints.lookup("shoulder") ?? 0.0, 1.0e-9)
+    let fast = clip.time_scaled(2.0, "", "")
+    assert fast.duration_s() == 0.5
+    assert mt_approx(fast.evaluate(0.25, false).joints.lookup("shoulder") ?? 0.0,
+        clip.evaluate(0.5, false).joints.lookup("shoulder") ?? 0.0, 1.0e-9)
+    assert clip.clone().with_loop(false).default_loop() == false
+    assert clip.with_tags(["x"]).tags() == ["x"]
+    let _ = combined
+}

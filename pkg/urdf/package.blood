@@ -6,7 +6,7 @@
 Package {
     name: "urdf"
     version: "0.1.0"
-    deps: [Dep { name: "geom" }]
+    deps: [Dep { name: "geom" }, Dep { name: "motion" }]
     caps: []
     test_caps: [.Fs, .Stdio]
 }

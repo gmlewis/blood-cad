@@ -1,0 +1,8 @@
+/// `motion`: canonical kinematic animation clip types (`MotionClip`, `MotionSample`,
+/// `MotionPartTransform`, quaternions, match/pivot modes) and `motions@1` JSON serialization.
+Package {
+    name: "motion"
+    version: "0.1.0"
+    deps: [Dep { name: "geom" }]
+    caps: []
+}

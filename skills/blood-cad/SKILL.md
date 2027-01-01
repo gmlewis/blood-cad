@@ -63,7 +63,8 @@ outputs report `wrote <path>: N bytes` on stderr. `blood run` requires `--` befo
 options; use `./run-example.sh <example> [flags]` as a convenience wrapper. Component-only
 flags: `--assembly`/`--assembly-step`, `--assembly-instanced`, `--exploded`, `--urdf`/`-u`,
 `--bom <path|->`, `--plan <path|->`, `--inspect-json`, `--analyze`, `--mass`, `--audit`,
-`--holes`, `--check`, `--collisions`, `--rl-task <path>`, `--posed-parts <dir>`,
+`--holes`, `--check`, `--collisions`, `--rl-task <path>`, `--motions <path|->`,
+`--list-motions`, `--posed-parts <dir>`,
 `--print-parts <dir>`. `--step` writes a flat design STEP;
 `--assembly` writes the AP242 multi-product hierarchy. `--audit` reports every body's world
 bounding box/mass, stale placeholder inertials, and floating bodies; `--holes` reports every

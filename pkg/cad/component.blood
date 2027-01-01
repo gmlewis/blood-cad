@@ -59,6 +59,7 @@ pub struct Component {
     pub loops: Vec<urdf.LoopConstraint>
     pub rl_task: Option<RlTaskSpec>
     pub fea_load_cases: Vec<FeaLoadCase>
+    pub motions: Map<str, motion.MotionClip>
 }
 
 fn origin_mate() -> MateConnector {
@@ -102,6 +103,7 @@ pub fn Component.new(move name: str) -> Component {
         loops: []
         rl_task: Option.None
         fea_load_cases: []
+        motions: Map.new<str, motion.MotionClip>()
     }
 }
 

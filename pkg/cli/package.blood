@@ -12,6 +12,7 @@ Package {
         Dep { name: "view", allow_ffi: true }
         Dep { name: "kernel", allow_ffi: true }
         Dep { name: "collision" }
+        Dep { name: "motion" }
     ]
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio, .Tty]
 }

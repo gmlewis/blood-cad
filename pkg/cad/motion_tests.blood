@@ -1,0 +1,154 @@
+namespace cad
+
+fn mo_two_link_fixture() -> Component {
+    let arm = Component.new("arm")
+        .add_body(BodyPart.box_mm("beam", 100.0, 20.0, 20.0).at(50.0, 0.0, 0.0))
+        .add_mate_mm_deg("pivot", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    Component.new("base")
+        .add_body(BodyPart.box_mm("stand", 40.0, 40.0, 40.0))
+        .add_mate_mm_deg("hinge", 0.0, 0.0, 20.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+        .attach("arm_joint", "hinge", arm, "pivot", JointSpec.revolute_deg(-90.0, 90.0, 10.0, 5.0))
+        .add_control_binding(ControlBinding.new("arm_joint").with_actuator("arm_motor").with_gear_ratio(1.0))
+        .with_rl_task(RlTaskSpec.new().with_hip_joints(["arm_joint"]))
+}
+
+fn mo_spin_callback(t: f64) -> motion.MotionSample {
+    motion.MotionSample.empty().with_part(
+        motion.MotionPartTransform.rotation_about(
+            "spinner_disk", geom.Vec3.zero(), geom.Vec3.unit_z(), t * 3.141592653589793,
+            motion.MotionMatchMode.Contains, motion.MotionPivotMode.Local,
+        ),
+    )
+}
+
+fn mo_q_t(t: f64) -> Map<str, f64> {
+    let m = Map.new<str, f64>()
+    m.insert("q", t)
+    m
+}
+
+fn mo_q_2t(t: f64) -> Map<str, f64> {
+    let m = Map.new<str, f64>()
+    m.insert("q", t * 2.0)
+    m
+}
+
+fn mo_arm_sweep(t: f64) -> Map<str, f64> {
+    let m = Map.new<str, f64>()
+    m.insert("arm_joint", t * 1.5707963267948966)
+    m
+}
+
+test "with_motion and with_motions preserve immutability and serialize json" {
+    let base = Component.new("spinner").add_body(BodyPart.cylinder_mm("disk", 40.0, 10.0))
+    let clip = motion.MotionClip.from_callback("spin", "Spin", "Continuous Z spin", 2.0, 10, mo_spin_callback)
+    let animated = base.clone().with_motion(clip)
+    assert base.motions().len() == 0
+    assert animated.motions().len() == 1
+    let clip2 = motion.MotionClip.from_joints("wobble", "Wobble", "", 1.0, 4, mo_q_t)
+    let updated_spin = motion.MotionClip.from_joints("spin", "Spin v2", "", 1.0, 4, mo_q_2t)
+    let both = animated.clone().with_motions([clip2, updated_spin])
+    let copy_map = both.motions()
+    let keys = copy_map.keys_view()
+    assert keys.len() == 2
+    assert keys[0] == "spin"
+    assert keys[1] == "wobble"
+    match copy_map.lookup("spin") {
+        Option.Some(c) => assert c.label() == "Spin v2"
+        Option.None => assert false
+    }
+    let _ = copy_map.remove("spin")
+    assert both.motions().len() == 2
+    let json_text = animated.motions_json()
+    assert json_text.contains("\"schema\": \"gmlewis/step/motions@1\"")
+    assert json_text.contains("\"component\": \"spinner\"")
+    assert json_text.contains("\"name\": \"spin\"")
+    assert json_text.contains("\"spinner_disk\"")
+}
+
+test "with_joint_motion bakes link prefix transforms and preserves joints" {
+    let base = mo_two_link_fixture()
+    let sweep = motion.MotionClip.from_joints("sweep", "Arm Sweep", "Sweep the arm joint to 90 degrees", 1.0, 4, mo_arm_sweep)
+    let animated = base.with_joint_motion(sweep, Map.new())
+    let map = animated.motions()
+    let keys = map.keys_view()
+    assert keys.len() == 1
+    assert keys[0] == "sweep"
+    let baked = map.lookup("sweep") ?? motion.MotionClip.from_joints("x", "", "", 1.0, 1, mo_q_t)
+    let sample = baked.evaluate(1.0, false)
+    assert sample.joints.lookup("arm_joint") == Option.Some(1.5707963267948966)
+    assert sample.parts.len() == 1
+    assert sample.parts[0].target == "arm_"
+    assert sample.parts[0].match_mode == motion.MotionMatchMode.Prefix
+    assert sample.parts[0].pivot_mode == motion.MotionPivotMode.World
+    let json_text = animated.motions_json()
+    assert json_text.contains("\"arm_\"")
+    assert json_text.contains("\"prefix\"")
+    assert json_text.contains("\"arm_joint\"")
+}
+
+test "motion part transform from mate pivots at the mate and slides along its axis" {
+    let mate = MateConnector.from_mm_deg("slide", 10.0, 0.0, 5.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    let part = motion_part_from_mate("carriage", mate, 0.5, 20.0,
+        motion.MotionMatchMode.Contains, motion.MotionPivotMode.Local)
+    assert part.target == "carriage"
+    assert part.pivot_mm.x == 10.0
+    assert part.pivot_mm.z == 5.0
+    assert std.f64.abs(part.translation_mm.z - 20.0) < 1.0e-12
+    let rotated = part.rotation.rotate_vec(geom.Vec3 { x: 1.0, y: 0.0, z: 0.0 })
+    assert std.f64.abs(rotated.x - std.f64.cos(0.5)) < 1.0e-9
+    assert std.f64.abs(rotated.y - std.f64.sin(0.5)) < 1.0e-9
+}
+
+test "rl_task_json includes motion_names and optional motions_path" {
+    let base = mo_two_link_fixture()
+    let plain_json = base.rl_task_json_default()
+    assert plain_json.contains("\"motion_names\":[]")
+    assert !plain_json.contains("\"motions_path\"")
+    let sweep = motion.MotionClip.from_joints("sweep", "", "", 1.0, 4, mo_arm_sweep)
+    let animated = base.with_joint_motion(sweep, Map.new())
+    let animated_json = animated.rl_task_json_default()
+    assert animated_json.contains("\"motion_names\":[\"sweep\"]")
+    assert animated_json.contains("\"motions_path\":\"motions.json\"")
+}
+
+test "to_urdf_bundle and build_package_files include motions.json and MJCF keyframes" {
+    provide { kernel.Solidcore } {
+        let base = mo_two_link_fixture()
+        let plain_bundle = base.to_urdf_bundle("", false, Map.new<str, f64>())?
+        assert plain_bundle.motions_json().is_none()
+        let sweep = motion.MotionClip.from_joints("sweep", "", "", 1.0, 4, mo_arm_sweep)
+        let animated = base.clone().with_joint_motion(sweep, Map.new())
+        let bundle = animated.to_urdf_bundle("", false, Map.new<str, f64>())?
+        assert bundle.motions_json().is_some()
+        let bundle_files = bundle.files(false)?
+        let has_motions_file = false
+        let mjcf_text = ""
+        for entry in bundle_files {
+            if entry.0 == "motions.json" {
+                has_motions_file = true
+            } else if entry.0.starts_with("mjcf/") && entry.0.ends_with(".xml") {
+                mjcf_text = std.text.from_utf8_lossy(entry.1[..])
+            }
+        }
+        assert has_motions_file
+        assert mjcf_text.contains("<keyframe>")
+        assert mjcf_text.contains("sweep_")
+        let pkg_files = animated.build_package_files("demo", PrintBedSpec.default(), Map.new<str, f64>())?
+        let has_pkg_motion = false
+        for f in pkg_files {
+            if f.path == "motions.json" {
+                has_pkg_motion = true
+            }
+        }
+        assert has_pkg_motion
+        let plain_pkg_files = base.build_package_files("demo", PrintBedSpec.default(), Map.new<str, f64>())?
+        let plain_has_motion = false
+        for f in plain_pkg_files {
+            if f.path == "motions.json" {
+                plain_has_motion = true
+            }
+        }
+        assert !plain_has_motion
+    }
+}

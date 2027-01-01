@@ -146,6 +146,8 @@ Component-only flags (`cadcli.run_component`):
 | `--plan <path\|->` | ordered assembly plan (`-` prints to stdout) |
 | `--inspect-json`, `--analyze`, `--mass` | structured/printed reports (`gmlewis/cad/inspect@1`) |
 | `--rl-task <path>` | write the RL observation/action/reward contract (`gmlewis/cad/rl-task@1`) to `<path>`; exits 1 with code `no_rl_task` when no task is attached |
+| `--motions <path\|->` | write `motions.json` animation clips (`gmlewis/step/motions@1`) to `<path>` (`-` prints to stdout) |
+| `--list-motions` | print attached motion clips (`name (label, duration) [flags]` plus description), or `No motions defined.` |
 | `--collisions` | analyze placed parts for unintended overlaps: prints `collision:`/`indeterminate:` lines and a `collision analysis: N collision(s), ...` summary on stderr; suppresses default STEP |
 | `--check` | assembly, fastener, port/fit, electronics, control, harness, wiring, and print-bed warnings on stderr (exits 0) |
 | `--report <path\|->` | power/IO/wiring budget report (`-` prints to stdout) |
@@ -191,6 +193,7 @@ pkg/kernel/              Blood extern service `kernel.Solidcore` bound to libblo
 pkg/geom/                Vec2/Vec3/Mat3/Transform/Plane/Aabb/Rgb/units/fmt
 pkg/sketch/              Seg2/Loop2/Profile2D/Sketch2D/PointPattern2D/HolePattern/Fit
 pkg/collision/           OBB/AABB placed-shape interference classification (SAT)
+pkg/motion/              MotionClip / MotionSample / MotionPartTransform / Quat / motions@1 JSON
 pkg/brep/                fluent brep.Shape / SceneNode / Design, kernel evaluation, STEP/STL
 pkg/urdf/                Robot/Link/Joint/Inertial/FK/diagnostics/XML parser+writer/MJCF options/ROS 2 bundle
 pkg/step/                  STEP text formatting (step_str, ISO reals), tolerances, entity ids, raw entities

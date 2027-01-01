@@ -43,6 +43,8 @@ pub fn help_text(prog: str, description: str, default_name: str) -> str {
     s.push("  --holes                Print the world position of every profile hole\n")
     s.push("  --collisions           Analyze placed parts for unintended overlaps\n")
     s.push("  --rl-task <path>       Write the RL task JSON (gmlewis/cad/rl-task@1) to <path>\n")
+    s.push("  --motions <path|->     Write motions.json animation clips ('-' for stdout)\n")
+    s.push("  --list-motions         Print available motion clips and descriptions\n")
     s.push("  --detail <level>       Geometry detail level: simplified, detailed, or fully-modeled (default simplified)\n")
     s.push("  --assembly-detail <level>  Cap the detail level of assembly/exploded exports\n")
     s.push("  --threads <mode>       Thread mode override: none, cosmetic, or helical\n")
@@ -492,7 +494,7 @@ fn render_png_design(
 
 fn plan_has_prints(plan: OutputPlan, is_design: bool) -> bool {
     if plan.info { return true }
-    if plan.audit || plan.holes || plan.check || plan.collisions { return true }
+    if plan.audit || plan.holes || plan.check || plan.collisions || plan.list_motions { return true }
     if !is_design && (plan.inspect_json || plan.analyze || plan.mass) { return true }
     false
 }
@@ -504,6 +506,7 @@ fn plan_has_outputs(plan: OutputPlan) -> bool {
     plan.plan_path != "" || plan.report_path != "" || plan.control_path != "" || plan.pins_path != "" || plan.inspect_json_path != "" || plan.svg_path != "" ||
     plan.sheet_path != "" || plan.png_path != "" || plan.gltf_path != "" ||
     plan.bpy_path != "" || plan.blend_path != "" || plan.rl_task_path != "" ||
+    plan.motions_path != "" ||
     plan.posed_parts_dir != "" || plan.print_parts_dir != "" ||
     plan.package_dir != "" || plan.bundle_dir != "" ||
     plan.view_requested
@@ -536,6 +539,30 @@ fn run_inner(
     let comp = raw_comp.clone().with_name(plan.name.clone())
     let joined_args = std.text.join(args, " ")
     let command = "${prog} ${joined_args}"
+    if plan.list_motions {
+        let clips = comp.motions()
+        if clips.len() == 0 {
+            std.sys.Stdio.write_out("No motions defined.\n")?
+        } else {
+            let keys = clips.keys_view()
+            for i in 0..keys.len() {
+                let k = keys[i].clone()
+                match clips.lookup(k) {
+                    Option.Some(clip) => {
+                        let flags: Vec<str> = []
+                        if clip.default_loop() { flags.push("loop") }
+                        if clip.reversible() { flags.push("reversible") }
+                        if clip.supports_exploded() { flags.push("exploded") }
+                        let flag_text = if flags.len() == 0 { "" } else { " [${std.text.join(flags, ", ")}]" }
+                        let desc = clip.description()
+                        let desc_text = if desc == "" { "" } else { " \u{2014} ${desc}" }
+                        std.sys.Stdio.write_out("${clip.name()} (${clip.label()}, ${geom.fmt_num(clip.duration_s())}s)${flag_text}${desc_text}\n")?
+                    }
+                    Option.None => ()
+                }
+            }
+        }
+    }
     if plan.inspect_json {
         std.sys.Stdio.write_out(comp.inspect_json())?
     }
@@ -610,6 +637,9 @@ fn run_inner(
                 return 1
             }
         }
+    }
+    if plan.motions_path != "" {
+        write_text_output(plan.motions_path, comp.motions_json())?
     }
     if check_errors > 0 {
         emit_error_code(plan.json_errors, "design_check_failed", "design checks found ${check_errors} error(s)")
