@@ -1,0 +1,268 @@
+namespace cad
+
+/// The broad category of a named interface port.
+@derive(Copy, Show, Eq)
+pub enum PortKind {
+    Mechanical
+    Power
+    Signal
+    Bus
+    Fluid
+    Sensor
+    Ground
+}
+
+/// A named interface point on a component; `spec` carries the free-form details.
+pub struct Port {
+    pub name: str
+    pub kind: PortKind
+    pub spec: str
+}
+
+pub fn Port.new(move name: str, kind: PortKind) -> Port {
+    Port { name, kind, spec: "" }
+}
+
+pub fn Port.with_spec(move p: Port, move spec: str) -> Port {
+    Port { spec, ..p }
+}
+
+pub fn Component.add_port(move c: Component, move port: Port) -> Component {
+    let ports = c.ports.clone()
+    ports.push(port)
+    Component { ports, ..c }
+}
+
+/// Fit class: nominal, clearance, transition, or interference.
+@derive(Copy, Show, Eq)
+pub enum FitClass {
+    Nominal
+    Clearance
+    Transition
+    Interference
+}
+
+/// A named fit with a nominal size and the allowed tolerance range.
+pub struct Fit {
+    pub name: str
+    pub fit_class: FitClass
+    pub nominal_mm: f64
+    pub min_mm: f64
+    pub max_mm: f64
+}
+
+pub fn Fit.new(move name: str, fit_class: FitClass) -> Fit {
+    Fit { name, fit_class, nominal_mm: 0.0, min_mm: 0.0, max_mm: 0.0 }
+}
+
+pub fn Fit.with_nominal_mm(move f: Fit, nominal_mm: f64) -> Fit {
+    Fit { nominal_mm, ..f }
+}
+
+pub fn Fit.with_range(move f: Fit, min_mm: f64, max_mm: f64) -> Fit {
+    Fit { min_mm, max_mm, ..f }
+}
+
+pub fn Component.add_fit(move c: Component, move fit: Fit) -> Component {
+    let fits = c.fits.clone()
+    fits.push(fit)
+    Component { fits, ..c }
+}
+
+/// A declared tolerance chain: the fits whose ranges stack up along one
+/// dimension, named in chain order.
+pub struct StackChain {
+    pub names: Vec<str>
+    pub limit_mm: Option<f64>
+}
+
+/// One gap's contribution to a declared stack-up.
+pub struct StackGap {
+    pub name: str
+    pub nominal_mm: f64
+    pub half_range_mm: f64
+}
+
+/// One declared stack-up: per-gap contributions, both totals, and every named
+/// fit that could not be analyzed.
+pub struct StackUp {
+    pub gaps: Vec<StackGap>
+    pub worst_case_mm: f64
+    pub rss_mm: f64
+    pub limit_mm: Option<f64>
+    pub errors: Vec<str>
+    pub ok: bool
+}
+
+/// Declares a tolerance stack-up chain over this component's fits.
+pub fn Component.with_stack_chain(
+    move c: Component, move names: Vec<str>, limit_mm: Option<f64>,
+) -> Component {
+    Component { stack_chain: Option.Some(StackChain { names, limit_mm }), ..c }
+}
+
+fn stack_fit_named(c: Component, name: str) -> Option<Fit> {
+    for fit in c.fits {
+        if fit.name == name {
+            return Option.Some(fit.clone())
+        }
+    }
+    Option.None
+}
+
+fn stack_fmt(value: f64) -> str {
+    geom.fmt_num(value)
+}
+
+/// Stacks up the declared tolerance chain: one contribution per named fit, the
+/// arithmetic worst case, and the root-sum-square total.
+pub fn Component.stack_up(c: Component) -> StackUp {
+    let gaps: Vec<StackGap> = []
+    let errors: Vec<str> = []
+    let names: Vec<str> = match c.stack_chain.clone() {
+        Option.Some(chain) => chain.names
+        Option.None => []
+    }
+    let limit_mm: Option<f64> = match c.stack_chain.clone() {
+        Option.Some(chain) => chain.limit_mm
+        Option.None => Option.None
+    }
+    for name in names {
+        match stack_fit_named(c, name) {
+            Option.None => errors.push("gap '${name}' names no fit on this component")
+            Option.Some(fit) => {
+                if fit.min_mm > fit.max_mm {
+                    errors.push("gap '${name}' has an inverted range: min ${stack_fmt(fit.min_mm)} mm exceeds max ${stack_fmt(fit.max_mm)} mm")
+                } else {
+                    gaps.push(StackGap {
+                        name: name.clone()
+                        nominal_mm: fit.nominal_mm
+                        half_range_mm: (fit.max_mm - fit.min_mm) / 2.0
+                    })
+                }
+            }
+        }
+    }
+    let worst_case_mm = 0.0
+    let sum_of_squares = 0.0
+    for gap in gaps {
+        worst_case_mm += gap.half_range_mm
+        sum_of_squares += gap.half_range_mm * gap.half_range_mm
+    }
+    let rss_mm = std.f64.sqrt(sum_of_squares)
+    let within_limit = match limit_mm {
+        Option.Some(limit) => worst_case_mm <= limit
+        Option.None => true
+    }
+    StackUp {
+        gaps
+        worst_case_mm
+        rss_mm
+        limit_mm
+        errors
+        ok: errors.len() == 0 && within_limit
+    }
+}
+
+fn arr_has(items: Vec<str>, needle: str) -> bool {
+    for s in items {
+        if s == needle {
+            return true
+        }
+    }
+    false
+}
+
+fn collect_assembly_checks(
+    c: Component, path: str, covered_by_part: bool, mut warnings: Vec<str>,
+) {
+    let self_is_part = match c.part {
+        Option.Some(_) => true
+        Option.None => false
+    }
+    let self_covered = covered_by_part || self_is_part
+    let seen_fasteners: Vec<str> = []
+    for fastener in c.fasteners {
+        if arr_has(seen_fasteners, fastener.name) {
+            warnings.push("${path}: duplicate fastener name '${fastener.name}'")
+        } else {
+            seen_fasteners.push(fastener.name.clone())
+        }
+        if fastener.quantity <= 0 {
+            warnings.push("${path}: fastener '${fastener.name}' has quantity ${fastener.quantity}")
+        }
+        if fastener.length_mm <= 0.0 {
+            warnings.push("${path}: fastener '${fastener.name}' has no length")
+        }
+        if fastener.engagement_mm <= 0.0 {
+            warnings.push("${path}: fastener '${fastener.name}' has no thread engagement")
+        } else if fastener.length_mm > 0.0 && fastener.engagement_mm > fastener.length_mm {
+            warnings.push("${path}: fastener '${fastener.name}' engages ${stack_fmt(fastener.engagement_mm)} mm of a ${stack_fmt(fastener.length_mm)} mm screw")
+        }
+        match fastener.kind {
+            FastenerKind.Bolt | FastenerKind.Screw => {
+                if fastener.torque_nm <= 0.0 {
+                    warnings.push("${path}: fastener '${fastener.name}' has no torque")
+                }
+            }
+            _ => ()
+        }
+        if fastener.references.len() == 0 {
+            warnings.push("${path}: fastener '${fastener.name}' has no references")
+        }
+        match fastener.part {
+            Option.None => warnings.push("${path}: fastener '${fastener.name}' has no PartMeta")
+            Option.Some(_) => ()
+        }
+    }
+    let seen_ports: Vec<str> = []
+    for port in c.ports {
+        if arr_has(seen_ports, port.name) {
+            warnings.push("${path}: duplicate port name '${port.name}'")
+        } else {
+            seen_ports.push(port.name.clone())
+        }
+    }
+    let seen_fits: Vec<str> = []
+    for fit in c.fits {
+        if arr_has(seen_fits, fit.name) {
+            warnings.push("${path}: duplicate fit name '${fit.name}'")
+        } else {
+            seen_fits.push(fit.name.clone())
+        }
+        if fit.min_mm > fit.max_mm {
+            warnings.push("${path}: fit '${fit.name}' has min > max")
+        } else if fit.nominal_mm < fit.min_mm || fit.nominal_mm > fit.max_mm {
+            warnings.push("${path}: fit '${fit.name}' nominal ${stack_fmt(fit.nominal_mm)} mm is outside [${stack_fmt(fit.min_mm)}, ${stack_fmt(fit.max_mm)}] mm")
+        }
+    }
+    if !self_covered {
+        for body in c.bodies {
+            match body.part {
+                Option.None => warnings.push("${path}: body '${body.name}' has no PartMeta")
+                Option.Some(_) => ()
+            }
+        }
+    }
+    for att in c.attachments {
+        let child_covered = if att.bom_external { false } else { self_covered }
+        collect_assembly_checks(att.child, "${path}/${att.child.name}", child_covered, mut warnings)
+    }
+}
+
+/// Hardware, BOM, fit, and print-bed warnings over the component tree.
+pub fn Component.assembly_checks(c: Component, bed: PrintBedSpec) -> Vec<str> {
+    let warnings: Vec<str> = []
+    collect_assembly_checks(c, c.name, false, mut warnings)
+    for part in c.printable_parts() {
+        match part.bbox_mm() {
+            Option.Some((w, d, h)) => {
+                if !bed.fits(w, d, h) {
+                    warnings.push("${c.name}: printable part '${part.part_number}' bbox ${part.bbox_label()} mm exceeds the print bed ${bed.describe()} mm")
+                }
+            }
+            Option.None => ()
+        }
+    }
+    warnings
+}

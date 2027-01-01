@@ -197,6 +197,14 @@ pub fn Profile2D.add_hole(move p: Profile2D, move hole: Loop2) -> Profile2D {
     Profile2D { outer: p.outer, holes }
 }
 
+pub fn Profile2D.add_holes(move p: Profile2D, move holes: Vec<Loop2>) -> Profile2D {
+    let out = p
+    for h in move holes {
+        out = out.add_hole(h)
+    }
+    out
+}
+
 /// Add a circular hole centered at `(x, y)` with diameter `diam`.
 pub fn Profile2D.with_hole_circle(move p: Profile2D, x: f64, y: f64, diam: f64) -> Profile2D {
     if diam <= 0.0 {

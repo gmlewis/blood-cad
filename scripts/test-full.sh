@@ -86,6 +86,29 @@ fi
 if blood run bracket.main -- --view --headless 2> /dev/null; then
     echo "expected --view/--headless conflict" >&2; exit 1
 fi
+blood run templates/starter -- --audit > "$tmp/audit.txt" 2> "$tmp/audit.err"
+grep -q "=== audit ===" "$tmp/audit.txt"
+grep -q "starter-plate/plate" "$tmp/audit.txt"
+! grep -q "ISO-10303-21" "$tmp/audit.txt"
+grep -q "audit: 0 error(s)" "$tmp/audit.err"
+blood run templates/starter -- --holes > "$tmp/holes.txt" 2> "$tmp/holes.err"
+grep -q "=== holes ===" "$tmp/holes.txt"
+grep -q "(0.0, 0.0, -4.0)" "$tmp/holes.txt"
+! grep -q "ISO-10303-21" "$tmp/holes.txt"
+grep -q "holes: 0 error(s)" "$tmp/holes.err"
+if blood run bracket.main -- --audit 2> /dev/null; then
+    echo "expected --audit to be rejected for raw designs" >&2; exit 1
+fi
+blood run templates/starter -- --check > "$tmp/check.out" 2> "$tmp/check.err"
+test ! -s "$tmp/check.out"
+grep -q "warning:" "$tmp/check.err"
+blood run flange.main -- --print-parts "$tmp/printable" > /dev/null 2>&1
+test -f "$tmp/printable/FLANGE-90.step"
+grep -q "ISO-10303-21" "$tmp/printable/FLANGE-90.step"
+grep -q '"part_number","description","quantity"' "$tmp/printable/print-list.csv"
+grep -q '"FLANGE-90"' "$tmp/printable/print-list.csv"
+grep -q "gmlewis/cad/provenance@1" "$tmp/printable/provenance.json"
+test ! -f "$tmp/printable/HUB-50.step" || true
 
 echo "== studios"
 blood run gearbox_studio.main -- --info

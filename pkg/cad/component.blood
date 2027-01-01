@@ -45,6 +45,10 @@ pub struct Component {
     pub attachments: Vec<Attachment>
     pub robot_name: Option<str>
     pub part: Option<PartMeta>
+    pub fasteners: Vec<Fastener>
+    pub ports: Vec<Port>
+    pub fits: Vec<Fit>
+    pub stack_chain: Option<StackChain>
     pub loops: Vec<urdf.LoopConstraint>
 }
 
@@ -75,6 +79,10 @@ pub fn Component.new(move name: str) -> Component {
         attachments: []
         robot_name: .None
         part: .None
+        fasteners: []
+        ports: []
+        fits: []
+        stack_chain: Option.None
         loops: []
     }
 }

@@ -1,0 +1,100 @@
+namespace cad
+
+/// Converts a CAD RGB color to a URDF RGBA color with an optional alpha.
+pub fn rgb_to_rgba(c: geom.Rgb, a: f64) -> geom.Rgba {
+    geom.Rgba.new(c.r, c.g, c.b, a)
+}
+
+/// Converts a URDF RGBA color to a CAD RGB color, dropping alpha.
+pub fn rgba_to_rgb(c: geom.Rgba) -> geom.Rgb {
+    geom.Rgb.new(c.r, c.g, c.b)
+}
+
+/// Converts a URDF rotation matrix to a CAD rotation matrix (the matrix itself is identical).
+pub fn urdf_to_step_matrix(m: geom.Mat3) -> geom.Mat3 { m }
+
+/// Converts a CAD rotation matrix to a URDF rotation matrix.
+pub fn step_to_urdf_matrix(m: geom.Mat3) -> geom.Mat3 { m }
+
+/// Converts a URDF transform (meters) to a CAD transform (millimeters).
+pub fn urdf_to_step_transform(t: geom.Transform) -> geom.Transform {
+    geom.Transform {
+        rot: t.rot
+        trans: geom.Vec3 { x: t.trans.x * 1000.0, y: t.trans.y * 1000.0, z: t.trans.z * 1000.0 }
+    }
+}
+
+/// Converts a CAD transform (millimeters) to a URDF transform (meters).
+pub fn step_to_urdf_transform(t: geom.Transform) -> geom.Transform {
+    geom.Transform {
+        rot: t.rot
+        trans: geom.Vec3 { x: t.trans.x / 1000.0, y: t.trans.y / 1000.0, z: t.trans.z / 1000.0 }
+    }
+}
+
+/// Applies a CAD transform (millimeters) to a scene node by composing it with
+/// the node's own placement.
+pub fn transform_scene_node(move node: brep.SceneNode, xform_mm: geom.Transform) -> brep.SceneNode {
+    brep.SceneNode { placement: xform_mm.compose(node.placement), ..node }
+}
+
+/// Applies a URDF transform (meters) to a scene node.
+pub fn transform_scene_node_urdf(move node: brep.SceneNode, urdf_xform: geom.Transform) -> brep.SceneNode {
+    transform_scene_node(node, urdf_to_step_transform(urdf_xform))
+}
+
+/// Builds a cuboid whose geometric center is at the origin.
+pub fn centered_cuboid_node(
+    sx_mm: f64, sy_mm: f64, sz_mm: f64, move name: str, color: geom.Rgb,
+) -> brep.SceneNode {
+    brep.Shape.box(sx_mm, sy_mm, sz_mm).with_name(name).with_color(color)
+}
+
+/// Builds a cylinder whose geometric center is at the origin, axis along Z.
+pub fn centered_cylinder_node(
+    diameter_mm: f64, length_mm: f64, move name: str, color: geom.Rgb,
+) -> brep.SceneNode {
+    brep.Shape.cylinder(diameter_mm, length_mm).with_name(name).with_color(color)
+}
+
+/// Builds a hollow tube whose geometric center is at the origin, axis along Z.
+pub fn centered_tube_node(
+    outer_diam_mm: f64,
+    inner_diam_mm: f64,
+    length_mm: f64,
+    move name: str,
+    color: geom.Rgb,
+) -> brep.SceneNode {
+    let outer = brep.Shape.cylinder(outer_diam_mm, length_mm).with_name(name).with_color(color)
+    if inner_diam_mm > 0.0 {
+        let inner = brep.Shape.cylinder(inner_diam_mm, length_mm * 1.25).with_name("inner")
+        outer.cut_with(inner)
+    } else {
+        outer
+    }
+}
+
+/// Builds an extruded profile whose geometric center is at the origin along Z.
+pub fn centered_extruded_profile_node(
+    outer: Vec<geom.Vec2>,
+    height_mm: f64,
+    holes: Vec<Vec<geom.Vec2>>,
+    move name: str,
+    color: geom.Rgb,
+) -> brep.SceneNode {
+    let profile = sketch.Profile2D.new(sketch.Loop2.polygon(outer))
+    for h in holes {
+        profile = profile.add_hole(sketch.Loop2.polygon(h))
+    }
+    brep.Shape.extruded_between(profile, geom.Plane.XY, -height_mm * 0.5, height_mm * 0.5)
+        .with_name(name)
+        .with_color(color)
+}
+
+/// Builds a URDF transform from a millimeter/degree origin.
+pub fn urdf_transform_from_mm_deg(
+    x_mm: f64, y_mm: f64, z_mm: f64, rx_deg: f64, ry_deg: f64, rz_deg: f64,
+) -> geom.Transform {
+    let o = urdf.Origin.from_mm_deg(x_mm, y_mm, z_mm, rx_deg, ry_deg, rz_deg)
+    o.to_transform()
+}

@@ -33,6 +33,9 @@ pub fn help_text(prog: str, description: str, default_name: str) -> str {
     s.push("  --plan <path|->        Write ordered assembly plan ('-' for stdout)\n")
     s.push("  --inspect-json         Print the inspection JSON summary\n")
     s.push("  --analyze              Print static mass and torque analysis\n")
+    s.push("  --audit                Print every body's world bounding box and mass\n")
+    s.push("  --holes                Print the world position of every profile hole\n")
+    s.push("  --check                Print assembly and hardware warnings to stderr\n")
     s.push("  --mass                 Print total mass and center of mass\n")
     s.push("  --info                 Print structure summary and inspection JSON\n")
     s.push("  --posed-parts <dir>    Write one world-posed STEP per link into <dir>\n")
@@ -292,6 +295,7 @@ fn render_png_design(
 
 fn plan_has_prints(plan: OutputPlan, is_design: bool) -> bool {
     if plan.info { return true }
+    if plan.audit || plan.holes || plan.check { return true }
     if !is_design && (plan.inspect_json || plan.analyze || plan.mass) { return true }
     false
 }
@@ -346,6 +350,28 @@ fn run_inner(
     if plan.info {
         std.sys.Stdio.write_out(comp.summary_text())?
         std.sys.Stdio.write_out(comp.inspect_json())?
+    }
+    let check_errors = 0u64
+    if plan.audit {
+        let report = comp.audit_report("", Map.new<str, f64>())
+        std.sys.Stdio.write_out("=== audit ===\n${report.text}\n")?
+        std.sys.Stdio.eprintln("audit: ${report.errors} error(s), ${report.warnings} advisory")
+        check_errors += report.errors
+    }
+    if plan.holes {
+        let report = comp.hole_report("", 0.6, Map.new<str, f64>())
+        std.sys.Stdio.write_out("=== holes ===\n${report.text}\n")?
+        std.sys.Stdio.eprintln("holes: ${report.errors} error(s), ${report.warnings} advisory")
+        check_errors += report.errors
+    }
+    if plan.check {
+        for w in comp.assembly_checks(cad.PrintBedSpec.default()) {
+            std.sys.Stdio.eprintln("warning: ${w}")
+        }
+    }
+    if check_errors > 0 {
+        emit_error(plan.json_errors, "design checks found ${check_errors} error(s)")
+        return 1
     }
     let errors: Vec<str> = []
     let chord = plan.chord
@@ -411,12 +437,17 @@ fn run_inner(
     }
     if plan.print_parts_dir != "" {
         std.sys.Fs.make_dir_all(plan.print_parts_dir)?
-        let model = comp.compile()
-        for l in model.links {
-            let p = std.path.join(plan.print_parts_dir, "${l.name}.step")
-            let n = comp.write_link_step(l.name, p)?
+        for part in comp.printable_parts() {
+            let file_name = "${cad.sanitize_part_number(part.part_number)}.step"
+            let p = std.path.join(plan.print_parts_dir, file_name)
+            let n = part.design.write_step(p)?
             std.sys.Stdio.eprintln("wrote ${p}: ${n} bytes")
         }
+        let csv_path = std.path.join(plan.print_parts_dir, "print-list.csv")
+        write_text_output(csv_path, comp.print_list_csv(cad.PrintBedSpec.default()))?
+        let prov = "{\n  \"schema\": \"gmlewis/cad/provenance@1\",\n  \"component\": ${geom.json_escape(comp.display_name())},\n  \"version\": ${geom.json_escape(cad.get_version())}\n}\n"
+        let prov_path = std.path.join(plan.print_parts_dir, "provenance.json")
+        write_text_output(prov_path, prov)?
     }
     if plan.view_requested {
         ensure_dir_for_file(plan.view_path)?

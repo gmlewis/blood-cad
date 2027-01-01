@@ -10,6 +10,9 @@ pub struct OutputPlan {
     pub analyze: bool
     pub mass: bool
     pub info: bool
+    pub audit: bool
+    pub holes: bool
+    pub check: bool
     pub step_path: str
     pub assembly_step_path: str
     pub assembly_instanced_path: str
@@ -208,6 +211,9 @@ pub fn parse_cli_args(args: Vec<str>, default_name: str, is_design: bool) -> Par
     let do_analyze = false
     let do_mass = false
     let do_info = false
+    let do_audit = false
+    let do_holes = false
+    let do_check = false
     let step_path = ""
     let assembly_step_path = ""
     let assembly_instanced_path = ""
@@ -411,7 +417,15 @@ pub fn parse_cli_args(args: Vec<str>, default_name: str, is_design: bool) -> Par
             bake_path = p
             out_requested = true
             i += 2
-        } else if a == "--check" || a == "--audit" || a == "--holes" || a == "--collisions" {
+        } else if a == "--audit" || a == "--holes" || a == "--check" {
+            if is_design {
+                return ParseOutcome.Usage { message: "option '$a' is not supported for raw brep.Design examples" }
+            }
+            if a == "--audit" { do_audit = true }
+            if a == "--holes" { do_holes = true }
+            if a == "--check" { do_check = true }
+            i += 1
+        } else if a == "--collisions" {
             if is_design {
                 return ParseOutcome.Usage { message: "option '$a' is not supported for raw brep.Design examples" }
             }
@@ -582,7 +596,7 @@ pub fn parse_cli_args(args: Vec<str>, default_name: str, is_design: bool) -> Par
         png_requested || svg_requested || sheet_requested || urdf_path != "" ||
         bom_path != "" || plan_path != "" || gltf_path != "" || bpy_path != "" ||
         print_parts_dir != "" || posed_parts_dir != "" || inspect_json_path != "" ||
-        do_inspect || do_analyze || do_mass || do_info
+        do_inspect || do_analyze || do_mass || do_info || do_audit || do_holes || do_check
     if headless && !view_requested && step_path == "" && !no_step_output && !other_output {
         step_path = "/tmp/${name}.step"
     }
@@ -596,6 +610,9 @@ pub fn parse_cli_args(args: Vec<str>, default_name: str, is_design: bool) -> Par
             analyze: do_analyze,
             mass: do_mass,
             info: do_info,
+            audit: do_audit,
+            holes: do_holes,
+            check: do_check,
             step_path: step_path.clone(),
             assembly_step_path: assembly_step_path.clone(),
             assembly_instanced_path: assembly_instanced_path.clone(),

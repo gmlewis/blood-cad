@@ -60,9 +60,12 @@ provenance), `--svg [path]`, `--sheet`/`--svg-sheet [path]`, `--png [path]` (ali
 outputs report `wrote <path>: N bytes` on stderr. `blood run` requires `--` before program
 options; use `./run-example.sh <example> [flags]` as a convenience wrapper. Component-only
 flags: `--assembly`/`--assembly-step`, `--assembly-instanced`, `--exploded`, `--urdf`/`-u`,
-`--bom <path|->`, `--plan <path|->`, `--inspect-json`, `--analyze`, `--mass`,
-`--posed-parts <dir>`, `--print-parts <dir>`. `--step` writes a flat design STEP; `--assembly`
-writes the AP242 multi-product hierarchy.
+`--bom <path|->`, `--plan <path|->`, `--inspect-json`, `--analyze`, `--mass`, `--audit`,
+`--holes`, `--check`, `--posed-parts <dir>`, `--print-parts <dir>`. `--step` writes a flat design STEP;
+`--assembly` writes the AP242 multi-product hierarchy. `--audit` reports every body's world
+bounding box/mass, stale placeholder inertials, and floating bodies; `--holes` reports every
+extruded-profile hole's world entry/exit centers, containment errors, and thin walls. Both
+suppress default STEP stdout and exit 1 on errors (`design checks found N error(s)`).
 
 ## Choose your layer
 

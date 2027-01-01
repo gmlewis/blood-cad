@@ -316,3 +316,670 @@ test "bom skips internal children but counts external children of a part compone
     assert bom.unassigned == 0
     assert std.f64.abs(bom.total_cost_usd - 11.5) < 1.0e-9
 }
+
+fn audit_test_plate_node(move name: str, move holes: Vec<sketch.Loop2>) -> brep.SceneNode {
+    let outer = sketch.Loop2.polygon([
+        geom.Vec2 { x: 0.0, y: 0.0 }, geom.Vec2 { x: 40.0, y: 0.0 },
+        geom.Vec2 { x: 40.0, y: 30.0 }, geom.Vec2 { x: 0.0, y: 30.0 },
+    ])
+    let profile = sketch.Profile2D.new(outer).add_holes(move holes)
+    brep.Shape.extruded_between(profile, geom.Plane.XY, 0.0, 3.0)
+        .with_name(name)
+        .rotate_x(-90.0)
+        .translate(5.0, 20.0, -10.0)
+}
+
+fn audit_test_plate(name: str) -> BodyPart needs { kernel.Solidcore } fails { kernel.Error } {
+    let holes: Vec<sketch.Loop2> = [
+        sketch.Loop2.circle(geom.Vec2 { x: 10.0, y: 15.0 }, 2.0),
+    ]
+    let node = audit_test_plate_node(name.clone(), move holes)
+    let part = BodyPart.from_node(name.clone(), node, geom.Density.petg())?
+    part
+}
+
+test "audit_report lists world bounds and accepts real inertials" {
+    provide { kernel.Solidcore } {
+        let plate = audit_test_plate("plate")?
+        let comp = Component.new("base")
+            .add_body(BodyPart.box_mm("block", 20.0, 20.0, 10.0).at(0.0, 0.0, 5.0))
+            .add_body(plate)
+        let report = comp.audit_report("", Map.new<str, f64>())
+        assert report.errors == 0
+        assert report.text.contains("base/plate")
+        let bodies = comp.audit_bodies(Map.new<str, f64>())
+        let found: Vec<BodyAudit> = []
+        for b in bodies {
+            if b.body == "plate" {
+                found.push(b.clone())
+            }
+        }
+        assert found.len() == 1
+        let a = found[0]
+        assert std.f64.abs(a.min.x - 5.0) < 1.0e-6
+        assert std.f64.abs(a.max.x - 45.0) < 1.0e-6
+        assert std.f64.abs(a.min.y - 20.0) < 1.0e-6
+        assert std.f64.abs(a.max.y - 23.0) < 1.0e-6
+        assert std.f64.abs(a.min.z + 40.0) < 1.0e-6
+        assert std.f64.abs(a.max.z + 10.0) < 1.0e-6
+        assert a.mass_kg * 1000.0 > 4.0 && a.mass_kg * 1000.0 < 4.8
+    }
+}
+
+test "audit_report flags a body that kept a placeholder inertia" {
+    provide { kernel.Solidcore } {
+        let node = audit_test_plate_node("stale", [])
+        let placeholder = BodyPart.box_mm("stale", 1.0, 1.0, 1.0).with_density(geom.Density.petg())
+        let stale = BodyPart { body: node, ..placeholder }
+        let comp = Component.new("base").add_body(stale)
+        let report = comp.audit_report("", Map.new<str, f64>())
+        assert report.errors == 1
+        assert report.text.contains("stale placeholder inertia: base/stale")
+    }
+}
+
+test "audit_report advises on bodies that touch nothing" {
+    provide { kernel.Solidcore } {
+        let comp = Component.new("base")
+            .add_body(BodyPart.box_mm("block", 20.0, 20.0, 10.0))
+            .add_body(BodyPart.box_mm("floater", 4.0, 4.0, 4.0).at(50.0, 0.0, 0.0))
+        let report = comp.audit_report("", Map.new<str, f64>())
+        assert report.errors == 0
+        assert report.warnings == 2
+        assert report.text.contains("floating?): base/floater")
+    }
+}
+
+test "audit_neighbors lists bodies within a radius of a named body" {
+    provide { kernel.Solidcore } {
+        let comp = Component.new("base")
+            .add_body(BodyPart.box_mm("spring", 5.0, 5.0, 5.0).at(2.5, 0.0, 0.0))
+            .add_body(BodyPart.box_mm("tab", 5.0, 5.0, 5.0).at(8.5, 0.0, 0.0))
+            .add_body(BodyPart.box_mm("far", 5.0, 5.0, 5.0).at(42.5, 0.0, 0.0))
+        let report = comp.audit_neighbors("spring", 2.0, Map.new<str, f64>())
+        assert report.errors == 0
+        assert report.text.contains("1.0 mm  base/tab")
+        assert !report.text.contains("base/far")
+        assert comp.audit_neighbors("nope", 2.0, Map.new<str, f64>()).errors == 1
+    }
+}
+
+test "hole_report prints world centers and rejects a hole outside its plate" {
+    provide { kernel.Solidcore } {
+        let good = audit_test_plate("good_plate")?
+        let comp = Component.new("base")
+            .add_body(BodyPart.box_mm("block", 20.0, 20.0, 10.0).at(0.0, 0.0, 5.0))
+            .add_body(good)
+        let holes = comp.profile_holes(Map.new<str, f64>())
+        assert holes.len() == 1
+        let hole = holes[0]
+        assert std.f64.abs(hole.from.x - 15.0) < 0.01
+        assert std.f64.abs(hole.from.y - 20.0) < 0.01
+        assert std.f64.abs(hole.from.z + 25.0) < 0.01
+        assert std.f64.abs(hole.to.y - 23.0) < 0.01
+        assert std.f64.abs(hole.width_mm - 4.0) < 0.05
+        let report = comp.hole_report("", 0.6, Map.new<str, f64>())
+        assert report.errors == 0
+        assert report.text.contains("good_plate")
+        assert report.text.contains("(15.0, 20.0, -25.0)")
+        let bad_holes: Vec<sketch.Loop2> = [sketch.Loop2.circle(geom.Vec2 { x: 40.0, y: 15.0 }, 2.0)]
+        let bad_node = brep.Shape.extruded_between(
+            sketch.Profile2D.new(sketch.Loop2.polygon([
+                geom.Vec2 { x: 0.0, y: 0.0 }, geom.Vec2 { x: 40.0, y: 0.0 },
+                geom.Vec2 { x: 40.0, y: 30.0 }, geom.Vec2 { x: 0.0, y: 30.0 },
+            ])).add_holes(move bad_holes),
+            geom.Plane.XY, 0.0, 3.0,
+        ).with_name("bad_plate")
+        let placeholder = BodyPart.box_mm("bad_plate", 40.0, 30.0, 3.0).with_density(geom.Density.petg())
+        let bad = BodyPart { body: bad_node, ..placeholder }
+        let bad_comp = Component.new("base").add_body(bad)
+        let bad_report = bad_comp.hole_report("", 0.6, Map.new<str, f64>())
+        assert bad_report.errors == 1
+        assert bad_report.text.contains("another hole: base/bad_plate")
+    }
+}
+
+test "hole_report includes round_bore alongside bolt circle holes" {
+    let s = sketch.Sketch2D.rounded_rect(80.0, 50.0, 6.0)
+        .with_hole_circle(0.0, 0.0, 12.0)
+        .with_bolt_circle(0.0, 0.0, 4, 30.0, 5.4, 45.0)
+    let plate = BodyPart.extruded_sketch_centered_mm("plate", s, geom.Plane.XY, 8.0)
+    let comp = Component.new("starter").add_body(plate)
+    let holes = comp.profile_holes(Map.new<str, f64>())
+    assert holes.len() == 5
+    let has_bore = false
+    let m5_count = 0u64
+    for hole in holes {
+        if std.f64.abs(hole.width_mm - 12.0) < 0.05 &&
+            std.f64.abs(hole.from.x) < 0.01 && std.f64.abs(hole.from.y) < 0.01 {
+            has_bore = true
+        } else if std.f64.abs(hole.width_mm - 5.4) < 0.05 {
+            m5_count += 1
+        }
+    }
+    assert has_bore
+    assert m5_count == 4
+    let report = comp.hole_report("", 0.6, Map.new<str, f64>())
+    assert report.errors == 0
+    assert report.text.contains("12.0")
+}
+
+test "comma lists repeat the last value" {
+    match parse_double_list("1.0, 2.0", 4, "module") {
+        Result.Ok { value } => {
+            assert value.len() == 4
+            assert value[0] == 1.0
+            assert value[1] == 2.0
+            assert value[2] == 2.0
+            assert value[3] == 2.0
+        }
+        Result.Err { .. } => assert false
+    }
+    match parse_int_list(" 12 , 20 ", 3, "sunTeeth") {
+        Result.Ok { value } => {
+            assert value.len() == 3
+            assert value[0] == 12
+            assert value[1] == 20
+            assert value[2] == 20
+        }
+        Result.Err { .. } => assert false
+    }
+    match parse_string_list("FR8-2RS, 608", 3, "planetBearing") {
+        Result.Ok { value } => {
+            assert value.len() == 3
+            assert value[0] == "FR8-2RS"
+            assert value[1] == "608"
+            assert value[2] == "608"
+        }
+        Result.Err { .. } => assert false
+    }
+}
+
+test "comma lists reject empty and malformed values" {
+    match parse_double_list("", 2, "module") {
+        Result.Ok { .. } => assert false
+        Result.Err { error } => assert error.contains("needs at least one value")
+    }
+    match parse_double_list("1.0, nope", 2, "module") {
+        Result.Ok { .. } => assert false
+        Result.Err { error } => assert error.contains("expects comma-separated numbers")
+    }
+    match parse_int_list("1, 2.5", 2, "sunTeeth") {
+        Result.Ok { .. } => assert false
+        Result.Err { error } => assert error.contains("expects comma-separated integers")
+    }
+    match parse_string_list(" , ", 2, "planetBearing") {
+        Result.Ok { .. } => assert false
+        Result.Err { .. } => assert true
+    }
+}
+
+test "supplier links parse comments, fields, and costs" {
+    let text = "# a comment\nBEARING-X | Amazon | https://example.com/bearing | exact bearing | 3.50\n\nSHORT | only-two-fields\nNO-COST | McMaster-Carr | https://example.com/shaft | cut to length\n"
+    let links = parse_supplier_links(text)
+    assert links.len() == 2
+    assert links[0].part_number == "BEARING-X"
+    assert links[0].supplier == "Amazon"
+    assert links[0].supplier_url == "https://example.com/bearing"
+    assert links[0].notes == "exact bearing"
+    match links[0].unit_cost_usd {
+        Option.Some(cost) => assert std.f64.abs(cost - 3.5) < 1.0e-9
+        Option.None => assert false
+    }
+    assert links[1].part_number == "NO-COST"
+    match links[1].unit_cost_usd {
+        Option.Some(_) => assert false
+        Option.None => assert true
+    }
+}
+
+test "merge_supplier_links overlays example values over catalog defaults" {
+    let defaults = parse_supplier_links("M4 | CatalogCo | https://catalog.example/4 | catalog default | 1.0\nM3 | CatalogCo | https://catalog.example/3 | catalog default | 0.5\n")
+    let overrides = parse_supplier_links("M4 | ExampleCo |  | example note | 2.0\nM5 | ExampleCo | https://example.example/5 | only here | 3.0\n")
+    let merged = merge_supplier_links(defaults, overrides)
+    assert merged.len() == 3
+    let m4 = supplier_link_for(merged, "M4")
+    match m4 {
+        Option.Some(link) => {
+            assert link.supplier == "ExampleCo"
+            assert link.supplier_url == "https://catalog.example/4"
+            assert link.notes == "example note"
+            match link.unit_cost_usd {
+                Option.Some(cost) => assert std.f64.abs(cost - 2.0) < 1.0e-9
+                Option.None => assert false
+            }
+        }
+        Option.None => assert false
+    }
+    match supplier_link_for(merged, "M3") {
+        Option.Some(link) => assert link.supplier == "CatalogCo"
+        Option.None => assert false
+    }
+    match supplier_link_for(merged, "M5") {
+        Option.Some(link) => assert link.supplier_url == "https://example.example/5"
+        Option.None => assert false
+    }
+}
+
+test "print bed spec parses, describes, and fits" {
+    let bed = match PrintBedSpec.parse("220x220x250") {
+        Option.Some(b) => b
+        Option.None => { assert false; PrintBedSpec.default() }
+    }
+    assert bed.describe() == "220x220x250"
+    assert bed.fits(100.0, 100.0, 100.0)
+    assert !bed.fits(230.0, 100.0, 100.0)
+    match PrintBedSpec.parse("nope") {
+        Option.Some(_) => assert false
+        Option.None => assert true
+    }
+    match PrintBedSpec.parse("220x0x250") {
+        Option.Some(_) => assert false
+        Option.None => assert true
+    }
+    let big = PrintBedSpec.new(400.0, 300.0, 500.0)
+    assert big.describe() == "400x300x500"
+    let meta = PartMeta.new("P-1").with_print_bed_orient(PrintBedOrient.rotate_deg(-90.0, 0.0, 0.0))
+    match meta.print_bed_orient {
+        PrintBedOrient.RotateDeg { rx, .. } => assert rx == -90.0
+        _ => assert false
+    }
+    assert PartMeta.new("P-2").print_bed_orient is PrintBedOrient.AutoFlatLargestFace
+}
+
+test "component fasteners collect and supplier links apply throughout" {
+    let screw = PartMeta.new("SCREW-M3x12").with_supplier("generic", "https://example.com/screw")
+    let comp = Component.new("base")
+        .add_body(BodyPart.box_mm("plate", 20.0, 20.0, 5.0)
+            .with_part(PartMeta.new("PLATE-1").with_supplier("in-house", "")))
+        .add_fastener(Fastener.new("bolts", FastenerKind.Screw)
+            .with_thread("M3").with_length_mm(12.0).with_engagement_mm(6.0)
+            .with_quantity(4).with_torque_nm(1.2)
+            .with_references(["plate"]).with_part(screw))
+    let rows: Vec<(str, Fastener)> = []
+    collect_fasteners(comp, comp.name, mut rows)
+    assert rows.len() == 1
+    assert rows[0].1.thread == "M3"
+    assert rows[0].1.quantity == 4
+    let links = parse_supplier_links("SCREW-M3x12 | ExampleCo |  |  | 0.5\nPLATE-1 | Override | https://plate.example |  | \n")
+    let updated = comp.with_supplier_links(links)
+    assert updated.fasteners[0].part is Option.Some(_)
+    match updated.fasteners[0].part.clone() {
+        Option.Some(meta) => {
+            assert meta.supplier == "ExampleCo"
+            assert meta.supplier_url == "https://example.com/screw"
+            assert meta.unit_cost_usd == 0.5
+        }
+        Option.None => assert false
+    }
+    match updated.bodies[0].part {
+        Option.Some(meta) => assert meta.supplier == "Override"
+        Option.None => assert false
+    }
+}
+
+fn printable_vertical_plate(orient: PrintBedOrient) -> Component {
+    let profile: Vec<geom.Vec2> = [
+        geom.Vec2 { x: -50.0, y: -50.0 }, geom.Vec2 { x: 50.0, y: -50.0 },
+        geom.Vec2 { x: 50.0, y: 50.0 }, geom.Vec2 { x: -50.0, y: 50.0 },
+    ]
+    Component.new("plate").add_body(
+        BodyPart.extruded_profile_mm("plate_body", profile, 8.0, [])
+            .with_density(geom.Density.pla())
+            .rotated(90.0, 0.0, 0.0)
+            .with_part(PartMeta.new("PLATE-V")
+                .with_description("vertical plate").with_material("PLA").with_process("print")
+                .with_print_bed_orient(orient)),
+    )
+}
+
+fn printable_box_component(part_number: str, sx: f64, sy: f64, sz: f64) -> Component {
+    let name = std.text.ascii_lower_str(part_number)
+    Component.new(name.clone()).add_body(
+        BodyPart.box_mm("${name}_body", sx, sy, sz)
+            .with_density(geom.Density.pla())
+            .with_part(PartMeta.new(part_number.clone())
+                .with_description("printed box").with_material("PLA").with_process("print")),
+    )
+}
+
+fn printable_test_bbox(design: brep.Design) -> (f64, f64, f64, f64, f64, f64) {
+    match printable_design_ext(design) {
+        Option.Some((min, max)) => (min.x, max.x, min.y, max.y, min.z, max.z)
+        Option.None => (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    }
+}
+
+test "printable parts auto-orient flat on the print bed" {
+    let comp = printable_vertical_plate(PrintBedOrient.AutoFlatLargestFace)
+    let parts = comp.printable_parts()
+    assert parts.len() == 1
+    let (x0, x1, y0, y1, z0, z1) = printable_test_bbox(parts[0].design.clone())
+    assert std.f64.abs(z0) < 1.0e-6
+    assert std.f64.abs(z1 - 8.0) < 1.0e-6
+    assert std.f64.abs((x0 + x1) * 0.5) < 1.0e-6
+    assert std.f64.abs((y0 + y1) * 0.5) < 1.0e-6
+}
+
+test "explicit print bed rotation lays the plate flat" {
+    let comp = printable_vertical_plate(PrintBedOrient.rotate_deg(-90.0, 0.0, 0.0))
+    let parts = comp.printable_parts()
+    let (x0, x1, y0, y1, z0, z1) = printable_test_bbox(parts[0].design.clone())
+    assert std.f64.abs(z0) < 1.0e-6
+    assert std.f64.abs(z1 - 8.0) < 1.0e-6
+    assert std.f64.abs((x0 + x1) * 0.5) < 1.0e-6
+    assert std.f64.abs((y0 + y1) * 0.5) < 1.0e-6
+}
+
+test "keep-as-is still normalizes z and centers xy" {
+    let comp = printable_vertical_plate(PrintBedOrient.KeepAsIs)
+    let parts = comp.printable_parts()
+    let (x0, x1, y0, y1, z0, z1) = printable_test_bbox(parts[0].design.clone())
+    assert std.f64.abs(z0) < 1.0e-6
+    assert std.f64.abs(z1 - 100.0) < 1.0e-6
+    assert std.f64.abs((x0 + x1) * 0.5) < 1.0e-6
+    assert std.f64.abs((y0 + y1) * 0.5) < 1.0e-6
+}
+
+test "print list reports size, bed fit, mass, and time" {
+    let bed = PrintBedSpec.new(220.0, 220.0, 250.0)
+    let fits = printable_box_component("FITS-1", 100.0, 80.0, 10.0)
+    let csv = fits.print_list_csv(bed)
+    assert csv.contains("100.0x80.0x10.0")
+    assert csv.contains("\"YES\"")
+    assert csv.contains("19.8")
+    assert csv.contains("23.8")
+    let big = printable_box_component("BIG-1", 260.0, 80.0, 10.0)
+    let big_csv = big.print_list_csv(bed)
+    assert big_csv.contains("260.0x80.0x10.0")
+    assert big_csv.contains("\"NO\"")
+}
+
+test "printable parts exclude purchased and include fabricated" {
+    let comp = Component.new("base")
+        .add_body(BodyPart.box_mm("motor_body", 20.0, 20.0, 10.0)
+            .with_part(PartMeta.new("MOTOR-1").with_process("purchased")))
+        .add_body(BodyPart.box_mm("plate_body", 20.0, 20.0, 5.0)
+            .with_part(PartMeta.new("PLATE-1").with_description("printed plate")
+                .with_material("PLA").with_process("print")))
+    let parts = comp.printable_parts()
+    assert parts.len() == 1
+    assert parts[0].part_number == "PLATE-1"
+    assert parts[0].design.nodes.len() == 1
+    assert parts[0].design.nodes[0].name == "plate_body"
+    let line = comp.print_settings_line("PLATE-1", "print")
+    match line {
+        Option.Some(text) => {
+            assert text.contains("layer_height_mm=0.20")
+            assert text.contains("infill_pct=20")
+            assert text.contains("nozzle_mm=0.4")
+            assert text.contains("support=tree")
+            assert text.contains("maker=base")
+        }
+        Option.None => assert false
+    }
+    match comp.print_settings_line("MOTOR-1", "purchased") {
+        Option.Some(_) => assert false
+        Option.None => assert true
+    }
+}
+
+test "fabrication predicate matches process names and sanitizes part numbers" {
+    assert is_fabricated_part(PartMeta.new("P").with_process("3D print"))
+    assert is_fabricated_part(PartMeta.new("P").with_process("CNC"))
+    assert is_fabricated_part(PartMeta.new("P").with_process("cut"))
+    assert !is_fabricated_part(PartMeta.new("P").with_process("purchased"))
+    assert !is_fabricated_part(PartMeta.new("P"))
+    assert sanitize_part_number("PLATE 1/left") == "PLATE-1-left"
+}
+
+test "sourcing and fastener csv include supplier links and torque" {
+    let comp = Component.new("base")
+        .add_body(BodyPart.box_mm("plate", 20.0, 20.0, 5.0)
+            .with_part(PartMeta.new("PLATE-1").with_description("printed plate")
+                .with_supplier("in-house", "")))
+        .add_fastener(Fastener.new("bolts", FastenerKind.Screw)
+            .with_thread("M3").with_length_mm(12.0).with_engagement_mm(6.0)
+            .with_quantity(4).with_torque_nm(1.2)
+            .with_references(["plate"])
+            .with_part(PartMeta.new("SCREW-M3x12").with_supplier("generic", "https://example.com/screw")))
+    let sourcing = comp.sourcing_csv()
+    assert sourcing.starts_with("\"part_number\",\"description\",\"quantity\",\"supplier\",\"supplier_url\",\"unit_cost_usd\",\"total_cost_usd\"\n")
+    assert sourcing.contains("PLATE-1")
+    assert sourcing.contains("SCREW-M3x12")
+    assert sourcing.contains("https://example.com/screw")
+    let fasteners = comp.fastener_table_csv()
+    assert fasteners.starts_with("\"component\",\"name\",\"kind\",\"thread\",\"length_mm\",\"engagement_mm\",\"quantity\",\"torque_nm\",\"references\",\"part_number\"\n")
+    assert fasteners.contains("\"base\",\"bolts\",\"screw\",\"M3\",\"12\",\"6\",4,\"1.2\",\"plate\",\"SCREW-M3x12\"")
+}
+
+test "inspect json lists printable parts with bbox and mass" {
+    let comp = printable_box_component("FITS-1", 100.0, 80.0, 10.0)
+    let json = comp.inspect_json()
+    assert json.contains("\"printable_parts\": [\n    {\"part_number\": \"FITS-1\"")
+    assert json.contains("\"process\": \"print\"")
+    assert json.contains("\"bbox_mm\": [100, 80, 10]")
+    assert json.contains("\"fits_bed\": true")
+    assert json.contains("\"est_mass_g\": 19.8")
+}
+
+fn stack_up_fixture() -> Component {
+    Component.new("stack")
+        .add_fit(Fit.new("bore", FitClass.Clearance).with_nominal_mm(10.02).with_range(10.00, 10.04))
+        .add_fit(Fit.new("pin", FitClass.Clearance).with_nominal_mm(10.01).with_range(9.96, 10.06))
+        .add_fit(Fit.new("spacer", FitClass.Nominal).with_nominal_mm(5.00).with_range(4.99, 5.01))
+        .add_fit(Fit.new("washer", FitClass.Transition).with_nominal_mm(1.44).with_range(1.40, 1.48))
+}
+
+test "stack up reports per-gap half ranges and both totals" {
+    let half_ranges: Vec<f64> = [0.02, 0.05, 0.01, 0.04]
+    let expected_worst_case = 0.12
+    let expected_rss = std.f64.sqrt(0.0046)
+    let names: Vec<str> = ["bore", "pin", "spacer", "washer"]
+    let stack = stack_up_fixture()
+        .with_stack_chain(names, Option.Some(0.15))
+        .stack_up()
+    let gaps = stack.gaps
+    assert gaps.len() == 4
+    assert gaps[0].name == "bore"
+    assert gaps[1].name == "pin"
+    assert gaps[2].name == "spacer"
+    assert gaps[3].name == "washer"
+    assert stack.errors.len() == 0
+    for i in 0..gaps.len() {
+        let gap = gaps[i]
+        assert std.f64.abs(gap.half_range_mm - half_ranges[i]) < 1.0e-12
+    }
+    assert std.f64.abs(gaps[0].nominal_mm - 10.02) < 1.0e-12
+    assert std.f64.abs(stack.worst_case_mm - expected_worst_case) < 1.0e-12
+    assert std.f64.abs(stack.rss_mm - expected_rss) < 1.0e-9
+    assert stack.rss_mm < stack.worst_case_mm
+    match stack.limit_mm {
+        Option.Some(limit) => assert std.f64.abs(limit - 0.15) < 1.0e-12
+        Option.None => assert false
+    }
+    assert stack.ok
+}
+
+test "stack up fails the verdict when the worst case exceeds the limit" {
+    let names: Vec<str> = ["bore", "pin", "spacer", "washer"]
+    let stack = stack_up_fixture()
+        .with_stack_chain(names, Option.Some(0.10))
+        .stack_up()
+    assert std.f64.abs(stack.worst_case_mm - 0.12) < 1.0e-12
+    assert stack.worst_case_mm > 0.10
+    assert !stack.ok
+}
+
+test "stack up reports a missing or inverted fit instead of a silent zero" {
+    let names: Vec<str> = ["good", "missing", "inverted"]
+    let comp = Component.new("broken_stack")
+        .add_fit(Fit.new("good", FitClass.Clearance).with_nominal_mm(10.00).with_range(9.98, 10.02))
+        .add_fit(Fit.new("inverted", FitClass.Interference).with_nominal_mm(5.03).with_range(5.06, 5.00))
+        .with_stack_chain(names, Option.None)
+    let stack = comp.stack_up()
+    assert stack.gaps.len() == 1
+    assert stack.gaps[0].name == "good"
+    assert stack.errors.len() == 2
+    let mentions_missing = false
+    let mentions_inverted = false
+    for e in stack.errors {
+        if e.contains("missing") { mentions_missing = true }
+        if e.contains("inverted") { mentions_inverted = true }
+    }
+    assert mentions_missing
+    assert mentions_inverted
+    assert std.f64.abs(stack.worst_case_mm - 0.02) < 1.0e-12
+    assert std.f64.abs(stack.rss_mm - 0.02) < 1.0e-12
+    assert !stack.ok
+}
+
+test "stack up without a declared chain reports nothing" {
+    let stack = stack_up_fixture().stack_up()
+    assert stack.gaps.len() == 0
+    assert stack.errors.len() == 0
+    match stack.limit_mm {
+        Option.Some(_) => assert false
+        Option.None => assert true
+    }
+    assert stack.worst_case_mm == 0.0
+    assert stack.rss_mm == 0.0
+    assert stack.ok
+}
+
+test "assembly checks flag hardware problems" {
+    let comp = Component.new("bad")
+        .add_body(BodyPart.box_mm("plain_body", 10.0, 10.0, 10.0))
+        .add_fastener(Fastener.new("short_bolt", FastenerKind.Screw)
+            .with_thread("M3").with_length_mm(8.0).with_engagement_mm(10.0)
+            .with_quantity(1).with_torque_nm(1.0).with_references(["plain_body"]))
+        .add_port(Port.new("power", PortKind.Power))
+        .add_port(Port.new("power", PortKind.Signal))
+        .add_fit(Fit.new("loose", FitClass.Clearance)
+            .with_nominal_mm(10.0).with_range(4.0, 6.0))
+    let warnings = comp.assembly_checks(PrintBedSpec.default())
+    let has_engages = false
+    let has_no_meta = false
+    let has_dup_port = false
+    let has_outside = false
+    for w in warnings {
+        if w.contains("engages") { has_engages = true }
+        if w.contains("has no PartMeta") { has_no_meta = true }
+        if w.contains("duplicate port name") { has_dup_port = true }
+        if w.contains("is outside") { has_outside = true }
+    }
+    assert has_engages
+    assert has_no_meta
+    assert has_dup_port
+    assert has_outside
+}
+
+test "print list bed fit warnings match print bed" {
+    let bed = PrintBedSpec.new(220.0, 220.0, 250.0)
+    let fits = printable_box_component("FITS-1", 100.0, 80.0, 10.0)
+    assert fits.assembly_checks(bed).len() == 0
+    let big = printable_box_component("BIG-1", 260.0, 80.0, 10.0)
+    let warnings = big.assembly_checks(bed)
+    assert warnings.len() == 1
+    assert warnings[0].contains("exceeds the print bed")
+}
+
+test "bom aggregates parts, fasteners, and internal children" {
+    let body_part = PartMeta.new("BODY-1").with_description("body").with_material("6061-T6")
+        .with_process("CNC").with_cost_usd(2.0)
+    let child_part = PartMeta.new("CHILD-1").with_description("child").with_cost_usd(5.0)
+    let fastener_part = PartMeta.new("SCREW-M3x10").with_description("screw").with_cost_usd(0.5)
+    let motor_part = PartMeta.new("MOTOR-1").with_description("motor").with_cost_usd(10.0)
+    let rotor = Component.new("rotor").add_body(BodyPart.box_mm("rotor_body", 5.0, 5.0, 5.0))
+    let motor = Component.new("motor")
+        .add_body(BodyPart.box_mm("motor_body", 20.0, 20.0, 20.0))
+        .with_part(motor_part)
+        .attach_internal("rotor_joint", "origin", rotor, "origin", JointSpec.fixed())
+    let external = Component.new("external").add_body(
+        BodyPart.box_mm("external_body", 5.0, 5.0, 5.0).with_part(child_part))
+    let root = Component.new("root")
+        .add_body(BodyPart.box_mm("root_body", 10.0, 10.0, 10.0).with_part(body_part))
+        .add_body(BodyPart.box_mm("plain_body", 5.0, 5.0, 5.0))
+        .add_fastener(Fastener.new("bolts", FastenerKind.Screw)
+            .with_thread("M3").with_length_mm(10.0).with_quantity(2).with_part(fastener_part))
+        .attach("motor_mount", "origin", motor, "origin", JointSpec.fixed())
+        .attach("external_mount", "origin", external, "origin", JointSpec.fixed())
+    let bom = root.bom()
+    assert bom.unassigned == 1
+    let body_qty = 0u64
+    let child_qty = 0u64
+    let screw_qty = 0u64
+    let motor_qty = 0u64
+    for line in bom.lines {
+        if line.part_number == "BODY-1" { body_qty = line.quantity }
+        if line.part_number == "CHILD-1" { child_qty = line.quantity }
+        if line.part_number == "SCREW-M3x10" { screw_qty = line.quantity }
+        if line.part_number == "MOTOR-1" { motor_qty = line.quantity }
+    }
+    assert body_qty == 1
+    assert child_qty == 1
+    assert screw_qty == 2
+    assert motor_qty == 1
+    let csv = root.to_bom_csv()
+    assert csv.contains("part_number")
+    assert csv.contains("BODY-1")
+    assert csv.contains("UNASSIGNED")
+}
+
+test "centered primitive nodes are symmetric about the origin" {
+    let gray = geom.Rgb.gray()
+    let box = centered_cuboid_node(20.0, 40.0, 60.0, "cuboid", gray)
+    let e = node_ext(box)
+    assert std.f64.abs(e.lo.x + 10.0) < 1.0e-9 && std.f64.abs(e.hi.x - 10.0) < 1.0e-9
+    assert std.f64.abs(e.lo.y + 20.0) < 1.0e-9 && std.f64.abs(e.hi.y - 20.0) < 1.0e-9
+    assert std.f64.abs(e.lo.z + 30.0) < 1.0e-9 && std.f64.abs(e.hi.z - 30.0) < 1.0e-9
+    let cyl = centered_cylinder_node(20.0, 50.0, "cylinder", gray)
+    let ce = node_ext(cyl)
+    assert std.f64.abs(ce.lo.z + 25.0) < 1.0e-9 && std.f64.abs(ce.hi.z - 25.0) < 1.0e-9
+    let tube = centered_tube_node(20.0, 10.0, 12.0, "tube", gray)
+    let te = node_ext(tube)
+    assert std.f64.abs(te.lo.z + 6.0) < 1.0e-9 && std.f64.abs(te.hi.z - 6.0) < 1.0e-9
+    let outer: Vec<geom.Vec2> = [
+        geom.Vec2 { x: -5.0, y: -10.0 }, geom.Vec2 { x: 5.0, y: -10.0 },
+        geom.Vec2 { x: 5.0, y: 10.0 }, geom.Vec2 { x: -5.0, y: 10.0 },
+    ]
+    let ext = centered_extruded_profile_node(outer, 8.0, [], "extrusion", gray)
+    let ee = node_ext(ext)
+    assert std.f64.abs(ee.lo.z + 4.0) < 1.0e-9 && std.f64.abs(ee.hi.z - 4.0) < 1.0e-9
+}
+
+test "color round trip and transform conversions" {
+    let rgb = geom.Rgb.new(0.25, 0.5, 0.75)
+    let rgba = rgb_to_rgba(rgb, 0.5)
+    assert std.f64.abs(rgba.r - 0.25) < 1.0e-9
+    assert std.f64.abs(rgba.a - 0.5) < 1.0e-9
+    let back = rgba_to_rgb(rgba)
+    assert std.f64.abs(back.r - 0.25) < 1.0e-9
+    assert std.f64.abs(back.g - 0.5) < 1.0e-9
+    assert std.f64.abs(back.b - 0.75) < 1.0e-9
+    let t = urdf_transform_from_mm_deg(100.0, -200.0, 300.0, 0.0, 0.0, 90.0)
+    let p = urdf_to_step_transform(t).apply_point(geom.Vec3.zero())
+    assert std.f64.abs(p.x - 100.0) < 1.0e-9
+    assert std.f64.abs(p.y + 200.0) < 1.0e-9
+    assert std.f64.abs(p.z - 300.0) < 1.0e-9
+    let u = step_to_urdf_transform(urdf_to_step_transform(t))
+    assert std.f64.abs(u.trans.x - 0.1) < 1.0e-9
+    assert std.f64.abs(u.trans.y + 0.2) < 1.0e-9
+    assert std.f64.abs(u.trans.z - 0.3) < 1.0e-9
+    let m = geom.Mat3.from_euler_deg(0.3, -0.4, 0.5)
+    let mb = step_to_urdf_matrix(urdf_to_step_matrix(m))
+    assert std.f64.abs(mb.m00 - m.m00) < 1.0e-12
+    assert std.f64.abs(mb.m12 - m.m12) < 1.0e-12
+    assert std.f64.abs(mb.m22 - m.m22) < 1.0e-12
+}
+
+test "transform scene node applies urdf pose" {
+    let node = centered_cuboid_node(2.0, 4.0, 6.0, "cuboid", geom.Rgb.gray())
+    let t = urdf_transform_from_mm_deg(100.0, -200.0, 300.0, 0.0, 0.0, 90.0)
+    let moved = transform_scene_node_urdf(node, t)
+    let e = node_ext(moved)
+    assert std.f64.abs(e.lo.x - 98.0) < 1.0e-6
+    assert std.f64.abs(e.hi.x - 102.0) < 1.0e-6
+    assert std.f64.abs(e.lo.y + 201.0) < 1.0e-6
+    assert std.f64.abs(e.hi.y + 199.0) < 1.0e-6
+}

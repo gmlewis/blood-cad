@@ -1,0 +1,229 @@
+namespace cad
+
+/// A per-part purchasing override, typically loaded from an example's
+/// `supplier-links.txt`. Empty fields keep the component's existing value.
+pub struct SupplierLink {
+    pub part_number: str
+    pub supplier: str
+    pub supplier_url: str
+    pub notes: str
+    pub unit_cost_usd: Option<f64>
+}
+
+/// Creates a supplier-link override; empty fields and missing costs are
+/// ignored when applied via `Component.with_supplier_links`.
+pub fn SupplierLink.new(move part_number: str, move supplier: str) -> SupplierLink {
+    SupplierLink { part_number, supplier, supplier_url: "", notes: "", unit_cost_usd: Option.None }
+}
+
+pub fn SupplierLink.with_supplier_url(move s: SupplierLink, move supplier_url: str) -> SupplierLink {
+    SupplierLink { supplier_url, ..s }
+}
+
+pub fn SupplierLink.with_notes(move s: SupplierLink, move notes: str) -> SupplierLink {
+    SupplierLink { notes, ..s }
+}
+
+pub fn SupplierLink.with_cost_usd(move s: SupplierLink, unit_cost_usd: f64) -> SupplierLink {
+    SupplierLink { unit_cost_usd: Option.Some(unit_cost_usd), ..s }
+}
+
+fn extend_repeating_last_f64(values: Vec<f64>, count: u64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let last = values[values.len() - 1]
+    for i in 0..count {
+        if i < values.len() {
+            out.push(values[i])
+        } else {
+            out.push(last)
+        }
+    }
+    out
+}
+
+fn extend_repeating_last_i64(values: Vec<i64>, count: u64) -> Vec<i64> {
+    let out: Vec<i64> = []
+    let last = values[values.len() - 1]
+    for i in 0..count {
+        if i < values.len() {
+            out.push(values[i])
+        } else {
+            out.push(last)
+        }
+    }
+    out
+}
+
+fn extend_repeating_last_str(values: Vec<str>, count: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let last = values[values.len() - 1].clone()
+    for i in 0..count {
+        if i < values.len() {
+            out.push(values[i].clone())
+        } else {
+            out.push(last.clone())
+        }
+    }
+    out
+}
+
+/// Parses a comma-separated double list and extends it to `count` entries by
+/// repeating the last value.
+pub fn parse_double_list(text: str, count: u64, label: str) -> Result<Vec<f64>, str> {
+    let values: Vec<f64> = []
+    for raw in text.split(",") {
+        let item = raw.trim()
+        if item == "" {
+            continue
+        }
+        let value = try {
+            std.num.parse_f64(item)?
+        } catch {
+            std.Malformed { .. } => return Result.Err { error: "--${label} expects comma-separated numbers; got '${item}'" }
+        }
+        values.push(value)
+    }
+    if values.len() == 0 {
+        return Result.Err { error: "--${label} needs at least one value" }
+    }
+    Result.Ok { value: extend_repeating_last_f64(values, count) }
+}
+
+/// Parses a comma-separated integer list and extends it to `count` entries by
+/// repeating the last value.
+pub fn parse_int_list(text: str, count: u64, label: str) -> Result<Vec<i64>, str> {
+    let values: Vec<i64> = []
+    for raw in text.split(",") {
+        let item = raw.trim()
+        if item == "" {
+            continue
+        }
+        let value = try {
+            std.num.parse_i64(item)?
+        } catch {
+            std.Malformed { .. } => return Result.Err { error: "--${label} expects comma-separated integers; got '${item}'" }
+            std.Overflow { .. } => return Result.Err { error: "--${label} expects comma-separated integers; got '${item}'" }
+        }
+        values.push(value)
+    }
+    if values.len() == 0 {
+        return Result.Err { error: "--${label} needs at least one value" }
+    }
+    Result.Ok { value: extend_repeating_last_i64(values, count) }
+}
+
+/// Parses a comma-separated string list and extends it to `count` entries by
+/// repeating the last value.
+pub fn parse_string_list(text: str, count: u64, label: str) -> Result<Vec<str>, str> {
+    let values: Vec<str> = []
+    for raw in text.split(",") {
+        let item = raw.trim()
+        if item == "" {
+            continue
+        }
+        values.push(item.clone())
+    }
+    if values.len() == 0 {
+        return Result.Err { error: "--${label} needs at least one value" }
+    }
+    Result.Ok { value: extend_repeating_last_str(values, count) }
+}
+
+/// Parses a pipe-separated supplier-link file.
+///
+/// Format: `part_number | supplier | supplier_url | notes | unit_cost_usd`.
+/// Blank lines and lines starting with `#` are ignored, as are lines with
+/// fewer than three fields. An unparsable cost becomes `None`.
+pub fn parse_supplier_links(text: str) -> Vec<SupplierLink> {
+    let out: Vec<SupplierLink> = []
+    for raw_line in text.split("\n") {
+        let line = raw_line.trim()
+        if line == "" || line.starts_with("#") {
+            continue
+        }
+        let fields: Vec<str> = []
+        for field in line.split("|") {
+            fields.push(field.trim().clone())
+        }
+        if fields.len() < 3 {
+            continue
+        }
+        let cost: Option<f64> = if fields.len() > 4 && fields[4] != "" {
+            try {
+                Option.Some(std.num.parse_f64(fields[4])?)
+            } catch {
+                std.Malformed { .. } => Option.None
+            }
+        } else {
+            Option.None
+        }
+        let supplier = if fields.len() > 1 { fields[1].clone() } else { "" }
+        let supplier_url = if fields.len() > 2 { fields[2].clone() } else { "" }
+        let notes = if fields.len() > 3 { fields[3].clone() } else { "" }
+        let link = SupplierLink.new(fields[0].clone(), supplier).with_supplier_url(supplier_url).with_notes(notes)
+        let link = match cost {
+            Option.Some(c) => link.with_cost_usd(c)
+            Option.None => link
+        }
+        out.push(link)
+    }
+    out
+}
+
+fn merge_supplier_link(base: SupplierLink, over: SupplierLink) -> SupplierLink {
+    let supplier = if over.supplier == "" { base.supplier.clone() } else { over.supplier.clone() }
+    let supplier_url = if over.supplier_url == "" { base.supplier_url.clone() } else { over.supplier_url.clone() }
+    let notes = if over.notes == "" { base.notes.clone() } else { over.notes.clone() }
+    let cost = match over.unit_cost_usd {
+        Option.Some(c) => Option.Some(c)
+        Option.None => base.unit_cost_usd
+    }
+    SupplierLink { part_number: base.part_number.clone(), supplier, supplier_url, notes, unit_cost_usd: cost }
+}
+
+/// Merges shared supplier-link defaults with per-example overrides.
+pub fn merge_supplier_links(defaults: Vec<SupplierLink>, overrides: Vec<SupplierLink>) -> Vec<SupplierLink> {
+    let out: Vec<SupplierLink> = []
+    for link in defaults {
+        match supplier_link_for(overrides, link.part_number) {
+            Option.Some(over) => out.push(merge_supplier_link(link, over))
+            Option.None => out.push(link.clone())
+        }
+    }
+    for link in overrides {
+        match supplier_link_for(defaults, link.part_number) {
+            Option.Some(_) => ()
+            Option.None => out.push(link.clone())
+        }
+    }
+    out
+}
+
+/// Applies purchasing-link overrides throughout this component tree. Existing
+/// values are kept when a link leaves a field empty.
+pub fn Component.with_supplier_links(move c: Component, links: Vec<SupplierLink>) -> Component {
+    let bodies: Vec<BodyPart> = []
+    for body in move c.bodies {
+        bodies.push(match body.part.clone() {
+            Option.Some(meta) => BodyPart { part: Option.Some(with_supplier_link(meta, links)), ..body }
+            Option.None => body
+        })
+    }
+    let fasteners: Vec<Fastener> = []
+    for fastener in move c.fasteners {
+        fasteners.push(match fastener.part.clone() {
+            Option.Some(meta) => Fastener { part: Option.Some(with_supplier_link(meta, links)), ..fastener }
+            Option.None => fastener
+        })
+    }
+    let part: Option<PartMeta> = match c.part.clone() {
+        Option.Some(meta) => Option.Some(with_supplier_link(meta, links))
+        Option.None => Option.None
+    }
+    let attachments: Vec<Attachment> = []
+    for att in move c.attachments {
+        let child = att.child.with_supplier_links(links)
+        attachments.push(Attachment { child, ..att })
+    }
+    Component { bodies, fasteners, part, attachments, ..c }
+}

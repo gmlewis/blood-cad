@@ -352,7 +352,7 @@ test "help text lists every supported flag" {
         "--assembly-instanced", "--exploded", "--stl", "--3mf", "--svg", "--sheet", "--svg-sheet",
         "--png", "--png-view", "--size", "--chord", "--deflection", "--view", "--headless",
         "--no-open", "--gltf", "--urdf", "--bpy", "--blender", "--bom", "--plan", "--inspect-json",
-        "--analyze", "--mass", "--info", "--posed-parts", "--print-parts", "--verbose",
+        "--analyze", "--audit", "--holes", "--check", "--mass", "--info", "--posed-parts", "--print-parts", "--verbose",
         "--release", "--json-errors", "--help"] {
         assert h.contains(flag)
     }
@@ -388,5 +388,42 @@ test "3mf archive is a zip with model and provenance entries" {
         assert text.contains("3D/3dmodel.model")
         assert text.contains("Metadata/provenance.json")
         assert text.contains("_rels/.rels")
+    }
+}
+
+test "args: --audit and --holes and --check parse and reject raw designs" {
+    let args: Vec<str> = ["--audit", "--holes"]
+    match parse_cli_args(args, "demo", false) {
+        ParseOutcome.Ok { plan } => {
+            assert plan.audit
+            assert plan.holes
+        }
+        _ => assert false
+    }
+    let dargs: Vec<str> = ["--audit"]
+    match parse_cli_args(dargs, "demo", true) {
+        ParseOutcome.Usage { message } => assert message.contains("not supported for raw brep.Design")
+        _ => assert false
+    }
+    let dargs2: Vec<str> = ["--holes"]
+    match parse_cli_args(dargs2, "demo", true) {
+        ParseOutcome.Usage { message } => assert message.contains("not supported for raw brep.Design")
+        _ => assert false
+    }
+}
+
+test "args: --check parses and suppresses default step" {
+    let args: Vec<str> = ["--check"]
+    match parse_cli_args(args, "demo", false) {
+        ParseOutcome.Ok { plan } => {
+            assert plan.check
+            assert !plan.audit
+        }
+        _ => assert false
+    }
+    let dargs: Vec<str> = ["--check"]
+    match parse_cli_args(dargs, "demo", true) {
+        ParseOutcome.Usage { message } => assert message.contains("not supported for raw brep.Design")
+        _ => assert false
     }
 }

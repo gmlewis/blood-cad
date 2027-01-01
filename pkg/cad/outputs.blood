@@ -131,15 +131,15 @@ struct BomAcc {
     unassigned: u64
 }
 
-fn bom_add(mut acc: BomAcc, move meta: PartMeta) {
-    if meta.bom_quantity == 0 {
+fn bom_add_qty(mut acc: BomAcc, move meta: PartMeta, quantity: u64) {
+    if quantity == 0 {
         return
     }
     let n = acc.lines.len()
     for i in 0..n {
         if acc.lines[i].part_number == meta.part_number {
             let line = acc.lines[i].clone()
-            let qty = line.quantity + meta.bom_quantity
+            let qty = line.quantity + quantity
             acc.lines[i] = BomLine {
                 quantity: qty
                 total_cost_usd: round2(line.unit_cost_usd * qty.to_f64())
@@ -152,14 +152,14 @@ fn bom_add(mut acc: BomAcc, move meta: PartMeta) {
     acc.lines.push(BomLine {
         part_number: meta.part_number
         description: meta.description
-        quantity: meta.bom_quantity
+        quantity
         supplier: meta.supplier
         supplier_url: meta.supplier_url
         material: meta.material
         process: meta.process
         finish: meta.finish
         unit_cost_usd: unit
-        total_cost_usd: round2(unit * meta.bom_quantity.to_f64())
+        total_cost_usd: round2(unit * quantity.to_f64())
         notes: meta.notes
     })
 }
@@ -171,14 +171,26 @@ fn bom_collect(c: Component, skip_bodies: bool, mut acc: BomAcc) {
     }
     if !skip_bodies {
         match c.part.clone() {
-            .Some(p) => bom_add(mut acc, p),
+            .Some(p) => {
+                let q = p.bom_quantity
+                bom_add_qty(mut acc, p, q)
+            },
             .None => {
                 for b in c.bodies.clone() {
                     match b.part.clone() {
-                        .Some(p) => bom_add(mut acc, p)
+                        .Some(p) => {
+                let q = p.bom_quantity
+                bom_add_qty(mut acc, p, q)
+            }
                         .None => acc.unassigned += 1
                     }
                 }
+            }
+        }
+        for f in c.fasteners.clone() {
+            match f.part.clone() {
+                .Some(p) => bom_add_qty(mut acc, p, f.quantity)
+                .None => acc.unassigned += f.quantity
             }
         }
     }
@@ -490,7 +502,38 @@ pub fn Component.inspect_json(c: Component) -> str {
         s.push("\n")
     }
     s.push("  ],\n")
-    s.push("  \"printable_parts\": [],\n")
+    let pp_parts = c.printable_parts()
+    if pp_parts.len() == 0 {
+        s.push("  \"printable_parts\": [],\n")
+    } else {
+        let pp_map = Map.new<str, PrintablePart>()
+        for pp in pp_parts {
+            pp_map.insert(pp.part_number.clone(), pp.clone())
+        }
+        s.push("  \"printable_parts\": [\n")
+        let pp_bed = PrintBedSpec.default()
+        let pp_written: u64 = 0
+        for line in bom.lines.clone() {
+            if line.process == "purchased" {
+                continue
+            }
+            match pp_map.lookup(line.part_number.clone()) {
+                Option.Some(part) => {
+                    if pp_written > 0 { s.push(",\n") }
+                    s.push("    {\"part_number\": ${geom.json_escape(line.part_number)}, \"quantity\": ${line.quantity}, \"process\": ${geom.json_escape(line.process)}, \"bbox_mm\": ")
+                    match part.bbox_mm() {
+                        Option.Some((w, d, h)) => s.push("[${geom.fmt_num(w)}, ${geom.fmt_num(d)}, ${geom.fmt_num(h)}]")
+                        Option.None => s.push("null")
+                    }
+                    s.push(", \"fits_bed\": ${part.fits_bed(pp_bed)}, \"est_mass_g\": ${geom.fmt_num(part.est_mass_g(line))}}")
+                    pp_written += 1
+                }
+                Option.None => ()
+            }
+        }
+        if pp_written > 0 { s.push("\n") }
+        s.push("  ],\n")
+    }
     s.push("  \"interference_summary\": {\"collisions\": 0, \"contacts\": 0, \"fits\": 0, \"indeterminate\": 0, \"pairs\": [], \"min_clearance_mm\": null},\n")
     s.push("  \"bom\": {\"lines\": ${bom.lines.len()}, \"purchased\": ${purchased}, \"estimated_cost_usd\": ${geom.fmt_num(purchased_cost)}},\n")
     s.push("  \"views\": [\"iso\", \"front\", \"left\", \"top\", \"exploded\"],\n")

@@ -1,0 +1,378 @@
+namespace cad
+
+/// One placed solid of a compiled component, measured in the assembled (world) frame.
+pub struct BodyAudit {
+    pub link: str
+    pub body: str
+    pub part_number: str
+    pub min: geom.Vec3
+    pub max: geom.Vec3
+    pub mass_kg: f64
+    pub solid_mass_kg: f64
+}
+
+/// A finished check: the text to print and how many problems it found.
+pub struct CheckReport {
+    pub text: str
+    pub errors: u64
+    pub warnings: u64
+}
+
+/// Smallest allowed ratio of inertial mass to measured shape mass before a body's inertial
+/// is reported as a stale placeholder.
+pub const AuditMinInertiaRatio: f64 = 0.05
+/// Ratio above which the audit advises that the inertial is heavier than the measured shape.
+pub const AuditMaxInertiaRatio: f64 = 1.02
+/// Bounding-box gap (mm) below which two bodies count as touching for the support check.
+pub const AuditContactGapMm: f64 = 0.02
+
+/// One through-hole of an extruded profile, measured in the assembled (world) frame.
+pub struct HoleInfo {
+    pub link: str
+    pub body: str
+    pub index: u64
+    pub from: geom.Vec3
+    pub to: geom.Vec3
+    pub width_mm: f64
+    pub length_mm: f64
+    pub wall_mm: f64
+}
+
+fn audit_num(value: f64) -> str {
+    let v = value + 0.0
+    let tenths = std.f64.round(std.f64.abs(v) * 10.0)
+    let whole = std.f64.floor(tenths / 10.0).to_i64()
+    let digit = (tenths % 10.0).to_i64()
+    let sign = if v < 0.0 { "-" } else { "" }
+    "${sign}${whole}.${digit}"
+}
+
+fn audit_pad(text: str, width: u64) -> str {
+    let out = ""
+    if text.len() < width {
+        for _ in 0..(width - text.len()) {
+            out.push(" ")
+        }
+    }
+    out.push(text)
+    out
+}
+
+fn audit_fmt(value: f64) -> str {
+    audit_pad(audit_num(value), 7)
+}
+
+fn audit_span(lo: f64, hi: f64) -> str {
+    "[${audit_fmt(lo)},${audit_fmt(hi)}]"
+}
+
+fn audit_label(label: str, width: u64) -> str {
+    let room = label.len() + 1
+    audit_pad(label, if width > room { width } else { room })
+}
+
+fn audit_max(a: f64, b: f64) -> f64 {
+    if a > b { a } else { b }
+}
+
+fn audit_gap(a: BodyAudit, b: BodyAudit) -> f64 {
+    let gx = audit_max(audit_max(a.min.x - b.max.x, b.min.x - a.max.x), 0.0)
+    let gy = audit_max(audit_max(a.min.y - b.max.y, b.min.y - a.max.y), 0.0)
+    let gz = audit_max(audit_max(a.min.z - b.max.z, b.min.z - a.max.z), 0.0)
+    std.f64.sqrt(gx * gx + gy * gy + gz * gz)
+}
+
+fn posed_link_worlds_mm(model: CompiledModel, joint_positions: Map<str, f64>) -> Map<str, geom.Transform> {
+    let robot = model.to_robot()
+    let fk = robot.forward_kinematics(joint_positions)
+    let worlds = Map.new<str, geom.Transform>()
+    for link in model.links {
+        let world = match fk.lookup(link.name.clone()) {
+            Option.Some(t) => geom.Transform {
+                rot: t.rot
+                trans: geom.Vec3 { x: t.trans.x * 1000.0, y: t.trans.y * 1000.0, z: t.trans.z * 1000.0 }
+            }
+            Option.None => link.world
+        }
+        worlds.insert(link.name.clone(), world)
+    }
+    worlds
+}
+
+/// List every body of every compiled link with its world-frame bounding box and mass.
+pub fn Component.audit_bodies(
+    c: Component, joint_positions: Map<str, f64>,
+) -> Vec<BodyAudit> needs { kernel.Solidcore } {
+    let model = c.compile()
+    let worlds = posed_link_worlds_mm(model, joint_positions)
+    let out: Vec<BodyAudit> = []
+    for link in model.links {
+        let world = worlds.lookup(link.name.clone()) ?? geom.Transform.identity()
+        for body in link.bodies {
+            let local = node_ext(body.body)
+            let world_ext = transformed_box_aabb(world, local.lo, local.hi)
+            let min = if world_ext.has { world_ext.lo } else { geom.Vec3.zero() }
+            let max = if world_ext.has { world_ext.hi } else { geom.Vec3.zero() }
+            let volume: f64 = try {
+                body.body.volume_mm3()?
+            } catch {
+                kernel.Error { .. } => 0.0
+            }
+            let part_number = match body.part.clone() {
+                Option.Some(meta) => meta.part_number
+                Option.None => ""
+            }
+            out.push(BodyAudit {
+                link: link.name.clone()
+                body: body.name.clone()
+                part_number
+                min
+                max
+                mass_kg: body.inertial.mass
+                solid_mass_kg: volume * 1.0e-9 * body.density.kg_per_m3
+            })
+        }
+    }
+    out
+}
+
+fn audit_matches(a: BodyAudit, filter: str) -> bool {
+    filter == "" || a.link.contains(filter) || a.body.contains(filter) ||
+    a.part_number.contains(filter)
+}
+
+fn same_audit_body(a: BodyAudit, b: BodyAudit) -> bool {
+    a.link == b.link && a.body == b.body
+}
+
+/// Print every body's world bounding box and mass and check for placeholder inertials and
+/// bodies that touch nothing.
+pub fn Component.audit_report(
+    c: Component, filter: str, joint_positions: Map<str, f64>,
+) -> CheckReport needs { kernel.Solidcore } {
+    let all = c.audit_bodies(joint_positions)
+    let text = "link                     body                                    x range          y range          z range        mass g\n"
+    for a in all {
+        if !audit_matches(a, filter) {
+            continue
+        }
+        text.push(audit_label(a.link, 24))
+        text.push(audit_label(a.body, 40))
+        text.push(audit_span(a.min.x, a.max.x))
+        text.push("  ")
+        text.push(audit_span(a.min.y, a.max.y))
+        text.push("  ")
+        text.push(audit_span(a.min.z, a.max.z))
+        text.push("  ")
+        text.push(audit_fmt(a.mass_kg * 1000.0))
+        text.push("\n")
+    }
+    let errors = 0u64
+    let warnings = 0u64
+    for a in all {
+        if a.solid_mass_kg > 0.0 {
+            let ratio = a.mass_kg / a.solid_mass_kg
+            if ratio < AuditMinInertiaRatio {
+                errors += 1
+                text.push("ERROR stale placeholder inertia: ${a.link}/${a.body} weighs ${audit_fmt(a.mass_kg * 1000.0)} g but its shape holds ${audit_fmt(a.solid_mass_kg * 1000.0)} g; rebuild it with BodyPart::from_scene_node\n")
+            } else if ratio > AuditMaxInertiaRatio {
+                warnings += 1
+                text.push("ADVISORY inertial is heavier than the measured shape: ${a.link}/${a.body} weighs ${audit_fmt(a.mass_kg * 1000.0)} g but its shape measures ${audit_fmt(a.solid_mass_kg * 1000.0)} g\n")
+            }
+        }
+    }
+    for a in all {
+        let supported = false
+        for b in all {
+            if !same_audit_body(a, b) && audit_gap(a, b) <= AuditContactGapMm {
+                supported = true
+            }
+        }
+        if !supported {
+            warnings += 1
+            text.push("ADVISORY touches nothing (floating?): ${a.link}/${a.body} at ${audit_span(a.min.x, a.max.x)} ${audit_span(a.min.y, a.max.y)} ${audit_span(a.min.z, a.max.z)}\n")
+        }
+    }
+    CheckReport { text, errors, warnings }
+}
+
+/// List every body within `radius_mm` of a body whose link, body, or part name contains
+/// `filter`.
+pub fn Component.audit_neighbors(
+    c: Component, filter: str, radius_mm: f64, joint_positions: Map<str, f64>,
+) -> CheckReport needs { kernel.Solidcore } {
+    let all = c.audit_bodies(joint_positions)
+    let targets: Vec<BodyAudit> = []
+    for a in all {
+        if audit_matches(a, filter) {
+            targets.push(a.clone())
+        }
+    }
+    let text = ""
+    let errors = 0u64
+    if targets.len() == 0 {
+        errors = 1
+        text.push("ERROR no body matches '${filter}'\n")
+    }
+    for a in targets {
+        text.push("${a.link}/${a.body} ${audit_span(a.min.x, a.max.x)} ${audit_span(a.min.y, a.max.y)} ${audit_span(a.min.z, a.max.z)}\n")
+        for b in all {
+            let gap = audit_gap(a, b)
+            if !same_audit_body(a, b) && gap <= radius_mm {
+                let label = if b.part_number == "" {
+                    "${b.link}/${b.body}"
+                } else {
+                    "${b.link}/${b.body} (${b.part_number})"
+                }
+                text.push("    gap ${audit_fmt(gap)} mm  ${label} ${audit_span(b.min.x, b.max.x)} ${audit_span(b.min.y, b.max.y)} ${audit_span(b.min.z, b.max.z)}\n")
+            }
+        }
+    }
+    CheckReport { text, errors, warnings: 0 }
+}
+
+fn hole_loop_metrics(hole: sketch.Loop2, outer_bounds: (f64, f64, f64, f64)) -> (f64, f64, f64, f64, f64, f64) {
+    let (x0, y0, x1, y1) = hole.bounds(32)
+    let cx = (x0 + x1) * 0.5
+    let cy = (y0 + y1) * 0.5
+    let width = x1 - x0
+    let length = y1 - y0
+    let (ox0, oy0, ox1, oy1) = outer_bounds
+    let left = x0 - ox0
+    let right = ox1 - x1
+    let bottom = y0 - oy0
+    let top = oy1 - y1
+    let wall = std.f64.min(std.f64.min(left, right), std.f64.min(bottom, top))
+    (cx, cy, width, length, wall, 0.0)
+}
+
+/// List every hole of every extruded profile body with its world-frame entry and exit
+/// centers.
+pub fn Component.profile_holes(c: Component, joint_positions: Map<str, f64>) -> Vec<HoleInfo> {
+    let model = c.compile()
+    let worlds = posed_link_worlds_mm(model, joint_positions)
+    let out: Vec<HoleInfo> = []
+    for link in model.links {
+        let world = worlds.lookup(link.name.clone()) ?? geom.Transform.identity()
+        for body in link.bodies {
+            match body.body.shape.clone() {
+                brep.Shape.Extruded { profile, plane, lo, hi } => {
+                    let frame = world.compose(body.body.placement)
+                    let outer_bounds = profile.outer.bounds(32)
+                    for i in 0..profile.holes.len() {
+                        let hole = profile.holes[i].clone()
+                        let (cx, cy, width, length, wall, _) = hole_loop_metrics(hole, outer_bounds)
+                        let p0 = frame.apply_point(plane.map_point(cx, cy, lo))
+                        let p1 = frame.apply_point(plane.map_point(cx, cy, hi))
+                        out.push(HoleInfo {
+                            link: link.name.clone()
+                            body: body.name.clone()
+                            index: i
+                            from: p0
+                            to: p1
+                            width_mm: width
+                            length_mm: length
+                            wall_mm: wall
+                        })
+                    }
+                }
+                _ => ()
+            }
+        }
+    }
+    out
+}
+
+fn hole_point(p: geom.Vec3) -> str {
+    "(${audit_num(p.x)}, ${audit_num(p.y)}, ${audit_num(p.z)})"
+}
+
+fn hole_contained(hole: sketch.Loop2, outer_bounds: (f64, f64, f64, f64), others: Vec<sketch.Loop2>) -> bool {
+    let (hx0, hy0, hx1, hy1) = hole.bounds(32)
+    let (ox0, oy0, ox1, oy1) = outer_bounds
+    let eps = 1.0e-6
+    if hx0 < ox0 - eps || hy0 < oy0 - eps || hx1 > ox1 + eps || hy1 > oy1 + eps {
+        return false
+    }
+    for other in others {
+        let (bx0, by0, bx1, by1) = other.bounds(32)
+        if hx0 < bx1 - eps && hx1 > bx0 + eps && hy0 < by1 - eps && hy1 > by0 + eps {
+            return false
+        }
+    }
+    true
+}
+
+/// Print the world position of every profile hole and check profile containment and wall
+/// thickness.
+pub fn Component.hole_report(
+    c: Component, filter: str, min_wall_mm: f64, joint_positions: Map<str, f64>,
+) -> CheckReport {
+    let text = "link                                       body                                   hole  entry (mm)                    exit (mm)                     width  wall\n"
+    let errors = 0u64
+    let warnings = 0u64
+    for hole in c.profile_holes(joint_positions) {
+        let skip = filter != "" && !(hole.link.contains(filter) || hole.body.contains(filter))
+        if skip {
+            continue
+        }
+        if hole.wall_mm < min_wall_mm {
+            warnings += 1
+        }
+        text.push(audit_label(hole.link, 42))
+        text.push(audit_label(hole.body, 38))
+        text.push(audit_label("${hole.index}", 5))
+        text.push(hole_point(hole.from))
+        text.push("  ")
+        text.push(hole_point(hole.to))
+        text.push("  ")
+        text.push(audit_fmt(hole.width_mm))
+        text.push("  ")
+        text.push(audit_fmt(hole.wall_mm))
+        if hole.length_mm > hole.width_mm + 0.05 {
+            text.push("  (slot ${audit_fmt(hole.length_mm)} long)")
+        }
+        text.push("\n")
+    }
+    let model = c.compile()
+    for link in model.links {
+        for body in link.bodies {
+            match body.body.shape.clone() {
+                brep.Shape.Extruded { profile, .. } => {
+                    if filter != "" && !(link.name.contains(filter) || body.name.contains(filter)) {
+                        continue
+                    }
+                    let outer_bounds = profile.outer.bounds(32)
+                    let contained = true
+                    let min_wall = 1.0e300
+                    for i in 0..profile.holes.len() {
+                        let hole = profile.holes[i].clone()
+                        let others: Vec<sketch.Loop2> = []
+                        for j in 0..profile.holes.len() {
+                            if i != j {
+                                others.push(profile.holes[j].clone())
+                            }
+                        }
+                        if !hole_contained(hole, outer_bounds, others) {
+                            contained = false
+                        }
+                        let (_, _, _, _, wall, _) = hole_loop_metrics(hole, outer_bounds)
+                        if wall < min_wall {
+                            min_wall = wall
+                        }
+                    }
+                    let name = "${link.name}/${body.name}"
+                    if !contained {
+                        errors += 1
+                        text.push("ERROR a hole crosses the outer boundary or another hole: ${name}; move the hole inward or shrink it\n")
+                    } else if profile.holes.len() > 0 && min_wall < min_wall_mm {
+                        warnings += 1
+                        text.push("ADVISORY thin wall ${audit_fmt(min_wall)} mm around a hole in ${name} (minimum ${audit_fmt(min_wall_mm)} mm)\n")
+                    }
+                }
+                _ => ()
+            }
+        }
+    }
+    CheckReport { text, errors, warnings }
+}

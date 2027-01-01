@@ -1,0 +1,186 @@
+namespace cad
+
+/// How a printable part is oriented on the print bed.
+@derive(Copy)
+pub enum PrintBedOrient {
+    /// Keep the modeled orientation; still lift it to `z = 0` and center XY.
+    KeepAsIs
+    /// Rotate so the smallest bounding-box extent is vertical (the largest flat
+    /// face lands on the bed), then lift and center.
+    AutoFlatLargestFace
+    /// Rotate by these extrinsic XYZ Euler angles in degrees, then lift and
+    /// center.
+    RotateDeg { rx: f64, ry: f64, rz: f64 }
+}
+
+pub fn PrintBedOrient.rotate_deg(rx: f64, ry: f64, rz: f64) -> PrintBedOrient {
+    PrintBedOrient.RotateDeg { rx, ry, rz }
+}
+
+/// The printer's usable build volume in millimeters.
+@derive(Copy)
+pub struct PrintBedSpec {
+    pub width_mm: f64
+    pub depth_mm: f64
+    pub height_mm: f64
+}
+
+/// The common 220 x 220 x 250 mm desktop-printer bed.
+pub fn PrintBedSpec.default() -> PrintBedSpec {
+    PrintBedSpec { width_mm: 220.0, depth_mm: 220.0, height_mm: 250.0 }
+}
+
+pub fn PrintBedSpec.new(width_mm: f64, depth_mm: f64, height_mm: f64) -> PrintBedSpec {
+    PrintBedSpec { width_mm, depth_mm, height_mm }
+}
+
+/// Parses `WxDxH` in millimeters, returning `None` for malformed or
+/// non-positive dimensions.
+pub fn PrintBedSpec.parse(text: str) -> Option<PrintBedSpec> {
+    let parts = std.text.ascii_lower_str(text).split("x")
+    if parts.len() != 3 {
+        return Option.None
+    }
+    let values: Vec<f64> = []
+    for part in parts {
+        let value = try {
+            std.num.parse_f64(part.trim())?
+        } catch {
+            std.Malformed { .. } => return Option.None
+        }
+        if value <= 0.0 {
+            return Option.None
+        }
+        values.push(value)
+    }
+    Option.Some(PrintBedSpec { width_mm: values[0], depth_mm: values[1], height_mm: values[2] })
+}
+
+/// Returns true when the given box (millimeters) fits the bed on every axis;
+/// no rotation of the part is considered.
+pub fn PrintBedSpec.fits(b: PrintBedSpec, width_mm: f64, depth_mm: f64, height_mm: f64) -> bool {
+    width_mm <= b.width_mm && depth_mm <= b.depth_mm && height_mm <= b.height_mm
+}
+
+fn print_bed_dim(value: f64) -> str {
+    "${std.f64.round(value).to_i64()}"
+}
+
+/// Renders the bed as `WxDxH` in whole millimeters for messages and logs.
+pub fn PrintBedSpec.describe(b: PrintBedSpec) -> str {
+    "${print_bed_dim(b.width_mm)}x${print_bed_dim(b.depth_mm)}x${print_bed_dim(b.height_mm)}"
+}
+
+/// Sets the print-bed orientation on this component's part metadata and its
+/// bodies' part metadata.
+pub fn Component.with_print_bed_orient(move c: Component, orient: PrintBedOrient) -> Component {
+    let part: Option<PartMeta> = match c.part.clone() {
+        Option.Some(meta) => Option.Some(meta.with_print_bed_orient(orient))
+        Option.None => Option.None
+    }
+    let bodies: Vec<BodyPart> = []
+    for body in move c.bodies {
+        bodies.push(match body.part.clone() {
+            Option.Some(meta) => BodyPart { part: Option.Some(meta.with_print_bed_orient(orient)), ..body }
+            Option.None => body
+        })
+    }
+    Component { part, bodies, ..c }
+}
+
+/// The kind of hardware a fastener record describes.
+@derive(Copy, Show, Eq)
+pub enum FastenerKind {
+    Bolt
+    Screw
+    Nut
+    Washer
+    Insert
+}
+
+/// A fastener schedule entry: thread, length, quantity, torque, and the parts
+/// or mates it joins.
+pub struct Fastener {
+    pub name: str
+    pub kind: FastenerKind
+    pub thread: str
+    pub length_mm: f64
+    pub engagement_mm: f64
+    pub quantity: u64
+    pub torque_nm: f64
+    pub references: Vec<str>
+    pub part: Option<PartMeta>
+    pub host: str
+}
+
+pub fn Fastener.new(move name: str, kind: FastenerKind) -> Fastener {
+    Fastener {
+        name
+        kind
+        thread: ""
+        length_mm: 0.0
+        engagement_mm: 0.0
+        quantity: 1
+        torque_nm: 0.0
+        references: []
+        part: Option.None
+        host: ""
+    }
+}
+
+pub fn Fastener.with_thread(move f: Fastener, move thread: str) -> Fastener {
+    Fastener { thread, ..f }
+}
+
+pub fn Fastener.with_length_mm(move f: Fastener, length_mm: f64) -> Fastener {
+    Fastener { length_mm, ..f }
+}
+
+pub fn Fastener.with_engagement_mm(move f: Fastener, engagement_mm: f64) -> Fastener {
+    Fastener { engagement_mm, ..f }
+}
+
+pub fn Fastener.with_quantity(move f: Fastener, quantity: u64) -> Fastener {
+    Fastener { quantity, ..f }
+}
+
+pub fn Fastener.with_torque_nm(move f: Fastener, torque_nm: f64) -> Fastener {
+    Fastener { torque_nm, ..f }
+}
+
+pub fn Fastener.with_references(move f: Fastener, move references: Vec<str>) -> Fastener {
+    Fastener { references, ..f }
+}
+
+pub fn Fastener.with_part(move f: Fastener, move part: PartMeta) -> Fastener {
+    Fastener { part: Option.Some(part), ..f }
+}
+
+pub fn Fastener.with_host(move f: Fastener, move host: str) -> Fastener {
+    Fastener { host, ..f }
+}
+
+pub fn Component.add_fastener(move c: Component, move fastener: Fastener) -> Component {
+    let fasteners = c.fasteners.clone()
+    fasteners.push(fastener)
+    Component { fasteners, ..c }
+}
+
+fn fastener_kind_name(kind: FastenerKind) -> str {
+    match kind {
+        FastenerKind.Bolt => "bolt"
+        FastenerKind.Screw => "screw"
+        FastenerKind.Nut => "nut"
+        FastenerKind.Washer => "washer"
+        FastenerKind.Insert => "insert"
+    }
+}
+
+fn collect_fasteners(c: Component, path: str, mut rows: Vec<(str, Fastener)>) {
+    for fastener in c.fasteners {
+        rows.push((path.clone(), fastener.clone()))
+    }
+    for att in c.attachments {
+        collect_fasteners(att.child, "${path}/${att.child.name}", mut rows)
+    }
+}

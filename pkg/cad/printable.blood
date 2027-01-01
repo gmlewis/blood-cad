@@ -1,0 +1,574 @@
+namespace cad
+
+/// One file in a generated build package.
+pub struct BuildFile {
+    pub path: str
+    pub content: str
+}
+
+pub fn BuildFile.new(move path: str, move content: str) -> BuildFile {
+    BuildFile { path, content }
+}
+
+/// A standalone fabricated/3D-printable part: its own design in its local
+/// datum frame, without purchased motors, fasteners, bearings, or PCBs.
+pub struct PrintablePart {
+    pub part_number: str
+    pub component_name: str
+    pub meta: PartMeta
+    pub design: brep.Design
+    pub volume_mm3: f64
+    pub mass_kg: f64
+}
+
+/// Returns true when a part is fabricated in-house rather than purchased.
+pub fn is_fabricated_part(meta: PartMeta) -> bool {
+    meta.process != "" && meta.process != "purchased"
+}
+
+/// Makes a part number safe for use as a file name.
+pub fn sanitize_part_number(part_number: str) -> str {
+    part_number.replace("/", "-").replace("\\", "-").replace(" ", "-")
+}
+
+fn body_matches_part(body: BodyPart, part_number: str) -> bool {
+    match body.part {
+        Option.Some(meta) => meta.part_number == part_number || meta.part_number == ""
+        Option.None => true
+    }
+}
+
+fn design_from_bodies(
+    move name: str,
+    description: str,
+    bodies: Vec<BodyPart>,
+    part_number: str,
+) -> brep.Design {
+    let out = brep.Design.new(name).with_description(description.clone())
+    for body in bodies {
+        if body_matches_part(body, part_number) {
+            out = out.add(body.body.clone())
+        }
+    }
+    out
+}
+
+/// Bounding box `(min, max)` of every node in a design, or `None` for an
+/// empty design.
+fn printable_design_ext(design: brep.Design) -> Option<(geom.Vec3, geom.Vec3)> {
+    let first = true
+    let min = geom.Vec3.zero()
+    let max = geom.Vec3.zero()
+    for node in design.nodes {
+        let e = node_ext(node)
+        if e.has {
+            if first {
+                min = e.lo
+                max = e.hi
+                first = false
+            } else {
+                min = min.min_components(e.lo)
+                max = max.max_components(e.hi)
+            }
+        }
+    }
+    if first {
+        Option.None
+    } else {
+        Option.Some((min, max))
+    }
+}
+
+fn print_rotation_deg(orient: PrintBedOrient, design: brep.Design) -> (f64, f64, f64) {
+    match orient {
+        PrintBedOrient.KeepAsIs => (0.0, 0.0, 0.0)
+        PrintBedOrient.RotateDeg { rx, ry, rz } => (rx, ry, rz)
+        PrintBedOrient.AutoFlatLargestFace => {
+            match printable_design_ext(design) {
+                Option.None => (0.0, 0.0, 0.0)
+                Option.Some((min, max)) => {
+                    let ex = max.x - min.x
+                    let ey = max.y - min.y
+                    let ez = max.z - min.z
+                    if ez <= ex && ez <= ey {
+                        (0.0, 0.0, 0.0)
+                    } else if ey <= ex {
+                        (-90.0, 0.0, 0.0)
+                    } else {
+                        (0.0, 90.0, 0.0)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Orients a printable design on the print bed: apply the requested rotation,
+/// then translate so `min_z == 0` and the XY bounding-box center is `(0, 0)`.
+pub fn orient_print_design(design: brep.Design, orient: PrintBedOrient) -> brep.Design {
+    let (rx, ry, rz) = print_rotation_deg(orient, design)
+    let rot = geom.Transform.from_euler_deg(rx, ry, rz)
+    let rotated = brep.Design {
+        name: design.name.clone()
+        description: design.description.clone()
+        nodes: []
+        timestamp: design.timestamp.clone()
+        command: design.command.clone()
+    }
+    let nodes = design.nodes.clone()
+    for node in move nodes {
+        rotated = rotated.add(node.transform(rot))
+    }
+    let dims: (f64, f64, f64) = match printable_design_ext(rotated) {
+        Option.None => (0.0, 0.0, 0.0)
+        Option.Some((min, max)) => (-(min.x + max.x) * 0.5, -(min.y + max.y) * 0.5, -min.z)
+    }
+    let (dx, dy, dz) = dims
+    let out = brep.Design {
+        name: design.name.clone()
+        description: design.description.clone()
+        nodes: []
+        timestamp: design.timestamp.clone()
+        command: design.command.clone()
+    }
+    for node in move rotated.nodes {
+        out = out.add(node.translate(dx, dy, dz))
+    }
+    out
+}
+
+fn round1(value: f64) -> f64 {
+    std.f64.round(value * 10.0) / 10.0
+}
+
+/// Formats a non-negative dimension with exactly one decimal place.
+fn fmt1(value: f64) -> str {
+    let scaled = std.f64.round(value * 10.0).to_i64()
+    let whole = scaled / 10
+    let tenths = std.f64.abs((scaled % 10).to_f64()).to_i64()
+    "${whole}.${tenths}"
+}
+
+fn bbox_label_xyz(w: f64, d: f64, h: f64) -> str {
+    "${fmt1(w)}x${fmt1(d)}x${fmt1(h)}"
+}
+
+fn printable_infill_fraction(line: BomLine) -> f64 {
+    let text = print_infill(line)
+    if text == "" {
+        return 1.0
+    }
+    try {
+        std.num.parse_f64(text)? / 100.0
+    } catch {
+        std.Malformed { .. } => 1.0
+    }
+}
+
+/// Default 45-degree bottom-face (`z = 0`) elephant-foot chamfer applied to
+/// printable STEP exports.
+pub const DEFAULT_ELEPHANT_FOOT_CHAMFER_MM: f64 = 0.35
+
+/// Rough print-time factor: minutes per gram of deposited material.
+const PRINT_MIN_PER_GRAM: f64 = 1.2
+
+/// Bounding-box dimensions `(width, depth, height)` in millimeters of the
+/// printable design, or `None` when it has no bodies.
+pub fn PrintablePart.bbox_mm(p: PrintablePart) -> Option<(f64, f64, f64)> {
+    match printable_design_ext(p.design) {
+        Option.Some((min, max)) => Option.Some((max.x - min.x, max.y - min.y, max.z - min.z))
+        Option.None => Option.None
+    }
+}
+
+/// `WxDxH` millimeter label with one decimal, or "" when the part has no
+/// bounding box.
+pub fn PrintablePart.bbox_label(p: PrintablePart) -> str {
+    match p.bbox_mm() {
+        Option.Some((w, d, h)) => bbox_label_xyz(w, d, h)
+        Option.None => ""
+    }
+}
+
+/// True when the part's bounding box fits within `bed`'s usable width, depth,
+/// and height (no reorientation).
+pub fn PrintablePart.fits_bed(p: PrintablePart, bed: PrintBedSpec) -> bool {
+    match p.bbox_mm() {
+        Option.Some((w, d, h)) => bed.fits(w, d, h)
+        Option.None => false
+    }
+}
+
+/// Estimated printed mass in grams: solid mass scaled by the line's infill.
+pub fn PrintablePart.est_mass_g(p: PrintablePart, line: BomLine) -> f64 {
+    round1(p.mass_kg * 1000.0 * printable_infill_fraction(line))
+}
+
+/// Rough print time in minutes; zero for non-print processes.
+pub fn PrintablePart.est_print_min(p: PrintablePart, line: BomLine) -> f64 {
+    if !line.process.contains("print") {
+        return 0.0
+    }
+    round1(p.est_mass_g(line) * PRINT_MIN_PER_GRAM)
+}
+
+fn printable_part_map(parts: Vec<PrintablePart>) -> Map<str, PrintablePart> {
+    let map = Map.new<str, PrintablePart>()
+    let owned_parts: Vec<PrintablePart> = parts.clone()
+    for part in move owned_parts {
+        map.insert(part.part_number.clone(), part)
+    }
+    map
+}
+
+fn make_printable_part(
+    component_name: str,
+    description: str,
+    bodies: Vec<BodyPart>,
+    meta: PartMeta,
+) -> PrintablePart {
+    let matching: Vec<BodyPart> = []
+    for body in bodies {
+        if body_matches_part(body, meta.part_number) {
+            matching.push(body.clone())
+        }
+    }
+    let selected: Vec<BodyPart> = []
+    if meta.single_body_print && matching.len() > 1 {
+        selected.push(matching[0].clone())
+    } else {
+        for body in move matching {
+            selected.push(body)
+        }
+    }
+    let design = design_from_bodies(
+        meta.part_number.clone(), description, selected, meta.part_number,
+    )
+    let mass_kg = 0.0
+    let volume_mm3 = 0.0
+    for body in selected {
+        mass_kg += body.inertial.mass
+        let density = body.density.kg_per_m3
+        if density > 0.0 {
+            volume_mm3 += body.inertial.mass / density * 1.0e9
+        }
+    }
+    PrintablePart {
+        part_number: meta.part_number.clone()
+        component_name: component_name.clone()
+        meta: meta.clone()
+        design: orient_print_design(design, meta.print_bed_orient)
+        volume_mm3
+        mass_kg
+    }
+}
+
+fn collect_printable_parts(
+    c: Component, mut out: Vec<PrintablePart>, mut seen: Map<str, bool>,
+) {
+    match c.part {
+        Option.Some(meta) => {
+            if is_fabricated_part(meta) && c.bodies.len() > 0 &&
+                !seen.contains(meta.part_number) {
+                seen.insert(meta.part_number.clone(), true)
+                let line = c.print_settings_line(meta.part_number, meta.process)
+                let desc = match line {
+                    Option.Some(l) => "${meta.description}\n${l}"
+                    Option.None => meta.description.clone()
+                }
+                out.push(make_printable_part(c.name, desc, c.bodies, meta))
+            }
+        }
+        Option.None => ()
+    }
+    for body in c.bodies {
+        match body.part {
+            Option.Some(meta) => {
+                if is_fabricated_part(meta) && !seen.contains(meta.part_number) {
+                    seen.insert(meta.part_number.clone(), true)
+                    let line = c.print_settings_line(meta.part_number, meta.process)
+                    let desc = match line {
+                        Option.Some(l) => "${meta.description}\n${l}"
+                        Option.None => meta.description.clone()
+                    }
+                    out.push(make_printable_part(c.name, desc, c.bodies, meta))
+                }
+            }
+            Option.None => ()
+        }
+    }
+    for att in c.attachments {
+        collect_printable_parts(att.child, mut out, mut seen)
+    }
+}
+
+/// Collects standalone printable/fabricated designs from this component tree.
+pub fn Component.printable_parts(c: Component) -> Vec<PrintablePart> {
+    let out: Vec<PrintablePart> = []
+    let seen = Map.new<str, bool>()
+    collect_printable_parts(c, mut out, mut seen)
+    out
+}
+
+fn print_orientation(line: BomLine) -> str {
+    if line.process.contains("print") {
+        if line.part_number.contains("GEAR") || line.part_number.contains("PGB") ||
+            line.part_number.contains("CARRIER") {
+            "flat face down, teeth vertical"
+        } else {
+            "largest flat face down"
+        }
+    } else if line.process.contains("CNC") {
+        "as modeled, datum faces down"
+    } else if line.process.contains("cut") {
+        "lay flat for cutting"
+    } else {
+        "as modeled"
+    }
+}
+
+fn print_layer_height(line: BomLine) -> str {
+    if line.process.contains("print") { "0.20" } else { "" }
+}
+
+fn print_infill(line: BomLine) -> str {
+    if !line.process.contains("print") {
+        return ""
+    }
+    if line.material.contains("TPU") {
+        "100"
+    } else if line.part_number.contains("GEAR") || line.part_number.contains("PGB") ||
+        line.part_number.contains("CARRIER") {
+        "40"
+    } else {
+        "20"
+    }
+}
+
+fn print_profile(line: BomLine) -> str {
+    if !line.process.contains("print") {
+        return "-"
+    }
+    let pn = line.part_number
+    let desc = line.description
+    if pn.contains("SHROUD") || pn.contains("FAIRING") || pn.contains("COSMETIC") ||
+        pn.contains("CLIP") || pn.contains("SPACER") || pn.contains("SHIM") ||
+        pn.contains("CAP") || pn.contains("JIG") || pn.contains("MOCKUP") ||
+        desc.contains("cosmetic") || desc.contains("cable clip") ||
+        desc.contains("dust cover") {
+        "Fast"
+    } else if line.material.contains("TPU") || line.material.contains("carbon fiber") ||
+        pn.contains("GEAR") || pn.contains("PGB") || pn.contains("CARTRIDGE") ||
+        pn.contains("CARRIER") || pn.contains("FLANGE") || pn.contains("ADAPTER") ||
+        pn.contains("HUB") || pn.contains("HOUSING") || pn.contains("CASING") ||
+        pn.contains("MOTOR-PLATE") || pn.contains("OUTPUT-COVER") || pn.contains("LEG") ||
+        pn.contains("LINK") || pn.contains("ARM") || pn.contains("CHASSIS") ||
+        pn.contains("FRAME") || pn.contains("WHEEL") || pn.contains("TIRE") ||
+        pn.contains("CLEVIS") || pn.contains("YOKE") {
+        "Strong"
+    } else {
+        "Normal"
+    }
+}
+
+fn print_support(line: BomLine) -> str {
+    if line.process.contains("print") { "tree if overhang > 45 deg" } else { "" }
+}
+
+fn manufacturing_notes(line: BomLine) -> str {
+    if line.process.contains("print") {
+        "0.4 mm nozzle; dry filament"
+    } else if line.process.contains("CNC") {
+        "3-axis mill; deburr edges"
+    } else if line.process.contains("cut/weld") {
+        "weld; stress relieve"
+    } else if line.process.contains("cut") {
+        "cut to length; deburr"
+    } else if line.process.contains("assembly") {
+        "inspect and program before install"
+    } else {
+        ""
+    }
+}
+
+/// The one-line `key=value` print metadata embedded in the STEP header of
+/// printable parts.
+pub fn Component.print_settings_line(c: Component, part_number: str, process: str) -> Option<str> {
+    if !process.contains("print") {
+        return Option.None
+    }
+    let bom = c.bom()
+    let found: Option<BomLine> = Option.None
+    for line in bom.lines {
+        if line.part_number == part_number {
+            found = Option.Some(line.clone())
+        }
+    }
+    let (layer_height, infill, support) = match found {
+        Option.Some(line) => (print_layer_height(line), print_infill(line), print_support(line))
+        Option.None => ("0.20", "20", "tree if overhang > 45 deg")
+    }
+    Option.Some("maker=${c.display_name()}; layer_height_mm=${layer_height}; infill_pct=${infill}; support=${support}; nozzle_mm=0.4")
+}
+
+fn csv_field_pub(value: str) -> str {
+    "\"${value.replace("\"", "\"\"")}\""
+}
+
+fn csv_row_pub(fields: Vec<str>) -> str {
+    let out = ""
+    for i in 0..fields.len() {
+        if i > 0 {
+            out.push(",")
+        }
+        out.push(fields[i])
+    }
+    out
+}
+
+fn leaf_name_pub(path: str) -> str {
+    let parts = path.split("/")
+    if parts.len() == 0 {
+        path
+    } else {
+        parts[parts.len() - 1].clone()
+    }
+}
+
+fn array_join_pub(items: Vec<str>, sep: str) -> str {
+    let out = ""
+    for i in 0..items.len() {
+        if i > 0 {
+            out.push(sep)
+        }
+        out.push(items[i])
+    }
+    out
+}
+
+/// Sourcing lines derived from the BOM, including supplier links and cost.
+pub fn Component.sourcing_csv(c: Component) -> str {
+    let rows = csv_row_pub([
+        csv_field_pub("part_number"), csv_field_pub("description"), csv_field_pub("quantity"),
+        csv_field_pub("supplier"), csv_field_pub("supplier_url"),
+        csv_field_pub("unit_cost_usd"), csv_field_pub("total_cost_usd"),
+    ])
+    let out = "${rows}\n"
+    for line in c.bom().lines {
+        out.push(csv_row_pub([
+            csv_field_pub(line.part_number),
+            csv_field_pub(line.description),
+            "${line.quantity}",
+            csv_field_pub(line.supplier),
+            csv_field_pub(line.supplier_url),
+            csv_field_pub(geom.fmt_num(line.unit_cost_usd)),
+            csv_field_pub(geom.fmt_num(line.total_cost_usd)),
+        ]))
+        out.push("\n")
+    }
+    out
+}
+
+fn parse_cartridges_pub(raw: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for item in raw.split(",") {
+        let t = item.trim()
+        if t != "" {
+            out.push(t.clone())
+        }
+    }
+    out
+}
+
+/// Manufactured (non-purchased) parts with print/cut settings, print-bed fit,
+/// and rough mass/time estimates.
+pub fn Component.print_list_csv(c: Component, bed: PrintBedSpec) -> str {
+    let header = csv_row_pub([
+        csv_field_pub("part_number"), csv_field_pub("description"),
+        csv_field_pub("quantity"), csv_field_pub("material"), csv_field_pub("process"),
+        csv_field_pub("orientation"), csv_field_pub("layer_height_mm"),
+        csv_field_pub("infill_percent"), csv_field_pub("support"), csv_field_pub("notes"),
+        csv_field_pub("bbox_mm"), csv_field_pub("fits_bed"), csv_field_pub("est_mass_g"),
+        csv_field_pub("est_print_min"),
+    ])
+    let out = "${header}\n"
+    let parts = printable_part_map(c.printable_parts())
+    for line in c.bom().lines {
+        if line.process != "purchased" {
+            let (bbox_cell, fits_cell, mass_cell, time_cell) = match parts.lookup(line.part_number.clone()) {
+                Option.Some(part) => (
+                    csv_field_pub(part.bbox_label()),
+                    csv_field_pub(if part.fits_bed(bed) { "YES" } else { "NO" }),
+                    csv_field_pub(fmt1(part.est_mass_g(line))),
+                    csv_field_pub(if line.process.contains("print") { fmt1(part.est_print_min(line)) } else { "" }),
+                )
+                Option.None => (csv_field_pub(""), csv_field_pub(""), csv_field_pub(""), csv_field_pub(""))
+            }
+            out.push(csv_row_pub([
+                csv_field_pub(line.part_number),
+                csv_field_pub(line.description),
+                "${line.quantity}",
+                csv_field_pub(line.material),
+                csv_field_pub(line.process),
+                csv_field_pub(print_orientation(line)),
+                csv_field_pub(print_layer_height(line)),
+                csv_field_pub(print_infill(line)),
+                csv_field_pub(print_support(line)),
+                csv_field_pub(manufacturing_notes(line)),
+                bbox_cell, fits_cell, mass_cell, time_cell,
+            ]))
+            out.push("\n")
+        }
+    }
+    let cartridges = parse_cartridges_pub(c.parameters.lookup("print_in_place_gearset") ?? "")
+    for cartridge in cartridges {
+        out.push(csv_row_pub([
+            csv_field_pub(cartridge),
+            csv_field_pub("Print-in-place herringbone gear set (sun, planets, ring)"),
+            "1",
+            csv_field_pub("PETG / carbon fiber nylon"),
+            csv_field_pub("3D print"),
+            csv_field_pub("flat on the build plate, gears already in place"),
+            "0.20", "40", "none",
+            csv_field_pub("print in place; do not assemble the gears afterward"),
+            csv_field_pub(""), csv_field_pub(""), csv_field_pub(""), csv_field_pub(""),
+        ]))
+        out.push("\n")
+    }
+    out
+}
+
+/// The fastener schedule with torque, one row per component entry.
+pub fn Component.fastener_table_csv(c: Component) -> str {
+    let header = csv_row_pub([
+        csv_field_pub("component"), csv_field_pub("name"), csv_field_pub("kind"),
+        csv_field_pub("thread"), csv_field_pub("length_mm"), csv_field_pub("engagement_mm"),
+        csv_field_pub("quantity"), csv_field_pub("torque_nm"), csv_field_pub("references"),
+        csv_field_pub("part_number"),
+    ])
+    let out = "${header}\n"
+    let entries: Vec<(str, Fastener)> = []
+    collect_fasteners(c, c.name, mut entries)
+    for entry in entries {
+        let path = entry.0
+        let fastener = entry.1
+        let part_number = match fastener.part.clone() {
+            Option.Some(part) => part.part_number
+            Option.None => ""
+        }
+        out.push(csv_row_pub([
+            csv_field_pub(leaf_name_pub(path)),
+            csv_field_pub(fastener.name),
+            csv_field_pub(fastener_kind_name(fastener.kind)),
+            csv_field_pub(fastener.thread),
+            csv_field_pub(geom.fmt_num(fastener.length_mm)),
+            csv_field_pub(geom.fmt_num(fastener.engagement_mm)),
+            "${fastener.quantity}",
+            csv_field_pub(geom.fmt_num(fastener.torque_nm)),
+            csv_field_pub(array_join_pub(fastener.references, "; ")),
+            csv_field_pub(part_number),
+        ]))
+        out.push("\n")
+    }
+    out
+}

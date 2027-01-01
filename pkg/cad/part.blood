@@ -37,6 +37,7 @@ pub struct PartMeta {
     pub notes: str
     pub bom_quantity: u64
     pub detail: DetailLevel
+    pub print_bed_orient: PrintBedOrient
     pub single_body_print: bool
 }
 
@@ -53,6 +54,7 @@ pub fn PartMeta.new(move part_number: str) -> PartMeta {
         notes: ""
         bom_quantity: 1
         detail: DetailLevel.Detailed
+        print_bed_orient: PrintBedOrient.AutoFlatLargestFace
         single_body_print: false
     }
 }
@@ -95,6 +97,39 @@ pub fn PartMeta.with_detail(move p: PartMeta, detail: DetailLevel) -> PartMeta {
 
 pub fn PartMeta.with_single_body_print(move p: PartMeta, single_body_print: bool) -> PartMeta {
     PartMeta { single_body_print, ..p }
+}
+
+pub fn PartMeta.with_print_bed_orient(move p: PartMeta, orient: PrintBedOrient) -> PartMeta {
+    PartMeta { print_bed_orient: orient, ..p }
+}
+
+pub fn PartMeta.with_supplier_url(move p: PartMeta, move supplier_url: str) -> PartMeta {
+    PartMeta { supplier_url, ..p }
+}
+
+fn supplier_link_for(links: Vec<SupplierLink>, part_number: str) -> Option<SupplierLink> {
+    for link in links {
+        if link.part_number == part_number {
+            return Option.Some(link.clone())
+        }
+    }
+    Option.None
+}
+
+fn with_supplier_link(move meta: PartMeta, links: Vec<SupplierLink>) -> PartMeta {
+    match supplier_link_for(links, meta.part_number) {
+        Option.Some(link) => {
+            let supplier = if link.supplier == "" { meta.supplier.clone() } else { link.supplier.clone() }
+            let supplier_url = if link.supplier_url == "" { meta.supplier_url.clone() } else { link.supplier_url.clone() }
+            let notes = if link.notes == "" { meta.notes.clone() } else { link.notes.clone() }
+            let unit_cost_usd = match link.unit_cost_usd {
+                Option.Some(cost) => cost
+                Option.None => meta.unit_cost_usd
+            }
+            PartMeta { supplier, supplier_url, notes, unit_cost_usd, ..meta }
+        }
+        Option.None => meta
+    }
 }
 
 /// A named rigid body: local-frame geometry (mm/degrees), density, and inertial properties

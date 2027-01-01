@@ -148,7 +148,14 @@ let comp = cad.Component.new("base_link")
 `.write_step(path)`, `.write_step_exploded(path, scale)`, `.write_step_posed(path, positions)`,
 `.to_assembly_step()`, `.write_assembly_step(path)`, `.write_link_step(link, path)`, `.bom()`,
 `.inspect_json()`, `.analyze()`, `.summary_text()`,
-`.assembly_plan_text()`, `.to_urdf_xml()`.
+`.assembly_plan_text()`, `.to_urdf_xml()`, `.add_fastener(Fastener)`, `.add_port(Port)`,
+`.add_fit(Fit)`, `.with_stack_chain(names, Option<f64>)`, `.stack_up()`,
+`.assembly_checks(PrintBedSpec)`, `.with_print_bed_orient(orient)`,
+`.with_supplier_links(links)`, `.printable_parts()`, `.print_settings_line(part_number, process)`,
+`.print_list_csv(bed)`, `.sourcing_csv()`, `.fastener_table_csv()`,
+`.audit_bodies(joint_positions)`, `.audit_report(filter, joint_positions)`,
+`.audit_neighbors(filter, radius_mm, joint_positions)`,
+`.profile_holes(joint_positions)`, `.hole_report(filter, min_wall_mm, joint_positions)`.
 
 Mates: `cad.MateConnector.new(name).at(x,y,z).with_axis(v).with_kind(MateKind.CylindricalBore)
 .with_gender(MateGender.Female).with_diameter(20.0).with_depth(8.0).with_fit(sketch.Fit.Press)
@@ -167,8 +174,23 @@ joint), `.revolute(limit)`, `.revolute_deg(lower_deg, upper_deg, effort, velocit
 `cad.ExplodeSpec.along_mate(distance_mm, order)` / `.offset_mm(dx, dy, dz, order)`.
 
 `cad.PartMeta.new(part_number)` + `.with_description/.with_material/.with_process/.with_finish/
-.with_supplier(name,url)/.with_cost_usd/.with_notes/.with_bom_quantity/.with_detail(DetailLevel)/
-.with_single_body_print`.
+.with_supplier(name,url)/.with_supplier_url/.with_cost_usd/.with_notes/.with_bom_quantity/
+.with_detail(DetailLevel)/.with_print_bed_orient(PrintBedOrient)/.with_single_body_print`.
+
+Assembly metadata: `cad.Fastener.new(name, FastenerKind.Screw)` + `.with_thread/.with_length_mm/
+.with_engagement_mm/.with_quantity/.with_torque_nm/.with_references/.with_part/.with_host`;
+`cad.Port.new(name, PortKind.Power).with_spec(text)`;
+`cad.Fit.new(name, FitClass.Clearance).with_nominal_mm(v).with_range(min, max)`;
+`cad.PrintBedSpec.default()` / `.new(w, d, h)` / `.parse("220x220x250")` / `.fits(w, d, h)` /
+`.describe()`; `cad.PrintBedOrient.AutoFlatLargestFace` / `KeepAsIs` / `.rotate_deg(rx, ry, rz)`.
+`cad.parse_double_list/int_list/string_list(text, count, label)` return `Result` and repeat the
+last value; `cad.parse_supplier_links(text)` parses `part | supplier | url | notes | cost` lines and
+`cad.merge_supplier_links(defaults, overrides)` overlays them.
+Bridging/primitives: `cad.rgb_to_rgba(c, a)`, `cad.rgba_to_rgb(c)`,
+`cad.urdf_to_step_transform(t)` / `cad.step_to_urdf_transform(t)`,
+`cad.transform_scene_node_urdf(node, t)`, `cad.urdf_transform_from_mm_deg(...)`,
+`cad.centered_cuboid_node/centered_cylinder_node/centered_tube_node/
+centered_extruded_profile_node`.
 
 ## 4. Gears and gearboxes (`components`)
 
