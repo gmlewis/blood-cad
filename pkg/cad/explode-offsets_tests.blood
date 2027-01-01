@@ -1,0 +1,59 @@
+namespace cad
+
+test "ExplodeOffsets serializes the canonical contract" {
+    let offs = ExplodeOffsets.coaxial([
+        ExplodeOffsetNode.new("a", (0.0, 0.0, 10.0)),
+        ExplodeOffsetNode.new("b", (0.0, 0.0, 50.0))
+            .with_assembled_center_mm((0.0, 0.0, 20.0))
+            .with_color(geom.Rgb.new(0.1, 0.2, 0.3)),
+    ])
+    let json = offs.to_json()?
+    assert json.contains("gmlewis/cad/explode-offsets@1")
+    assert json.contains("coaxial")
+    assert json.contains("declared")
+    assert json.contains("\"a\"")
+    assert json.contains("0.1")
+}
+
+test "ExplodeOffsets freeform declares its layout" {
+    let offs = ExplodeOffsets.freeform([ExplodeOffsetNode.new("screw", (24.0, 0.0, 475.0))])
+    assert offs.layout == "freeform"
+    assert offs.source == "declared"
+    assert offs.to_json()?.contains("freeform")
+}
+
+test "validate reports empty node lists and non-finite offsets" {
+    assert ExplodeOffsets.coaxial([]).validate().len() > 0
+    let huge: f64 = 1.0e300 * 1.0e300
+    let bad: ExplodeOffsets = ExplodeOffsets.freeform([ExplodeOffsetNode.new("bad", (huge, 0.0, 0.0))])
+    assert bad.validate().len() > 0
+    let failed = try {
+        let _ = bad.to_json()?
+        false
+    } catch {
+        ExplodeError { message } => message.contains("non-finite offset")
+    }
+    assert failed
+    let good = ExplodeOffsets.coaxial([ExplodeOffsetNode.new("a", (0.0, 0.0, 10.0))])
+    assert good.validate().len() == 0
+}
+
+test "canonical offsets serialize to a stable document" {
+    let offs = ExplodeOffsets.coaxial([ExplodeOffsetNode.new("a", (0.0, 0.0, 10.0))])
+    assert offs.to_json()? == "{\"schema\":\"gmlewis/cad/explode-offsets@1\",\"layout\":\"coaxial\",\"source\":\"declared\",\"nodes\":[{\"name\":\"a\",\"offset_mm\":[0,0,10],\"assembled_center_mm\":null,\"color\":null}],\"layers\":[]}"
+}
+
+test "optional node metadata takes plain values" {
+    let node = ExplodeOffsetNode.new("a", (0.0, 0.0, 10.0))
+        .with_assembled_center_mm((1.0, 2.0, 3.0))
+        .with_color(geom.Rgb.new(0.4, 0.5, 0.6))
+    let center = match node.assembled_center_mm {
+        Option.Some(c) => c.0
+        Option.None => -1.0
+    }
+    assert std.f64.abs(center - 1.0) < 1.0e-6
+    match node.color {
+        Option.Some(c) => assert std.f64.abs(c.r - 0.4) < 1.0e-6
+        Option.None => assert false
+    }
+}

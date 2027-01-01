@@ -108,6 +108,10 @@ fi
 grep -q '"code":"no_rl_task"' "$tmp/rl.err"
 blood run flange.main -- --detail simplified --assembly-detail simplified --threads helical --step "$tmp/detail.step"
 test -s "$tmp/detail.step"
+blood run tools/validate-urdf -- "$tmp/arm.urdf" > "$tmp/validate-urdf.txt"
+grep -q "\[PASS\] xml_syntax" "$tmp/validate-urdf.txt"
+grep -q "^OK$" "$tmp/validate-urdf.txt"
+./scripts/validate-urdf "$tmp/arm.urdf" | grep -q "^OK$"
 if blood run flange.main -- --detail chunky 2> /dev/null; then
     echo "expected invalid --detail to fail" >&2; exit 1
 fi
@@ -160,7 +164,11 @@ for kind in planetary stepped wolfrom cycloidal harmonic flat-harmonic; do
     blood run gearbox_studio.main -- --kind "$kind" --export-step "$tmp/gb-$kind.step"
 done
 blood run gearbox_studio.main -- --kind planetary --num-elbows 4 --helix-deg 30 --export-step "$tmp/gb-herringbone.step"
+blood run gearbox_studio.main -- --kind planetary --export-3mf "$tmp/gb.3mf"
+[ "$(head -c 2 "$tmp/gb.3mf")" = "PK" ]
 blood run actuator_studio.main -- --list-motors > /dev/null
+blood run actuator_studio.main -- --motor nema17 --kind cycloidal --export-3mf "$tmp/actuator.3mf"
+[ "$(head -c 2 "$tmp/actuator.3mf")" = "PK" ]
 blood run actuator_studio.main -- --motor nema17 --kind cycloidal --export-step "$tmp/actuator.step"
 blood run actuator_studio.main -- --motor a12 --kind harmonic --export-exploded "$tmp/actuator-exploded.step"
 blood run actuator_studio.main -- --motor nema17 --kind stepped --export-cartridge "$tmp/cartridge"

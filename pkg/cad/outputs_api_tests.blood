@@ -1,0 +1,92 @@
+namespace cad
+
+fn oa_elbow_limit() -> urdf.JointLimit {
+    urdf.JointLimit.new(Option.Some(-std.f64.PI), Option.Some(std.f64.PI), 10.0, 5.0)
+}
+
+fn oa_arm_assembly() -> Component {
+    let base = Component.new("base")
+        .add_body(BodyPart.box_mm("base_body", 20.0, 20.0, 20.0))
+        .add_mate_mm_deg("shoulder", 50.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    let link = Component.new("link1")
+        .add_body(BodyPart.box_mm("link1_body", 100.0, 20.0, 20.0).at(50.0, 0.0, 0.0))
+        .add_mate_mm_deg("tip", 100.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    base.attach("elbow", "shoulder", link, "origin", JointSpec.revolute(oa_elbow_limit()))
+}
+
+fn oa_find_node_box(d: brep.Design, name: str) -> Option<(f64, f64, f64, f64, f64, f64)> {
+    for node in d.nodes {
+        if node.name == name {
+            let e = node_ext(node)
+            return Option.Some((e.lo.x, e.hi.x, e.lo.y, e.hi.y, e.lo.z, e.hi.z))
+        }
+    }
+    Option.None
+}
+
+test "posed design at zero joint angle extends along x" {
+    let design = oa_arm_assembly().to_design_posed(Map.new())
+    match oa_find_node_box(design, "link1_link1_body") {
+        Option.Some(b) => {
+            assert std.f64.abs(b.0 - 50.0) < 1.0e-6
+            assert std.f64.abs(b.1 - 150.0) < 1.0e-6
+            assert std.f64.abs(b.2 + 10.0) < 1.0e-6
+            assert std.f64.abs(b.3 - 10.0) < 1.0e-6
+        }
+        Option.None => assert false
+    }
+}
+
+test "posed design rotates the link by ninety degrees" {
+    let positions = Map.new<str, f64>()
+    positions.insert("elbow", std.f64.PI / 2.0)
+    let design = oa_arm_assembly().to_design_posed(positions)
+    match oa_find_node_box(design, "link1_link1_body") {
+        Option.Some(b) => {
+            assert std.f64.abs(b.0 - 40.0) < 1.0e-6
+            assert std.f64.abs(b.1 - 60.0) < 1.0e-6
+            assert std.f64.abs(b.2 - 0.0) < 1.0e-6
+            assert std.f64.abs(b.3 - 100.0) < 1.0e-6
+        }
+        Option.None => assert false
+    }
+}
+
+test "step and gltf exports contain iso markers and version 2.0" {
+    provide { kernel.Solidcore } {
+        let comp = oa_arm_assembly()
+        let flat = comp.to_step_file()?
+        assert flat.contains("ISO-10303-21;")
+        assert flat.contains("END-ISO-10303-21;")
+        let assembly = comp.to_assembly_step()?
+        assert assembly.contains("ISO-10303-21;")
+        assert assembly.contains("END-ISO-10303-21;")
+        let gltf = comp.to_gltf("arm", 0.5)?
+        assert gltf.contains("\"asset\"")
+        assert gltf.contains("\"2.0\"")
+        let bpy = comp.to_blender_python("arm", 0.5)?
+        assert bpy.contains("from_pydata")
+    }
+}
+
+test "documentation lists sorted parameters" {
+    let comp = Component.new("part").with_description("a part")
+        .with_param("zeta", "1")
+        .with_param("alpha", "2")
+    let doc = comp.format_documentation()
+    assert doc.contains("part")
+    assert doc.contains("a part")
+    assert doc.contains("alpha=2")
+    let alpha_pos = doc.find("alpha=2") ?? 0
+    let zeta_pos = doc.find("zeta=1") ?? 0
+    assert alpha_pos < zeta_pos
+}
+
+test "has_explode_spec detects first-class explosion metadata" {
+    let base = Component.new("base").add_body(BodyPart.box_mm("b", 10.0, 10.0, 10.0))
+    let child = Component.new("child").add_body(BodyPart.box_mm("c", 10.0, 10.0, 10.0))
+    let comp = base.attach_exploded("j", "origin", child, "origin", JointSpec.fixed(),
+        ExplodeSpec.along_mate(10.0, 1))
+    assert comp.has_explode_spec()
+    assert !Component.new("plain").has_explode_spec()
+}

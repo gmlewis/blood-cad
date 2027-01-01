@@ -138,6 +138,7 @@ fn help_text() -> str {
     s.push("  --export-exploded <file> write exploded STEP\n")
     s.push("  --export-gearbox <file>  write gear-train-only STEP\n")
     s.push("  --export-stl <file>    write tessellated ASCII STL\n")
+    s.push("  --export-3mf <file>    write an OrcaSlicer-ready 3MF archive\n")
     s.push("  --export-cartridge <dir>  write printable two-piece snap cartridge STEPs (stepped/wolfrom)\n")
     s.push("  --export-png <file>    render an isometric PNG via solidcraft-cli\n")
     s.push("  --export-svg <file>    write the current canvas frame as SVG\n")
@@ -335,6 +336,26 @@ fn write_gearbox_step(s: State, path: str, mut err: Vec<str>) -> () needs { std.
     let _ = res
 }
 
+fn write_3mf_file(s: State, path: str, mut err: Vec<str>) -> () needs { std.sys.Host, kernel.Solidcore } {
+    let comp = components.motorized_gearbox(stem(s), state_actuator(s))
+    let res: Option<()> = try {
+        let mesh = comp.to_design().tessellate(0.2)?
+        let bytes = cadcli.write_threemf_mesh(mesh, path, stem(s), "actuator_studio --export-3mf", 0.2)
+        std.sys.Fs.write(path, bytes)?
+        Option.Some(())
+    } catch {
+        kernel.Error { message } => {
+            err.push(message)
+            Option.None
+        }
+        std.sys.IoError { .. } => {
+            err.push("could not write $path")
+            Option.None
+        }
+    }
+    let _ = res
+}
+
 fn write_stl_file(s: State, path: str, mut err: Vec<str>) -> () needs { std.sys.Host, kernel.Solidcore } {
     let comp = components.motorized_gearbox(stem(s), state_actuator(s))
     let res: Option<i32> = try {
@@ -442,6 +463,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         let export_gearbox_path = ""
         let export_cartridge_path = ""
         let export_stl_path = ""
+        let export_3mf_path = ""
         let export_png_path = ""
         let export_svg_path = ""
         let want_info = false
@@ -688,6 +710,9 @@ pub fn main() -> u8 needs { std.sys.Host } {
             } else if a == "--export-stl" && has_next {
                 export_stl_path = args[i + 1]
                 i += 2
+            } else if a == "--export-3mf" && has_next {
+                export_3mf_path = args[i + 1]
+                i += 2
             } else if a == "--export-png" && has_next {
                 export_png_path = args[i + 1]
                 i += 2
@@ -701,7 +726,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         }
         if want_motors {
             say(motors_text())
-            if !want_info && goal_text == "" && export_blood_path == "" && export_step_path == "" && export_stl_path == "" && export_png_path == "" && export_exploded_path == "" && export_gearbox_path == "" && export_cartridge_path == "" && export_svg_path == "" {
+            if !want_info && goal_text == "" && export_blood_path == "" && export_step_path == "" && export_stl_path == "" && export_3mf_path == "" && export_png_path == "" && export_exploded_path == "" && export_gearbox_path == "" && export_cartridge_path == "" && export_svg_path == "" {
                 return 0
             }
         }
@@ -781,13 +806,19 @@ pub fn main() -> u8 needs { std.sys.Host } {
                 say("wrote $export_stl_path\n")
             }
         }
+        if export_3mf_path != "" {
+            write_3mf_file(st, export_3mf_path, mut errors)
+            if errors.len() == 0 {
+                say("wrote $export_3mf_path\n")
+            }
+        }
         if export_png_path != "" {
             render_png(st, export_png_path, mut errors)
             if errors.len() == 0 {
                 say("wrote $export_png_path\n")
             }
         }
-        let silent = goal_text != "" || want_list || want_motors || want_info || export_blood_path != "" || export_step_path != "" || export_exploded_path != "" || export_gearbox_path != "" || export_cartridge_path != "" || export_stl_path != "" || export_png_path != "" || export_svg_path != ""
+        let silent = goal_text != "" || want_list || want_motors || want_info || export_blood_path != "" || export_step_path != "" || export_exploded_path != "" || export_gearbox_path != "" || export_cartridge_path != "" || export_stl_path != "" || export_3mf_path != "" || export_png_path != "" || export_svg_path != ""
         if errors.len() > 0 {
             for e in errors {
                 err_say("error: $e")

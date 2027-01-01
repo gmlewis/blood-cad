@@ -1,0 +1,52 @@
+namespace cad
+
+/// Places a copy of `node` at every `(x, y)` point in the pattern at height `z_mm`, numbering
+/// each copy `"${node.name}_0"`, `"${node.name}_1"`, ...
+pub fn pattern_place(
+    p: sketch.PointPattern2D, node: brep.SceneNode, z_mm: f64,
+) -> Vec<brep.SceneNode> {
+    let out: Vec<brep.SceneNode> = []
+    for i in 0..p.points.len() {
+        let pt = p.points[i]
+        out.push(node.clone().with_name("${node.name}_${i}").translate(pt.x, pt.y, z_mm))
+    }
+    out
+}
+
+/// Unions copies of `feature` at every pattern point onto `target`, preserving `target`'s color.
+pub fn pattern_union_onto(
+    p: sketch.PointPattern2D, target: brep.SceneNode, feature: brep.SceneNode,
+    z_mm: f64, name: str,
+) -> brep.SceneNode {
+    if p.points.len() == 0 {
+        return target.clone()
+    }
+    let out_name = if name == "" { target.name.clone() } else { name }
+    let nodes: Vec<brep.SceneNode> = [target.clone()]
+    for n in pattern_place(p, feature, z_mm) {
+        nodes.push(n.clone())
+    }
+    brep.union_all(nodes, out_name).with_color(target.color)
+}
+
+/// Subtracts copies of `cutter` at every pattern point from `target`, preserving its color.
+pub fn pattern_cut_from(
+    p: sketch.PointPattern2D, target: brep.SceneNode, cutter: brep.SceneNode,
+    z_mm: f64, name: str,
+) -> brep.SceneNode {
+    if p.points.len() == 0 {
+        return target.clone()
+    }
+    let out_name = if name == "" { target.name.clone() } else { name }
+    brep.difference(target.clone(), pattern_place(p, cutter, z_mm), out_name).with_color(target.color)
+}
+
+/// Drills cylindrical holes of diameter `hole_diam_mm` and length `depth_mm` starting at
+/// `z0_mm` (extending in +Z) at every pattern point.
+pub fn pattern_drill_holes(
+    p: sketch.PointPattern2D, target: brep.SceneNode, hole_diam_mm: f64,
+    z0_mm: f64, depth_mm: f64, name: str,
+) -> brep.SceneNode {
+    let cutter = brep.Shape.cylinder(hole_diam_mm, depth_mm).with_name("hole")
+    pattern_cut_from(p, target, cutter, z0_mm, name)
+}

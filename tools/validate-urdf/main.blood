@@ -1,0 +1,57 @@
+namespace validate_urdf
+
+fn usage() needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out("usage: blood run tools/validate-urdf -- [--check-meshes] [--package-root DIR] <robot.urdf>\n\nValidate a URDF file for structural and physical correctness.\n") ?? ()
+}
+
+/// Validate a URDF file passed as `[--check-meshes] [--package-root DIR] <robot.urdf>`.
+pub fn main() -> u8 needs { std.sys.Host } {
+    let args = std.os.args()
+    let urdf_path = ""
+    let check_mesh_files = false
+    let package_root: Option<str> = Option.None
+    let i = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        if arg == "-h" || arg == "--help" {
+            usage()
+            return 0
+        } else if arg == "--check-meshes" {
+            check_mesh_files = true
+        } else if arg == "--package-root" {
+            if i + 1 >= args.len() {
+                std.sys.Stdio.eprintln("error: --package-root requires a directory argument")
+                return 2
+            }
+            package_root = Option.Some(args[i + 1].clone())
+            i += 2
+            continue
+        } else if arg.starts_with("--package-root=") {
+            package_root = Option.Some(arg[15..].clone())
+        } else if arg.starts_with("-") {
+            std.sys.Stdio.eprintln("error: unknown option '${arg}'")
+            return 2
+        } else if urdf_path == "" {
+            urdf_path = arg
+        } else {
+            std.sys.Stdio.eprintln("error: unexpected argument '${arg}'")
+            return 2
+        }
+        i += 1
+    }
+    if urdf_path == "" {
+        usage()
+        return 2
+    }
+    let result = urdf.validate_urdf_file(urdf_path, check_mesh_files, package_root)
+    for check in result.checks.clone() {
+        let status = if check.ok { "PASS" } else { "FAIL" }
+        let line = "[${status}] ${check.name}"
+        if !check.ok && check.detail != "" {
+            line.push(": ${check.detail}")
+        }
+        std.sys.Stdio.write_out("${line}\n") ?? ()
+    }
+    std.sys.Stdio.write_out("${if result.is_ok() { "OK" } else { "FAILED" }}\n") ?? ()
+    if !result.is_ok() { 1 } else { 0 }
+}

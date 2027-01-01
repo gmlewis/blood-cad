@@ -1,0 +1,80 @@
+namespace brep
+
+test "checked export accepts a plain cuboid" {
+    provide { kernel.Solidcore } {
+        let design = Design.new("plain").add(Shape.box(10.0, 10.0, 10.0).with_name("cube"))
+        assert !design.has_errors()
+        let step = design.to_step_file_checked()?
+        assert step.contains("MANIFOLD_SOLID_BREP")
+    }
+}
+
+test "checked_result returns Ok for a clean design" {
+    provide { kernel.Solidcore } {
+        let design = Design.new("plain")
+            .add(Shape.box(10.0, 10.0, 10.0).with_name("cube"))
+            .with_timestamp("2025-01-01T00:00:00")
+        match design.to_step_file_checked_result() {
+            .Ok(text) => assert text == design.to_step_text()?
+            .Err(_) => assert false
+        }
+    }
+}
+
+test "checked export rejects an empty design with a diagnostic" {
+    provide { kernel.Solidcore } {
+        let design = Design.new("empty")
+        assert design.has_errors()
+        let diag = design.first_error() ?? DesignDiagnostic {
+            severity: DiagnosticSeverity.Info, message: "", node: ""
+        }
+        assert diag.severity.is_error()
+        assert diag.message.contains("has no nodes")
+        let failed = try {
+            let _ = design.to_step_file_checked()?
+            false
+        } catch {
+            ExportError { message } => message.contains("has no nodes")
+        }
+        assert failed
+        match design.to_step_file_checked_result() {
+            .Ok(_) => assert false
+            .Err(d) => assert d.message.contains("has no nodes")
+        }
+    }
+}
+
+test "documented deviation: nested booleans are evaluated by the kernel" {
+    provide { kernel.Solidcore } {
+        let base = Shape.box(20.0, 20.0, 5.0).with_name("base")
+        let cutter = Shape.box(2.0, 2.0, 10.0).with_name("cutter")
+        let inner = difference(base, [cutter], "inner")
+        let other = Shape.box(3.0, 3.0, 3.0).with_name("other")
+        let design = Design.new("nested").add(union_all([inner, other], "outer"))
+        assert !design.has_errors()
+        let step = design.to_step_file_checked()?
+        assert step.contains("MANIFOLD_SOLID_BREP")
+    }
+}
+
+test "documented deviation: checked glTF tessellates fillets and chamfers" {
+    provide { kernel.Solidcore } {
+        let filleted = Design.new("fillet-gltf").add(
+            Shape.box(10.0, 10.0, 10.0).with_name("rounded-block")
+                .fillet(1.0, EdgeSelector.all()))
+        let gltf = filleted.to_gltf_checked("fillet-gltf", 0.5)?
+        assert gltf.contains("\"version\": \"2.0\"")
+        let chamfered = Design.new("chamfer-gltf").add(
+            Shape.box(10.0, 8.0, 8.0).with_name("beveled-cyl")
+                .chamfer(0.5, EdgeSelector.all()))
+        let gltf2 = chamfered.to_gltf_checked("chamfer-gltf", 0.5)?
+        assert gltf2.contains("\"version\": \"2.0\"")
+    }
+}
+
+test "diagnostic severity names" {
+    assert DiagnosticSeverity.Error.is_error()
+    assert !DiagnosticSeverity.Warning.is_error()
+    assert DiagnosticSeverity.Error.to_str() == "error"
+    assert DiagnosticSeverity.Info.to_str() == "info"
+}

@@ -145,3 +145,194 @@ test "punch_mate_holes handles bearing seats and single bores" {
     let r = std.f64.sqrt((p.x - 10.0) * (p.x - 10.0) + p.y * p.y)
     assert ph_approx(r, 12.7 / 2.0 + 0.1)
 }
+
+fn ph_loop_area(l: Loop2) -> f64 {
+    polygon_area_2d(l.polyline(32))
+}
+
+test "sketch2d validates hole edge margins" {
+    let good = Sketch2D.rect(100.0, 100.0).with_hole_circle(0.0, 0.0, 20.0)
+    assert good.validate_edge_margins(5.0).len() == 0
+    let arc_link = Sketch2D.link_arc(geom.Vec2.new(0.0, 0.0), geom.Vec2.new(120.0, 0.0), 22.0, 22.0, 28.0)
+        .with_hole_circle(0.0, 0.0, 28.575)
+        .with_hole_circle(120.0, 0.0, 28.575)
+    assert arc_link.validate_edge_margins(3.0).len() == 0
+    let outside = Sketch2D.rect(100.0, 100.0).with_hole_circle(49.0, 0.0, 10.0)
+    let outside_messages = outside.validate_edge_margins(1.0)
+    assert outside_messages.len() > 0
+    assert outside_messages[0].contains("hole")
+    let tight = Sketch2D.rect(100.0, 100.0).with_hole_circle(40.0, 0.0, 10.0)
+    assert tight.validate_edge_margins(6.0).len() > 0
+    assert tight.validate_edge_margins(4.0).len() == 0
+}
+
+test "sketch2d validates hole-to-hole clearance" {
+    let overlapping = Sketch2D.rect(200.0, 200.0)
+        .with_hole_circle(0.0, 0.0, 20.0)
+        .with_hole_circle(5.0, 0.0, 20.0)
+    let messages = overlapping.validate_edge_margins(2.0)
+    assert messages.len() == 1
+    assert messages[0].contains("hole 1 and hole 2")
+    assert messages[0].contains("overlap")
+    let separated = Sketch2D.rect(200.0, 200.0)
+        .with_hole_circle(0.0, 0.0, 10.0)
+        .with_hole_circle(40.0, 0.0, 10.0)
+    assert separated.validate_edge_margins(2.0).len() == 0
+    let close = Sketch2D.rect(200.0, 200.0)
+        .with_hole_circle(0.0, 0.0, 10.0)
+        .with_hole_circle(11.0, 0.0, 10.0)
+    let close_messages = close.validate_edge_margins(2.0)
+    assert close_messages.len() == 1
+    assert close_messages[0].contains("closer than")
+}
+
+test "contains_point respects holes and bounds" {
+    let sketch = Sketch2D.rect(40.0, 20.0).with_hole_circle(0.0, 0.0, 8.0)
+    assert sketch.contains_point(geom.Vec2.new(15.0, 0.0))
+    assert !sketch.contains_point(geom.Vec2.new(0.0, 0.0))
+    assert !sketch.contains_point(geom.Vec2.new(30.0, 0.0))
+}
+
+test "truss_cutout yields one clockwise pocket per interior web plus one" {
+    let holes = truss_cutout(120.0, 40.0, 2)
+    assert holes.len() == 3
+    for hole in holes {
+        assert polygon_area_2d(hole) < 0.0
+        for p in hole {
+            assert p.y >= -12.0 - 1.0e-9 && p.y <= 12.0 + 1.0e-9
+        }
+    }
+    assert truss_cutout(120.0, 40.0, 0).len() == 1
+}
+
+test "truss pockets integrate with with_holes and contain clear material" {
+    let holes = truss_cutout(120.0, 40.0, 2)
+    let panel = Sketch2D.rect(120.0, 40.0).with_holes(holes)
+    assert panel.holes.len() == 3
+    let pitch = 120.0 / 4.0
+    for k in 0..3 {
+        let cx = -60.0 + pitch * (k.to_f64() + 1.0)
+        assert !panel.contains_point(geom.Vec2.new(cx, 0.0))
+    }
+    assert panel.contains_point(geom.Vec2.new(-60.0 + pitch * 1.5, 0.0))
+    assert panel.contains_point(geom.Vec2.new(58.0, 0.0))
+    for hole in panel.holes {
+        assert ph_loop_area(hole) < 0.0
+    }
+}
+
+test "offset_2d grows and shrinks a rectangle symmetrically" {
+    let grown = Sketch2D.rect(20.0, 10.0).offset_2d(2.0, 4.0, 8)
+    let shrunk = Sketch2D.rect(20.0, 10.0).offset_2d(-2.0, 4.0, 8)
+    assert std.f64.abs(ph_loop_area(grown.outer) - 24.0 * 14.0) < 1.0e-6
+    assert std.f64.abs(ph_loop_area(shrunk.outer) - 16.0 * 6.0) < 1.0e-6
+    assert ph_loop_area(grown.outer) > 0.0
+    assert ph_loop_area(shrunk.outer) > 0.0
+}
+
+test "offset_2d grows holes inward and shrinks them outward" {
+    let sketch = Sketch2D.rect(100.0, 100.0).with_hole_circle(0.0, 0.0, 12.0)
+    let grown = sketch.clone().offset_2d(-2.0, 4.0, 8)
+    let shrunk = sketch.clone().offset_2d(2.0, 4.0, 8)
+    let base_area = std.f64.abs(ph_loop_area(sketch.holes[0].clone()))
+    assert std.f64.abs(ph_loop_area(grown.holes[0])) > base_area
+    assert std.f64.abs(ph_loop_area(shrunk.holes[0])) < base_area
+    assert ph_loop_area(grown.outer) < ph_loop_area(sketch.outer)
+    assert ph_loop_area(shrunk.outer) > ph_loop_area(sketch.outer)
+}
+
+test "offset_2d keeps outer CCW and holes CW" {
+    let sketch = Sketch2D.rect(60.0, 40.0).with_hole_circle(0.0, 0.0, 10.0)
+    let offset = sketch.offset_2d(-3.0, 4.0, 8)
+    assert ph_loop_area(offset.outer) > 0.0
+    for hole in offset.holes {
+        assert ph_loop_area(hole) < 0.0
+    }
+}
+
+test "offset_2d drops holes that collapse, and emptying the outer loop" {
+    let small_hole = Sketch2D.rect(50.0, 50.0).with_hole_circle(0.0, 0.0, 4.0)
+    let offset = small_hole.offset_2d(3.0, 4.0, 8)
+    assert offset.holes.len() == 0
+    let vanished = Sketch2D.rect(10.0, 10.0).offset_2d(-6.0, 4.0, 8)
+    assert vanished.outer.segs.len() == 0
+}
+
+test "point pattern converts to clockwise arc holes" {
+    let pattern = PointPattern2D.ring(4, 20.0, 0.0, 0.0, 0.0)
+    let holes = pattern.to_arc_holes(5.0)
+    assert holes.len() == 4
+    for h in holes {
+        assert h.signed_area() < 0.0
+    }
+}
+
+fn ph_bbox(s: Sketch2D) -> (f64, f64, f64, f64) {
+    s.outer.bounds(32)
+}
+
+test "curved_arm bulges to the left by default and keeps an arc profile" {
+    let arm = Sketch2D.curved_arm(geom.Vec2.new(0.0, 0.0), geom.Vec2.new(40.0, 0.0), 8.0, 12.0, 24)
+    let pts = arm.outer.polyline(32)
+    assert polygon_area_2d(pts) > 0.0
+    let (x0, y0, x1, y1) = ph_bbox(arm)
+    assert y1 > 8.0
+    assert y0 < 0.0
+    assert x0 < 0.1 && x1 > 39.9
+    assert arm.contains_point(geom.Vec2.new(0.0, 0.0))
+    assert arm.contains_point(geom.Vec2.new(40.0, 0.0))
+}
+
+test "curved_arm with zero bulge is a stadium link" {
+    let arm = Sketch2D.curved_arm(geom.Vec2.new(0.0, 0.0), geom.Vec2.new(40.0, 0.0), 0.0, 12.0, 24)
+    let expected = 40.0 * 12.0 + std.f64.PI * 36.0
+    assert std.f64.abs(polygon_area_2d(arm.outer.polyline(32)) - expected) < 2.0
+}
+
+test "curved_arm sign of bulge flips the side, area is invariant" {
+    let up = Sketch2D.curved_arm(geom.Vec2.new(0.0, 0.0), geom.Vec2.new(40.0, 0.0), 8.0, 12.0, 24)
+    let down = Sketch2D.curved_arm(geom.Vec2.new(0.0, 0.0), geom.Vec2.new(40.0, 0.0), -8.0, 12.0, 24)
+    assert std.f64.abs(polygon_area_2d(up.outer.polyline(32)) - polygon_area_2d(down.outer.polyline(32))) < 1.0e-6
+    let (_, _, _, up_max) = ph_bbox(up)
+    let (_, dn_min, _, _) = ph_bbox(down)
+    assert up_max > 8.0
+    assert dn_min < -8.0
+}
+
+test "clevis_fork outline: slot void, cheek solid, tip solid" {
+    let fork = Sketch2D.clevis_fork(24.0, 10.0, 14.0, 0.0)
+    let pts = fork.outer.polyline(32)
+    assert polygon_area_2d(pts) > 0.0
+    assert !fork.contains_point(geom.Vec2.new(0.0, 2.0))
+    assert !fork.contains_point(geom.Vec2.new(0.0, 12.0))
+    assert fork.contains_point(geom.Vec2.new(9.0, 2.0))
+    assert fork.contains_point(geom.Vec2.new(-9.0, 6.0))
+    assert !fork.contains_point(geom.Vec2.new(0.0, 16.0))
+    assert fork.contains_point(geom.Vec2.new(0.0, 23.0))
+    let (x0, y0, x1, y1) = ph_bbox(fork)
+    assert std.f64.abs(x1 - x0 - 24.0) < 1.0e-9
+    assert std.f64.abs(y0) < 1.0e-9
+    assert y1 > 14.0
+}
+
+test "clevis_fork tip_radius grows the tip" {
+    let base = Sketch2D.clevis_fork(24.0, 10.0, 14.0, 0.0)
+    let tall = Sketch2D.clevis_fork(24.0, 10.0, 14.0, 18.0)
+    assert polygon_area_2d(tall.outer.polyline(32)) > polygon_area_2d(base.outer.polyline(32))
+    let (_, _, _, base_top) = ph_bbox(base)
+    let (_, _, _, tall_top) = ph_bbox(tall)
+    assert tall_top > base_top
+}
+
+test "sketch2d fillet corners rounds a rectangle" {
+    let filleted = Sketch2D.rect(100.0, 60.0).fillet_corners(5.0, 4)
+    assert filleted.outer.polyline(32).len() > 4
+    let area = polygon_area_2d(filleted.outer.polyline(32))
+    assert area > 0.0
+    assert area < 6000.0
+    let (x0, y0, x1, y1) = ph_bbox(filleted)
+    assert std.f64.abs(x0 + 50.0) < 1.0e-6
+    assert std.f64.abs(x1 - 50.0) < 1.0e-6
+    assert std.f64.abs(y0 + 30.0) < 1.0e-6
+    assert std.f64.abs(y1 - 30.0) < 1.0e-6
+}

@@ -22,17 +22,17 @@ test "cylinder and tube bodies" {
     assert std.f64.abs(dense.inertial.mass / m0 - 7850.0 / 2700.0) < 1.0e-9
 }
 
-test "mate snapping aligns axes anti-parallel and offset along axis" {
+test "mate snapping follows the shared connector convention and offset along axis" {
     let parent = MateConnector.from_mm_deg("mount", 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
     let child = MateConnector.from_mm_deg("origin", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
     let t = snap_mates(parent, child, 2.0, 90.0, true)
-    // flip_axis = true: child +Z stays aligned with parent +Z.
     let z = t.apply_dir(geom.Vec3.unit_z())
     assert std.f64.abs(z.z - 1.0) < 1.0e-9
     assert std.f64.abs(t.trans.z - 12.0) < 1.0e-9
     let t2 = snap_mates(parent, child, 0.0, 0.0, false)
     let z2 = t2.apply_dir(geom.Vec3.unit_z())
-    assert std.f64.abs(z2.z + 1.0) < 1.0e-9
+    assert std.f64.abs(z2.z - 1.0) < 1.0e-9
+    assert std.f64.abs(t2.trans.z - 10.0) < 1.0e-9
 }
 
 test "component compile builds links, joints and URDF" {
@@ -1348,6 +1348,8 @@ fn analysis_arm_fixture(effort: f64, with_joint_mate_axis_y: bool) -> Component 
             urdf.Origin.new(geom.Vec3 { x: 0.5, y: 0.0, z: 0.0 }, geom.Vec3.zero()))
         part: Option.None
         part_group: Option.None
+        collisions: []
+        print_cutters: []
     }
     let base = if with_joint_mate_axis_y {
         Component.new("lqr_base").add_mate_mm_deg("joint", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_y())
@@ -1642,4 +1644,22 @@ test "inspect json interference summary reports overlapping and clear pairs" {
     assert sep_json.contains("\"interference_summary\": {\"collisions\": 0, \"contacts\": 0")
     assert sep_json.contains("\"pairs\": []")
     assert sep_json.contains("\"min_clearance_mm\": 35")
+}
+
+test "inspect json reports a declared tolerance stack-up" {
+    let plain = Component.new("stack")
+        .add_body(BodyPart.box_mm("block", 10.0, 10.0, 10.0))
+        .add_fit(Fit.new("bore", FitClass.Clearance).with_nominal_mm(10.02).with_range(10.00, 10.04))
+    assert !plain.inspect_json().contains("\"stack_up\"")
+    let with_chain = plain.clone().with_stack_chain(["bore"], Option.Some(0.2))
+    let text = with_chain.inspect_json()
+    assert text.contains("\"stack_up\": {\"gaps\": [{\"name\": \"bore\", \"nominal\": 10.02, \"half_range\": 0.02}]")
+    assert text.contains("\"worst_case_mm\": 0.02")
+    assert text.contains("\"limit_mm\": 0.2")
+    assert text.contains("\"ok\": true")
+    let tight = plain.clone().with_stack_chain(["bore"], Option.Some(0.01)).inspect_json()
+    assert tight.contains("\"ok\": false")
+    let unlimited = plain.with_stack_chain(["bore"], Option.None).inspect_json()
+    assert unlimited.contains("\"limit_mm\": null")
+    assert unlimited.contains("\"ok\": true")
 }

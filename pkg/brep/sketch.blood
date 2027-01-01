@@ -1,0 +1,14 @@
+namespace brep
+
+/// Extrudes `s` on `plane` by `thickness_mm`. With `centered` true the solid straddles the
+/// plane; otherwise it grows along the plane's normal. The resulting node is named
+/// `"sketch2d"`.
+pub fn sketch_extrude_on(
+    move s: sketch.Sketch2D, plane: geom.Plane, thickness_mm: f64, centered: bool,
+) -> SceneNode {
+    if centered {
+        Shape.extruded_sketch_centered(s, plane, thickness_mm).with_name("sketch2d")
+    } else {
+        Shape.extruded_sketch(s, plane, thickness_mm).with_name("sketch2d")
+    }
+}

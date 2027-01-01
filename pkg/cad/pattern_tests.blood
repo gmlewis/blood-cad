@@ -1,0 +1,81 @@
+namespace cad
+
+test "pattern place copies a node at every point with numbered names" {
+    let pattern = sketch.PointPattern2D.ring(4, 20.0, 0.0, 0.0, 0.0)
+    let node = brep.Shape.box(2.0, 2.0, 2.0).with_name("pin")
+    let copies = pattern_place(pattern, node, 1.0)
+    assert copies.len() == 4
+    assert copies[0].name == "pin_0"
+    assert std.f64.abs(copies[0].placement.trans.x - 10.0) < 1.0e-9
+    assert std.f64.abs(copies[0].placement.trans.z - 1.0) < 1.0e-9
+}
+
+test "pattern union_onto and cut_from preserve target color" {
+    let pattern = sketch.PointPattern2D.grid(2, 2, 10.0, 10.0, 0.0, 0.0)
+    let target = brep.Shape.box(40.0, 40.0, 5.0).with_name("plate").with_color(geom.Rgb.blue())
+    let feature = brep.Shape.cylinder(4.0, 6.0).with_name("boss")
+    let joined = pattern_union_onto(pattern, target, feature, 0.0, "joined")
+    assert joined.name == "joined"
+    assert joined.color.b == target.color.b
+    match joined.shape {
+        brep.Shape.Union { nodes } => assert nodes.len() == 5
+        _ => assert false
+    }
+    let cut = pattern_cut_from(pattern, target, feature, 0.0, "cut")
+    assert cut.name == "cut"
+    assert cut.color.b == target.color.b
+    match cut.shape {
+        brep.Shape.Difference { base, cutters } => {
+            assert base.get().name == "plate"
+            assert cutters.len() == 4
+        }
+        _ => assert false
+    }
+}
+
+test "pattern drill_holes creates one cylindrical cutter per point" {
+    let pattern = sketch.PointPattern2D.rect(20.0, 10.0, 0.0, 0.0)
+    let target = brep.Shape.box(40.0, 30.0, 6.0).with_name("plate")
+    let drilled = pattern_drill_holes(pattern, target, 3.0, -0.5, 20.0, "drilled")
+    assert drilled.name == "drilled"
+    match drilled.shape {
+        brep.Shape.Difference { cutters, .. } => {
+            assert cutters.len() == 4
+            match cutters[0].shape {
+                brep.Shape.Cylinder { diameter, .. } => assert std.f64.abs(diameter - 3.0) < 1.0e-12
+                _ => assert false
+            }
+        }
+        _ => assert false
+    }
+}
+
+test "pattern with no points leaves the target untouched" {
+    let empty = sketch.PointPattern2D.from_points([])
+    let target = brep.Shape.box(10.0, 10.0, 10.0).with_name("plate")
+    let joined = pattern_union_onto(empty, target,  brep.Shape.box(2.0, 2.0, 2.0).to_node(), 0.0, "x")
+    assert joined.name == "plate"
+    let cut = pattern_cut_from(empty, target, brep.Shape.box(2.0, 2.0, 2.0).to_node(), 0.0, "x")
+    assert cut.name == "plate"
+}
+
+test "sketch extrudes on xy xz and yz planes" {
+    provide { kernel.Solidcore } {
+        let s = sketch.Sketch2D.rect(100.0, 40.0)
+        let xy = brep.sketch_extrude_on(s.clone(), geom.Plane.XY, 10.0, false).bounds()?
+        assert std.f64.abs(xy.min.x + 50.0) < 1.0e-6 && std.f64.abs(xy.max.x - 50.0) < 1.0e-6
+        assert std.f64.abs(xy.min.y + 20.0) < 1.0e-6 && std.f64.abs(xy.max.y - 20.0) < 1.0e-6
+        assert std.f64.abs(xy.min.z) < 1.0e-6 && std.f64.abs(xy.max.z - 10.0) < 1.0e-6
+        let xz = brep.sketch_extrude_on(s.clone(), geom.Plane.XZ, 10.0, false).bounds()?
+        assert std.f64.abs(xz.min.y + 10.0) < 1.0e-6 && std.f64.abs(xz.max.y) < 1.0e-6
+        assert std.f64.abs(xz.min.z + 20.0) < 1.0e-6 && std.f64.abs(xz.max.z - 20.0) < 1.0e-6
+        let yz = brep.sketch_extrude_on(s.clone(), geom.Plane.YZ, 10.0, false).bounds()?
+        assert std.f64.abs(yz.min.x) < 1.0e-6 && std.f64.abs(yz.max.x - 10.0) < 1.0e-6
+        let centered = brep.sketch_extrude_on(s.clone(), geom.Plane.XY, 10.0, true).bounds()?
+        assert std.f64.abs(centered.min.z + 5.0) < 1.0e-6 && std.f64.abs(centered.max.z - 5.0) < 1.0e-6
+        let centered_xz = brep.sketch_extrude_on(s.clone(), geom.Plane.XZ, 10.0, true).bounds()?
+        assert std.f64.abs(centered_xz.min.y + 5.0) < 1.0e-6 && std.f64.abs(centered_xz.max.y - 5.0) < 1.0e-6
+        let centered_yz = brep.sketch_extrude_on(s, geom.Plane.YZ, 10.0, true).bounds()?
+        assert std.f64.abs(centered_yz.min.x + 5.0) < 1.0e-6 && std.f64.abs(centered_yz.max.x - 5.0) < 1.0e-6
+    }
+}

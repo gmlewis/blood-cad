@@ -1,0 +1,114 @@
+namespace cad
+
+/// Error raised when an explode-offsets document is invalid.
+pub struct ExplodeError {
+    pub message: str
+}
+
+/// One node in the canonical `explode-offsets.json` contract.
+pub struct ExplodeOffsetNode {
+    pub name: str
+    pub offset_mm: (f64, f64, f64)
+    pub assembled_center_mm: Option<(f64, f64, f64)>
+    pub color: Option<geom.Rgb>
+}
+
+/// Builds one node entry. The assembled center and role color are optional.
+pub fn ExplodeOffsetNode.new(move name: str, offset_mm: (f64, f64, f64)) -> ExplodeOffsetNode {
+    ExplodeOffsetNode { name, offset_mm, assembled_center_mm: Option.None, color: Option.None }
+}
+
+pub fn ExplodeOffsetNode.with_assembled_center_mm(
+    move n: ExplodeOffsetNode, center: (f64, f64, f64),
+) -> ExplodeOffsetNode {
+    ExplodeOffsetNode { assembled_center_mm: Option.Some(center), ..n }
+}
+
+pub fn ExplodeOffsetNode.with_color(move n: ExplodeOffsetNode, color: geom.Rgb) -> ExplodeOffsetNode {
+    ExplodeOffsetNode { color: Option.Some(color), ..n }
+}
+
+/// The single declared output of an explode: explicit per-node offsets plus the layout class.
+pub struct ExplodeOffsets {
+    pub layout: str
+    pub source: str
+    pub nodes: Vec<ExplodeOffsetNode>
+}
+
+/// Collision-free coaxial stack.
+pub fn ExplodeOffsets.coaxial(move nodes: Vec<ExplodeOffsetNode>) -> ExplodeOffsets {
+    ExplodeOffsets { layout: "coaxial", source: "declared", nodes }
+}
+
+/// Hand-tuned radial or mate-axis explosion.
+pub fn ExplodeOffsets.freeform(move nodes: Vec<ExplodeOffsetNode>) -> ExplodeOffsets {
+    ExplodeOffsets { layout: "freeform", source: "declared", nodes }
+}
+
+fn explode_vec3_json(v: (f64, f64, f64)) -> str {
+    "[${geom.fmt_num(v.0)},${geom.fmt_num(v.1)},${geom.fmt_num(v.2)}]"
+}
+
+fn offset_node_json(n: ExplodeOffsetNode) -> str {
+    let center = match n.assembled_center_mm {
+        Option.Some(c) => explode_vec3_json(c)
+        Option.None => "null"
+    }
+    let color = match n.color {
+        Option.Some(c) => explode_vec3_json((c.r, c.g, c.b))
+        Option.None => "null"
+    }
+    "{\"name\":${geom.json_escape(n.name)},\"offset_mm\":${explode_vec3_json(n.offset_mm)},\"assembled_center_mm\":${center},\"color\":${color}}"
+}
+
+fn offset_is_finite(v: f64) -> bool {
+    !std.f64.is_nan(v) && std.f64.abs(v) < 1.0e30
+}
+
+/// Returns the problems that would make this offsets document invalid.
+pub fn ExplodeOffsets.validate(o: ExplodeOffsets) -> Vec<str> {
+    let problems: Vec<str> = []
+    if o.nodes.len() == 0 {
+        problems.push("no nodes")
+    }
+    if o.layout != "coaxial" && o.layout != "freeform" {
+        problems.push("invalid layout: ${o.layout}")
+    }
+    if o.source == "" {
+        problems.push("empty source")
+    }
+    for node in o.nodes {
+        if !offset_is_finite(node.offset_mm.0) || !offset_is_finite(node.offset_mm.1) ||
+            !offset_is_finite(node.offset_mm.2) {
+            problems.push("non-finite offset for ${node.name}")
+        }
+        match node.assembled_center_mm {
+            Option.Some(c) => {
+                if !offset_is_finite(c.0) || !offset_is_finite(c.1) || !offset_is_finite(c.2) {
+                    problems.push("non-finite center for ${node.name}")
+                }
+            }
+            Option.None => ()
+        }
+    }
+    problems
+}
+
+/// Serializes the canonical offsets document; fails with `ExplodeError` when invalid.
+pub fn ExplodeOffsets.to_json(o: ExplodeOffsets) -> str fails { ExplodeError } {
+    let problems = o.validate()
+    if problems.len() > 0 {
+        let msg = "invalid explode offsets:"
+        for problem in problems {
+            msg.push("\n  ${problem}")
+        }
+        fail ExplodeError { message: msg }
+    }
+    let s = "{\"schema\":\"gmlewis/cad/explode-offsets@1\",\"layout\":${geom.json_escape(o.layout)},\"source\":${geom.json_escape(o.source)},\"nodes\":["
+    for i in 0..o.nodes.len() {
+        if i > 0 { s.push(",") }
+        s.push(offset_node_json(o.nodes[i].clone()))
+    }
+    s.push("],\"layers\":[]}")
+    s
+}

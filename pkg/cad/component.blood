@@ -58,6 +58,7 @@ pub struct Component {
     pub analysis_poses: Vec<(str, Map<str, f64>)>
     pub loops: Vec<urdf.LoopConstraint>
     pub rl_task: Option<RlTaskSpec>
+    pub fea_load_cases: Vec<FeaLoadCase>
 }
 
 fn origin_mate() -> MateConnector {
@@ -100,6 +101,7 @@ pub fn Component.new(move name: str) -> Component {
         analysis_poses: []
         loops: []
         rl_task: Option.None
+        fea_load_cases: []
     }
 }
 
@@ -275,4 +277,55 @@ pub fn Component.body_count(c: Component) -> u64 {
         n += a.child.body_count()
     }
     n
+}
+
+/// Attaches a child to a named component anywhere in this component's tree. Every component
+/// with `target_name` receives the attachment.
+pub fn Component.attach_to(
+    move c: Component, target_name: str, move joint_name: str, move parent_mate: str,
+    move child: Component, move child_mate: str, move spec: JointSpec,
+    bom_external: bool, explode: Option<ExplodeSpec>,
+) -> Component {
+    if c.name == target_name {
+        let attachments = c.attachments.clone()
+        attachments.push(Attachment {
+            joint_name
+            parent_mate
+            child_mate
+            child
+            spec
+            bom_external
+            explode
+        })
+        return Component { attachments, ..c }
+    }
+    let attachments = c.attachments.clone()
+    for i in 0..attachments.len() {
+        let att = attachments[i].clone()
+        let updated = att.child.clone().attach_to(
+            target_name, joint_name.clone(), parent_mate.clone(),
+            child.clone(), child_mate.clone(), spec.clone(), bom_external, explode,
+        )
+        attachments[i] = Attachment { child: updated, ..att }
+    }
+    Component { attachments, ..c }
+}
+
+/// Explicit analysis poses (name, joint positions) attached to this component.
+pub fn Component.analysis_poses(c: Component) -> Vec<(str, Map<str, f64>)> {
+    c.analysis_poses.clone()
+}
+
+/// True when this component or any descendant declares a first-class explosion rule.
+pub fn Component.has_explode_spec(c: Component) -> bool {
+    for att in c.attachments {
+        match att.explode {
+            Option.Some(_) => return true
+            Option.None => ()
+        }
+        if att.child.has_explode_spec() {
+            return true
+        }
+    }
+    false
 }

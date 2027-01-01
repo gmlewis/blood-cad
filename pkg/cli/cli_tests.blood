@@ -598,3 +598,19 @@ test "cli run: --collisions reports overlapping parts without emitting step" {
     assert run_component(comp, "test", "desc", "collide", ["--collisions"]) == 0
     }
 }
+
+test "documented deviation: --assembly-instanced writes the same hierarchy as --assembly" {
+    provide { kernel.Solidcore, std.sys.Host } {
+        let base = cad.Component.new("base").add_body(cad.BodyPart.box_mm("base_body", 20.0, 20.0, 10.0))
+        let child = cad.Component.new("child").add_body(cad.BodyPart.box_mm("child_body", 10.0, 10.0, 10.0))
+        let comp = base.attach("j", "origin", child, "origin", cad.JointSpec.fixed().with_offset(30.0, 0.0))
+        assert run_component(comp, "test", "desc", "asm", [
+            "--assembly", "/tmp/blood-cad-asm.step",
+            "--assembly-instanced", "/tmp/blood-cad-asm-inst.step",
+        ]) == 0
+        let a = std.sys.Fs.read_text("/tmp/blood-cad-asm.step") ?? ""
+        let b = std.sys.Fs.read_text("/tmp/blood-cad-asm-inst.step") ?? ""
+        assert a.contains("NEXT_ASSEMBLY_USAGE_OCCURRENCE")
+        assert a == b
+    }
+}

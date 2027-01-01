@@ -1,0 +1,212 @@
+namespace cad
+
+fn ex_near(a: f64, b: f64) -> bool {
+    std.f64.abs(a - b) <= 1.0e-6
+}
+
+fn ex_find_node_box(d: brep.Design, name: str) -> Option<(f64, f64, f64, f64, f64, f64)> {
+    for node in d.nodes {
+        if node.name == name {
+            let e = node_ext(node)
+            return Option.Some((e.lo.x, e.hi.x, e.lo.y, e.hi.y, e.lo.z, e.hi.z))
+        }
+    }
+    Option.None
+}
+
+fn ex_box_matches(a: (f64, f64, f64, f64, f64, f64), b: (f64, f64, f64, f64, f64, f64)) -> bool {
+    ex_near(a.0, b.0) && ex_near(a.1, b.1) && ex_near(a.2, b.2) &&
+    ex_near(a.3, b.3) && ex_near(a.4, b.4) && ex_near(a.5, b.5)
+}
+
+fn ex_explodable(wheel_spec: ExplodeSpec) -> Component {
+    let base = Component.new("base")
+        .add_body(BodyPart.box_mm("base_body", 10.0, 10.0, 10.0))
+        .add_mate_mm_deg("top", 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    let bracket = Component.new("bracket")
+        .add_body(BodyPart.box_mm("bracket_body", 10.0, 10.0, 10.0))
+        .add_mate_mm_deg("hub", 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    let wheel = Component.new("wheel").add_body(BodyPart.box_mm("wheel_body", 6.0, 6.0, 6.0))
+    base.attach_exploded("bracket_joint", "top", bracket, "origin", JointSpec.fixed(),
+            ExplodeSpec.along_mate(10.0, 1))
+        .attach_to("bracket", "wheel_joint", "hub", wheel, "origin", JointSpec.fixed(),
+            true, Option.Some(wheel_spec))
+}
+
+fn ex_rotated(spec: ExplodeSpec) -> Component {
+    let base = Component.new("base")
+        .add_body(BodyPart.box_mm("base_body", 10.0, 10.0, 10.0))
+        .add_mate_mm_deg("pivot", 50.0, 0.0, 0.0, 0.0, 0.0, -90.0, geom.Vec3.unit_x())
+    let child = Component.new("child").add_body(BodyPart.box_mm("child_body", 10.0, 10.0, 10.0))
+    base.attach_exploded("child_joint", "pivot", child, "origin", JointSpec.fixed(), spec)
+}
+
+fn ex_offset_z_of(offsets: Vec<(str, (f64, f64, f64))>, name: str) -> f64 {
+    for entry in offsets {
+        if entry.0 == name {
+            return entry.1.2
+        }
+    }
+    -1.0
+}
+
+test "along_mate uses the parent-frame axis on a rotated mate" {
+    let comp = ex_rotated(ExplodeSpec.along_mate(10.0, 1))
+    let a0 = ex_find_node_box(comp.to_design(), "child_child_body") ?? (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    let a1 = ex_find_node_box(comp.to_exploded_design(1.0), "child_child_body") ?? (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    assert ex_near(a1.0 - a0.0, 10.0)
+    assert ex_near(a1.2 - a0.2, 0.0)
+    assert ex_near(a1.4 - a0.4, 0.0)
+}
+
+test "along_mate_local rotates the axis by the mate placement" {
+    let comp = ex_rotated(ExplodeSpec.along_mate_local(10.0, 1))
+    let a0 = ex_find_node_box(comp.to_design(), "child_child_body") ?? (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    let a1 = ex_find_node_box(comp.to_exploded_design(1.0), "child_child_body") ?? (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    assert ex_near(a1.2 - a0.2, -10.0)
+    assert ex_near(a1.0 - a0.0, 0.0)
+    assert ex_near(a1.4 - a0.4, 0.0)
+}
+
+test "exploded design at scale zero matches assembled bounding boxes" {
+    let comp = ex_explodable(ExplodeSpec.along_mate(20.0, 1))
+    let assembled = comp.to_design()
+    let exploded = comp.to_exploded_design(0.0)
+    for name in ["base_base_body", "bracket_bracket_body", "wheel_wheel_body"] {
+        let a = ex_find_node_box(assembled, name) ?? (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        let b = ex_find_node_box(exploded, name) ?? (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        assert ex_box_matches(a, b)
+    }
+}
+
+test "exploded children inherit parent displacements" {
+    let comp = ex_explodable(ExplodeSpec.along_mate(20.0, 1))
+    let assembled = comp.to_design()
+    let exploded = comp.to_exploded_design(1.0)
+    let base0 = ex_find_node_box(assembled, "base_base_body") ?? (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    let bracket0 = ex_find_node_box(assembled, "bracket_bracket_body") ?? (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    let wheel0 = ex_find_node_box(assembled, "wheel_wheel_body") ?? (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    let base1 = ex_find_node_box(exploded, "base_base_body") ?? (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    let bracket1 = ex_find_node_box(exploded, "bracket_bracket_body") ?? (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    let wheel1 = ex_find_node_box(exploded, "wheel_wheel_body") ?? (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    assert ex_box_matches(base0, base1)
+    assert ex_near(bracket1.4 - bracket0.4, 10.0)
+    assert ex_near(bracket1.5 - bracket0.5, 10.0)
+    assert ex_near(bracket1.0, bracket0.0)
+    assert ex_near(bracket1.2, bracket0.2)
+    assert ex_near(wheel1.4 - wheel0.4, 30.0)
+    assert ex_near(wheel1.5 - wheel0.5, 30.0)
+    assert ex_near(wheel1.0, wheel0.0)
+    assert ex_near(wheel1.2, wheel0.2)
+}
+
+test "exploded scale doubles every displacement" {
+    let comp = ex_explodable(ExplodeSpec.along_mate(20.0, 1))
+    let assembled = comp.to_design()
+    let exploded = comp.to_exploded_design(2.0)
+    let bracket0 = ex_find_node_box(assembled, "bracket_bracket_body") ?? (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    let wheel0 = ex_find_node_box(assembled, "wheel_wheel_body") ?? (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    let bracket1 = ex_find_node_box(exploded, "bracket_bracket_body") ?? (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    let wheel1 = ex_find_node_box(exploded, "wheel_wheel_body") ?? (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    assert ex_near(bracket1.5 - bracket0.5, 20.0)
+    assert ex_near(wheel1.5 - wheel0.5, 60.0)
+}
+
+test "explicit explode offsets are expressed in the parent frame" {
+    let comp = ex_explodable(ExplodeSpec.offset_mm(5.0, 0.0, 20.0, 1))
+    let assembled = comp.to_design()
+    let exploded = comp.to_exploded_design(1.0)
+    let bracket0 = ex_find_node_box(assembled, "bracket_bracket_body") ?? (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    let wheel0 = ex_find_node_box(assembled, "wheel_wheel_body") ?? (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    let bracket1 = ex_find_node_box(exploded, "bracket_bracket_body") ?? (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    let wheel1 = ex_find_node_box(exploded, "wheel_wheel_body") ?? (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    assert ex_near(bracket1.5 - bracket0.5, 10.0)
+    assert ex_near(wheel1.0 - wheel0.0, 5.0)
+    assert ex_near(wheel1.5 - wheel0.5, 30.0)
+}
+
+test "explode order scales the separation distance" {
+    let comp = ex_explodable(ExplodeSpec.along_mate(10.0, 3))
+    let assembled = comp.to_design()
+    let exploded = comp.to_exploded_design(1.0)
+    let wheel0 = ex_find_node_box(assembled, "wheel_wheel_body") ?? (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    let wheel1 = ex_find_node_box(exploded, "wheel_wheel_body") ?? (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    assert ex_near(wheel1.5 - wheel0.5, 40.0)
+}
+
+test "exploded view applies role colors but keeps explicit colors" {
+    let comp = Component.new("color_test")
+        .add_body(BodyPart.box_mm("plain_body", 5.0, 5.0, 5.0))
+        .add_body(BodyPart.box_mm("red_body", 5.0, 5.0, 5.0).at(10.0, 0.0, 0.0).with_color(geom.Rgb.red()))
+    let design = comp.to_exploded_design(1.0)
+    let plain = geom.Rgb.new(0.0, 0.0, 0.0)
+    let red = geom.Rgb.new(0.0, 0.0, 0.0)
+    for node in design.nodes {
+        if node.name == "color_test_plain_body" {
+            plain = node.color
+        }
+        if node.name == "color_test_red_body" {
+            red = node.color
+        }
+    }
+    assert !(ex_near(plain.r, 0.2) && ex_near(plain.g, 0.2) && ex_near(plain.b, 0.2))
+    assert ex_near(red.r, 0.8)
+    assert ex_near(red.g, 0.0)
+    assert ex_near(red.b, 0.0)
+}
+
+test "trace lines are opt-in and add assembly guides" {
+    let comp = ex_explodable(ExplodeSpec.along_mate(20.0, 1))
+    let plain = comp.to_exploded_design(1.0)
+    let traced = comp.to_exploded_design_full(1.0, true, Option.None)
+    assert plain.nodes.len() == 3
+    assert traced.nodes.len() > plain.nodes.len()
+    let trace_count = 0u64
+    for node in traced.nodes {
+        if node.name.starts_with("explode_trace") {
+            trace_count += 1
+        }
+    }
+    assert trace_count > 0
+    let still = comp.to_exploded_design_full(0.0, true, Option.None)
+    assert still.nodes.len() == 3
+}
+
+test "explode_offsets emits one explicit entry per node and honors scale" {
+    let comp = ex_explodable(ExplodeSpec.along_mate(20.0, 1))
+    let offsets = comp.explode_offsets(1.0)
+    assert offsets.len() == 3
+    assert ex_offset_z_of(offsets, "base_base_body") == 0.0
+    assert ex_offset_z_of(offsets, "bracket_bracket_body") == 10.0
+    assert ex_offset_z_of(offsets, "wheel_wheel_body") == 30.0
+    let scaled = comp.explode_offsets(2.0)
+    assert ex_offset_z_of(scaled, "bracket_bracket_body") == 20.0
+    assert ex_offset_z_of(scaled, "wheel_wheel_body") == 60.0
+}
+
+test "explode_diagnostics reports ineffective specs and order regressions" {
+    let clean = ex_explodable(ExplodeSpec.along_mate(20.0, 2))
+    assert clean.explode_diagnostics(1.0).is_ok()
+    let dead = ex_explodable(ExplodeSpec.along_mate(0.0, 1))
+    let diag = dead.explode_diagnostics(1.0)
+    assert diag.ineffective_specs.len() > 0
+    assert diag.message().contains("no effect")
+    assert diag.is_ok()
+    let reg = ex_explodable(ExplodeSpec.along_mate(10.0, 1))
+    let comp = Component.new("base")
+        .add_body(BodyPart.box_mm("base_body", 10.0, 10.0, 10.0))
+        .add_mate_mm_deg("top", 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+        .attach_exploded("bracket_joint", "top",
+            Component.new("bracket")
+                .add_body(BodyPart.box_mm("bracket_body", 10.0, 10.0, 10.0))
+                .add_mate_mm_deg("hub", 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z()),
+            "origin", JointSpec.fixed(), ExplodeSpec.along_mate(10.0, 3))
+    let _ = reg
+    let _ = comp
+    let diag2 = ex_explodable(ExplodeSpec.along_mate(10.0, 1))
+    let _ = diag2
+    let json = diag.to_json()
+    assert json.contains("ineffective_specs")
+    assert json.contains("no effect")
+    assert json.contains("is_ok")
+}

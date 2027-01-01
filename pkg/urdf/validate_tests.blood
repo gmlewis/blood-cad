@@ -1,0 +1,173 @@
+namespace urdf
+
+fn vu_valid_urdf() -> str {
+    let lines: Vec<str> = [
+        "<?xml version=\"1.0\"?>"
+        "<robot name=\"demo\">"
+        "  <link name=\"base\">"
+        "    <inertial>"
+        "      <origin xyz=\"0 0 0\" rpy=\"0 0 0\"/>"
+        "      <mass value=\"1\"/>"
+        "      <inertia ixx=\"1\" ixy=\"0\" ixz=\"0\" iyy=\"1\" iyz=\"0\" izz=\"1\"/>"
+        "    </inertial>"
+        "    <visual>"
+        "      <geometry><box size=\"0.1 0.1 0.1\"/></geometry>"
+        "      <material name=\"red\"><color rgba=\"1 0 0 1\"/></material>"
+        "    </visual>"
+        "    <collision>"
+        "      <geometry><box size=\"0.1 0.1 0.1\"/></geometry>"
+        "    </collision>"
+        "  </link>"
+        "  <link name=\"arm\">"
+        "    <inertial>"
+        "      <mass value=\"0.5\"/>"
+        "      <inertia ixx=\"0.1\" ixy=\"0\" ixz=\"0\" iyy=\"0.1\" iyz=\"0\" izz=\"0.1\"/>"
+        "    </inertial>"
+        "  </link>"
+        "  <joint name=\"j\" type=\"revolute\">"
+        "    <origin xyz=\"0 0 0\" rpy=\"0 0 0\"/>"
+        "    <parent link=\"base\"/>"
+        "    <child link=\"arm\"/>"
+        "    <axis xyz=\"0 0 1\"/>"
+        "    <limit lower=\"-1\" upper=\"1\" effort=\"1\" velocity=\"1\"/>"
+        "  </joint>"
+        "</robot>"
+    ]
+    let s = ""
+    for i in 0..lines.len() {
+        s.push(lines[i].clone())
+        s.push("\n")
+    }
+    s
+}
+
+fn vu_find_check(result: ValidationResult, name: str) -> Option<ValidationCheck> {
+    for c in result.checks {
+        if c.name == name {
+            return Option.Some(c.clone())
+        }
+    }
+    Option.None
+}
+
+fn vu_check_ok(result: ValidationResult, name: str) -> bool {
+    match vu_find_check(result, name) {
+        Option.Some(c) => c.ok
+        Option.None => false
+    }
+}
+
+test "validate urdf: valid urdf passes" {
+    let result = validate_urdf_text(vu_valid_urdf())
+    assert result.is_ok()
+    assert vu_find_check(result, "xml_syntax").is_some()
+    assert vu_find_check(result, "links").is_some()
+    assert vu_find_check(result, "joints").is_some()
+    assert vu_find_check(result, "topology").is_some()
+}
+
+test "validate urdf: loop constraint comment is ignored" {
+    let text = vu_valid_urdf().replace("</robot>",
+        "  <!-- loop_constraint: pivot_d body1=arm anchor1=0.1 0 0 body2=base anchor2=0.05 0 0 -->\n</robot>")
+    let result = validate_urdf_text(text)
+    assert result.is_ok()
+}
+
+test "validate urdf: malformed xml fails xml_syntax" {
+    let result = validate_urdf_text("<robot name=\"r\"><link></robot>")
+    assert !result.is_ok()
+    assert !vu_check_ok(result, "xml_syntax")
+}
+
+test "validate urdf: missing robot name fails xml_syntax" {
+    let result = validate_urdf_text("<robot><link name=\"a\"/></robot>")
+    assert !result.is_ok()
+    assert !vu_check_ok(result, "xml_syntax")
+}
+
+test "validate urdf: duplicate link names fail links" {
+    let text = vu_valid_urdf().replace("<link name=\"arm\">", "<link name=\"base\">")
+    let result = validate_urdf_text(text)
+    assert !vu_check_ok(result, "links")
+}
+
+test "validate urdf: invalid inertia triangle inequality fails links" {
+    let text = vu_valid_urdf().replace(
+        "ixx=\"0.1\" ixy=\"0\" ixz=\"0\" iyy=\"0.1\" iyz=\"0\" izz=\"0.1\"",
+        "ixx=\"0.1\" ixy=\"0\" ixz=\"0\" iyy=\"0.1\" iyz=\"0\" izz=\"5\"")
+    let result = validate_urdf_text(text)
+    assert !vu_check_ok(result, "links")
+}
+
+test "validate urdf: non-positive-definite inertia fails links" {
+    let text = vu_valid_urdf().replace(
+        "ixx=\"0.1\" ixy=\"0\" ixz=\"0\" iyy=\"0.1\" iyz=\"0\" izz=\"0.1\"",
+        "ixx=\"1\" ixy=\"10\" ixz=\"0\" iyy=\"1\" iyz=\"0\" izz=\"1\"")
+    let result = validate_urdf_text(text)
+    assert !vu_check_ok(result, "links")
+}
+
+test "validate urdf: non-finite mass fails links" {
+    let text = vu_valid_urdf().replace("<mass value=\"0.5\"/>", "<mass value=\"NaN\"/>")
+    let result = validate_urdf_text(text)
+    assert !vu_check_ok(result, "links")
+}
+
+test "validate urdf: unknown joint parent fails joints" {
+    let text = vu_valid_urdf().replace("<parent link=\"base\"/>", "<parent link=\"ghost\"/>")
+    let result = validate_urdf_text(text)
+    assert !vu_check_ok(result, "joints")
+}
+
+test "validate urdf: zero axis fails joints" {
+    let text = vu_valid_urdf().replace("<axis xyz=\"0 0 1\"/>", "<axis xyz=\"0 0 0\"/>")
+    let result = validate_urdf_text(text)
+    assert !vu_check_ok(result, "joints")
+}
+
+test "validate urdf: missing limit on revolute fails joints" {
+    let text = vu_valid_urdf().replace("<limit lower=\"-1\" upper=\"1\" effort=\"1\" velocity=\"1\"/>", "")
+    let result = validate_urdf_text(text)
+    assert !vu_check_ok(result, "joints")
+}
+
+test "validate urdf: two roots fail topology" {
+    let text = "<?xml version=\"1.0\"?>\n<robot name=\"split\">\n  <link name=\"a\"/>\n  <link name=\"b\"/>\n</robot>\n"
+    let result = validate_urdf_text(text)
+    assert !vu_check_ok(result, "topology")
+}
+
+test "validate urdf: cycle fails topology" {
+    let text = vu_valid_urdf().replace("<child link=\"arm\"/>", "<child link=\"base\"/>")
+    let result = validate_urdf_text(text)
+    assert !vu_check_ok(result, "topology")
+}
+
+test "validate urdf: resolve_mesh handles package, absolute, and relative paths" {
+    assert resolve_urdf_mesh("package://pkg/meshes/a.gltf", "/tmp/x/urdf", Option.None) == "/tmp/x/meshes/a.gltf"
+    assert resolve_urdf_mesh("package://pkg/meshes/a.gltf", "/tmp/x/urdf", Option.Some("/opt/pkg")) == "/opt/pkg/meshes/a.gltf"
+    assert resolve_urdf_mesh("/abs/a.stl", "/tmp/x/urdf", Option.None) == "/abs/a.stl"
+    assert resolve_urdf_mesh("meshes/a.stl", "/tmp/x/urdf", Option.None) == "/tmp/x/urdf/meshes/a.stl"
+}
+
+test "validate urdf: mesh check passes when present and fails when missing" {
+    provide { std.sys.Host } {
+        let tmp = "/tmp/blood-cad-validate-urdf-test"
+        let urdf_dir = "${tmp}/urdf"
+        let mesh_dir = "${tmp}/meshes"
+        std.sys.Fs.make_dir_all(urdf_dir)?
+        std.sys.Fs.make_dir_all(mesh_dir)?
+        let mesh_path = "${mesh_dir}/a.gltf"
+        std.sys.Fs.write(mesh_path, std.bytes.of_str("{}"))?
+        let text = vu_valid_urdf().replace(
+            "<geometry><box size=\"0.1 0.1 0.1\"/></geometry>",
+            "<geometry><mesh filename=\"package://pkg/meshes/a.gltf\"/></geometry>")
+        let urdf_path = "${urdf_dir}/demo.urdf"
+        std.sys.Fs.write(urdf_path, std.bytes.of_str(text))?
+        let good = validate_urdf_file(urdf_path, true, Option.Some(tmp.clone()))
+        assert good.is_ok()
+        let _ = try { std.sys.Fs.remove(mesh_path)?; true } catch { std.sys.IoError { .. } => false }
+        let bad = validate_urdf_file(urdf_path, true, Option.Some(tmp.clone()))
+        assert !vu_check_ok(bad, "meshes")
+    }
+}

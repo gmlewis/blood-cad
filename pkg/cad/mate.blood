@@ -117,45 +117,58 @@ pub fn MateConnector.direction(m: MateConnector) -> geom.Vec3 {
 /// Origin of the mate frame in the owning component's frame (mm).
 pub fn MateConnector.origin(m: MateConnector) -> geom.Vec3 { m.placement.trans }
 
-fn rotation_between(from: geom.Vec3, to: geom.Vec3) -> geom.Mat3 {
-    let a = from.normalize()
-    let b = to.normalize()
-    let d = std.f64.clamp(a.dot(b), -1.0, 1.0)
-    if d > 1.0 - 1.0e-12 {
-        return geom.Mat3.identity()
-    }
-    if d < -1.0 + 1.0e-12 {
-        // 180 degrees about any axis perpendicular to `a`.
-        let trial = if std.f64.abs(a.x) < 0.9 { geom.Vec3.unit_x() } else { geom.Vec3.unit_y() }
-        let perp = a.cross(trial).normalize()
-        return geom.Mat3.from_axis_angle_deg(perp, 180.0)
-    }
-    let axis = a.cross(b).normalize()
-    let angle_deg = geom.rad_to_deg(std.f64.acos(d))
-    geom.Mat3.from_axis_angle_deg(axis, angle_deg)
-}
-
 /// Transform placing a child component so its `child` mate meets the `parent` mate.
 ///
-/// The child mate's mating direction is aligned anti-parallel to the parent's (shaft into bore,
-/// plane onto plane) unless `flip_axis` is true (parallel). The child is moved along the parent
-/// mating direction by `offset_mm` and twisted by `angle_deg` degrees about it.
+/// Mirrors the shared connector convention: the child frame is placed at the parent mate's
+/// placement, moved along the parent's local mating axis by `offset_mm`, twisted by `angle_deg`
+/// degrees about that axis, and the child mate's own placement is inverted. Mating directions
+/// are authored anti-parallel where a face-to-face fit is intended; `flip_axis` selects the
+/// joint-axis convention only and does not rotate the placement.
 pub fn snap_mates(
     parent: MateConnector, child: MateConnector, offset_mm: f64, angle_deg: f64, flip_axis: bool,
 ) -> geom.Transform {
-    let p_dir = parent.direction()
-    let c_dir = child.placement.apply_dir(child.axis.normalize())
-    let target = if flip_axis { p_dir } else { p_dir.neg() }
-    let align = rotation_between(c_dir, target)
-    let twist = geom.Mat3.from_axis_angle_deg(target, angle_deg)
-    let rot = twist.mul(align)
-    let origin_world = parent.placement.trans.add(p_dir.scale(offset_mm))
-    let trans = origin_world.sub(rot.mul_vec(child.placement.trans))
-    geom.Transform { rot, trans }
+    let u = parent.axis.normalize()
+    let t_offset = geom.Transform {
+        rot: geom.Mat3.from_axis_angle_deg(u, angle_deg)
+        trans: u.scale(offset_mm)
+    }
+    let _ = flip_axis
+    parent.placement.compose(t_offset).compose(child.placement.inverse())
 }
 
 /// Transform of a mate's frame expressed in a new frame after `t` moves the component.
 pub fn MateConnector.transformed(move m: MateConnector, t: geom.Transform) -> MateConnector {
     let placement = t.compose(m.placement)
     MateConnector { placement, ..m }
+}
+
+/// Whether two mating interface kinds assemble anti-parallel by convention (shaft into bore,
+/// plane face onto plane face).
+pub fn interface_anti_parallel(a: MateKind, b: MateKind) -> bool {
+    match (a, b) {
+        (MateKind.CylindricalShaft, MateKind.CylindricalBore) => true
+        (MateKind.CylindricalBore, MateKind.CylindricalShaft) => true
+        (MateKind.PlaneFace, MateKind.PlaneFace) => true
+        _ => false
+    }
+}
+
+/// Snaps a child mate onto a parent mate and returns `(placement, joint_axis)` using the shared
+/// connector convention. `angle_rad` is the twist about the parent mating axis. The returned
+/// axis is expressed in the child frame and follows the anti-parallel insertion rule for
+/// shaft/bore and plane/plane interfaces.
+pub fn snap_mates_axis(
+    parent: MateConnector, child: MateConnector, offset_mm: f64, angle_rad: f64, flip_axis: bool,
+) -> (geom.Transform, geom.Vec3) {
+    let placement = snap_mates(parent, child, offset_mm, geom.rad_to_deg(angle_rad), flip_axis)
+    let u = parent.axis.normalize()
+    let dir = if flip_axis { u.neg() } else { u }
+    let raw = child.placement.apply_dir(dir).normalize()
+    let axis = if interface_anti_parallel(parent.kind, child.kind) &&
+        raw.dot(child.axis.normalize()) > 0.0 {
+        raw.neg()
+    } else {
+        raw
+    }
+    (placement, axis)
 }

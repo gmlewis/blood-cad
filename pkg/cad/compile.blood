@@ -498,14 +498,43 @@ fn build_urdf_link(draft: LinkDraft) -> urdf.Link {
     }
     let inertial = urdf.Inertial.combine(list)
     let mut_link = urdf.Link.new(draft.name.clone()).with_inertial(inertial)
+    let has_explicit_collisions = for b in draft.bodies {
+        if b.collisions.len() > 0 {
+            break true
+        }
+    } else {
+        false
+    }
     let n = draft.bodies.len()
     for i in 0..n {
         let b = draft.bodies[i].clone()
-        let g = body_urdf_geometry(b)
-        let origin = body_origin(b)
         let name = if b.name.is_empty() { "${draft.name}_body_$i" } else { b.name.clone() }
-        mut_link = mut_link.add_visual(urdf.Visual.new(g.clone()).with_name(name.clone()).with_origin(origin))
-        mut_link = mut_link.add_collision(urdf.Collision.new(g).with_name(name).with_origin(origin))
+        if has_explicit_collisions {
+            for c in b.collisions.clone() {
+                mut_link = mut_link.add_collision(c.clone())
+            }
+            if b.collisions.len() > 0 {
+                let first = b.collisions[0].clone()
+                let color = rgb_to_rgba(b.body.color, 1.0)
+                let material = urdf.Material.color_only("${draft.name}_material", color)
+                mut_link = mut_link.add_visual(
+                    urdf.Visual.new(first.geometry).with_name(name).with_origin(first.origin).with_material(material),
+                )
+            } else {
+                let g = body_urdf_geometry(b)
+                let origin = body_origin(b)
+                let color = rgb_to_rgba(b.body.color, 1.0)
+                let material = urdf.Material.color_only("${draft.name}_material", color)
+                mut_link = mut_link.add_visual(
+                    urdf.Visual.new(g).with_name(name).with_origin(origin).with_material(material),
+                )
+            }
+        } else {
+            let g = body_urdf_geometry(b)
+            let origin = body_origin(b)
+            mut_link = mut_link.add_visual(urdf.Visual.new(g.clone()).with_name(name.clone()).with_origin(origin))
+            mut_link = mut_link.add_collision(urdf.Collision.new(g).with_name(name).with_origin(origin))
+        }
     }
     mut_link
 }

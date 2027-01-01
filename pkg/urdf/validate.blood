@@ -1,0 +1,893 @@
+namespace urdf
+
+/// One named validation check group.
+pub struct ValidationCheck {
+    pub name: str
+    pub ok: bool
+    pub detail: str
+}
+
+/// Result of validating one URDF document.
+pub struct ValidationResult {
+    pub checks: Vec<ValidationCheck>
+}
+
+/// True when every check passed.
+pub fn ValidationResult.is_ok(r: ValidationResult) -> bool {
+    for check in r.checks {
+        if !check.ok {
+            return false
+        }
+    }
+    true
+}
+
+fn va_attr(node: RawXmlNode, key: str) -> Option<str> {
+    for pair in node.attrs {
+        if pair.0 == key {
+            return Option.Some(pair.1.clone())
+        }
+    }
+    Option.None
+}
+
+fn va_child(node: RawXmlNode, tag: str) -> Option<RawXmlNode> {
+    for child in node.children {
+        if child.tag == tag {
+            return Option.Some(child.clone())
+        }
+    }
+    Option.None
+}
+
+fn va_children_all(node: RawXmlNode, tag: str) -> Vec<RawXmlNode> {
+    let out: Vec<RawXmlNode> = []
+    for child in node.children {
+        if child.tag == tag {
+            out.push(child.clone())
+        }
+    }
+    out
+}
+
+fn va_split_ws(s: str) -> Vec<str> {
+    let parts: Vec<str> = []
+    let buf = ""
+    for ch in s.chars() {
+        if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' {
+            if buf != "" {
+                parts.push(buf.clone())
+                buf = ""
+            }
+        } else {
+            buf.push_scalar(ch)
+        }
+    }
+    if buf != "" {
+        parts.push(buf)
+    }
+    parts
+}
+
+fn va_finite(v: f64) -> bool {
+    !std.f64.is_nan(v) && std.f64.is_finite(v)
+}
+
+fn va_parse_double(raw: str) -> Option<f64> {
+    let trimmed = raw.trim()
+    if trimmed == "" {
+        return Option.None
+    }
+    try {
+        Option.Some(std.num.parse_f64(trimmed)?)
+    } catch {
+        std.Malformed { .. } => Option.None
+    }
+}
+
+fn va_parse_floats(value: str, count: u64) -> Result<Vec<f64>, str> {
+    let parts = va_split_ws(value)
+    if parts.len() != count {
+        return .Err("expected ${count} numbers, got ${parts.len()}")
+    }
+    let out: Vec<f64> = []
+    for part in parts {
+        match va_parse_double(part) {
+            Option.Some(v) => out.push(v)
+            Option.None => return .Err("could not convert string to float: '${part}'")
+        }
+    }
+    .Ok(out)
+}
+
+fn va_check_origin(element: RawXmlNode, where_str: str) -> Vec<str> {
+    let problems: Vec<str> = []
+    let origin = match va_child(element, "origin") {
+        Option.Some(el) => el
+        Option.None => return problems
+    }
+    for attr in ["xyz", "rpy"] {
+        match va_attr(origin, attr) {
+            Option.None => ()
+            Option.Some(raw) => match va_parse_floats(raw, 3) {
+                .Err(_) => problems.push("${where_str}: invalid ${attr}='${raw}'")
+                .Ok(values) => {
+                    let non_finite = false
+                    for v in values {
+                        if !va_finite(v) {
+                            non_finite = true
+                        }
+                    }
+                    if non_finite {
+                        problems.push("${where_str}: non-finite ${attr}='${raw}'")
+                    }
+                }
+            }
+        }
+    }
+    problems
+}
+
+fn va_is_geometry_tag(tag: str) -> bool {
+    tag == "box" || tag == "cylinder" || tag == "sphere" || tag == "mesh"
+}
+
+fn va_format_list(items: Vec<str>) -> str {
+    let s = "["
+    for i in 0..items.len() {
+        if i > 0 { s.push(", ") }
+        s.push("'${items[i]}'")
+    }
+    s.push("]")
+    s
+}
+
+fn va_check_geometry(geometry: RawXmlNode, where_str: str) -> Vec<str> {
+    let problems: Vec<str> = []
+    let shapes: Vec<RawXmlNode> = []
+    let unknown: Vec<str> = []
+    for child in geometry.children {
+        if va_is_geometry_tag(child.tag) {
+            shapes.push(child.clone())
+        } else {
+            unknown.push(child.tag.clone())
+        }
+    }
+    if unknown.len() > 0 {
+        problems.push("${where_str}: unknown geometry tags ${va_format_list(unknown)}")
+    }
+    if shapes.len() != 1 {
+        problems.push("${where_str}: expected exactly one geometry shape")
+        return problems
+    }
+    let shape = shapes[0].clone()
+    if shape.tag == "box" {
+        let raw = va_attr(shape, "size") ?? ""
+        match va_parse_floats(raw, 3) {
+            .Err(err) => problems.push("${where_str}: invalid box attributes (${err})")
+            .Ok(size) => {
+                let bad = false
+                for v in size {
+                    if !va_finite(v) || v <= 0.0 {
+                        bad = true
+                    }
+                }
+                if bad {
+                    problems.push("${where_str}: box size must be finite and positive")
+                }
+            }
+        }
+    } else if shape.tag == "cylinder" {
+        let r_raw = va_attr(shape, "radius") ?? "0"
+        let l_raw = va_attr(shape, "length") ?? "0"
+        match (va_parse_double(r_raw), va_parse_double(l_raw)) {
+            (Option.Some(radius), Option.Some(length)) => {
+                if !va_finite(radius) || !va_finite(length) || radius <= 0.0 || length <= 0.0 {
+                    problems.push("${where_str}: cylinder dimensions must be finite and positive")
+                }
+            }
+            _ => problems.push("${where_str}: invalid cylinder attributes (invalid float)")
+        }
+    } else if shape.tag == "sphere" {
+        let r_raw = va_attr(shape, "radius") ?? "0"
+        match va_parse_double(r_raw) {
+            Option.Some(radius) => {
+                if !va_finite(radius) || radius <= 0.0 {
+                    problems.push("${where_str}: sphere radius must be finite and positive")
+                }
+            }
+            Option.None => problems.push("${where_str}: invalid sphere attributes (invalid float)")
+        }
+    } else if shape.tag == "mesh" {
+        let filename = va_attr(shape, "filename") ?? ""
+        if filename == "" {
+            problems.push("${where_str}: mesh filename is empty")
+        }
+        match va_attr(shape, "scale") {
+            Option.None => ()
+            Option.Some(scale) => match va_parse_floats(scale, 3) {
+                .Ok(values) => {
+                    let non_finite = false
+                    for v in values {
+                        if !va_finite(v) {
+                            non_finite = true
+                        }
+                    }
+                    if non_finite {
+                        problems.push("${where_str}: mesh scale must be finite")
+                    }
+                }
+                .Err(err) => problems.push("${where_str}: invalid mesh attributes (${err})")
+            }
+        }
+    }
+    problems
+}
+
+fn va_check_material(material: RawXmlNode, where_str: str) -> Vec<str> {
+    let problems: Vec<str> = []
+    let name = va_attr(material, "name") ?? ""
+    if name == "" {
+        problems.push("${where_str}: material has no name")
+    }
+    match va_child(material, "color") {
+        Option.None => ()
+        Option.Some(color) => match va_attr(color, "rgba") {
+            Option.None => problems.push("${where_str}: <color> has no rgba attribute")
+            Option.Some(raw) => match va_parse_floats(raw, 4) {
+                .Err(_) => problems.push("${where_str}: invalid rgba='${raw}'")
+                .Ok(values) => {
+                    let bad = false
+                    for v in values {
+                        if v < 0.0 || v > 1.0 {
+                            bad = true
+                        }
+                    }
+                    if bad {
+                        problems.push("${where_str}: rgba components must be in [0, 1]")
+                    }
+                }
+            }
+        }
+    }
+    problems
+}
+
+fn va_check_inertial(link: RawXmlNode, where_str: str) -> Vec<str> {
+    let problems: Vec<str> = []
+    let inertial = match va_child(link, "inertial") {
+        Option.Some(el) => el
+        Option.None => return problems
+    }
+    match va_child(inertial, "mass") {
+        Option.None => problems.push("${where_str}: <inertial> has no <mass>")
+        Option.Some(mass_el) => {
+            let raw = va_attr(mass_el, "value") ?? "0"
+            match va_parse_double(raw) {
+                Option.None => problems.push("${where_str}: invalid mass value")
+                Option.Some(mass) => {
+                    if !va_finite(mass) || mass <= 0.0 {
+                        problems.push("${where_str}: mass must be finite and positive")
+                    }
+                }
+            }
+        }
+    }
+    match va_child(inertial, "inertia") {
+        Option.None => problems.push("${where_str}: <inertial> has no <inertia>")
+        Option.Some(inertia) => {
+            let ixx_opt = va_parse_double(va_attr(inertia, "ixx") ?? "0")
+            let iyy_opt = va_parse_double(va_attr(inertia, "iyy") ?? "0")
+            let izz_opt = va_parse_double(va_attr(inertia, "izz") ?? "0")
+            let ixy_opt = va_parse_double(va_attr(inertia, "ixy") ?? "0")
+            let ixz_opt = va_parse_double(va_attr(inertia, "ixz") ?? "0")
+            let iyz_opt = va_parse_double(va_attr(inertia, "iyz") ?? "0")
+            match (ixx_opt, iyy_opt, izz_opt, ixy_opt, ixz_opt, iyz_opt) {
+                (Option.Some(ixx), Option.Some(iyy), Option.Some(izz),
+                 Option.Some(ixy), Option.Some(ixz), Option.Some(iyz)) => {
+                    if !va_finite(ixx) || !va_finite(iyy) || !va_finite(izz) ||
+                        !va_finite(ixy) || !va_finite(ixz) || !va_finite(iyz) {
+                        problems.push("${where_str}: inertia components must be finite")
+                    } else if ixx <= 0.0 || iyy <= 0.0 || izz <= 0.0 {
+                        problems.push("${where_str}: principal moments must be positive")
+                    } else {
+                        let m2 = ixx * iyy - ixy * ixy
+                        let det = ixx * (iyy * izz - iyz * iyz) -
+                            ixy * (ixy * izz - iyz * ixz) +
+                            ixz * (ixy * iyz - iyy * ixz)
+                        if m2 <= 0.0 || det <= 0.0 {
+                            problems.push("${where_str}: inertia tensor is not positive definite")
+                        } else {
+                            let half_trace = 0.5 * (ixx + iyy + izz)
+                            let mxx = half_trace - ixx
+                            let myy = half_trace - iyy
+                            let mzz = half_trace - izz
+                            let tol = 1.0e-12
+                            let m_xy = mxx * myy - ixy * ixy
+                            let m_xz = mxx * mzz - ixz * ixz
+                            let m_yz = myy * mzz - iyz * iyz
+                            let m_det = mxx * (myy * mzz - iyz * iyz) -
+                                ixy * (ixy * mzz + iyz * ixz) -
+                                ixz * (ixy * iyz + myy * ixz)
+                            if mxx < -tol || myy < -tol || mzz < -tol || m_xy < -tol ||
+                                m_xz < -tol || m_yz < -tol || m_det < -tol {
+                                problems.push("${where_str}: inertia triangle inequality violated")
+                            }
+                        }
+                    }
+                }
+                _ => problems.push("${where_str}: invalid inertia tensor")
+            }
+        }
+    }
+    problems
+}
+
+fn va_check_links(root: RawXmlNode) -> Vec<str> {
+    let problems: Vec<str> = []
+    let links = va_children_all(root, "link")
+    if links.len() == 0 {
+        problems.push("robot has no links")
+    }
+    let counts = Map.new<str, u64>()
+    let seen_order: Vec<str> = []
+    let missing_name = false
+    for link in links.clone() {
+        let name = va_attr(link, "name") ?? ""
+        if name == "" {
+            missing_name = true
+        } else {
+            match counts.lookup(name.clone()) {
+                Option.None => {
+                    counts.insert(name.clone(), 1)
+                    seen_order.push(name)
+                }
+                Option.Some(c) => counts.insert(name, c + 1)
+            }
+        }
+    }
+    if missing_name {
+        problems.push("every link needs a name")
+    }
+    for name in seen_order {
+        if (counts.lookup(name.clone()) ?? 0) > 1 {
+            problems.push("duplicate link name: ${name}")
+        }
+    }
+    for link in links {
+        let raw_name = va_attr(link, "name") ?? ""
+        let name = if raw_name == "" { "<unnamed>" } else { raw_name }
+        let where_str = "link ${name}"
+        for p in va_check_origin(link, where_str) {
+            problems.push(p.clone())
+        }
+        for p in va_check_inertial(link, where_str) {
+            problems.push(p.clone())
+        }
+        for visual in va_children_all(link, "visual") {
+            let vwhere = "${where_str} visual"
+            for p in va_check_origin(visual, vwhere) {
+                problems.push(p.clone())
+            }
+            match va_child(visual, "geometry") {
+                Option.None => problems.push("${vwhere}: missing <geometry>")
+                Option.Some(geometry) => {
+                    for p in va_check_geometry(geometry, vwhere) {
+                        problems.push(p.clone())
+                    }
+                }
+            }
+            match va_child(visual, "material") {
+                Option.None => ()
+                Option.Some(material) => {
+                    for p in va_check_material(material, vwhere) {
+                        problems.push(p.clone())
+                    }
+                }
+            }
+        }
+        for collision in va_children_all(link, "collision") {
+            let cwhere = "${where_str} collision"
+            for p in va_check_origin(collision, cwhere) {
+                problems.push(p.clone())
+            }
+            match va_child(collision, "geometry") {
+                Option.None => problems.push("${cwhere}: missing <geometry>")
+                Option.Some(geometry) => {
+                    for p in va_check_geometry(geometry, cwhere) {
+                        problems.push(p.clone())
+                    }
+                }
+            }
+        }
+    }
+    for material in va_children_all(root, "material") {
+        for p in va_check_material(material, "robot material") {
+            problems.push(p.clone())
+        }
+    }
+    problems
+}
+
+fn va_is_joint_type(t: str) -> bool {
+    t == "revolute" || t == "continuous" || t == "prismatic" || t == "fixed" ||
+    t == "floating" || t == "planar"
+}
+
+fn va_is_axis_type(t: str) -> bool {
+    t == "revolute" || t == "continuous" || t == "prismatic" || t == "planar"
+}
+
+fn va_is_limit_type(t: str) -> bool {
+    t == "revolute" || t == "prismatic"
+}
+
+fn va_check_joints(root: RawXmlNode) -> Vec<str> {
+    let problems: Vec<str> = []
+    let joints = va_children_all(root, "joint")
+    let link_names = Map.new<str, bool>()
+    for link in va_children_all(root, "link") {
+        match va_attr(link, "name") {
+            Option.Some(name) => if name != "" { link_names.insert(name, true) }
+            Option.None => ()
+        }
+    }
+    let joint_counts = Map.new<str, u64>()
+    let joint_order: Vec<str> = []
+    let missing_name = false
+    for joint in joints.clone() {
+        let name = va_attr(joint, "name") ?? ""
+        if name == "" {
+            missing_name = true
+        } else {
+            match joint_counts.lookup(name.clone()) {
+                Option.None => {
+                    joint_counts.insert(name.clone(), 1)
+                    joint_order.push(name)
+                }
+                Option.Some(c) => joint_counts.insert(name, c + 1)
+            }
+        }
+    }
+    if missing_name {
+        problems.push("every joint needs a name")
+    }
+    for name in joint_order {
+        if (joint_counts.lookup(name.clone()) ?? 0) > 1 {
+            problems.push("duplicate joint name: ${name}")
+        }
+    }
+    let mimic_map = Map.new<str, str>()
+    let mimic_starts: Vec<str> = []
+    for joint in joints {
+        let raw_name = va_attr(joint, "name") ?? ""
+        let name = if raw_name == "" { "<unnamed>" } else { raw_name.clone() }
+        let where_str = "joint ${name}"
+        let joint_type = va_attr(joint, "type") ?? ""
+        if !va_is_joint_type(joint_type) {
+            problems.push("${where_str}: invalid type '${joint_type}'")
+        }
+        let parent_name: Option<str> = match va_child(joint, "parent") {
+            Option.Some(el) => va_attr(el, "link")
+            Option.None => Option.None
+        }
+        let child_name: Option<str> = match va_child(joint, "child") {
+            Option.Some(el) => va_attr(el, "link")
+            Option.None => Option.None
+        }
+        match parent_name.clone() {
+            Option.None => problems.push("${where_str}: missing <parent link>")
+            Option.Some(pname) => {
+                if !link_names.contains(pname.clone()) {
+                    problems.push("${where_str}: unknown parent link '${pname}'")
+                }
+            }
+        }
+        match child_name.clone() {
+            Option.None => problems.push("${where_str}: missing <child link>")
+            Option.Some(cname) => {
+                if !link_names.contains(cname.clone()) {
+                    problems.push("${where_str}: unknown child link '${cname}'")
+                }
+            }
+        }
+        match (parent_name, child_name) {
+            (Option.Some(pname), Option.Some(cname)) => {
+                if pname == cname {
+                    problems.push("${where_str}: parent and child are the same link")
+                }
+            }
+            _ => ()
+        }
+        for p in va_check_origin(joint, where_str) {
+            problems.push(p.clone())
+        }
+        if va_is_axis_type(joint_type) {
+            let raw_axis: Option<str> = match va_child(joint, "axis") {
+                Option.Some(el) => va_attr(el, "xyz")
+                Option.None => Option.None
+            }
+            match raw_axis {
+                Option.None => problems.push("${where_str}: missing <axis xyz>")
+                Option.Some(raw) => match va_parse_floats(raw, 3) {
+                    .Err(_) => problems.push("${where_str}: invalid axis '${raw}'")
+                    .Ok(values) => {
+                        let norm = std.f64.sqrt(values[0] * values[0] +
+                            values[1] * values[1] + values[2] * values[2])
+                        if norm < 1.0e-12 {
+                            problems.push("${where_str}: zero-length axis")
+                        }
+                    }
+                }
+            }
+        }
+        let limit = va_child(joint, "limit")
+        if va_is_limit_type(joint_type) && limit.is_none() {
+            problems.push("${where_str}: missing <limit>")
+        }
+        match limit {
+            Option.None => ()
+            Option.Some(lim) => {
+                let effort_opt = va_parse_double(va_attr(lim, "effort") ?? "0")
+                let velocity_opt = va_parse_double(va_attr(lim, "velocity") ?? "0")
+                let lower_attr = va_attr(lim, "lower")
+                let upper_attr = va_attr(lim, "upper")
+                match (effort_opt, velocity_opt) {
+                    (Option.Some(effort), Option.Some(velocity)) => {
+                        if !va_finite(effort) || effort < 0.0 {
+                            problems.push("${where_str}: invalid effort")
+                        }
+                        if !va_finite(velocity) || velocity < 0.0 {
+                            problems.push("${where_str}: invalid velocity")
+                        }
+                        match (lower_attr, upper_attr) {
+                            (Option.Some(l_raw), Option.Some(u_raw)) => {
+                                match (va_parse_double(l_raw), va_parse_double(u_raw)) {
+                                    (Option.Some(lower), Option.Some(upper)) => {
+                                        if !va_finite(lower) || !va_finite(upper) {
+                                            problems.push("${where_str}: non-finite <limit> bounds")
+                                        } else if lower > upper {
+                                            problems.push("${where_str}: lower exceeds upper")
+                                        }
+                                    }
+                                    _ => problems.push("${where_str}: invalid <limit> values")
+                                }
+                            }
+                            _ => ()
+                        }
+                    }
+                    _ => problems.push("${where_str}: invalid <limit> values")
+                }
+            }
+        }
+        match va_child(joint, "mimic") {
+            Option.None => ()
+            Option.Some(mimic) => {
+                let target = va_attr(mimic, "joint") ?? ""
+                if target == "" {
+                    problems.push("${where_str}: <mimic> has no joint attribute")
+                } else {
+                    if !joint_counts.contains(target.clone()) {
+                        problems.push("${where_str}: mimic target '${target}' not found")
+                    }
+                    if raw_name != "" {
+                        if !mimic_map.contains(raw_name.clone()) {
+                            mimic_starts.push(raw_name.clone())
+                        }
+                        mimic_map.insert(raw_name.clone(), target)
+                    }
+                }
+            }
+        }
+    }
+    for start in mimic_starts {
+        let seen = Map.new<str, bool>()
+        let current = start.clone()
+        while mimic_map.contains(current.clone()) {
+            if seen.contains(current.clone()) {
+                problems.push("joint ${start}: mimic cycle")
+                break
+            }
+            seen.insert(current.clone(), true)
+            current = mimic_map.lookup(current) ?? ""
+        }
+    }
+    problems
+}
+
+fn va_check_topology(root: RawXmlNode) -> Vec<str> {
+    let problems: Vec<str> = []
+    let links: Vec<str> = []
+    let link_names = Map.new<str, bool>()
+    for link in va_children_all(root, "link") {
+        let name = va_attr(link, "name") ?? ""
+        if name != "" {
+            links.push(name.clone())
+            link_names.insert(name, true)
+        }
+    }
+    let parent_of = Map.new<str, str>()
+    let child_counts = Map.new<str, u64>()
+    let child_order: Vec<str> = []
+    for joint in va_children_all(root, "joint") {
+        let parent_name = match va_child(joint, "parent") {
+            Option.Some(el) => va_attr(el, "link") ?? ""
+            Option.None => ""
+        }
+        let child_name = match va_child(joint, "child") {
+            Option.Some(el) => va_attr(el, "link") ?? ""
+            Option.None => ""
+        }
+        if parent_name == "" || child_name == "" {
+            continue
+        }
+        if !link_names.contains(parent_name.clone()) || !link_names.contains(child_name.clone()) {
+            continue
+        }
+        match child_counts.lookup(child_name.clone()) {
+            Option.None => {
+                child_counts.insert(child_name.clone(), 1)
+                child_order.push(child_name.clone())
+            }
+            Option.Some(c) => child_counts.insert(child_name.clone(), c + 1)
+        }
+        if !parent_of.contains(child_name.clone()) {
+            parent_of.insert(child_name, parent_name)
+        }
+    }
+    for name in child_order {
+        if (child_counts.lookup(name.clone()) ?? 0) > 1 {
+            problems.push("link ${name}: multiple parent joints")
+        }
+    }
+    let roots: Vec<str> = []
+    for name in links.clone() {
+        if !parent_of.contains(name.clone()) {
+            roots.push(name.clone())
+        }
+    }
+    if roots.len() != 1 {
+        problems.push("expected exactly one root link, found ${roots.len()}: ${va_format_list(roots)}")
+    }
+    for name in links.clone() {
+        let seen = Map.new<str, bool>()
+        let current = name.clone()
+        for _ in 0..(links.len() + 1) {
+            if seen.contains(current.clone()) {
+                problems.push("kinematic cycle involving link ${name}")
+                break
+            }
+            seen.insert(current.clone(), true)
+            match parent_of.lookup(current.clone()) {
+                Option.None => break
+                Option.Some(parent) => current = parent
+            }
+        }
+    }
+    if roots.len() == 1 {
+        let children_map = Map.new<str, Vec<str>>()
+        let parent_keys = parent_of.keys_view()
+        for i in 0..parent_keys.len() {
+            let child = parent_keys[i].clone()
+            let parent = parent_of.lookup(child.clone()) ?? ""
+            match children_map.lookup(parent.clone()) {
+                Option.None => children_map.insert(parent, [child])
+                Option.Some(list) => {
+                    let updated = list.clone()
+                    updated.push(child)
+                    children_map.insert(parent, updated)
+                }
+            }
+        }
+        let reachable = Map.new<str, bool>()
+        let stack: Vec<str> = [roots[0].clone()]
+        while stack.len() > 0 {
+            let link = try {
+                stack.pop()?
+            } catch {
+                std.NotFound { .. } => break
+            }
+            if reachable.contains(link.clone()) {
+                continue
+            }
+            reachable.insert(link.clone(), true)
+            match children_map.lookup(link) {
+                Option.None => ()
+                Option.Some(kids) => {
+                    for kid in kids {
+                        stack.push(kid.clone())
+                    }
+                }
+            }
+        }
+        let missing: Vec<str> = []
+        let names = link_names.keys_view()
+        for i in 0..names.len() {
+            let name = names[i].clone()
+            if !reachable.contains(name.clone()) {
+                missing.push(name)
+            }
+        }
+        missing.sort()
+        if missing.len() > 0 {
+            problems.push("links not reachable from root: ${va_format_list(missing)}")
+        }
+    }
+    problems
+}
+
+fn va_path_parent(path: str) -> str {
+    let end = path.len()
+    while end > 1 && path.byte(end - 1) == 47u8 {
+        end -= 1
+    }
+    let idx = end
+    for i in 0..end {
+        if path.byte(i) == 47u8 {
+            idx = i
+        }
+    }
+    if idx == 0 {
+        "/"
+    } else if idx >= path.len() {
+        ""
+    } else {
+        path[..idx].clone()
+    }
+}
+
+fn va_path_join(base: str, rel: str) -> str {
+    if base == "" { return rel.clone() }
+    if base == "/" { return "/${rel}" }
+    "${base}/${rel}"
+}
+
+/// Resolves a URDF mesh filename (`package://pkg/...`, absolute, or relative) to a path.
+pub fn resolve_urdf_mesh(
+    filename: str, urdf_dir: str, package_root: Option<str>,
+) -> str {
+    if filename.starts_with("package://") {
+        let rest = filename[10..].clone()
+        let slash = rest.find("/") ?? rest.len()
+        let tail = if slash < rest.len() { rest[slash + 1..].clone() } else { "" }
+        let base = match package_root {
+            Option.Some(root) => root
+            Option.None => va_path_parent(urdf_dir)
+        }
+        return va_path_join(base, tail)
+    }
+    if filename.starts_with("/") {
+        return filename.clone()
+    }
+    va_path_join(urdf_dir, filename)
+}
+
+fn va_check_meshes(
+    root: RawXmlNode, urdf_path: str, package_root: Option<str>,
+) -> Vec<str> needs { std.sys.Fs } {
+    let problems: Vec<str> = []
+    let meshes: Vec<str> = []
+    match va_child(root, "link") {
+        Option.None => ()
+        Option.Some(_) => ()
+    }
+    for link in va_children_all(root, "link") {
+        for tag in ["visual", "collision"] {
+            for el in va_children_all(link, tag) {
+                match va_child(el, "geometry") {
+                    Option.None => ()
+                    Option.Some(geometry) => {
+                        for shape in va_children_all(geometry, "mesh") {
+                            match va_attr(shape, "filename") {
+                                Option.Some(filename) => if filename != "" { meshes.push(filename) }
+                                Option.None => ()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let urdf_dir = va_path_parent(urdf_path)
+    for filename in meshes {
+        let path = resolve_urdf_mesh(filename, urdf_dir, package_root)
+        let exists = try {
+            std.sys.Fs.exists(path)?
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        if !exists {
+            problems.push("missing mesh file: ${filename} (expected ${path})")
+        }
+    }
+    problems
+}
+
+/// Synchronous structural validation of a URDF document.
+pub fn validate_urdf_text(text: str) -> ValidationResult {
+    let checks: Vec<ValidationCheck> = []
+    let root: Option<RawXmlNode> = try {
+        Option.Some(parse_xml_node(text)?)
+    } catch {
+        UrdfParseErrorInfo { .. } => Option.None
+    }
+    let root_node = match root {
+        Option.None => {
+            checks.push(ValidationCheck { name: "xml_syntax", ok: false, detail: "malformed XML" })
+            return ValidationResult { checks }
+        }
+        Option.Some(r) => r
+    }
+    if root_node.tag != "robot" {
+        checks.push(ValidationCheck {
+            name: "xml_syntax", ok: false, detail: "root element is <${root_node.tag}>, expected <robot>",
+        })
+        return ValidationResult { checks }
+    }
+    if (va_attr(root_node, "name") ?? "") == "" {
+        checks.push(ValidationCheck {
+            name: "xml_syntax", ok: false, detail: "<robot> is missing a name attribute",
+        })
+        return ValidationResult { checks }
+    }
+    checks.push(ValidationCheck { name: "xml_syntax", ok: true, detail: "" })
+    let link_problems = va_check_links(root_node)
+    checks.push(ValidationCheck {
+        name: "links", ok: link_problems.len() == 0, detail: join_semicolon(link_problems),
+    })
+    let joint_problems = va_check_joints(root_node)
+    checks.push(ValidationCheck {
+        name: "joints", ok: joint_problems.len() == 0, detail: join_semicolon(joint_problems),
+    })
+    let topology_problems = va_check_topology(root_node)
+    checks.push(ValidationCheck {
+        name: "topology", ok: topology_problems.len() == 0, detail: join_semicolon(topology_problems),
+    })
+    ValidationResult { checks }
+}
+
+fn join_semicolon(items: Vec<str>) -> str {
+    let s = ""
+    for i in 0..items.len() {
+        if i > 0 { s.push("; ") }
+        s.push(items[i].clone())
+    }
+    s
+}
+
+/// Validates a URDF file, optionally checking that referenced mesh files exist.
+pub fn validate_urdf_file(
+    path: str, check_mesh_files: bool, package_root: Option<str>,
+) -> ValidationResult needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => {
+            let checks: Vec<ValidationCheck> = [
+                ValidationCheck { name: "xml_syntax", ok: false, detail: "cannot read ${path}" }
+            ]
+            return ValidationResult { checks }
+        }
+    }
+    let result = validate_urdf_text(text)
+    if check_mesh_files && result.checks.len() > 0 && result.checks[0].ok {
+        let root: Option<RawXmlNode> = try {
+            Option.Some(parse_xml_node(text)?)
+        } catch {
+            UrdfParseErrorInfo { .. } => Option.None
+        }
+        match root {
+            Option.Some(root_node) => {
+                let mesh_problems = va_check_meshes(root_node, path, package_root)
+                let checks = result.checks.clone()
+                checks.push(ValidationCheck {
+                    name: "meshes", ok: mesh_problems.len() == 0, detail: join_semicolon(mesh_problems),
+                })
+                ValidationResult { checks }
+            }
+            Option.None => result
+        }
+    } else {
+        result
+    }
+}

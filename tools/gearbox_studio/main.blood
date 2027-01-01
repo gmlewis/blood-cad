@@ -88,6 +88,7 @@ fn help_text() -> str {
     s.push("  --export-blood <path>  generate a Blood design program (directory or .blood file)\n")
     s.push("  --export-step <file>   write assembled STEP using the native SolidCore kernel\n")
     s.push("  --export-stl <file>    write tessellated ASCII STL\n")
+    s.push("  --export-3mf <file>    write an OrcaSlicer-ready 3MF archive\n")
     s.push("  --export-svg <file>    write the 2D kinematic canvas as SVG\n")
     s.push("  --export-png <file>    render an isometric PNG via solidcraft-cli\n")
     s.push("  --design-args <args>   extra flags embedded in the generated program's help (ignored)\n")
@@ -201,6 +202,26 @@ fn write_step_file(s: State, path: str, mut err: Vec<str>) -> () needs { std.sys
     let _ = res
 }
 
+fn write_3mf_file(s: State, path: str, mut err: Vec<str>) -> () needs { std.sys.Host, kernel.Solidcore } {
+    let comp = state_spec(s).build()
+    let res: Option<()> = try {
+        let mesh = comp.to_design().tessellate(0.2)?
+        let bytes = cadcli.write_threemf_mesh(mesh, path, stem(s), "gearbox_studio --export-3mf", 0.2)
+        std.sys.Fs.write(path, bytes)?
+        Option.Some(())
+    } catch {
+        kernel.Error { message } => {
+            err.push(message)
+            Option.None
+        }
+        std.sys.IoError { .. } => {
+            err.push("could not write $path")
+            Option.None
+        }
+    }
+    let _ = res
+}
+
 fn write_stl_file(s: State, path: str, mut err: Vec<str>) -> () needs { std.sys.Host, kernel.Solidcore } {
     let res: Option<i32> = try {
         Option.Some(state_spec(s).build().to_design().write_stl(path, 0.2)?)
@@ -296,6 +317,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         let export_blood_path = ""
         let export_step_path = ""
         let export_stl_path = ""
+        let export_3mf_path = ""
         let export_svg_path = ""
         let export_png_path = ""
         let want_info = false
@@ -503,6 +525,9 @@ pub fn main() -> u8 needs { std.sys.Host } {
             } else if a == "--export-stl" && has_next {
                 export_stl_path = args[i + 1]
                 i += 2
+            } else if a == "--export-3mf" && has_next {
+                export_3mf_path = args[i + 1]
+                i += 2
             } else if a == "--export-svg" && has_next {
                 export_svg_path = args[i + 1]
                 i += 2
@@ -549,7 +574,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
             say(info_text(st))
             let problems = spec.problems()
             let _ = problems
-            if goal_text == "" && export_blood_path == "" && export_step_path == "" && export_stl_path == "" && export_png_path == "" {
+            if goal_text == "" && export_blood_path == "" && export_step_path == "" && export_stl_path == "" && export_3mf_path == "" && export_png_path == "" {
                 return 0
             }
         }
@@ -575,6 +600,12 @@ pub fn main() -> u8 needs { std.sys.Host } {
                 say("wrote $export_stl_path\n")
             }
         }
+        if export_3mf_path != "" {
+            write_3mf_file(st, export_3mf_path, mut errors)
+            if errors.len() == 0 {
+                say("wrote $export_3mf_path\n")
+            }
+        }
         if export_svg_path != "" {
             write_svg_file(st, export_svg_path, mut errors)
             if errors.len() == 0 {
@@ -587,7 +618,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
                 say("wrote $export_png_path\n")
             }
         }
-        let silent = goal_text != "" || want_list || want_info || export_blood_path != "" || export_step_path != "" || export_stl_path != "" || export_svg_path != "" || export_png_path != ""
+        let silent = goal_text != "" || want_list || want_info || export_blood_path != "" || export_step_path != "" || export_stl_path != "" || export_3mf_path != "" || export_svg_path != "" || export_png_path != ""
         if errors.len() > 0 {
             for e in errors {
                 err_say("error: $e")

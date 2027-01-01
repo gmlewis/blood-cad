@@ -213,6 +213,8 @@ pub struct BodyPart {
     pub inertial: urdf.Inertial
     pub part: Option<PartMeta>
     pub part_group: Option<str>
+    pub collisions: Vec<urdf.Collision>
+    pub print_cutters: Vec<brep.SceneNode>
 }
 
 fn scale_inertial(move i: urdf.Inertial, ratio: f64) -> urdf.Inertial {
@@ -250,17 +252,13 @@ pub fn BodyPart.with_part_group(move p: BodyPart, move group: str) -> BodyPart {
 
 /// Move the body in its component frame by `(x_mm, y_mm, z_mm)`.
 pub fn BodyPart.at(move p: BodyPart, x_mm: f64, y_mm: f64, z_mm: f64) -> BodyPart {
-    let body = p.body.translate(x_mm, y_mm, z_mm)
-    let inertial = p.inertial.transformed_by_mm(geom.Transform.from_translation(x_mm, y_mm, z_mm))
-    BodyPart { body, inertial, ..p }
+    p.transform_by_mm(geom.Transform.from_translation(x_mm, y_mm, z_mm))
 }
 
 /// Rotate the body about its component-frame origin by Euler angles `rx_deg, ry_deg, rz_deg`
 /// (applied X, then Y, then Z).
 pub fn BodyPart.rotated(move p: BodyPart, rx_deg: f64, ry_deg: f64, rz_deg: f64) -> BodyPart {
-    let body = p.body.rotate_x(rx_deg).rotate_y(ry_deg).rotate_z(rz_deg)
-    let inertial = p.inertial.transformed_by_mm(geom.Transform.from_euler_deg(rx_deg, ry_deg, rz_deg))
-    BodyPart { body, inertial, ..p }
+    p.transform_by_mm(geom.Transform.from_euler_deg(rx_deg, ry_deg, rz_deg))
 }
 
 /// Place the body at `(x, y, z)` mm and orientation `(rx, ry, rz)` degrees.
@@ -268,18 +266,75 @@ pub fn BodyPart.place_mm_deg(
     move p: BodyPart, x_mm: f64, y_mm: f64, z_mm: f64, rx_deg: f64, ry_deg: f64, rz_deg: f64,
 ) -> BodyPart {
     let t = geom.Transform.from_euler_deg(rx_deg, ry_deg, rz_deg).with_translation(x_mm, y_mm, z_mm)
-    let old = p.body.placement
-    let body = p.body.with_placement(t.compose(old))
-    let inertial = p.inertial.transformed_by_mm(t)
-    BodyPart { body, inertial, ..p }
+    p.transform_by_mm(t)
 }
 
-/// Apply an arbitrary rigid transform (mm/degrees).
+fn collision_moved(c: urdf.Collision, t: geom.Transform) -> urdf.Collision {
+    let origin_t = c.origin.to_transform()
+    let existing = geom.Transform {
+        rot: origin_t.rot
+        trans: geom.Vec3 {
+            x: origin_t.trans.x * 1000.0
+            y: origin_t.trans.y * 1000.0
+            z: origin_t.trans.z * 1000.0
+        }
+    }
+    let moved = t.compose(existing)
+    let origin = origin_from_transform_mm(moved)
+    urdf.Collision { geometry: c.geometry.clone(), name: c.name.clone(), origin }
+}
+
+/// Apply an arbitrary rigid transform (mm/degrees). Geometry, inertial, collision frames and
+/// printable cutters move together.
 pub fn BodyPart.transform_by_mm(move p: BodyPart, t: geom.Transform) -> BodyPart {
     let old = p.body.placement
     let body = p.body.with_placement(t.compose(old))
     let inertial = p.inertial.transformed_by_mm(t)
-    BodyPart { body, inertial, ..p }
+    let collisions: Vec<urdf.Collision> = []
+    for c in p.collisions.clone() {
+        collisions.push(collision_moved(c, t))
+    }
+    let print_cutters: Vec<brep.SceneNode> = []
+    for cutter in p.print_cutters.clone() {
+        print_cutters.push(cutter.clone().transform(t))
+    }
+    BodyPart { body, inertial, collisions, print_cutters, ..p }
+}
+
+/// Rigidly transforms a body in its parent frame (millimeters/degrees).
+pub fn BodyPart.transform_by(move p: BodyPart, t: geom.Transform) -> BodyPart {
+    p.transform_by_mm(t)
+}
+
+/// Replaces the analytical collision primitives in the body's local frame.
+pub fn BodyPart.with_collisions(
+    move p: BodyPart, move collisions: Vec<urdf.Collision>,
+) -> BodyPart {
+    BodyPart { collisions, ..p }
+}
+
+/// Replaces the printable-only cutters.
+pub fn BodyPart.with_print_cutters(
+    move p: BodyPart, move print_cutters: Vec<brep.SceneNode>,
+) -> BodyPart {
+    BodyPart { print_cutters, ..p }
+}
+
+/// Builds a body from a pre-existing scene node and inertia.
+pub fn BodyPart.custom(
+    move name: str, move node: brep.SceneNode, inertial: urdf.Inertial,
+    move collisions: Vec<urdf.Collision>, density: geom.Density,
+) -> BodyPart {
+    BodyPart {
+        name
+        body: node
+        density
+        inertial
+        collisions
+        part: .None
+        part_group: .None
+        print_cutters: []
+    }
 }
 
 fn density_or(d: Option<geom.Density>) -> geom.Density {
@@ -297,7 +352,7 @@ pub fn BodyPart.box_mm(move name: str, sx_mm: f64, sy_mm: f64, sz_mm: f64) -> Bo
     let density = geom.Density.aluminum_6061()
     let body = brep.Shape.box(sx_mm, sy_mm, sz_mm).with_name(name.clone())
     let inertial = urdf.Inertial.from_box_density(sx_mm / 1000.0, sy_mm / 1000.0, sz_mm / 1000.0, density)
-    BodyPart { name, body, density, inertial, part: .None, part_group: .None }
+    BodyPart { name, body, density, inertial, part: .None, part_group: .None, collisions: [], print_cutters: [] }
 }
 
 /// Cylinder along Z with `diameter_mm` and `length_mm`, centered on the part frame.
@@ -305,28 +360,62 @@ pub fn BodyPart.cylinder_mm(move name: str, diameter_mm: f64, length_mm: f64) ->
     let density = geom.Density.aluminum_6061()
     let body = brep.Shape.cylinder(diameter_mm, length_mm).with_name(name.clone())
     let inertial = urdf.Inertial.from_cylinder_density(diameter_mm * 0.0005, length_mm / 1000.0, density)
-    BodyPart { name, body, density, inertial, part: .None, part_group: .None }
+    BodyPart { name, body, density, inertial, part: .None, part_group: .None, collisions: [], print_cutters: [] }
 }
 
-/// Hollow tube along Z (`outer_diam_mm`, `inner_diam_mm`, `length_mm`), centered on the frame.
+/// Hollow tube along Z (`outer_diam_mm`, `inner_diam_mm`, `length_mm`), centered on the frame,
+/// built as an exact line-plus-arc extrusion (no booleans).
 pub fn BodyPart.tube_mm(
     move name: str, outer_diam_mm: f64, inner_diam_mm: f64, length_mm: f64,
 ) -> BodyPart {
     let density = geom.Density.aluminum_6061()
-    let outer = brep.Shape.cylinder(outer_diam_mm, length_mm).with_name(name.clone())
-    let inner = brep.Shape.cylinder(inner_diam_mm, length_mm * 1.25).with_name("inner")
-    let body = outer.cut_with(inner)
+    let outer_loop = sketch.Loop2.circle(geom.Vec2.zero(), outer_diam_mm * 0.5)
+    let inner_loop = sketch.Loop2.circle(geom.Vec2.zero(), inner_diam_mm * 0.5).reversed()
+    let profile = sketch.Profile2D.new(outer_loop).add_hole(inner_loop).normalized()
+    let body = brep.Shape.extruded_between(profile, geom.Plane.XY, -length_mm * 0.5, length_mm * 0.5)
+        .with_name(name.clone())
     let inertial = urdf.Inertial.from_tube_density(
         inner_diam_mm * 0.0005, outer_diam_mm * 0.0005, length_mm / 1000.0, density,
     )
-    BodyPart { name, body, density, inertial, part: .None, part_group: .None }
+    let collision = urdf.Collision.new(urdf.Geometry.cylinder_mm(outer_diam_mm * 0.5, length_mm))
+        .with_name(name.clone())
+    BodyPart { name, body, density, inertial, part: .None, part_group: .None, collisions: [collision.clone()], print_cutters: [] }
+}
+
+/// Extruded closed profile with analytic arcs, centered on Z and placed at
+/// `(x, y, z)` mm. Mass comes from the exact analytic profile area; inertia and collision use
+/// the bounding box.
+pub fn BodyPart.extruded_arc_profile_mm(
+    move name: str, move profile: sketch.Profile2D, height_mm: f64,
+    density: geom.Density, x_mm: f64, y_mm: f64, z_mm: f64,
+    rx_deg: f64, ry_deg: f64, rz_deg: f64,
+) -> BodyPart {
+    let norm = profile.normalized()
+    let (x0, y0, x1, y1) = norm.outer.bounds(8)
+    let shape = brep.Shape.extruded_between(norm.clone(), geom.Plane.XY, -height_mm * 0.5, height_mm * 0.5)
+        .with_name(name.clone())
+    let cx = (x0 + x1) * 0.5
+    let cy = (y0 + y1) * 0.5
+    let sx = std.f64.max(x1 - x0, 0.01)
+    let sy = std.f64.max(y1 - y0, 0.01)
+    let mass = norm.area() * height_mm * 1.0e-9 * density.kg_per_m3
+    let origin = urdf.Origin.from_mm_deg(x_mm + cx, y_mm + cy, z_mm, rx_deg, ry_deg, rz_deg)
+    let inertial = urdf.Inertial.from_box_at(
+        sx / 1000.0, sy / 1000.0, height_mm / 1000.0, mass, origin,
+    )
+    let collision = urdf.Collision.new(urdf.Geometry.box_mm(sx, sy, height_mm))
+        .with_name(name.clone())
+        .with_origin(urdf.Origin.from_mm_deg(cx, cy, 0.0, 0.0, 0.0, 0.0))
+    let body = shape.with_name(name.clone())
+    let placed = BodyPart { name, body, density, inertial, collisions: [collision.clone()], print_cutters: [], part: .None, part_group: .None }
+    placed.transform_by_mm(geom.Transform.from_euler_deg(rx_deg, ry_deg, rz_deg).with_translation(x_mm, y_mm, z_mm))
 }
 
 pub fn BodyPart.sphere_mm(move name: str, diameter_mm: f64) -> BodyPart {
     let density = geom.Density.aluminum_6061()
     let body = brep.Shape.sphere(diameter_mm).with_name(name.clone())
     let inertial = urdf.Inertial.from_sphere_density(diameter_mm * 0.0005, density)
-    BodyPart { name, body, density, inertial, part: .None, part_group: .None }
+    BodyPart { name, body, density, inertial, part: .None, part_group: .None, collisions: [], print_cutters: [] }
 }
 
 pub fn BodyPart.cone_mm(
@@ -337,7 +426,7 @@ pub fn BodyPart.cone_mm(
     let inertial = urdf.Inertial.from_cone_frustum_density(
         base_diameter_mm * 0.0005, top_diameter_mm * 0.0005, height_mm / 1000.0, density,
     )
-    BodyPart { name, body, density, inertial, part: .None, part_group: .None }
+    BodyPart { name, body, density, inertial, part: .None, part_group: .None, collisions: [], print_cutters: [] }
 }
 
 @derive(Copy)
@@ -436,7 +525,7 @@ pub fn BodyPart.extruded_profile_mm(
         mass
         inertia: urdf.Inertia.new(i_x, i_xy, 0.0, i_y, 0.0, i_z)
     }
-    BodyPart { name, body, density, inertial, part: .None, part_group: .None }
+    BodyPart { name, body, density, inertial, part: .None, part_group: .None, collisions: [], print_cutters: [] }
 }
 
 fn sketch_bounds_xy(s: sketch.Sketch2D) -> (f64, f64, f64, f64) {
@@ -458,7 +547,7 @@ pub fn BodyPart.extruded_sketch_mm(
         thickness_mm / 1000.0,
         density,
     )
-    BodyPart { name, body, density, inertial, part: .None, part_group: .None }
+    BodyPart { name, body, density, inertial, part: .None, part_group: .None, collisions: [], print_cutters: [] }
 }
 
 /// Extrude a sketch centered on `plane` (`-thickness/2` to `+thickness/2`).
@@ -475,7 +564,7 @@ pub fn BodyPart.extruded_sketch_centered_mm(
         thickness_mm / 1000.0,
         density,
     )
-    BodyPart { name, body, density, inertial, part: .None, part_group: .None }
+    BodyPart { name, body, density, inertial, part: .None, part_group: .None, collisions: [], print_cutters: [] }
 }
 
 /// Rectangular plate with optional corner radius, centered on the origin (XY plane).
@@ -501,18 +590,34 @@ pub fn BodyPart.round_plate_mm(move name: str, outer_diam_mm: f64, thickness_mm:
 pub fn BodyPart.from_node(
     move name: str, move node: brep.SceneNode, density: geom.Density,
 ) -> BodyPart needs { kernel.Solidcore } fails { kernel.Error } {
-    let mesh = node.tessellate(0.2)?
-    let tris: Vec<(geom.Vec3, geom.Vec3, geom.Vec3)> = []
-    let n = mesh.triangle_count()
-    for k in 0..n {
-        let a = mesh.vertex(mesh.indices[k * 3].to_u64())
-        let b = mesh.vertex(mesh.indices[k * 3 + 1].to_u64())
-        let c = mesh.vertex(mesh.indices[k * 3 + 2].to_u64())
-        tris.push((a, b, c))
+    let primitive: Option<urdf.Inertial> = match node.shape.clone() {
+        brep.Shape.Box { size } =>
+            Option.Some(urdf.Inertial.from_box_density(size.x / 1000.0, size.y / 1000.0, size.z / 1000.0, density).transformed_by_mm(node.placement))
+        brep.Shape.Cylinder { diameter, height } =>
+            Option.Some(urdf.Inertial.from_cylinder_density(diameter / 2000.0, height / 1000.0, density).transformed_by_mm(node.placement))
+        brep.Shape.Sphere { diameter } =>
+            Option.Some(urdf.Inertial.from_sphere_density(diameter / 2000.0, density).transformed_by_mm(node.placement))
+        brep.Shape.Cone { base_diameter, top_diameter, height } =>
+            Option.Some(urdf.Inertial.from_cone_frustum_density(base_diameter / 2000.0, top_diameter / 2000.0, height / 1000.0, density).transformed_by_mm(node.placement))
+        _ => Option.None
     }
-    let inertial = urdf.Inertial.from_triangles_mm_density(tris, density)
+    let inertial = match primitive {
+        Option.Some(i) => i
+        Option.None => {
+            let mesh = node.tessellate(0.2)?
+            let tris: Vec<(geom.Vec3, geom.Vec3, geom.Vec3)> = []
+            let n = mesh.triangle_count()
+            for k in 0..n {
+                let a = mesh.vertex(mesh.indices[k * 3].to_u64())
+                let b = mesh.vertex(mesh.indices[k * 3 + 1].to_u64())
+                let c = mesh.vertex(mesh.indices[k * 3 + 2].to_u64())
+                tris.push((a, b, c))
+            }
+            urdf.Inertial.from_triangles_mm_density(tris, density)
+        }
+    }
     let body = node.with_name(name.clone())
-    BodyPart { name, body, density, inertial, part: .None, part_group: .None }
+    BodyPart { name, body, density, inertial, part: .None, part_group: .None, collisions: [], print_cutters: [] }
 }
 
 /// Build a body from a STEP file text, estimating inertial properties from the imported brep.
@@ -549,7 +654,88 @@ pub fn BodyPart.from_node_best_effort(
                 urdf.Inertial.from_box_density(0.01, 0.01, 0.01, density)
             }
             let body = node.with_name(name.clone())
-            BodyPart { name, body, density, inertial, part: .None, part_group: .None }
+            BodyPart { name, body, density, inertial, part: .None, part_group: .None, collisions: [], print_cutters: [] }
         }
     }
+}
+
+fn arc_profile_plate(
+    move name: str, move profile: sketch.Profile2D, thickness_mm: f64,
+    density: geom.Density, collision: urdf.Collision,
+) -> BodyPart {
+    let norm = profile.normalized()
+    let (x0, y0, x1, y1) = norm.outer.bounds(8)
+    let shape = brep.Shape.extruded_between(norm.clone(), geom.Plane.XY, -thickness_mm * 0.5, thickness_mm * 0.5)
+        .with_name(name.clone())
+    let sx = std.f64.max(x1 - x0, 0.01)
+    let sy = std.f64.max(y1 - y0, 0.01)
+    let mass = norm.area() * thickness_mm * 1.0e-9 * density.kg_per_m3
+    let inertial = urdf.Inertial.from_box_at(sx / 1000.0, sy / 1000.0, thickness_mm / 1000.0, mass, urdf.Origin.identity())
+    BodyPart { name, body: shape, density, inertial, collisions: [collision.clone()], print_cutters: [], part: .None, part_group: .None }
+}
+
+/// Rectangular plate with optional corner radius, central bore, explicit circular holes
+/// `(x_mm, y_mm, diam_mm)`, and bolt circles `(count, bcd_mm, hole_diam_mm)`, built as an exact
+/// arc profile extrusion with analytic mass.
+pub fn BodyPart.rect_plate_with_holes_mm(
+    move name: str, width_mm: f64, height_mm: f64, thickness_mm: f64, corner_radius_mm: f64,
+    bore_diam_mm: f64, move holes: Vec<(f64, f64, f64)>, move bolt_circles: Vec<(u64, f64, f64)>,
+    density: geom.Density,
+) -> BodyPart {
+    let outer = if corner_radius_mm > 0.0 {
+        sketch.Loop2.rounded_rect(width_mm, height_mm, corner_radius_mm)
+    } else {
+        sketch.Loop2.centered_rect(width_mm, height_mm)
+    }
+    let profile = sketch.Profile2D.new(outer)
+    let out = if bore_diam_mm > 0.0 {
+        profile.add_hole(sketch.Loop2.circle(geom.Vec2.zero(), bore_diam_mm * 0.5).reversed())
+    } else {
+        profile
+    }
+    for hole in holes {
+        out = out.add_hole(sketch.Loop2.circle(geom.Vec2 { x: hole.0, y: hole.1 }, hole.2 * 0.5).reversed())
+    }
+    for group in bolt_circles {
+        let pts = sketch.bolt_circle(group.0, group.1 * 0.5, 0.0)
+        for pt in pts {
+            out = out.add_hole(sketch.Loop2.circle(pt, group.2 * 0.5).reversed())
+        }
+    }
+    let collision = urdf.Collision.new(urdf.Geometry.box_mm(width_mm, height_mm, thickness_mm)).with_name(name.clone())
+    arc_profile_plate(name, out, thickness_mm, density, collision)
+}
+
+/// Round plate with outer diameter, optional central bore, explicit circular holes
+/// `(x_mm, y_mm, diam_mm)`, and bolt circles `(count, bcd_mm, hole_diam_mm)`, built as an exact
+/// arc profile extrusion with analytic mass.
+pub fn BodyPart.round_plate_with_holes_mm(
+    move name: str, outer_diam_mm: f64, thickness_mm: f64, bore_diam_mm: f64,
+    move holes: Vec<(f64, f64, f64)>, move bolt_circles: Vec<(u64, f64, f64)>, density: geom.Density,
+) -> BodyPart {
+    let profile = sketch.Profile2D.new(sketch.Loop2.circle(geom.Vec2.zero(), outer_diam_mm * 0.5))
+    let out = if bore_diam_mm > 0.0 {
+        profile.add_hole(sketch.Loop2.circle(geom.Vec2.zero(), bore_diam_mm * 0.5).reversed())
+    } else {
+        profile
+    }
+    for hole in holes {
+        out = out.add_hole(sketch.Loop2.circle(geom.Vec2 { x: hole.0, y: hole.1 }, hole.2 * 0.5).reversed())
+    }
+    for group in bolt_circles {
+        let pts = sketch.bolt_circle(group.0, group.1 * 0.5, 0.0)
+        for pt in pts {
+            out = out.add_hole(sketch.Loop2.circle(pt, group.2 * 0.5).reversed())
+        }
+    }
+    let collision = urdf.Collision.new(urdf.Geometry.cylinder_mm(outer_diam_mm * 0.5, thickness_mm)).with_name(name.clone())
+    arc_profile_plate(name, out, thickness_mm, density, collision)
+}
+
+/// Alias of `BodyPart.from_node`: builds a body from a scene node, estimating inertia from the
+/// kernel-tessellated solid.
+pub fn BodyPart.from_scene_node(
+    move name: str, move node: brep.SceneNode, density: geom.Density,
+) -> BodyPart needs { kernel.Solidcore } fails { kernel.Error } {
+    BodyPart.from_node(name, node, density)?
 }

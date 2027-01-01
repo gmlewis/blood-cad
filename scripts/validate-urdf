@@ -1,0 +1,5 @@
+#!/bin/sh
+# Validate a URDF file: xml_syntax, links, joints, topology, and optional meshes.
+set -eu
+repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+exec blood run "$repo/tools/validate-urdf" -- "$@"

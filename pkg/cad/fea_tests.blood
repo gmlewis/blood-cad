@@ -1,0 +1,152 @@
+namespace cad
+
+test "material presets carry FDM-aware constants" {
+    let pla = MaterialProperties.pla()
+    assert std.f64.abs(pla.e_mpa - 3200.0) < 1.0e-9
+    assert std.f64.abs(pla.nu - 0.36) < 1.0e-9
+    assert std.f64.abs(pla.yield_xy_mpa - 50.0) < 1.0e-9
+    assert std.f64.abs(pla.interlayer_z_mpa - 18.0) < 1.0e-9
+    assert std.f64.abs(pla.density_kg_m3 - 1240.0) < 1.0e-9
+    let petg = MaterialProperties.petg()
+    assert std.f64.abs(petg.e_mpa - 2100.0) < 1.0e-9
+    assert std.f64.abs(petg.nu - 0.38) < 1.0e-9
+    assert std.f64.abs(petg.yield_xy_mpa - 45.0) < 1.0e-9
+    assert std.f64.abs(petg.interlayer_z_mpa - 16.0) < 1.0e-9
+    assert std.f64.abs(petg.density_kg_m3 - 1270.0) < 1.0e-9
+    let pa_cf = MaterialProperties.pa_cf()
+    assert std.f64.abs(pa_cf.e_mpa - 5500.0) < 1.0e-9
+    assert std.f64.abs(pa_cf.nu - 0.35) < 1.0e-9
+    assert std.f64.abs(pa_cf.yield_xy_mpa - 70.0) < 1.0e-9
+    assert std.f64.abs(pa_cf.interlayer_z_mpa - 24.0) < 1.0e-9
+    assert std.f64.abs(pa_cf.density_kg_m3 - 1180.0) < 1.0e-9
+    let aluminum = MaterialProperties.aluminum_6061()
+    assert std.f64.abs(aluminum.e_mpa - 68900.0) < 1.0e-9
+    assert std.f64.abs(aluminum.nu - 0.33) < 1.0e-9
+    assert std.f64.abs(aluminum.yield_xy_mpa - 276.0) < 1.0e-9
+    assert std.f64.abs(aluminum.interlayer_z_mpa - 276.0) < 1.0e-9
+    assert std.f64.abs(aluminum.density_kg_m3 - 2700.0) < 1.0e-9
+    let steel = MaterialProperties.steel_mild()
+    assert std.f64.abs(steel.e_mpa - 205000.0) < 1.0e-9
+    assert std.f64.abs(steel.nu - 0.29) < 1.0e-9
+    assert std.f64.abs(steel.yield_xy_mpa - 250.0) < 1.0e-9
+    assert std.f64.abs(steel.interlayer_z_mpa - 250.0) < 1.0e-9
+    assert std.f64.abs(steel.density_kg_m3 - 7850.0) < 1.0e-9
+}
+
+test "material lookup matches printable material names case-insensitively" {
+    assert MaterialProperties.from_name("PLA").e_mpa == 3200.0
+    assert MaterialProperties.from_name("petg").e_mpa == 2100.0
+    assert MaterialProperties.from_name("carbon fiber nylon").e_mpa == 5500.0
+    assert MaterialProperties.from_name("PA-CF").e_mpa == 5500.0
+    assert MaterialProperties.from_name("6061 aluminum").e_mpa == 68900.0
+    assert MaterialProperties.from_name("6061 aluminium").e_mpa == 68900.0
+    assert MaterialProperties.from_name("mild steel").e_mpa == 205000.0
+    assert MaterialProperties.from_name("unobtainium").e_mpa == 3200.0
+}
+
+test "fea load case serializes every region and load variant" {
+    let bore = BoundaryRegion.CylinderBore {
+        center_mm: (0.0, 0.0, 0.0)
+        axis: (0.0, 0.0, 1.0)
+        radius_mm: 44.09
+        z_min_mm: 38.0
+        z_max_mm: 62.0
+        tol_mm: 0.8
+    }
+    let face = BoundaryRegion.PlaneFace {
+        axis: (0.0, 0.0, 1.0)
+        offset_mm: 0.0
+        tol_mm: 0.1
+    }
+    let box_region = BoundaryRegion.BoxRegion {
+        min_mm: (-1.0, -2.0, 0.0)
+        max_mm: (1.0, 2.0, 3.0)
+    }
+    let bolts = BoundaryRegion.BoltCircle {
+        center_mm: (0.0, 0.0, 0.0)
+        bcd_mm: 141.421
+        hole_diam_mm: 5.4
+        count: 4
+        start_angle_deg: 45.0
+        z_min_mm: 0.0
+        z_max_mm: 8.0
+        tol_mm: 1.0
+    }
+    let case = FeaLoadCase.new("housing", "ACT-HOUSING")
+        .with_material(MaterialProperties.pa_cf())
+        .with_fixed(bolts)
+        .with_fixed(face)
+        .with_fixed(box_region)
+        .with_force(bore, (0.0, 0.0, -25.0))
+        .with_torque(bore, (0.0, 0.0, 0.0), (0.0, 0.0, 1.0), 20.0)
+        .with_pressure(face, 0.5)
+        .with_mesh_size_mm(3.0)
+        .with_print_z_axis((0.0, 0.0, 1.0))
+        .with_safety_factor_target(2.0)
+    assert case.constraints.len() == 3
+    assert case.loads.len() == 3
+    let json = case.to_json()
+    assert json.contains("\"name\":\"housing\"")
+    assert json.contains("\"part_number\":\"ACT-HOUSING\"")
+    assert json.contains("\"material\":{\"e_mpa\":5500,\"nu\":0.35,\"yield_xy_mpa\":70,\"interlayer_z_mpa\":24,\"density_kg_m3\":1180}")
+    assert json.contains("\"mesh_size_mm\":3")
+    assert json.contains("\"print_z_axis\":[0,0,1]")
+    assert json.contains("\"safety_factor_target\":2")
+    assert json.contains("\"fixed\":[{\"kind\":\"bolt_circle\",\"center_mm\":[0,0,0],\"bcd_mm\":141.421,\"hole_diam_mm\":5.4,\"count\":4,\"start_angle_deg\":45,\"z_min_mm\":0,\"z_max_mm\":8,\"tol_mm\":1},{\"kind\":\"plane_face\",\"axis\":[0,0,1],\"offset_mm\":0,\"tol_mm\":0.1},{\"kind\":\"box_region\",\"min_mm\":[-1,-2,0],\"max_mm\":[1,2,3]}]")
+    assert json.contains("\"loads\":[{\"kind\":\"force\",\"region\":{\"kind\":\"cylinder_bore\",\"center_mm\":[0,0,0],\"axis\":[0,0,1],\"radius_mm\":44.09,\"z_min_mm\":38,\"z_max_mm\":62,\"tol_mm\":0.8},\"force_n\":[0,0,-25]},{\"kind\":\"torque\"")
+    assert json.contains("\"torque_nm\":20")
+    assert json.contains("\"kind\":\"pressure\"")
+    assert json.contains("\"pressure_mpa\":0.5")
+}
+
+test "fea json escapes strings and preserves all cases" {
+    let nasty = "ring \"gear\" \\ keyway\nline"
+    let case = FeaLoadCase.new(nasty, "P\"1").with_fixed(BoundaryRegion.PlaneFace {
+        axis: (0.0, 0.0, 1.0)
+        offset_mm: 0.0
+        tol_mm: 0.1
+    })
+    let parsed = case.to_json()
+    assert parsed.contains("\"name\":\"ring \\\"gear\\\" \\\\ keyway\\nline\"")
+    assert parsed.contains("\"part_number\":\"P\\\"1\"")
+    let cases: Vec<FeaLoadCase> = [case, FeaLoadCase.new("second", "P2")]
+    let bundle = fea_load_cases_to_json(cases)
+    assert bundle.contains("\"schema\":\"gmlewis/cad/fea-load-cases@1\"")
+    assert bundle.contains("\"load_cases\":[")
+    assert bundle.contains("\"name\":\"second\"")
+}
+
+test "component collects fea load cases recursively" {
+    let child = Component.new("child").add_fea_load_case(FeaLoadCase.new("child", "CHILD"))
+    let root = Component.new("root")
+        .add_fea_load_case(FeaLoadCase.new("root", "ROOT"))
+        .attach("child_joint", "origin", child, "origin", JointSpec.fixed())
+    let cases = root.fea_load_cases()
+    assert cases.len() == 2
+    assert cases[0].name == "root"
+    assert cases[1].name == "child"
+}
+
+test "build package emits fea load cases only when present" {
+    provide { kernel.Solidcore } {
+        let empty = Component.new("empty")
+        let empty_files = empty.build_package_files("empty", PrintBedSpec.default(), Map.new<str, f64>())?
+        let empty_paths: Vec<str> = []
+        for file in empty_files {
+            empty_paths.push(file.path.clone())
+        }
+        assert !empty_paths.contains("fea/load-cases.json")
+        let case = FeaLoadCase.new("torque", "ACT-HOUSING")
+        let with_fea = Component.new("with_fea").add_fea_load_case(case)
+        let files = with_fea.build_package_files("with_fea", PrintBedSpec.default(), Map.new<str, f64>())?
+        let found = ""
+        for file in files {
+            if file.path == "fea/load-cases.json" {
+                found = file.content.clone()
+            }
+        }
+        assert found.contains("\"schema\":\"gmlewis/cad/fea-load-cases@1\"")
+        assert found.contains("\"name\":\"torque\"")
+        assert found.contains("\"part_number\":\"ACT-HOUSING\"")
+    }
+}

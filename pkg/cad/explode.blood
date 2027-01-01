@@ -1,0 +1,277 @@
+namespace cad
+
+fn explode_name_matches(name: str, needles: Vec<str>) -> bool {
+    for needle in needles {
+        if name.contains(needle) {
+            return true
+        }
+    }
+    false
+}
+
+/// Deterministic role-based color for an exploded-view body.
+pub fn explode_role_color(link_name: str, body_name: str) -> geom.Rgb {
+    let name = std.text.ascii_lower_str("${link_name}/${body_name}")
+    if explode_name_matches(name, ["gear", "planet", "ring", "sun", "pinion", "herringbone"]) {
+        geom.Rgb.new(0.10, 0.55, 0.55)
+    } else if explode_name_matches(name, ["bearing", "bolt", "screw", "pin", "shaft", "dowel", "washer", "fastener", "spring"]) {
+        geom.Rgb.new(0.55, 0.58, 0.62)
+    } else if explode_name_matches(name, ["pcb", "moteus", "imu", "mcu", "board", "sensor", "encoder", "camera"]) {
+        geom.Rgb.new(0.12, 0.48, 0.20)
+    } else if explode_name_matches(name, ["battery", "tire", "rubber", "tpu", "cable", "gasket"]) {
+        geom.Rgb.new(0.12, 0.12, 0.14)
+    } else if explode_name_matches(name, ["housing", "barrel", "backplate", "cap", "cover", "shroud", "casing", "lid"]) {
+        geom.Rgb.new(0.36, 0.42, 0.52)
+    } else if explode_name_matches(name, ["crank", "link", "strut", "arm", "yoke", "rod", "guide", "pivot"]) {
+        geom.Rgb.new(0.84, 0.86, 0.90)
+    } else {
+        geom.Rgb.new(0.72, 0.72, 0.75)
+    }
+}
+
+fn explode_is_default_color(c: geom.Rgb) -> bool {
+    (std.f64.abs(c.r - 0.5) < 1.0e-9 && std.f64.abs(c.g - 0.5) < 1.0e-9 && std.f64.abs(c.b - 0.5) < 1.0e-9) ||
+    (std.f64.abs(c.r - 0.2) < 1.0e-9 && std.f64.abs(c.g - 0.2) < 1.0e-9 && std.f64.abs(c.b - 0.2) < 1.0e-9)
+}
+
+fn explode_rotation_z_to(dir: geom.Vec3) -> geom.Mat3 {
+    let z = std.f64.clamp(dir.z, -1.0, 1.0)
+    if z > 0.999999 {
+        return geom.Mat3.identity()
+    }
+    if z < -0.999999 {
+        return geom.Mat3.rotation_x_deg(180.0)
+    }
+    let axis = geom.Vec3.unit_z().cross(dir).normalize()
+    let angle_deg = geom.rad_to_deg(std.f64.acos(z))
+    geom.Mat3.from_axis_angle_deg(axis, angle_deg)
+}
+
+fn explode_add_trace(move d: brep.Design, from: geom.Vec3, to: geom.Vec3) -> brep.Design {
+    let delta = to.sub(from)
+    let len = delta.length()
+    if len < 0.5 {
+        return d
+    }
+    let dir = delta.scale(1.0 / len)
+    let rot = explode_rotation_z_to(dir)
+    let dashes: u64 = 5
+    let dash_len = len / (2.0 * dashes.to_f64())
+    let out = d
+    for i in 0..dashes {
+        let start = 2.0 * i.to_f64() * dash_len
+        let mid = from.add(dir.scale(start + dash_len * 0.5))
+        let node = brep.Shape.cylinder(2.8, dash_len)
+            .with_name("explode_trace_${out.nodes.len()}")
+            .with_color(geom.Rgb.new(0.25, 0.35, 0.85))
+            .with_placement(geom.Transform { rot, trans: mid })
+        out = out.add(node)
+    }
+    out
+}
+
+fn explode_collect_traces(
+    c: Component, comp_world: geom.Transform, parent_offset: geom.Vec3, scale: f64,
+    mut traces: Vec<(geom.Vec3, geom.Vec3)>,
+) {
+    for att in c.attachments.clone() {
+        let parent_mate = mate_of(c, att.parent_mate)
+        let child_mate = mate_of(att.child, att.child_mate)
+        let t_child = snap_mates(parent_mate, child_mate, att.spec.offset_mm, att.spec.angle_deg, att.spec.flip_axis)
+        let child_world = geom.Transform {
+            rot: comp_world.rot.mul(t_child.rot)
+            trans: comp_world.apply_point(t_child.trans)
+        }
+        let d = explode_displacement(att, parent_mate, comp_world, scale)
+        let child_offset = parent_offset.add(d)
+        if d.length() > 1.0e-6 {
+            let from = comp_world.apply_point(parent_mate.placement.trans)
+            let to = child_world.trans.add(child_offset)
+            traces.push((from, to))
+        }
+        explode_collect_traces(att.child, child_world, child_offset, scale, mut traces)
+    }
+}
+
+/// Exploded, role-colored design with opt-in dashed coaxial trace guides.
+pub fn Component.to_exploded_design_full(
+    c: Component, scale: f64, trace_lines: bool, cap: Option<DetailLevel>,
+) -> brep.Design {
+    let model = c.compile_exploded(scale)
+    let nodes: Vec<brep.SceneNode> = []
+    for link in model.links.clone() {
+        let world = geom.Transform { rot: link.world.rot, trans: link.world.trans.add(link.explode_offset) }
+        for b in link.bodies.clone() {
+            if !body_passes_detail_cap(b, cap) {
+                continue
+            }
+            let name = if b.name.is_empty() { "${link.name}_body" } else { "${link.name}_${b.name}" }
+            let old = b.body.placement
+            let placed = b.body.clone().with_name(name).with_placement(world.compose(old))
+            let colored = if explode_is_default_color(placed.color) {
+                placed.with_color(explode_role_color(link.name, b.name))
+            } else {
+                placed
+            }
+            nodes.push(colored)
+        }
+    }
+    let design = brep.Design.new(model.name.clone()).with_description(model.description.clone()).add_all(nodes)
+    if !trace_lines {
+        return design
+    }
+    let traces: Vec<(geom.Vec3, geom.Vec3)> = []
+    explode_collect_traces(c, geom.Transform.identity(), geom.Vec3.zero(), scale, mut traces)
+    let out = design
+    for trace in traces {
+        out = explode_add_trace(out, trace.0, trace.1)
+    }
+    out
+}
+
+/// Explicit per-node explode offsets, one per exploded design node in node order.
+pub fn Component.explode_offsets(c: Component, scale: f64) -> Vec<(str, (f64, f64, f64))> {
+    let model = c.compile_exploded(scale)
+    let out: Vec<(str, (f64, f64, f64))> = []
+    for link in model.links {
+        for b in link.bodies {
+            let name = if b.name.is_empty() { "${link.name}_body" } else { "${link.name}_${b.name}" }
+            out.push((name, (link.explode_offset.x, link.explode_offset.y, link.explode_offset.z)))
+        }
+    }
+    out
+}
+
+/// Non-raising diagnostics for a first-class `ExplodeSpec` explosion tree.
+pub struct ExplodeTreeDiagnostics {
+    pub ineffective_specs: Vec<str>
+    pub non_finite: Vec<str>
+    pub duplicate_links: Vec<str>
+    pub order_regressions: Vec<(str, u64, u64)>
+}
+
+pub fn ExplodeTreeDiagnostics.is_ok(d: ExplodeTreeDiagnostics) -> bool {
+    d.non_finite.len() == 0 && d.duplicate_links.len() == 0
+}
+
+pub fn ExplodeTreeDiagnostics.message(d: ExplodeTreeDiagnostics) -> str {
+    let msg = "explode tree diagnostics:"
+    for name in d.ineffective_specs {
+        msg.push("\n  spec has no effect: ${name}")
+    }
+    for name in d.non_finite {
+        msg.push("\n  non-finite offset: ${name}")
+    }
+    for name in d.duplicate_links {
+        msg.push("\n  duplicate link: ${name}")
+    }
+    for reg in d.order_regressions {
+        msg.push("\n  order regression at ${reg.0}: ${reg.1} < ${reg.2}")
+    }
+    msg
+}
+
+fn explode_json_string_array(items: Vec<str>) -> str {
+    let s = "["
+    for i in 0..items.len() {
+        if i > 0 { s.push(",") }
+        s.push(geom.json_escape(items[i].clone()))
+    }
+    s.push("]")
+    s
+}
+
+pub fn ExplodeTreeDiagnostics.to_json(d: ExplodeTreeDiagnostics) -> str {
+    let s = "{\"schema\":\"gmlewis/cad/explode-diagnostics@1\",\"is_ok\":${d.is_ok()},\"message\":${geom.json_escape(d.message())},\"ineffective_specs\":"
+    s.push(explode_json_string_array(d.ineffective_specs))
+    s.push(",\"non_finite\":")
+    s.push(explode_json_string_array(d.non_finite))
+    s.push(",\"duplicate_links\":")
+    s.push(explode_json_string_array(d.duplicate_links))
+    s.push(",\"order_regressions\":[")
+    for i in 0..d.order_regressions.len() {
+        if i > 0 { s.push(",") }
+        let r = d.order_regressions[i]
+        s.push("[${geom.json_escape(r.0)},${r.1},${r.2}]")
+    }
+    s.push("]}")
+    s
+}
+
+fn explode_spec_order(spec: ExplodeSpec) -> u64 {
+    match spec {
+        ExplodeSpec.AlongMate { order, .. } => order
+        ExplodeSpec.AlongMateLocal { order, .. } => order
+        ExplodeSpec.OffsetMm { order, .. } => order
+    }
+}
+
+fn explode_vec_near(a: (f64, f64, f64), b: (f64, f64, f64)) -> bool {
+    std.f64.abs(a.0 - b.0) < 1.0e-9 && std.f64.abs(a.1 - b.1) < 1.0e-9 && std.f64.abs(a.2 - b.2) < 1.0e-9
+}
+
+fn explode_finite(v: f64) -> bool {
+    !std.f64.is_nan(v) && std.f64.abs(v) < 1.0e30
+}
+
+fn explode_offset_map(c: Component, scale: f64) -> Map<str, (f64, f64, f64)> {
+    let m = Map.new<str, (f64, f64, f64)>()
+    let model = c.compile_exploded(scale)
+    for link in model.links {
+        m.insert(link.name.clone(), (link.explode_offset.x, link.explode_offset.y, link.explode_offset.z))
+    }
+    m
+}
+
+fn walk_explode_tree(
+    comp: Component, parent_order: Option<u64>,
+    offsets: Map<str, (f64, f64, f64)>,
+    mut ineffective: Vec<str>, mut regressions: Vec<(str, u64, u64)>,
+    mut non_finite: Vec<str>, mut duplicates: Vec<str>, mut seen: Map<str, bool>,
+) {
+    let offset = offsets.lookup(comp.name.clone()) ?? (0.0, 0.0, 0.0)
+    if !explode_finite(offset.0) || !explode_finite(offset.1) || !explode_finite(offset.2) {
+        non_finite.push(comp.name.clone())
+    }
+    if seen.contains(comp.name.clone()) {
+        duplicates.push(comp.name.clone())
+    } else {
+        seen.insert(comp.name.clone(), true)
+    }
+    for att in comp.attachments {
+        let child_offset = offsets.lookup(att.child.name.clone()) ?? (0.0, 0.0, 0.0)
+        match att.explode {
+            Option.Some(spec) => {
+                let order = explode_spec_order(spec)
+                match parent_order {
+                    Option.Some(po) => if order < po {
+                        regressions.push((att.child.name.clone(), order, po))
+                    }
+                    Option.None => ()
+                }
+                if explode_vec_near(child_offset, offset) {
+                    ineffective.push(att.child.name.clone())
+                }
+                walk_explode_tree(att.child, Option.Some(order), offsets, mut ineffective, mut regressions, mut non_finite, mut duplicates, mut seen)
+            }
+            Option.None => walk_explode_tree(att.child, parent_order, offsets, mut ineffective, mut regressions, mut non_finite, mut duplicates, mut seen)
+        }
+    }
+}
+
+/// Non-raising validation of the `ExplodeSpec` tree.
+pub fn Component.explode_diagnostics(c: Component, scale: f64) -> ExplodeTreeDiagnostics {
+    let offsets = explode_offset_map(c, scale)
+    let ineffective: Vec<str> = []
+    let regressions: Vec<(str, u64, u64)> = []
+    let non_finite: Vec<str> = []
+    let duplicates: Vec<str> = []
+    let seen = Map.new<str, bool>()
+    walk_explode_tree(c, Option.None, offsets, mut ineffective, mut regressions, mut non_finite, mut duplicates, mut seen)
+    ExplodeTreeDiagnostics {
+        ineffective_specs: ineffective
+        non_finite
+        duplicate_links: duplicates
+        order_regressions: regressions
+    }
+}

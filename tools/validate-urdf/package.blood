@@ -1,0 +1,9 @@
+/// Validate a URDF file for structural and physical correctness. Checks
+/// `xml_syntax`, `links`, `joints`, `topology`, and optionally `meshes`.
+Package {
+    name: "validate_urdf"
+    version: "0.1.0"
+    entry: "validate_urdf.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio, .Tty]
+    deps: [Dep { name: "urdf" }]
+}

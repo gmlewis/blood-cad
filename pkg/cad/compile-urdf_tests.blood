@@ -1,0 +1,297 @@
+namespace cad
+
+fn cu_revolute_limit() -> urdf.JointLimit {
+    urdf.JointLimit.new(
+        Option.Some(-std.f64.PI / 2.0), Option.Some(std.f64.PI / 2.0), 10.0, 5.0,
+    )
+}
+
+fn cu_two_link_arm() -> Component {
+    let base = Component.new("base")
+        .add_body(BodyPart.box_mm("base_body", 100.0, 100.0, 20.0))
+        .add_mate_mm_deg("shoulder", 50.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    let arm = Component.new("arm")
+        .add_body(BodyPart.box_mm("arm_body", 100.0, 20.0, 20.0).at(50.0, 0.0, 0.0))
+        .add_mate_mm_deg("tip", 100.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    base.attach("shoulder_joint", "shoulder", arm, "origin", JointSpec.revolute(cu_revolute_limit()))
+}
+
+test "compile urdf: two link robot has two links and one joint" {
+    let robot = cu_two_link_arm().to_robot()
+    assert robot.links.len() == 2
+    assert robot.links[0].name == "base"
+    assert robot.links[1].name == "arm"
+    assert robot.joints.len() == 1
+    assert !robot.has_errors()
+    assert robot.joints[0].name == "shoulder_joint"
+    assert robot.joints[0].parent == "base"
+    assert robot.joints[0].child == "arm"
+    assert std.f64.abs(robot.joints[0].origin.xyz.x - 0.05) < 1.0e-9
+}
+
+test "compile urdf: primitive visuals are emitted per body" {
+    let robot = cu_two_link_arm().to_robot()
+    let base = robot.get_link("base") ?? urdf.Link.new("")
+    assert base.visuals.len() == 1
+    assert base.inertial.is_some()
+    assert base.collisions.len() == 1
+}
+
+test "compile urdf: merge rigid folds bodies into one link" {
+    let base = Component.new("base")
+        .add_body(BodyPart.box_mm("base_body", 40.0, 40.0, 10.0))
+        .add_mate_mm_deg("top", 0.0, 0.0, 5.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    let bracket = Component.new("bracket").add_body(
+        BodyPart.box_mm("bracket_body", 20.0, 20.0, 5.0))
+    let comp = base.attach("merge_joint", "top", bracket, "origin", JointSpec.merge_rigid())
+    let model = comp.compile()
+    assert model.links.len() == 1
+    assert model.joints.len() == 0
+    assert model.links[0].bodies.len() == 2
+    let robot = comp.to_robot()
+    assert robot.links.len() == 1
+    assert robot.joints.len() == 0
+    assert !robot.has_errors()
+    let merged_mass = match robot.links[0].inertial {
+        Option.Some(i) => i.mass
+        Option.None => 0.0
+    }
+    let expected = 0.04 * 0.04 * 0.01 * 2700.0 + 0.02 * 0.02 * 0.005 * 2700.0
+    assert std.f64.abs(merged_mass - expected) < 1.0e-9
+    let merged = model.links[0].bodies[1].clone()
+    let e = node_ext(merged.body)
+    assert std.f64.abs(e.lo.z - 2.5) < 1.0e-9
+    assert std.f64.abs(e.hi.z - 7.5) < 1.0e-9
+}
+
+test "compile urdf: bundle contains gltf meshes and step parts" {
+    provide { kernel.Solidcore } {
+        let comp = cu_two_link_arm()
+        let bundle = comp.to_urdf_bundle("testbot", true, Map.new<str, f64>())?
+        assert bundle.package_name == "testbot"
+        let gltf_paths: Vec<str> = []
+        let step_paths: Vec<str> = []
+        for asset in bundle.meshes.clone() {
+            if asset.rel_path.ends_with(".gltf") {
+                gltf_paths.push(asset.rel_path.clone())
+                let text = std.text.from_utf8_lossy(asset.bytes[..])
+                assert text.contains("\"asset\"")
+                assert text.contains("\"2.0\"")
+            } else if asset.rel_path.ends_with(".step") {
+                step_paths.push(asset.rel_path.clone())
+                let text = std.text.from_utf8_lossy(asset.bytes[..])
+                assert text.contains("ISO-10303-21;")
+            }
+        }
+        assert gltf_paths.len() == 2
+        assert step_paths.len() == 2
+        assert gltf_paths.contains("meshes/base.gltf")
+        assert gltf_paths.contains("meshes/arm.gltf")
+        assert step_paths.contains("parts/base.step")
+        let xml = bundle.robot.to_urdf_xml()
+        assert xml.contains("package://testbot/meshes/base.gltf")
+        assert xml.contains("scale=\"0.001 0.001 0.001\"")
+    }
+}
+
+test "compile urdf: component loop constraints reach the robot in meters" {
+    let comp = Component.new("base")
+        .add_body(BodyPart.box_mm("base_body", 10.0, 10.0, 10.0))
+        .add_loop_constraint("pivot_d", "base", geom.Vec3 { x: 10.0, y: 0.0, z: 0.0 },
+            "base", geom.Vec3 { x: 20.0, y: 0.0, z: 0.0 })
+    let robot = comp.to_robot()
+    assert robot.loop_constraints.len() == 1
+    let constraint = robot.loop_constraints[0].clone()
+    assert constraint.name == "pivot_d"
+    assert std.f64.abs(constraint.anchor1.x - 0.01) < 1.0e-12
+    assert std.f64.abs(constraint.anchor2.x - 0.02) < 1.0e-12
+}
+
+test "compile urdf: link design returns bodies in local frame" {
+    let comp = cu_two_link_arm()
+    assert comp.link_design("base").is_some()
+    assert comp.link_design("missing").is_none()
+    let design = comp.link_design("base") ?? brep.Design.new("base")
+    assert design.nodes.len() == 1
+}
+
+test "compile urdf: robot name names the exported robot and bundle not the root link" {
+    let comp = cu_two_link_arm().with_robot_name("arm_robot")
+    let robot = comp.to_robot()
+    assert robot.name == "arm_robot"
+    assert robot.links[0].name == "base"
+    provide { kernel.Solidcore } {
+        let bundle = comp.to_urdf_bundle("", false, Map.new<str, f64>())?
+        assert bundle.package_name == "arm_robot"
+        assert bundle.robot.name == "arm_robot"
+    }
+}
+
+test "compile urdf: with_collision_cylinder replaces body collisions" {
+    let comp = Component.new("wheel")
+        .add_body(BodyPart.box_mm("rim", 50.0, 50.0, 20.0))
+        .add_body(BodyPart.box_mm("tire", 100.0, 100.0, 30.0))
+        .with_collision_cylinder_mm(50.0, 20.0, 0.0, 0.0, 0.0, 90.0, 0.0, 0.0)
+    let robot = comp.to_robot()
+    let link = robot.get_link("wheel") ?? urdf.Link.new("")
+    assert link.collisions.len() == 1
+    match link.collisions[0].geometry.clone() {
+        urdf.Geometry.Cylinder { radius, length } => {
+            assert std.f64.abs(radius - 0.05) < 1.0e-9
+            assert std.f64.abs(length - 0.02) < 1.0e-9
+        }
+        _ => assert false
+    }
+}
+
+test "compile urdf: bundle MJCF options follow control bindings and home pose" {
+    let comp = cu_two_link_arm()
+        .add_control_binding(ControlBinding.new("shoulder_joint").with_actuator("shoulder_drive").with_channel("can0:1"))
+        .with_robot_name("arm_robot")
+    let positions = Map.new<str, f64>()
+    positions.insert("shoulder_joint", 0.5)
+    provide { kernel.Solidcore } {
+        let bundle = comp.to_urdf_bundle("", false, positions)?
+        let options = bundle.mjcf_options ?? urdf.MjcfOptions.default()
+        assert options.actuators.len() == 1
+        assert std.f64.abs((options.home_qpos.lookup("shoulder_joint") ?? 0.0) - 0.5) < 1.0e-12
+        assert options.default_damping == 0.5
+        assert options.default_armature == 0.01
+        assert options.exclude_adjacent_contacts
+        assert bundle.robot.name == "arm_robot"
+    }
+}
+
+test "body part transform_by moves geometry inertial collisions and cutters" {
+    let body = BodyPart.box_mm("b", 10.0, 10.0, 10.0)
+        .with_collisions([urdf.Collision.new(urdf.Geometry.box_mm(10.0, 10.0, 10.0))])
+        .with_print_cutters([brep.Shape.cylinder(4.0, 20.0).with_name("cut")])
+    let moved = body.transform_by(geom.Transform.from_translation(5.0, 0.0, 0.0))
+    assert moved.collisions.len() == 1
+    assert std.f64.abs(moved.collisions[0].origin.xyz.x - 0.005) < 1.0e-12
+    assert moved.print_cutters.len() == 1
+    assert std.f64.abs(moved.body.placement.trans.x - 5.0) < 1.0e-12
+}
+
+test "extruded arc profile body centers on z and uses exact volume" {
+    let outer = sketch.Loop2.circle(geom.Vec2.zero(), 10.0)
+    let hole = sketch.Loop2.circle(geom.Vec2.zero(), 4.0).reversed()
+    let profile = sketch.Profile2D.new(outer).add_hole(hole)
+    let density = geom.Density.kg_per_m3(1000.0)
+    let body = BodyPart.extruded_arc_profile_mm("ring", profile.clone(), 10.0, density, 3.0, -2.0, 5.0, 0.0, 0.0, 0.0)
+    let e = node_ext(body.body)
+    assert std.f64.abs(e.lo.x - -7.0) < 1.0e-9
+    assert std.f64.abs(e.hi.x - 13.0) < 1.0e-9
+    assert std.f64.abs(e.lo.y - -12.0) < 1.0e-9
+    assert std.f64.abs(e.hi.y - 8.0) < 1.0e-9
+    assert std.f64.abs(e.lo.z - 0.0) < 1.0e-9
+    assert std.f64.abs(e.hi.z - 10.0) < 1.0e-9
+    let expected_mass = profile.area() * 10.0 / 1.0e9 * 1000.0
+    assert std.f64.abs(body.inertial.mass - expected_mass) < 1.0e-12
+    assert body.collisions.len() == 1
+}
+
+test "tube_mm builds an exact arc-profile extrusion without booleans" {
+    let tube = BodyPart.tube_mm("tube", 20.0, 16.0, 10.0)
+    match tube.body.shape {
+        brep.Shape.Extruded { .. } => ()
+        _ => assert false
+    }
+    assert tube.collisions.len() == 1
+    match tube.collisions[0].geometry {
+        urdf.Geometry.Cylinder { radius, length } => {
+            assert std.f64.abs(radius - 0.01) < 1.0e-12
+            assert std.f64.abs(length - 0.01) < 1.0e-12
+        }
+        _ => assert false
+    }
+    let vol = std.f64.PI * (0.01 * 0.01 - 0.008 * 0.008) * 0.01
+    assert std.f64.abs(tube.inertial.mass - vol * 2700.0) / tube.inertial.mass < 1.0e-9
+}
+
+test "rect plate with holes emits exact cylinders and net mass" {
+    provide { kernel.Solidcore } {
+        let density = geom.Density.kg_per_m3(1000.0)
+        let plate = BodyPart.rect_plate_with_holes_mm("plate", 80.0, 50.0, 8.0, 6.0, 12.0,
+            [], [(4, 30.0, 5.4)], density)
+        let e = node_ext(plate.body)
+        assert std.f64.abs(e.lo.x + 40.0) < 1.0e-9
+        assert std.f64.abs(e.hi.x - 40.0) < 1.0e-9
+        assert std.f64.abs(e.lo.y + 25.0) < 1.0e-9
+        assert std.f64.abs(e.hi.y - 25.0) < 1.0e-9
+        assert std.f64.abs(e.lo.z + 4.0) < 1.0e-9
+        assert std.f64.abs(e.hi.z - 4.0) < 1.0e-9
+        let r = 6.0
+        let net_area = 80.0 * 50.0 - (4.0 * r * r - std.f64.PI * r * r) -
+            std.f64.PI * 6.0 * 6.0 - 4.0 * std.f64.PI * 2.7 * 2.7
+        let expected_mass = net_area * 8.0 / 1.0e9 * 1000.0
+        assert std.f64.abs(plate.inertial.mass - expected_mass) < 1.0e-9
+        let step = Component.new("p").add_body(plate).to_design().to_step_text()?
+        assert step.starts_with("ISO-10303-21;")
+        assert step.contains("CYLINDRICAL_SURFACE(")
+    }
+}
+
+test "round plate with holes keeps exact circles and net mass" {
+    let density = geom.Density.kg_per_m3(1000.0)
+    let plate = BodyPart.round_plate_with_holes_mm("round", 40.0, 6.0, 10.0, [], [(6, 28.0, 4.5)], density)
+    let e = node_ext(plate.body)
+    assert std.f64.abs(e.lo.x + 20.0) < 1.0e-9
+    assert std.f64.abs(e.hi.x - 20.0) < 1.0e-9
+    let net_area = std.f64.PI * 20.0 * 20.0 - std.f64.PI * 5.0 * 5.0 -
+        6.0 * std.f64.PI * 2.25 * 2.25
+    let expected_mass = net_area * 6.0 / 1.0e9 * 1000.0
+    assert std.f64.abs(plate.inertial.mass - expected_mass) < 1.0e-9
+}
+
+test "attach_to reaches a nested component anywhere in the tree" {
+    let rotor = Component.new("rotor").add_body(BodyPart.box_mm("r", 5.0, 5.0, 5.0))
+    let motor = Component.new("motor").add_body(BodyPart.box_mm("m", 20.0, 20.0, 20.0))
+        .attach("rotor_joint", "origin", rotor, "origin", JointSpec.fixed())
+    let tip = Component.new("tool").add_body(BodyPart.box_mm("t", 4.0, 4.0, 4.0))
+    let base = Component.new("base").add_body(BodyPart.box_mm("b", 30.0, 30.0, 10.0))
+        .attach("motor_mount", "origin", motor, "origin", JointSpec.fixed())
+    let comp = base.attach_to("rotor", "tool_mount", "origin", tip, "origin", JointSpec.fixed(), true, Option.None)
+    assert comp.attachments.len() == 1
+    assert comp.attachments[0].child.attachments.len() == 1
+    assert comp.attachments[0].child.attachments[0].child.attachments.len() == 1
+    assert comp.attachments[0].child.attachments[0].child.attachments[0].joint_name == "tool_mount"
+    let at_root = comp.clone().attach_to("base", "extra", "origin",
+        Component.new("x").add_body(BodyPart.box_mm("x", 2.0, 2.0, 2.0)), "origin",
+        JointSpec.fixed(), true, Option.None)
+    assert at_root.attachments.len() == 2
+}
+
+test "shared mate snap axis follows shaft-into-bore and plane-face conventions" {
+    let bore = MateConnector.new("bore").with_kind(MateKind.CylindricalBore).with_gender(MateGender.Female)
+    let shaft = MateConnector.new("shaft").with_kind(MateKind.CylindricalShaft).with_gender(MateGender.Male)
+    assert interface_anti_parallel(MateKind.CylindricalBore, MateKind.CylindricalShaft)
+    assert interface_anti_parallel(MateKind.PlaneFace, MateKind.PlaneFace)
+    assert !interface_anti_parallel(MateKind.Datum, MateKind.Datum)
+    let (_, axis) = snap_mates_axis(bore, shaft, 0.0, 0.0, false)
+    assert std.f64.abs(axis.z + 1.0) < 1.0e-9
+    let (_, flipped) = snap_mates_axis(bore, shaft, 0.0, 0.0, true)
+    assert std.f64.abs(flipped.z + 1.0) < 1.0e-9
+    let top = MateConnector.from_mm_deg("top", 0.0, 0.0, 30.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+        .with_kind(MateKind.PlaneFace)
+    let bottom = MateConnector.new("bottom").with_axis(geom.Vec3.unit_z().neg()).with_kind(MateKind.PlaneFace)
+    let (placement, axis2) = snap_mates_axis(top, bottom, 0.0, 0.0, false)
+    assert std.f64.abs(placement.trans.z - 30.0) < 1.0e-9
+    assert std.f64.abs(axis2.z - 1.0) < 1.0e-9
+    let (offset_placement, offset_axis) = snap_mates_axis(MateConnector.new("p"), MateConnector.new("c"), 100.0, 0.0, false)
+    assert std.f64.abs(offset_placement.trans.z - 100.0) < 1.0e-9
+    assert std.f64.abs(offset_axis.z - 1.0) < 1.0e-9
+}
+
+test "from_scene_node tessellation inertia matches analytic box and cylinder" {
+    provide { kernel.Solidcore } {
+        let density = geom.Density.aluminum_6061()
+        let box = BodyPart.from_scene_node("box", brep.Shape.box(40.0, 30.0, 20.0).with_name("box"), density)?
+        let analytic = BodyPart.box_mm("box", 40.0, 30.0, 20.0)
+        assert std.f64.abs(box.inertial.mass - analytic.inertial.mass) / analytic.inertial.mass < 1.0e-3
+        assert std.f64.abs(box.inertial.inertia.ixx - analytic.inertial.inertia.ixx) / analytic.inertial.inertia.ixx < 1.0e-2
+        let cyl = BodyPart.from_scene_node("cyl", brep.Shape.cylinder(20.0, 10.0).with_name("cyl"), density)?
+        let ref_cyl = BodyPart.cylinder_mm("cyl", 20.0, 10.0)
+        assert std.f64.abs(cyl.inertial.mass - ref_cyl.inertial.mass) / ref_cyl.inertial.mass < 1.0e-3
+    }
+}

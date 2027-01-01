@@ -56,14 +56,14 @@ pub fn Component.to_design_cap(c: Component, cap: Option<DetailLevel>) -> brep.D
 /// Compile the component tree into an exploded `brep.Design`; attachment explosion rules
 /// are scaled by `scale` (1.0 = as declared).
 pub fn Component.to_exploded_design(c: Component, scale: f64) -> brep.Design {
-    model_to_design(c.compile_exploded(scale), true, Option.None)
+    c.to_exploded_design_full(scale, false, Option.None)
 }
 
 /// Exploded design with an assembly detail cap.
 pub fn Component.to_exploded_design_cap(
     c: Component, scale: f64, cap: Option<DetailLevel>,
 ) -> brep.Design {
-    model_to_design(c.compile_exploded(scale), true, cap)
+    c.to_exploded_design_full(scale, false, cap)
 }
 
 /// Compile the component tree into a `brep.Design` posed at `joint_positions`
@@ -341,8 +341,8 @@ pub fn Component.center_of_mass_m(c: Component) -> geom.Vec3 {
     c.combined_inertial().origin.xyz
 }
 
-fn body_inertia_from_bbox(shape: brep.Shape) -> bool {
-    match shape {
+fn body_inertia_from_bbox(body: BodyPart) -> bool {
+    match body.body.shape {
         brep.Shape.Box { .. } => false
         brep.Shape.Cylinder { .. } => false
         brep.Shape.Cone { .. } => false
@@ -357,6 +357,18 @@ fn body_inertia_from_bbox(shape: brep.Shape) -> bool {
             if is_cyl && cutters.len() == 1 {
                 match cutters[0].shape {
                     brep.Shape.Cylinder { .. } => false
+                    _ => true
+                }
+            } else {
+                true
+            }
+        }
+        brep.Shape.Extruded { .. } => {
+            // An arc-profile tube carries one cylindrical collision primitive and an exact
+            // hollow-cylinder inertial.
+            if body.collisions.len() == 1 {
+                match body.collisions[0].geometry {
+                    urdf.Geometry.Cylinder { .. } => false
                     _ => true
                 }
             } else {
@@ -457,7 +469,7 @@ pub fn Component.inspect_json(c: Component) -> str {
     let mut_used = false
     for l in model.links {
         for b in l.bodies {
-            if body_inertia_from_bbox(b.body.shape) {
+            if body_inertia_from_bbox(b) {
                 mut_used = true
             }
         }
@@ -569,8 +581,31 @@ pub fn Component.inspect_json(c: Component) -> str {
     s.push("  \"interference_summary\": ${c.interference_summary_json()},\n")
     s.push("  \"bom\": {\"lines\": ${bom.lines.len()}, \"purchased\": ${purchased}, \"estimated_cost_usd\": ${geom.fmt_num(purchased_cost)}},\n")
     s.push("  \"views\": [\"iso\", \"front\", \"left\", \"top\", \"exploded\"],\n")
-    s.push("  \"view_files\": [\"views/iso.png\", \"views/front.png\", \"views/left.png\", \"views/top.png\", \"views/exploded.png\"]\n")
+    s.push("  \"view_files\": [\"views/iso.png\", \"views/front.png\", \"views/left.png\", \"views/top.png\", \"views/exploded.png\"]")
+    match c.stack_chain {
+        Option.Some(_) => {
+            s.push(",\n")
+            s.push("  \"stack_up\": ${inspect_stack_up_json(c.stack_up())}\n")
+        }
+        Option.None => s.push("\n")
+    }
     s.push("}\n")
+    s
+}
+
+fn inspect_stack_up_json(stack: StackUp) -> str {
+    let s = "{\"gaps\": ["
+    for i in 0..stack.gaps.len() {
+        if i > 0 { s.push(", ") }
+        let gap = stack.gaps[i]
+        s.push("{\"name\": ${geom.json_escape(gap.name)}, \"nominal\": ${geom.fmt_num(gap.nominal_mm)}, \"half_range\": ${geom.fmt_num(gap.half_range_mm)}}")
+    }
+    s.push("], \"worst_case_mm\": ${geom.fmt_num(stack.worst_case_mm)}, \"rss_mm\": ${geom.fmt_num(stack.rss_mm)}, \"limit_mm\": ")
+    match stack.limit_mm {
+        Option.Some(limit) => s.push("${geom.fmt_num(limit)}")
+        Option.None => s.push("null")
+    }
+    s.push(", \"ok\": ${stack.ok}}")
     s
 }
 
@@ -793,8 +828,8 @@ pub fn Component.to_urdf_bundle(
 ) -> urdf.UrdfBundle needs { kernel.Solidcore } fails { kernel.Error } {
     let pkg = if package_name == "" { c.display_name() } else { package_name.clone() }
     let model = c.compile()
-    let robot = model.to_robot().with_name(pkg.clone())
-    let bundle = urdf.UrdfBundle.new(pkg, robot).with_mjcf_options(urdf.MjcfOptions.default())
+    let robot = c.to_robot_with_meshes(pkg).with_name(pkg.clone())
+    let bundle = urdf.UrdfBundle.new(pkg, robot).with_mjcf_options(c.mjcf_options(joint_positions))
     for link in model.links {
         if link.bodies.len() > 0 {
             let design = brep.Design.new(link.name.clone())
@@ -817,4 +852,50 @@ pub fn Component.to_urdf_bundle(
         }
     }
     bundle
+}
+
+/// Flat STEP text for the assembled component (zero joint pose).
+pub fn Component.to_step_file(c: Component) -> str needs { kernel.Solidcore } fails { kernel.Error } {
+    c.to_design().to_step_text()?
+}
+
+/// Flat STEP text posed at `joint_positions` (URDF units).
+pub fn Component.to_step_file_posed(
+    c: Component, joint_positions: Map<str, f64>,
+) -> str needs { kernel.Solidcore } fails { kernel.Error } {
+    c.to_design_posed(joint_positions).to_step_text()?
+}
+
+/// Z-up glTF 2.0 JSON for the assembled component.
+pub fn Component.to_gltf(c: Component, name: str, chord_mm: f64) -> str needs { kernel.Solidcore } fails { kernel.Error } {
+    c.to_design().to_gltf(name, chord_mm)?
+}
+
+/// Blender Python script for the assembled component.
+pub fn Component.to_blender_python(
+    c: Component, name: str, chord_mm: f64,
+) -> str needs { kernel.Solidcore } fails { kernel.Error } {
+    c.to_design().to_blender_python(name, chord_mm)?
+}
+
+/// Human-readable documentation header: display name, description, and sorted parameters.
+pub fn Component.format_documentation(c: Component) -> str {
+    let s = "Component: ${c.display_name()}\n"
+    if c.description != "" {
+        s.push("Description: ${c.description}\n")
+    }
+    let keys = c.parameters.keys_view()
+    let sorted: Vec<str> = []
+    for i in 0..keys.len() {
+        sorted.push(keys[i].clone())
+    }
+    sorted.sort()
+    if sorted.len() > 0 {
+        s.push("Parameters:\n")
+        for k in sorted {
+            let v = c.parameters.lookup(k.clone()) ?? ""
+            s.push("  ${k}=${v}\n")
+        }
+    }
+    s
 }

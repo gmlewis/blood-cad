@@ -1,0 +1,116 @@
+namespace brep
+
+/// Severity of a design diagnostic.
+@derive(Copy, Show, Eq)
+pub enum DiagnosticSeverity {
+    Info
+    Warning
+    Error
+}
+
+pub fn DiagnosticSeverity.is_error(s: DiagnosticSeverity) -> bool {
+    match s {
+        DiagnosticSeverity.Error => true
+        _ => false
+    }
+}
+
+pub fn DiagnosticSeverity.to_str(s: DiagnosticSeverity) -> str {
+    match s {
+        DiagnosticSeverity.Info => "info"
+        DiagnosticSeverity.Warning => "warning"
+        DiagnosticSeverity.Error => "error"
+    }
+}
+
+/// One validation finding about a design. `node` names the offending node when known.
+pub struct DesignDiagnostic {
+    pub severity: DiagnosticSeverity
+    pub message: str
+    pub node: str
+}
+
+/// Error raised by checked export entry points.
+pub struct ExportError {
+    pub message: str
+}
+
+/// Structural diagnostics for a design. Booleans, fillets, chamfers, shells and imported STEP
+/// solids are evaluated by the SolidCore kernel, so the sibling's nominal-boolean diagnostics
+/// do not apply; an empty design is the only structural error.
+pub fn Design.diagnostics(d: Design) -> Vec<DesignDiagnostic> {
+    let out: Vec<DesignDiagnostic> = []
+    if d.nodes.len() == 0 {
+        out.push(DesignDiagnostic {
+            severity: DiagnosticSeverity.Error
+            message: "design \"${d.name}\" has no nodes"
+            node: d.name.clone()
+        })
+    }
+    out
+}
+
+/// True when any diagnostic has error severity.
+pub fn Design.has_errors(d: Design) -> bool {
+    for diag in d.diagnostics() {
+        if diag.severity.is_error() {
+            return true
+        }
+    }
+    false
+}
+
+/// First error diagnostic, if any.
+pub fn Design.first_error(d: Design) -> Option<DesignDiagnostic> {
+    for diag in d.diagnostics() {
+        if diag.severity.is_error() {
+            return Option.Some(diag.clone())
+        }
+    }
+    Option.None
+}
+
+/// Flat STEP export that fails with `ExportError` on a diagnostic error or kernel refusal.
+pub fn Design.to_step_file_checked(d: Design) -> str needs { kernel.Solidcore } fails { ExportError } {
+    match d.first_error() {
+        Option.Some(diag) => fail ExportError { message: diag.message }
+        Option.None => ()
+    }
+    try {
+        d.to_step_text()?
+    } catch {
+        kernel.Error { message } => fail ExportError { message }
+    }
+}
+
+/// Result form of `to_step_file_checked`.
+pub fn Design.to_step_file_checked_result(
+    d: Design,
+) -> Result<str, DesignDiagnostic> needs { kernel.Solidcore } {
+    try {
+        .Ok(d.to_step_file_checked()?)
+    } catch {
+        ExportError { message } => .Err(DesignDiagnostic {
+            severity: DiagnosticSeverity.Error
+            message
+            node: d.name.clone()
+        })
+    }
+}
+
+/// glTF export that fails with `ExportError` on a diagnostic error or kernel refusal. Unlike
+/// the sibling's nominal exporter, the kernel tessellates fillets, chamfers and imported STEP
+/// solids directly, so those shapes are exported rather than proxied or rejected.
+pub fn Design.to_gltf_checked(
+    d: Design, name: str, chord_mm: f64,
+) -> str needs { kernel.Solidcore } fails { ExportError } {
+    match d.first_error() {
+        Option.Some(diag) => fail ExportError { message: diag.message }
+        Option.None => ()
+    }
+    try {
+        d.to_gltf(name, chord_mm)?
+    } catch {
+        kernel.Error { message } => fail ExportError { message }
+    }
+}
