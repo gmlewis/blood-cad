@@ -41,7 +41,7 @@ pub struct Component {
     pub description: str
     pub parameters: Map<str, str>
     pub bodies: Vec<BodyPart>
-    pub mates: Map<str, MateConnector>
+    pub mates: Map<str, common.MateConnector>
     pub attachments: Vec<Attachment>
     pub robot_name: Option<str>
     pub part: Option<PartMeta>
@@ -62,13 +62,13 @@ pub struct Component {
     pub motions: Map<str, motion.MotionClip>
 }
 
-fn origin_mate() -> MateConnector {
-    MateConnector {
+fn origin_mate() -> common.MateConnector {
+    common.MateConnector {
         name: "origin"
         placement: geom.Transform.identity()
         axis: geom.Vec3.unit_z()
-        kind: MateKind.Datum
-        gender: MateGender.Neutral
+        kind: common.MateKind.Datum
+        gender: common.MateGender.Neutral
         diameter_mm: 0.0
         depth_mm: 0.0
         fit: sketch.Fit.Nominal
@@ -78,7 +78,7 @@ fn origin_mate() -> MateConnector {
 }
 
 pub fn Component.new(move name: str) -> Component {
-    let mates = Map.new<str, MateConnector>()
+    let mates = Map.new<str, common.MateConnector>()
     mates.insert("origin", origin_mate())
     Component {
         name
@@ -147,7 +147,7 @@ pub fn Component.add_bodies(move c: Component, move bodies: Vec<BodyPart>) -> Co
     out
 }
 
-pub fn Component.add_mate(move c: Component, mate: MateConnector) -> Component {
+pub fn Component.add_mate(move c: Component, mate: common.MateConnector) -> Component {
     let mates = c.mates
     mates.insert(mate.name.clone(), mate.clone())
     Component { mates, ..c }
@@ -159,11 +159,11 @@ pub fn Component.add_mate_mm_deg(
     move c: Component, move name: str, x: f64, y: f64, z: f64, rx_deg: f64, ry_deg: f64, rz_deg: f64,
     axis: geom.Vec3,
 ) -> Component {
-    let mate = MateConnector.from_mm_deg(name, x, y, z, rx_deg, ry_deg, rz_deg, axis)
+    let mate = common.MateConnector.from_mm_deg(name, x, y, z, rx_deg, ry_deg, rz_deg, axis)
     c.add_mate(mate)
 }
 
-pub fn Component.get_mate(c: Component, name: str) -> Option<MateConnector> {
+pub fn Component.get_mate(c: Component, name: str) -> Option<common.MateConnector> {
     c.mates.lookup(name)
 }
 

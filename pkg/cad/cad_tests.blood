@@ -23,8 +23,8 @@ test "cylinder and tube bodies" {
 }
 
 test "mate snapping follows the shared connector convention and offset along axis" {
-    let parent = MateConnector.from_mm_deg("mount", 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
-    let child = MateConnector.from_mm_deg("origin", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    let parent = common.MateConnector.from_mm_deg("mount", 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    let child = common.MateConnector.from_mm_deg("origin", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
     let t = snap_mates(parent, child, 2.0, 90.0, true)
     let z = t.apply_dir(geom.Vec3.unit_z())
     assert std.f64.abs(z.z - 1.0) < 1.0e-9
@@ -1662,4 +1662,65 @@ test "inspect json reports a declared tolerance stack-up" {
     let unlimited = plain.with_stack_chain(["bore"], Option.None).inspect_json()
     assert unlimited.contains("\"limit_mm\": null")
     assert unlimited.contains("\"ok\": true")
+}
+
+test "single_body_print exports one copy and keeps the BOM quantity" {
+    let meta = PartMeta.new("EAR-1").with_description("printed ear").with_material("PLA")
+        .with_process("print").with_single_body_print(true)
+    let head = Component.new("head")
+        .add_body(BodyPart.box_mm("ear_left", 10.0, 10.0, 10.0).at(-20.0, 0.0, 0.0).with_part(meta.clone()))
+        .add_body(BodyPart.box_mm("ear_right", 10.0, 10.0, 10.0).at(20.0, 0.0, 0.0).with_part(meta))
+    let parts = head.printable_parts()
+    assert parts.len() == 1
+    assert parts[0].design.nodes.len() == 1
+    match parts[0].bbox_mm() {
+        Option.Some((w, d, h)) => assert w < 12.0 && d < 12.0 && h < 12.0
+        Option.None => assert false
+    }
+    assert head.bom().lines.len() == 1
+    assert head.bom().lines[0].quantity == 2
+    let fused = Component.new("head")
+        .add_body(BodyPart.box_mm("ear_left", 10.0, 10.0, 10.0).at(-20.0, 0.0, 0.0)
+            .with_part(PartMeta.new("EAR-1").with_process("print")))
+        .add_body(BodyPart.box_mm("ear_right", 10.0, 10.0, 10.0).at(20.0, 0.0, 0.0)
+            .with_part(PartMeta.new("EAR-1").with_process("print")))
+    assert fused.printable_parts()[0].design.nodes.len() == 2
+}
+
+test "gearset cartridge layers collapse into one printable print-in-place part" {
+    let comp = Component.new("gearset")
+        .with_param("print_in_place_gearset", "PGB-CARTRIDGE")
+        .add_body(BodyPart.box_mm("sun", 10.0, 10.0, 5.0)
+            .with_part(PartMeta.new("PGB-SUN").with_material("PETG").with_process("print")))
+        .add_body(BodyPart.box_mm("ring", 20.0, 20.0, 5.0)
+            .with_part(PartMeta.new("PGB-RING").with_material("PETG").with_process("print")))
+        .add_body(BodyPart.box_mm("planet", 6.0, 6.0, 5.0)
+            .with_part(PartMeta.new("PGB-PLANET-1").with_material("PETG").with_process("print")))
+        .attach("mount", "origin",
+            Component.new("child").add_body(BodyPart.box_mm("child_body", 5.0, 5.0, 5.0)),
+            "origin", JointSpec.fixed())
+    assert comp.is_gearset_layer("PGB-SUN")
+    assert comp.is_gearset_layer("PGB-PLANET-2")
+    assert !comp.is_gearset_layer("PLATE-1")
+    let csv = comp.print_list_csv(PrintBedSpec.default())
+    assert csv.contains("\"PGB-CARTRIDGE\"")
+    assert !csv.contains("\"PGB-SUN\"")
+    assert csv.contains("print in place; do not assemble the gears afterward")
+    let guide = comp.start_here_text("gearset", PrintBedSpec.default())
+    assert guide.contains("the gear set is print-in-place")
+    assert guide.contains("printable/PGB-CARTRIDGE.step")
+    assert !guide.contains("printable/PGB-SUN.step")
+    assert comp.assembly_plan().len() > 0
+    let manifest = comp.build_manifest("gearset")
+    assert manifest.contains("| Assembly steps | ${comp.assembly_plan().len()} |")
+    assert !manifest.contains("| Assembly steps | 0 |")
+    provide { kernel.Solidcore } {
+        let files = comp.build_package_files("gearset", PrintBedSpec.default(), Map.new<str, f64>())?
+        let names: Vec<str> = []
+        for file in files {
+            names.push(file.path.clone())
+        }
+        assert !names.contains("printable/PGB-SUN.step")
+        assert !names.contains("printable/PGB-RING.step")
+    }
 }

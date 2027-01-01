@@ -1,0 +1,133 @@
+namespace urdf
+
+fn mate_near(a: f64, b: f64) -> bool {
+    std.f64.abs(a - b) < 1.0e-9
+}
+
+fn mate_near_v3(a: geom.Vec3, b: geom.Vec3) -> bool {
+    mate_near(a.x, b.x) && mate_near(a.y, b.y) && mate_near(a.z, b.z)
+}
+
+test "mate connector stores millimeters and normalizes its axis" {
+    let m = common.MateConnector.from_m_rad(
+        "m", geom.Vec3 { x: 0.1, y: 0.0, z: 0.0 }, geom.Vec3.zero(),
+        geom.Vec3 { x: 0.0, y: 0.0, z: 5.0 })
+    assert mate_near(m.placement.trans.x, 100.0)
+    assert mate_near_v3(m.axis, geom.Vec3 { x: 0.0, y: 0.0, z: 1.0 })
+    let (xyz, rpy) = m.to_m_rad()
+    assert mate_near_v3(xyz, geom.Vec3 { x: 0.1, y: 0.0, z: 0.0 })
+    assert mate_near_v3(rpy, geom.Vec3.zero())
+}
+
+test "snap mates applies offset along the parent axis" {
+    let (origin, axis) = snap_mates(common.MateConnector.new("p"), common.MateConnector.new("c"),
+        0.1, 0.0, false)
+    assert mate_near_v3(origin.xyz, geom.Vec3 { x: 0.0, y: 0.0, z: 0.1 })
+    assert mate_near_v3(axis, geom.Vec3 { x: 0.0, y: 0.0, z: 1.0 })
+}
+
+test "snap mates inverts the child mate frame" {
+    let (origin, axis) = snap_mates(
+        common.MateConnector.new("p"),
+        common.MateConnector.from_mm_deg("c", 0.0, 0.0, 100.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z()),
+        0.0, 0.0, false)
+    assert mate_near_v3(origin.xyz, geom.Vec3 { x: 0.0, y: 0.0, z: -0.1 })
+    assert mate_near_v3(axis, geom.Vec3 { x: 0.0, y: 0.0, z: 1.0 })
+}
+
+test "snap mates supports twist and axis flip" {
+    let (origin, axis) = snap_mates(
+        common.MateConnector.new("p"), common.MateConnector.new("c"),
+        0.2, std.f64.PI / 2.0, true)
+    assert mate_near_v3(origin.xyz, geom.Vec3 { x: 0.0, y: 0.0, z: 0.2 })
+    assert mate_near_v3(axis, geom.Vec3 { x: 0.0, y: 0.0, z: -1.0 })
+    let rotated = geom.Mat3.rotation_z_deg(geom.rad_to_deg(origin.rpy.z))
+    assert mate_near_v3(rotated.mul_vec(geom.Vec3.unit_x()), geom.Vec3 { x: 0.0, y: 1.0, z: 0.0 })
+}
+
+test "snap mates flips the axis for a shaft entering a bore" {
+    let bore = common.MateConnector.new("bore").with_kind(common.MateKind.CylindricalBore)
+        .with_gender(common.MateGender.Female).with_diameter(5.0)
+    let shaft = common.MateConnector.new("shaft").with_kind(common.MateKind.CylindricalShaft)
+        .with_gender(common.MateGender.Male).with_diameter(5.0)
+    let (_, axis) = snap_mates(bore, shaft, 0.0, 0.0, false)
+    assert mate_near_v3(axis, geom.Vec3 { x: 0.0, y: 0.0, z: -1.0 })
+    let (_, flipped) = snap_mates(bore, shaft, 0.0, 0.0, true)
+    assert mate_near_v3(flipped, geom.Vec3 { x: 0.0, y: 0.0, z: -1.0 })
+}
+
+test "joint from mates follows the shaft/bore axis convention" {
+    let bore = common.MateConnector.new("bore").with_kind(common.MateKind.CylindricalBore)
+        .with_gender(common.MateGender.Female).with_diameter(5.0)
+    let shaft = common.MateConnector.new("shaft").with_kind(common.MateKind.CylindricalShaft)
+        .with_gender(common.MateGender.Male).with_diameter(5.0)
+    let joint = Joint.from_mates("drive", JointType.Revolute, "housing", bore, "shaft", shaft,
+        0.0, 0.0, false, Option.Some(JointLimit.new(Option.None, Option.None, 1.0, 1.0)), Option.None)
+    assert mate_near_v3(joint.axis, geom.Vec3 { x: 0.0, y: 0.0, z: -1.0 })
+}
+
+test "snap mates keeps plane-face axes that already oppose" {
+    let top = common.MateConnector.from_mm_deg("top", 0.0, 0.0, 30.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+        .with_kind(common.MateKind.PlaneFace)
+    let bottom = common.MateConnector.new("bottom").with_axis(geom.Vec3.unit_z().neg())
+        .with_kind(common.MateKind.PlaneFace)
+    let (origin, axis) = snap_mates(top, bottom, 0.0, 0.0, false)
+    assert mate_near_v3(origin.xyz, geom.Vec3 { x: 0.0, y: 0.0, z: 0.03 })
+    assert mate_near_v3(axis, geom.Vec3 { x: 0.0, y: 0.0, z: 1.0 })
+}
+
+test "joint from a shared mate pair matches from_mates" {
+    let parent = common.MateConnector.new("p")
+    let child = common.MateConnector.new("c")
+    let pair = common.MatePair.new("p", "c", 100.0, 90.0, true)
+    let limit = JointLimit.new(Option.None, Option.None, 1.0, 1.0)
+    let from_pair = Joint.from_pair("j", JointType.Revolute, "a", parent, "b", child,
+        pair, Option.Some(limit), Option.None)
+    let from_mates = Joint.from_mates("j", JointType.Revolute, "a", parent, "b", child,
+        0.1, std.f64.PI / 2.0, true, Option.Some(limit), Option.None)
+    assert mate_near_v3(from_pair.origin.xyz, from_mates.origin.xyz)
+    assert mate_near_v3(from_pair.axis, from_mates.axis)
+}
+
+test "joint from mates carries limit and dynamics" {
+    let j = Joint.from_mates("hip", JointType.Revolute, "body",
+        common.MateConnector.from_mm_deg("hip_port", 50.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z()),
+        "leg", common.MateConnector.new("leg_port"), 0.0, 0.0, false,
+        Option.Some(JointLimit.new(Option.None, Option.None, 10.0, 1.0)),
+        Option.Some(JointDynamics.new(0.2, 0.0)))
+    assert j.parent == "body"
+    assert j.child == "leg"
+    assert mate_near_v3(j.origin.xyz, geom.Vec3 { x: 0.05, y: 0.0, z: 0.0 })
+    assert j.limit.is_some()
+    assert j.dynamics.is_some()
+}
+
+test "rebase to mate shifts all link frames" {
+    let link = Link.new("leg")
+        .add_visual(Visual.new(Geometry.box_mm(10.0, 10.0, 10.0))
+            .with_origin(Origin.from_mm_deg(200.0, 0.0, 0.0, 0.0, 0.0, 0.0)))
+        .add_collision(Collision.new(Geometry.box_mm(10.0, 10.0, 10.0))
+            .with_origin(Origin.from_mm_deg(300.0, 0.0, 0.0, 0.0, 0.0, 0.0)))
+        .with_inertial(Inertial.from_box(0.01, 0.01, 0.01, 1.0)
+            .with_origin(Origin.from_mm_deg(400.0, 0.0, 0.0, 0.0, 0.0, 0.0)))
+    let mate = common.MateConnector.from_mm_deg("mount", 100.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    let rebased = link.clone().rebase_to_mate(mate)
+    assert mate_near(rebased.visuals[0].origin.xyz.x, 0.1)
+    assert mate_near(rebased.collisions[0].origin.xyz.x, 0.2)
+    match rebased.inertial {
+        Option.Some(i) => assert mate_near(i.origin.xyz.x, 0.3)
+        Option.None => assert false
+    }
+    assert mate_near(link.visuals[0].origin.xyz.x, 0.2)
+}
+
+test "link world origins returns origins" {
+    let robot = Robot.new("robot")
+        .add_link(Link.new("base"))
+        .add_link(Link.new("arm"))
+        .add_joint(Joint.fixed("j", "base", "arm")
+            .with_origin(Origin.from_mm_deg(0.0, 0.0, 100.0, 0.0, 0.0, 0.0)))
+    let origins = robot.link_world_origins(Map.new<str, f64>())
+    let arm = origins.lookup("arm") ?? Origin.identity()
+    assert mate_near(arm.xyz.z, 0.1)
+}

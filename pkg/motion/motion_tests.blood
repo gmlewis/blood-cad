@@ -1,0 +1,203 @@
+namespace motion
+
+fn mt_near(a: f64, b: f64) -> bool {
+    std.f64.abs(a - b) <= 1.0e-6
+}
+
+fn mt_vec_near(a: geom.Vec3, b: geom.Vec3, tol: f64) -> bool {
+    mt_near(a.x, b.x) && std.f64.abs(a.x - b.x) <= tol &&
+    std.f64.abs(a.y - b.y) <= tol && std.f64.abs(a.z - b.z) <= tol
+}
+
+fn mt_angle_joints(t: f64) -> Map<str, f64> {
+    let m = Map.new<str, f64>()
+    m.insert("angle", t * 10.0)
+    m
+}
+
+fn mt_clip_a(t: f64) -> MotionSample {
+    MotionSample.empty()
+        .with_part(MotionPartTransform.translation("slider", geom.Vec3 { x: t, y: 0.0, z: 0.0 },
+            MotionMatchMode.Contains, MotionPivotMode.Local))
+        .with_joint("x", t)
+}
+
+fn mt_clip_b(t: f64) -> MotionSample {
+    MotionSample.empty()
+        .with_part(MotionPartTransform.translation("slider", geom.Vec3 { x: 0.0, y: t * 2.0, z: 0.0 },
+            MotionMatchMode.Contains, MotionPivotMode.Local))
+        .with_joint("y", t * 2.0)
+}
+
+test "quat axis-angle, matrix, multiply, rotate_vec, and slerp" {
+    let id = Quat.identity()
+    assert mt_vec_near(id.rotate_vec(geom.Vec3 { x: 1.0, y: 2.0, z: 3.0 }),
+        geom.Vec3 { x: 1.0, y: 2.0, z: 3.0 }, 1.0e-6)
+    let qz90 = Quat.from_axis_angle(geom.Vec3.unit_z(), std.f64.PI / 2.0)
+    assert mt_vec_near(qz90.rotate_vec(geom.Vec3.unit_x()), geom.Vec3.unit_y(), 1.0e-6)
+    let qz180 = Quat.multiply(qz90, qz90)
+    assert mt_vec_near(qz180.rotate_vec(geom.Vec3.unit_x()),
+        geom.Vec3 { x: -1.0, y: 0.0, z: 0.0 }, 1.0e-6)
+    let mats: Vec<geom.Mat3> = [
+        geom.Mat3.rotation_z_deg(90.0)
+        geom.Mat3.rotation_x_deg(180.0)
+        geom.Mat3.rotation_y_deg(180.0)
+        geom.Mat3.rotation_z_deg(180.0)
+        geom.Mat3.from_euler_deg(30.0, 45.0, 60.0)
+    ]
+    for m in mats {
+        let q = Quat.from_matrix(m)
+        let p = geom.Vec3 { x: 1.0, y: -2.0, z: 0.5 }
+        let expected = m.mul_vec(p)
+        assert mt_vec_near(q.rotate_vec(p), expected, 1.0e-5)
+    }
+    let q45 = Quat.slerp(id, qz90, 0.5)
+    let s = std.f64.sqrt(0.5)
+    assert mt_vec_near(q45.rotate_vec(geom.Vec3.unit_x()), geom.Vec3 { x: s, y: s, z: 0.0 }, 1.0e-5)
+}
+
+test "motion clip evaluation: loop, clamp, reverse, combine, sequence, time_scaled" {
+    let clip = MotionClip.from_joints("sweep", "Sweep", "", 2.0, 10, mt_angle_joints)
+    assert clip.name() == "sweep"
+    assert clip.label() == "Sweep"
+    assert clip.sample_count() == 21
+    assert mt_near(clip.evaluate(0.5, false).joints.lookup("angle") ?? 0.0, 5.0)
+    assert mt_near(clip.evaluate(2.0, false).joints.lookup("angle") ?? 0.0, 20.0)
+    assert mt_near(clip.evaluate(2.5, false).joints.lookup("angle") ?? 0.0, 5.0)
+    assert mt_near(clip.evaluate(0.5, true).joints.lookup("angle") ?? 0.0, 15.0)
+    let clamped = clip.clone().with_loop(false).with_reversible(false)
+    assert mt_near(clamped.evaluate(5.0, false).joints.lookup("angle") ?? 0.0, 20.0)
+    assert mt_near(clamped.evaluate(-1.0, false).joints.lookup("angle") ?? 0.0, 0.0)
+    assert mt_near(clamped.evaluate(0.5, true).joints.lookup("angle") ?? 0.0, 5.0)
+    let rev = clip.reversed("sweep_rev", "")
+    assert rev.name() == "sweep_rev"
+    assert mt_near(rev.evaluate(0.5, false).joints.lookup("angle") ?? 0.0, 15.0)
+    let fast = clip.time_scaled(2.0, "sweep_fast", "")
+    assert mt_near(fast.duration_s(), 1.0)
+    assert mt_near(fast.evaluate(0.5, false).joints.lookup("angle") ?? 0.0, 10.0)
+    let clip_a = MotionClip.from_callback("a", "", "", 2.0, 10, mt_clip_a)
+    let clip_b = MotionClip.from_callback("b", "", "", 3.0, 10, mt_clip_b)
+    let combined = MotionClip.combine("ab", "", "", [clip_a.clone(), clip_b.clone()])
+    assert mt_near(combined.duration_s(), 3.0)
+    let s = combined.evaluate(1.0, false)
+    assert s.parts.len() == 1
+    assert mt_vec_near(s.parts[0].translation_mm, geom.Vec3 { x: 1.0, y: 2.0, z: 0.0 }, 1.0e-5)
+    assert mt_near(s.joints.lookup("x") ?? 0.0, 1.0)
+    assert mt_near(s.joints.lookup("y") ?? 0.0, 2.0)
+    let seq = MotionClip.sequence("seq", "", "", [clip_a, clip_b])
+    assert mt_near(seq.duration_s(), 5.0)
+    assert mt_near(seq.evaluate(1.0, false).joints.lookup("x") ?? 0.0, 1.0)
+    assert mt_near(seq.evaluate(3.0, false).joints.lookup("y") ?? 0.0, 2.0)
+}
+
+fn mt_spin_callback(t: f64) -> MotionSample {
+    MotionSample.empty().with_part(MotionPartTransform.rotation_about(
+        "disk", geom.Vec3.zero(), geom.Vec3.unit_z(), t, MotionMatchMode.Contains, MotionPivotMode.Local))
+}
+
+test "motions_to_json serializes schema, metadata, tracks and joints" {
+    let clip = MotionClip.from_callback("spin", "Spin", "spin disk", 1.0, 2, mt_spin_callback)
+    let clip2 = MotionClip.from_joints("wave", "", "", 1.0, 2, mt_angle_joints)
+    let text = motions_to_json("spinner", [clip, clip2])
+    assert text.contains("\"schema\": \"gmlewis/step/motions@1\"")
+    assert text.contains("\"component\": \"spinner\"")
+    assert text.contains("\"name\": \"spin\"")
+    assert text.contains("\"label\": \"Spin\"")
+    assert text.contains("\"target\": \"disk\"")
+    assert text.contains("\"match_mode\": \"contains\"")
+    assert text.contains("\"pivot_mode\": \"local\"")
+    assert text.contains("\"joint_tracks\": {")
+    assert text.contains("\"angle\": [0.0, 5.0, 10.0]")
+    assert text.contains("\"name\": \"wave\"")
+}
+
+fn mt_quarter(t: f64) -> f64 { t * std.f64.PI / 2.0 }
+
+fn mt_negative_pi(t: f64) -> f64 { -t * std.f64.PI }
+
+fn mt_negative_tenth(t: f64) -> f64 { -t * 0.1 }
+
+fn mt_pi(t: f64) -> f64 { t * std.f64.PI }
+
+test "motion rig FK parent-child propagation, orbit-spin, and eccentric disk" {
+    let rig = MotionRig.new()
+        .add_revolute("shoulder", "upper_arm", geom.Vec3.unit_z(), geom.Vec3.zero(),
+            Option.None, Option.Some("q1"), mt_quarter)
+        .add_revolute("elbow", "forearm", geom.Vec3.unit_z(),
+            geom.Vec3 { x: 10.0, y: 0.0, z: 0.0 },
+            Option.Some("shoulder"), Option.Some("q2"), mt_quarter)
+    let sample = rig.evaluate(1.0)
+    assert sample.parts.len() == 2
+    let forearm = sample.parts[1].clone()
+    assert mt_near(sample.joints.lookup("q1") ?? 0.0, std.f64.PI / 2.0)
+    assert mt_near(sample.joints.lookup("q2") ?? 0.0, std.f64.PI / 2.0)
+    let p = geom.Vec3 { x: 15.0, y: 0.0, z: 0.0 }
+    let rel = p.sub(forearm.pivot_mm)
+    let rot_rel = forearm.rotation.rotate_vec(rel)
+    let p_world = forearm.pivot_mm.add(forearm.translation_mm).add(rot_rel)
+    assert mt_vec_near(p_world, geom.Vec3 { x: -5.0, y: 10.0, z: 0.0 }, 1.0e-5)
+
+    let orbit_rig = MotionRig.new().add_orbit_spin("p1", "planet-1", geom.Vec3.unit_z(),
+        20.0, 0.0, geom.Vec3 { x: 20.0, y: 0.0, z: 0.0 }, MotionMatchMode.Contains,
+        MotionPivotMode.Local, Option.None, Option.None, mt_quarter, mt_negative_pi)
+    let os = orbit_rig.evaluate(1.0)
+    assert mt_vec_near(os.parts[0].translation_mm,
+        geom.Vec3 { x: -20.0, y: 20.0, z: 0.0 }, 1.0e-5)
+
+    let ecc_rig = MotionRig.new().add_eccentric_disk("disk1", "cycloid_disk_1", 2.0, 0.0,
+        geom.Vec3.zero(), MotionMatchMode.Contains, MotionPivotMode.Local, Option.None,
+        Option.None, mt_quarter, mt_negative_tenth)
+    let es = ecc_rig.evaluate(1.0)
+    assert mt_vec_near(es.parts[0].translation_mm,
+        geom.Vec3 { x: -2.0, y: 2.0, z: 0.0 }, 1.0e-5)
+}
+
+test "solve_two_link_ik round-trip and unreachable detection" {
+    let l1 = 100.0
+    let l2 = 80.0
+    let tx = 110.0
+    let ty = 60.0
+    for elbow_up in [true, false] {
+        let sol = solve_two_link_ik(l1, l2, tx, ty, elbow_up)
+        let zero_pair: (f64, f64) = (0.0, 0.0)
+        let (q1, q2) = match sol {
+            Option.Some(pair) => pair
+            Option.None => zero_pair
+        }
+        assert sol is Option.Some(_)
+        let fx = l1 * std.f64.cos(q1) + l2 * std.f64.cos(q1 + q2)
+        let fy = l1 * std.f64.sin(q1) + l2 * std.f64.sin(q1 + q2)
+        assert mt_near(fx, tx)
+        assert mt_near(fy, ty)
+    }
+    assert solve_two_link_ik(l1, l2, 200.0, 0.0, true) is Option.None
+    assert solve_two_link_ik(l1, l2, 5.0, 0.0, true) is Option.None
+}
+
+test "rig to_clip from mate metadata and JSON schema" {
+    let mate = common.MateConnector.new("shaft")
+        .at(0.0, 0.0, 10.0)
+        .with_axis(geom.Vec3.unit_z())
+        .with_kind(common.MateKind.CylindricalShaft)
+        .with_gender(common.MateGender.Male)
+        .with_diameter(8.0)
+    let rig = MotionRig.new().add_from_mate("rotor", "sun", mate, MotionMatchMode.Contains,
+        MotionPivotMode.Local, Option.None, Option.Some("input_rad"),
+        Option.Some(mt_pi), Option.None)
+    let clip = rig.to_clip("spin", "Spin", "Rotates sun gear", 1.0, 4, true, true, true,
+        ["gearbox", "demo"])
+    assert clip.name() == "spin"
+    assert clip.label() == "Spin"
+    assert clip.sample_count() == 5
+    let s = clip.evaluate(0.5, false)
+    assert s.parts.len() == 1
+    assert s.parts[0].target == "sun"
+    assert mt_vec_near(s.parts[0].pivot_mm, geom.Vec3 { x: 0.0, y: 0.0, z: 10.0 }, 1.0e-9)
+    assert mt_near(s.joints.lookup("input_rad") ?? 0.0, std.f64.PI * 0.5)
+    let text = motions_to_json("demo_box", [clip])
+    assert text.contains("\"schema\": \"gmlewis/step/motions@1\"")
+    assert text.contains("\"component\": \"demo_box\"")
+    assert text.contains("\"name\": \"spin\"")
+    assert text.contains("\"sample_count\": 5")
+    assert text.contains("\"input_rad\"")
+}

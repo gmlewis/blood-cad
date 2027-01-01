@@ -223,7 +223,7 @@ fn printable_part_map(parts: Vec<PrintablePart>) -> Map<str, PrintablePart> {
 
 fn make_printable_part(
     component_name: str,
-    description: str,
+    documentation: str,
     bodies: Vec<BodyPart>,
     meta: PartMeta,
 ) -> PrintablePart {
@@ -241,8 +241,18 @@ fn make_printable_part(
             selected.push(body)
         }
     }
+    let print_bodies: Vec<BodyPart> = []
+    for body in selected.clone() {
+        if body.print_cutters.len() > 0 {
+            let cut = brep.difference(body.body.clone(), body.print_cutters.clone(), body.name.clone())
+            let owned = body.clone()
+            print_bodies.push(BodyPart { body: cut, ..owned })
+        } else {
+            print_bodies.push(body.clone())
+        }
+    }
     let design = design_from_bodies(
-        meta.part_number.clone(), description, selected, meta.part_number,
+        meta.part_number.clone(), documentation, print_bodies, meta.part_number,
     )
     let mass_kg = 0.0
     let volume_mm3 = 0.0
@@ -271,10 +281,11 @@ fn collect_printable_parts(
             if is_fabricated_part(meta) && c.bodies.len() > 0 &&
                 !seen.contains(meta.part_number) {
                 seen.insert(meta.part_number.clone(), true)
+                let doc = c.format_documentation()
                 let line = c.print_settings_line(meta.part_number, meta.process)
                 let desc = match line {
-                    Option.Some(l) => "${meta.description}\n${l}"
-                    Option.None => meta.description.clone()
+                    Option.Some(l) => "${doc}\n${l}"
+                    Option.None => doc.clone()
                 }
                 out.push(make_printable_part(c.name, desc, c.bodies, meta))
             }
@@ -286,10 +297,11 @@ fn collect_printable_parts(
             Option.Some(meta) => {
                 if is_fabricated_part(meta) && !seen.contains(meta.part_number) {
                     seen.insert(meta.part_number.clone(), true)
+                    let doc = c.format_documentation()
                     let line = c.print_settings_line(meta.part_number, meta.process)
                     let desc = match line {
-                        Option.Some(l) => "${meta.description}\n${l}"
-                        Option.None => meta.description.clone()
+                        Option.Some(l) => "${doc}\n${l}"
+                        Option.None => doc.clone()
                     }
                     out.push(make_printable_part(c.name, desc, c.bodies, meta))
                 }
@@ -469,7 +481,9 @@ pub fn Component.sourcing_csv(c: Component) -> str {
     out
 }
 
-fn parse_cartridges_pub(raw: str) -> Vec<str> {
+/// Splits a comma-separated `print_in_place_gearset` parameter into trimmed
+/// cartridge part numbers.
+pub fn parse_cartridges(raw: str) -> Vec<str> {
     let out: Vec<str> = []
     for item in raw.split(",") {
         let t = item.trim()
@@ -478,6 +492,45 @@ fn parse_cartridges_pub(raw: str) -> Vec<str> {
         }
     }
     out
+}
+
+fn is_gearset_layer(part_number: str) -> bool {
+    part_number == "PGB-SUN" || part_number == "PGB-RING" || part_number.starts_with("PGB-PLANET")
+}
+
+/// True when `part_number` is printed inside `cartridge` instead of as an
+/// individual piece.
+pub fn is_gearset_layer_in_cartridge(part_number: str, cartridge: str) -> bool {
+    if cartridge == "PGB-CARTRIDGE" && is_gearset_layer(part_number) {
+        return true
+    }
+    if cartridge.starts_with("MG-STAGE") && cartridge.ends_with("-CARTRIDGE") {
+        let stage_tag = cartridge[8..cartridge.len() - 10].clone()
+        if part_number == "MG-CASING-${stage_tag}" || part_number == "MG-SUN-${stage_tag}" ||
+            part_number == "MG-PLANET-${stage_tag}" {
+            return true
+        }
+    }
+    false
+}
+
+/// True when `part_number` is printed inside one of `cartridges` instead of as
+/// an individual piece.
+pub fn is_gearset_layer_for(part_number: str, cartridges: Vec<str>) -> bool {
+    for cartridge in cartridges.clone() {
+        if is_gearset_layer_in_cartridge(part_number, cartridge) {
+            return true
+        }
+    }
+    false
+}
+
+/// True when `part_number` is one of the layer parts that merge into a
+/// print-in-place cartridge declared via the `print_in_place_gearset`
+/// parameter (e.g. `PGB-SUN` when the set declares `PGB-CARTRIDGE`).
+pub fn Component.is_gearset_layer(c: Component, part_number: str) -> bool {
+    let cartridges = parse_cartridges(c.parameters.lookup("print_in_place_gearset") ?? "")
+    is_gearset_layer_for(part_number, cartridges)
 }
 
 /// Manufactured (non-purchased) parts with print/cut settings, print-bed fit,
@@ -493,8 +546,12 @@ pub fn Component.print_list_csv(c: Component, bed: PrintBedSpec) -> str {
     ])
     let out = "${header}\n"
     let parts = printable_part_map(c.printable_parts())
+    let cartridges = parse_cartridges(c.parameters.lookup("print_in_place_gearset") ?? "")
     for line in c.bom().lines {
         if line.process != "purchased" {
+            if is_gearset_layer_for(line.part_number, cartridges) {
+                continue
+            }
             let (bbox_cell, fits_cell, mass_cell, time_cell) = match parts.lookup(line.part_number.clone()) {
                 Option.Some(part) => (
                     csv_field_pub(part.bbox_label()),
@@ -520,7 +577,6 @@ pub fn Component.print_list_csv(c: Component, bed: PrintBedSpec) -> str {
             out.push("\n")
         }
     }
-    let cartridges = parse_cartridges_pub(c.parameters.lookup("print_in_place_gearset") ?? "")
     for cartridge in cartridges {
         out.push(csv_row_pub([
             csv_field_pub(cartridge),

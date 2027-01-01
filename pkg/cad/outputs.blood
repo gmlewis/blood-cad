@@ -731,29 +731,9 @@ pub fn Component.summary_text(c: Component) -> str {
     s
 }
 
-/// Depth-first assembly steps: children before the joint that attaches them.
+/// The ordered assembly plan as one numbered line per step.
 pub fn Component.assembly_plan_text(c: Component) -> str {
-    let s = "Assembly plan for ${c.display_name()}\n"
-    s.push(assembly_steps(c, 0))
-    s
-}
-
-fn assembly_steps(c: Component, depth: u64) -> str {
-    let out = ""
-    for _ in 0..depth {
-        out.push("  ")
-    }
-    out.push("- ${c.name} (${c.bodies.len()} part(s))\n")
-    for a in c.attachments {
-        let mut_o = ""
-        for _ in 0..(depth + 1) {
-            mut_o.push("  ")
-        }
-        mut_o.push("attach ${a.joint_name}: ${a.child.name} at ${a.parent_mate}/${a.child_mate}\n")
-        out.push(mut_o)
-        out.push(assembly_steps(a.child, depth + 2))
-    }
-    out
+    c.assembly_plan_lines()
 }
 
 /// URDF XML text for the component.

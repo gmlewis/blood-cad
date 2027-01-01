@@ -200,6 +200,26 @@ fn embedded_part_labels_html(c: Component) -> str {
     "<script id=\"embedded-part-labels\" type=\"application/json\">{${array_join_pub(entries, ",")}}</script>\n"
 }
 
+fn cartridge_viewer_names(
+    bom_lines: Vec<BomLine>, viewer_names_by_part: Map<str, Vec<str>>, cartridge: str,
+) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in bom_lines.clone() {
+        if is_gearset_layer_in_cartridge(line.part_number, cartridge) {
+            let names = match viewer_names_by_part.lookup(line.part_number.clone()) {
+                Option.Some(v) => v.clone()
+                Option.None => []
+            }
+            for vn in names {
+                if !out.contains(vn.clone()) {
+                    out.push(vn.clone())
+                }
+            }
+        }
+    }
+    out
+}
+
 fn render_procedure_html(procedure: str) -> str {
     let lines: Vec<str> = []
     for raw in procedure.split("\n") {
@@ -319,6 +339,7 @@ pub fn Component.start_here_text(c: Component, name: str, bed: PrintBedSpec) -> 
     for part in printable.clone() {
         printable_files.insert(sanitize_part_number(part.part_number), true)
     }
+    let cartridges = parse_cartridges(c.parameters.lookup("print_in_place_gearset") ?? "")
     let out = "# Start here \u{2014} ${package_name}\n\n"
     out.push("This folder contains everything you need. Do these three steps in order.\n\n")
     let exploded_view = c.parameters.lookup("exploded_view") ?? ""
@@ -330,6 +351,18 @@ pub fn Component.start_here_text(c: Component, name: str, bed: PrintBedSpec) -> 
     out.push(embedded_part_labels_html(c))
     out.push(view_gallery_html())
     out.push("## 1. 3D-print these files\n\n")
+    if cartridges.contains("PGB-CARTRIDGE") {
+        out.push("> **Important \u{2014} the gear set is print-in-place.** Print `printable/PGB-CARTRIDGE.step` as one job. Do not print the separate PGB-SUN, PGB-RING, or PGB-PLANET files, and do not try to assemble the gears afterward \u{2014} the 4-elbow herringbone teeth cannot be inserted into the ring. You can still press the planet bearings into the captive planets from above, and skip the step that attaches the sun to the ring housing (the sun is already captive).\n\n")
+    }
+    let has_mg_cartridge = false
+    for cartridge in cartridges.clone() {
+        if cartridge.starts_with("MG-STAGE") {
+            has_mg_cartridge = true
+        }
+    }
+    if has_mg_cartridge {
+        out.push("> **Important \u{2014} the planetary stages are print-in-place.** Print each `MG-STAGE*-CARTRIDGE.step` file flat on the build plate (`z = 0`) as one job \u{2014} do not separate the `MG-CASING-*`, `MG-SUN-*`, or `MG-PLANET-*` files, because the 4-elbow herringbone teeth interlock inside the ring. After printing, press the `FR8-2RS` flanged bearings into each captive planet from above until flush in the top counterbore (trapped from above by `MG-CARRIER-*`); no washers are needed because the flanged bearings seat against their top counterbores and the herringbone teeth lock each planet axially.\n\n")
+    }
     out.push("Open the `printable/` folder. Print one copy of each file unless the Qty column says more. Use the material and infill below, and put the largest flat face on the build plate.\n\n")
     let viewer_names_by_part = part_viewer_name_map(c)
     out.push("| File to print | 3D Viewer Name | What it is | Qty | Material | Profile | Infill | Orientation | Size (mm) | Fits bed | Est. mass | Est. time |\n")
@@ -337,6 +370,9 @@ pub fn Component.start_here_text(c: Component, name: str, bed: PrintBedSpec) -> 
     let part_map = printable_part_map(printable)
     let printed_count = 0u64
     for line in bom.lines.clone() {
+        if is_gearset_layer_for(line.part_number, cartridges) {
+            continue
+        }
         if line.process != "purchased" && printable_files.contains(sanitize_part_number(line.part_number)) {
             printed_count += line.quantity
             let infill = print_infill(line)
@@ -364,6 +400,11 @@ pub fn Component.start_here_text(c: Component, name: str, bed: PrintBedSpec) -> 
             let infill_cell = if infill == "" { "\u{2014}" } else { "${infill}%" }
             out.push("| `printable/${sanitize_part_number(line.part_number)}.step` | ${viewer_cell} | ${md_cell(line.description)} | ${line.quantity} | ${md_cell(line.material)} | ${profile} | ${infill_cell} | ${md_cell(print_orientation(line))} | ${size} | ${bed_fit} | ${mass} | ${time} |\n")
         }
+    }
+    for cartridge in cartridges.clone() {
+        printed_count += 1
+        let cart_viewer_names = cartridge_viewer_names(bom.lines, viewer_names_by_part, cartridge)
+        out.push("| `printable/${cartridge}.step` | ${format_viewer_names_cell(cart_viewer_names)} | Print-in-place herringbone gear set (sun + planets + ring) | 1 | PETG / carbon fiber nylon | Strong | 40% | flat on the build plate, gears already in place | \u{2014} | \u{2014} | \u{2014} | \u{2014} |\n")
     }
     out.push("\nThat is **${printed_count} printed pieces**. `print-list.csv` has the same list with layer height and support notes.\n\n")
     out.push("## 2. Buy these parts\n\n")
@@ -399,7 +440,18 @@ pub fn Component.start_here_text(c: Component, name: str, bed: PrintBedSpec) -> 
         out.push("${array_join_pub(keys, ", ")}.\n\n")
     }
     out.push("Click any highlighted part name below (or in the tables above) to jump to the 3D viewer and lock focus on it while scrubbing the explosion slider. If a step uses a name you do not recognize, open `NAME-KEY.md`; it maps every name to the part it means.\n\n")
-    out.push(render_procedure_html(procedure))
+    let display_procedure = if !cartridges.contains("PGB-CARTRIDGE") {
+        procedure.clone()
+    } else {
+        let kept: Vec<str> = []
+        for line in procedure.split("\n") {
+            if !line.contains("_stage1_sun to ") {
+                kept.push(line.clone())
+            }
+        }
+        array_join_pub(kept, "\n")
+    }
+    out.push(render_procedure_html(display_procedure))
     out.push("---\n\nAdvanced files: `README.md` (manifest), `bom.csv`, `sourcing.csv`, `print-list.csv`, `fasteners.csv`, `assembly.txt`, and `bundle/` (URDF/glTF).\n")
     out
 }
@@ -423,7 +475,7 @@ pub fn Component.build_manifest(c: Component, name: str) -> str {
     out.push("| Fabricated parts | ${fabricated} |\n")
     out.push("| Purchased parts | ${purchased} |\n")
     out.push("| Estimated cost | $${geom.fmt_num(round2(bom.total_cost_usd))} |\n")
-    out.push("| Assembly steps | 0 |\n")
+    out.push("| Assembly steps | ${c.assembly_plan().len()} |\n")
     let fastener_count = 0u64
     for f in c.fasteners { fastener_count += 1 }
     out.push("| Fastener entries | ${fastener_count} |\n")
@@ -453,6 +505,9 @@ pub fn Component.build_manifest(c: Component, name: str) -> str {
     out.push("| `link-parts.csv` | Link-to-part map for drawing generation. |\n")
     out.push("| `firmware.h` | C header with joint bindings and sensor interfaces. |\n")
     out.push("| `bundle/` | URDF, `package.xml`, glTF meshes, and per-link STEP parts. |\n")
+    if c.motions.len() > 0 {
+        out.push("| `motions.json` | Declared kinematic and procedural motion clips for the 3D viewer and simulators. |\n")
+    }
     out.push("\n## Validation\n\n```bash\n")
     out.push("moon run scripts/validate-step -- --no-mesh bundle/parts/<part>.step\n")
     out.push("moon run scripts/validate-urdf -- --check-meshes bundle/urdf/*.urdf\n")
@@ -484,7 +539,11 @@ pub fn Component.build_package_files(
         BuildFile.new("lqr_model.py", c.lqr_model_python(joint_positions)),
         BuildFile.new("inspect.json", c.inspect_json()),
     ]
+    let cartridges = parse_cartridges(c.parameters.lookup("print_in_place_gearset") ?? "")
     for part in c.printable_parts() {
+        if is_gearset_layer_for(part.part_number, cartridges) {
+            continue
+        }
         files.push(BuildFile.new(
             "printable/${sanitize_part_number(part.part_number)}.step",
             part.design.to_step_text()?,

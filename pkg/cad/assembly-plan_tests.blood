@@ -1,0 +1,56 @@
+namespace cad
+
+fn ap_bolt_part() -> PartMeta {
+    PartMeta.new("SCREW-M3x10").with_description("screw").with_cost_usd(0.5)
+}
+
+test "assembly plan builds subassemblies before attach steps" {
+    let bolt_part = ap_bolt_part()
+    let child = Component.new("child")
+        .add_body(BodyPart.box_mm("child_body", 10.0, 10.0, 10.0))
+        .add_fastener(Fastener.new("child_bolts", FastenerKind.Screw)
+            .with_thread("M3").with_length_mm(10.0).with_engagement_mm(5.0).with_torque_nm(1.0)
+            .with_references(["child_body"]).with_part(bolt_part.clone()))
+        .add_fastener(Fastener.new("mount_bolts", FastenerKind.Screw)
+            .with_thread("M4").with_length_mm(12.0).with_engagement_mm(6.0).with_torque_nm(2.0)
+            .with_references(["base", "child_mount"]).with_part(bolt_part))
+    let base = Component.new("base")
+        .add_body(BodyPart.box_mm("base_body", 20.0, 20.0, 20.0))
+        .add_fastener(Fastener.new("base_bolts", FastenerKind.Screw)
+            .with_thread("M3").with_length_mm(8.0).with_engagement_mm(4.0).with_torque_nm(1.0)
+            .with_references(["base_body"]).with_part(ap_bolt_part()))
+        .attach("child_mount", "origin", child, "origin", JointSpec.fixed())
+    let steps = base.assembly_plan()
+    assert steps.len() == 3
+    assert steps[0].title == "Install base_bolts"
+    assert steps[1].title == "Install child_bolts"
+    assert steps[1].component == "base/child"
+    assert steps[2].title == "Attach child to base"
+    match steps[2].joint {
+        Option.Some(name) => assert name == "child_mount"
+        Option.None => assert false
+    }
+    let has_mount = for f in steps[2].fasteners.clone() {
+        if f == "mount_bolts" { break true }
+    } else {
+        false
+    }
+    assert has_mount
+    let text = base.assembly_plan_text()
+    assert text.contains("Attach child to base")
+    assert text.contains("2.5 mm hex key")
+}
+
+test "assembly plan line includes sequence tools and torque notes" {
+    let comp = Component.new("plate")
+        .add_body(BodyPart.box_mm("plate_body", 10.0, 10.0, 10.0))
+        .add_fastener(Fastener.new("bolts", FastenerKind.Screw)
+            .with_thread("M3").with_length_mm(10.0).with_quantity(2).with_torque_nm(1.0)
+            .with_references(["plate_body"]))
+    let lines = comp.assembly_plan_text()
+    assert lines.contains("1. Install bolts @ plate, fasteners: bolts [2.5 mm hex key] -- 2 x M3 x 10 mm, 1 N")
+    assert lines.contains("[2.5 mm hex key]")
+    let step = comp.assembly_plan()[0].clone()
+    let line = step.to_line()
+    assert line.starts_with("1. Install bolts @ plate")
+}

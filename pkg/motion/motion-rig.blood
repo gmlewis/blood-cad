@@ -1,0 +1,435 @@
+namespace motion
+
+/// How a `MotionNode` moves relative to its parent at time `t` (seconds).
+pub enum MotionDriver {
+    Fixed
+    Revolute { axis: geom.Vec3, angle_fn: fn(f64) -> f64 }
+    Prismatic { axis: geom.Vec3, dist_fn: fn(f64) -> f64 }
+    Screw { axis: geom.Vec3, angle_fn: fn(f64) -> f64, dist_fn: fn(f64) -> f64 }
+    OrbitSpin {
+        orbit_axis: geom.Vec3
+        orbit_radius_mm: f64
+        initial_phase_rad: f64
+        orbit_angle_fn: fn(f64) -> f64
+        spin_angle_fn: fn(f64) -> f64
+    }
+    EccentricDisk {
+        eccentricity_mm: f64
+        phase_offset_rad: f64
+        input_angle_fn: fn(f64) -> f64
+        disk_angle_fn: fn(f64) -> f64
+    }
+    Custom { callback: fn(f64) -> (geom.Vec3, Quat) }
+}
+
+/// One kinematic node in a `MotionRig` tree.
+pub struct MotionNode {
+    pub name: str
+    pub target: str
+    pub match_mode: MotionMatchMode
+    pub pivot_mm: geom.Vec3
+    pub pivot_mode: MotionPivotMode
+    pub parent: Option<str>
+    pub driver: MotionDriver
+    pub joint_name: Option<str>
+}
+
+pub fn MotionNode.new(
+    move name: str, move target: str, move driver: MotionDriver,
+) -> MotionNode {
+    MotionNode {
+        name
+        target
+        match_mode: MotionMatchMode.Contains
+        pivot_mm: geom.Vec3.zero()
+        pivot_mode: MotionPivotMode.Local
+        parent: Option.None
+        driver
+        joint_name: Option.None
+    }
+}
+
+pub fn MotionNode.with_match_mode(move n: MotionNode, mode: MotionMatchMode) -> MotionNode {
+    MotionNode { match_mode: mode, ..n }
+}
+
+pub fn MotionNode.with_pivot(move n: MotionNode, pivot_mm: geom.Vec3, mode: MotionPivotMode) -> MotionNode {
+    MotionNode { pivot_mm, pivot_mode: mode, ..n }
+}
+
+pub fn MotionNode.with_parent(move n: MotionNode, move parent: str) -> MotionNode {
+    MotionNode { parent: Option.Some(parent), ..n }
+}
+
+pub fn MotionNode.with_joint_name(move n: MotionNode, move joint_name: str) -> MotionNode {
+    MotionNode { joint_name: Option.Some(joint_name), ..n }
+}
+
+/// Immutable hierarchical kinematic tree that evaluates parent-to-child forward
+/// kinematics into `MotionSample` / `MotionClip` values.
+pub struct MotionRig {
+    pub nodes: Vec<MotionNode>
+}
+
+pub fn MotionRig.new() -> MotionRig {
+    MotionRig { nodes: [] }
+}
+
+pub fn MotionRig.nodes(r: MotionRig) -> Vec<MotionNode> {
+    r.nodes.clone()
+}
+
+pub fn MotionRig.add_node(move r: MotionRig, move node: MotionNode) -> MotionRig {
+    let nodes = r.nodes
+    nodes.push(node)
+    MotionRig { nodes }
+}
+
+fn default_vec3() -> geom.Vec3 { geom.Vec3.zero() }
+
+pub fn MotionRig.add_revolute(
+    move r: MotionRig, move name: str, move target: str, axis: geom.Vec3, pivot_mm: geom.Vec3,
+    parent: Option<str>, joint_name: Option<str>, angle_fn: fn(f64) -> f64,
+) -> MotionRig {
+    r.add_node(MotionNode {
+        name
+        target
+        match_mode: MotionMatchMode.Contains
+        pivot_mm
+        pivot_mode: MotionPivotMode.Local
+        parent: parent.clone()
+        driver: MotionDriver.Revolute { axis, angle_fn }
+        joint_name: joint_name.clone()
+    })
+}
+
+pub fn MotionRig.add_prismatic(
+    move r: MotionRig, move name: str, move target: str, axis: geom.Vec3, pivot_mm: geom.Vec3,
+    parent: Option<str>, joint_name: Option<str>, dist_fn: fn(f64) -> f64,
+) -> MotionRig {
+    r.add_node(MotionNode {
+        name
+        target
+        match_mode: MotionMatchMode.Contains
+        pivot_mm
+        pivot_mode: MotionPivotMode.Local
+        parent: parent.clone()
+        driver: MotionDriver.Prismatic { axis, dist_fn }
+        joint_name: joint_name.clone()
+    })
+}
+
+pub fn MotionRig.add_from_mate(
+    move r: MotionRig, move name: str, move target: str, mate: common.MateConnector,
+    match_mode: MotionMatchMode, pivot_mode: MotionPivotMode, parent: Option<str>,
+    joint_name: Option<str>, angle_fn: Option<fn(f64) -> f64>, dist_fn: Option<fn(f64) -> f64>,
+) -> MotionRig {
+    let axis = mate.axis.normalize()
+    let driver = match (angle_fn, dist_fn) {
+        (Option.Some(af), Option.None) => MotionDriver.Revolute { axis, angle_fn: af }
+        (Option.None, Option.Some(df)) => MotionDriver.Prismatic { axis, dist_fn: df }
+        (Option.Some(af), Option.Some(df)) => MotionDriver.Screw { axis, angle_fn: af, dist_fn: df }
+        _ => MotionDriver.Fixed
+    }
+    r.add_node(MotionNode {
+        name
+        target
+        match_mode
+        pivot_mm: mate.placement.trans
+        pivot_mode
+        parent: parent.clone()
+        driver
+        joint_name: joint_name.clone()
+    })
+}
+
+pub fn MotionRig.add_orbit_spin(
+    move r: MotionRig, move name: str, move target: str, orbit_axis: geom.Vec3,
+    orbit_radius_mm: f64, initial_phase_rad: f64, pivot_mm: geom.Vec3,
+    match_mode: MotionMatchMode, pivot_mode: MotionPivotMode, parent: Option<str>,
+    joint_name: Option<str>, orbit_angle_fn: fn(f64) -> f64, spin_angle_fn: fn(f64) -> f64,
+) -> MotionRig {
+    r.add_node(MotionNode {
+        name
+        target
+        match_mode
+        pivot_mm
+        pivot_mode
+        parent: parent.clone()
+        driver: MotionDriver.OrbitSpin {
+            orbit_axis
+            orbit_radius_mm
+            initial_phase_rad
+            orbit_angle_fn
+            spin_angle_fn
+        }
+        joint_name: joint_name.clone()
+    })
+}
+
+pub fn MotionRig.add_eccentric_disk(
+    move r: MotionRig, move name: str, move target: str, eccentricity_mm: f64,
+    phase_offset_rad: f64, pivot_mm: geom.Vec3, match_mode: MotionMatchMode,
+    pivot_mode: MotionPivotMode, parent: Option<str>, joint_name: Option<str>,
+    input_angle_fn: fn(f64) -> f64, disk_angle_fn: fn(f64) -> f64,
+) -> MotionRig {
+    r.add_node(MotionNode {
+        name
+        target
+        match_mode
+        pivot_mm
+        pivot_mode
+        parent: parent.clone()
+        driver: MotionDriver.EccentricDisk {
+            eccentricity_mm
+            phase_offset_rad
+            input_angle_fn
+            disk_angle_fn
+        }
+        joint_name: joint_name.clone()
+    })
+}
+
+fn orbit_basis(axis: geom.Vec3) -> (geom.Vec3, geom.Vec3) {
+    let w = axis.normalize()
+    let ref_vec = if std.f64.abs(w.x) < 0.9 {
+        geom.Vec3.unit_x()
+    } else {
+        geom.Vec3.unit_y()
+    }
+    let dot = ref_vec.dot(w)
+    let u = ref_vec.sub(w.scale(dot)).normalize()
+    let v = w.cross(u)
+    (u, v)
+}
+
+fn eval_driver(driver: MotionDriver, time_s: f64) -> (geom.Vec3, Quat, Option<f64>) {
+    match driver {
+        MotionDriver.Fixed => (default_vec3(), Quat.identity(), Option.None)
+        MotionDriver.Revolute { axis, angle_fn } => {
+            let angle = angle_fn(time_s)
+            (default_vec3(), Quat.from_axis_angle(axis, angle), Option.Some(angle))
+        }
+        MotionDriver.Prismatic { axis, dist_fn } => {
+            let dist = dist_fn(time_s)
+            let u = axis.normalize()
+            (u.scale(dist), Quat.identity(), Option.Some(dist))
+        }
+        MotionDriver.Screw { axis, angle_fn, dist_fn } => {
+            let dist = dist_fn(time_s)
+            let u = axis.normalize()
+            (u.scale(dist), Quat.from_axis_angle(axis, angle_fn(time_s)), Option.None)
+        }
+        MotionDriver.OrbitSpin {
+            orbit_axis
+            orbit_radius_mm
+            initial_phase_rad
+            orbit_angle_fn
+            spin_angle_fn
+        } => {
+            let (u, v) = orbit_basis(orbit_axis)
+            let theta = orbit_angle_fn(time_s)
+            let spin = spin_angle_fn(time_s)
+            let c0 = std.f64.cos(initial_phase_rad)
+            let s0 = std.f64.sin(initial_phase_rad)
+            let c1 = std.f64.cos(initial_phase_rad + theta)
+            let s1 = std.f64.sin(initial_phase_rad + theta)
+            let dc = c1 - c0
+            let ds = s1 - s0
+            let delta = u.scale(dc).add(v.scale(ds)).scale(orbit_radius_mm)
+            (delta, Quat.from_axis_angle(orbit_axis, spin), Option.Some(spin))
+        }
+        MotionDriver.EccentricDisk {
+            eccentricity_mm
+            phase_offset_rad
+            input_angle_fn
+            disk_angle_fn
+        } => {
+            let alpha = input_angle_fn(time_s)
+            let beta = disk_angle_fn(time_s)
+            let dx = eccentricity_mm *
+                (std.f64.cos(alpha + phase_offset_rad) - std.f64.cos(phase_offset_rad))
+            let dy = eccentricity_mm *
+                (std.f64.sin(alpha + phase_offset_rad) - std.f64.sin(phase_offset_rad))
+            (geom.Vec3 { x: dx, y: dy, z: 0.0 },
+                Quat.from_axis_angle(geom.Vec3.unit_z(), beta), Option.Some(beta))
+        }
+        MotionDriver.Custom { callback } => {
+            let (trans, rot) = callback(time_s)
+            (trans, rot, Option.None)
+        }
+    }
+}
+
+/// Evaluates every node at `time_s` seconds, propagating parent transforms to children.
+pub fn MotionRig.evaluate(r: MotionRig, time_s: f64) -> MotionSample {
+    let n = r.nodes.len()
+    let by_name = Map.new<str, u64>()
+    for i in 0..n {
+        by_name.insert(r.nodes[i].name.clone(), i)
+    }
+    let local_trans: Vec<geom.Vec3> = []
+    let local_rot: Vec<Quat> = []
+    let joints = Map.new<str, f64>()
+    for i in 0..n {
+        let (t, rot, jval) = eval_driver(r.nodes[i].driver.clone(), time_s)
+        local_trans.push(t)
+        local_rot.push(rot)
+        match (r.nodes[i].joint_name.clone(), jval) {
+            (Option.Some(jname), Option.Some(v)) => joints.insert(jname, v)
+            _ => ()
+        }
+    }
+    let resolved: Vec<bool> = []
+    let visiting: Vec<bool> = []
+    let world_trans: Vec<geom.Vec3> = []
+    let world_rot: Vec<Quat> = []
+    for _ in 0..n {
+        resolved.push(false)
+        visiting.push(false)
+        world_trans.push(default_vec3())
+        world_rot.push(Quat.identity())
+    }
+    for i in 0..n {
+        if resolved[i] { continue }
+        let chain: Vec<u64> = []
+        let cur = i
+        let walking = true
+        let guard = 0
+        while walking && guard <= n {
+            guard += 1
+            if resolved[cur] || visiting[cur] {
+                walking = false
+            } else {
+                visiting[cur] = true
+                chain.push(cur)
+                match r.nodes[cur].parent.clone() {
+                    Option.Some(pname) => match by_name.lookup(pname) {
+                        Option.Some(pidx) => {
+                            if pidx == cur {
+                                walking = false
+                            } else {
+                                cur = pidx
+                            }
+                        }
+                        Option.None => walking = false
+                    }
+                    Option.None => walking = false
+                }
+            }
+        }
+        let k = chain.len()
+        while k > 0 {
+            k -= 1
+            let idx = chain[k]
+            let lt = local_trans[idx]
+            let lr = local_rot[idx]
+            let wt = geom.Vec3.zero()
+            let wr = Quat.identity()
+            let assigned = false
+            match r.nodes[idx].parent.clone() {
+                Option.Some(pname) => match by_name.lookup(pname) {
+                    Option.Some(pidx) => if resolved[pidx] {
+                        let p_pivot = r.nodes[pidx].pivot_mm
+                        let c_pivot = r.nodes[idx].pivot_mm
+                        let rel = c_pivot.sub(p_pivot).add(lt)
+                        let rot_rel = world_rot[pidx].rotate_vec(rel)
+                        wt = p_pivot.sub(c_pivot).add(world_trans[pidx]).add(rot_rel)
+                        wr = Quat.multiply(world_rot[pidx], lr).normalize()
+                        assigned = true
+                    }
+                    Option.None => ()
+                }
+                Option.None => ()
+            }
+            if !assigned {
+                wt = lt
+                wr = lr
+            }
+            visiting[idx] = false
+            resolved[idx] = true
+            world_trans[idx] = wt
+            world_rot[idx] = wr
+        }
+    }
+    let parts: Vec<MotionPartTransform> = []
+    for i in 0..n {
+        let node = r.nodes[i].clone()
+        if node.target != "" {
+            parts.push(MotionPartTransform {
+                target: node.target
+                match_mode: node.match_mode
+                pivot_mm: node.pivot_mm
+                pivot_mode: node.pivot_mode
+                translation_mm: world_trans[i]
+                rotation: world_rot[i]
+            })
+        }
+    }
+    MotionSample { parts, joints }
+}
+
+/// Wraps this rig into a reusable `MotionClip`.
+pub fn MotionRig.to_clip(
+    move r: MotionRig, move name: str, move label: str, move description: str,
+    duration_s: f64, fps: u64, default_loop: bool, reversible: bool,
+    supports_exploded: bool, move tags: Vec<str>,
+) -> MotionClip {
+    let out_label = if label == "" { name.clone() } else { label }
+    let out_dur = if duration_s < 0.0 { 0.0 } else { duration_s }
+    let out_fps = if fps < 1 { 1 } else { fps }
+    MotionClip {
+        name_value: name
+        label: out_label
+        description
+        duration_s: out_dur
+        fps: out_fps
+        default_loop
+        reversible
+        supports_exploded
+        tags
+        source: MotionSource.Rig { rig: Box.new(r) }
+    }
+}
+
+pub fn MotionRig.to_clip_default(move r: MotionRig, move name: str) -> MotionClip {
+    r.to_clip(name, "", "", 4.0, 30, true, true, true, [])
+}
+
+/// Solves planar 2-link inverse kinematics reaching `(target_x, target_y)`.
+/// Returns `Some((theta1_rad, theta2_rad))`, or `None` when link lengths are
+/// non-positive or the target is outside the reachable annulus.
+pub fn solve_two_link_ik(
+    l1: f64, l2: f64, target_x: f64, target_y: f64, elbow_up: bool,
+) -> Option<(f64, f64)> {
+    if l1 <= 0.0 || l2 <= 0.0 {
+        return Option.None
+    }
+    let d2 = target_x * target_x + target_y * target_y
+    let d = std.f64.sqrt(d2)
+    let max_reach = l1 + l2
+    let min_reach = std.f64.abs(l1 - l2)
+    if d > max_reach + 1.0e-9 || d < min_reach - 1.0e-9 {
+        return Option.None
+    }
+    let raw_cos = (d2 - l1 * l1 - l2 * l2) / (2.0 * l1 * l2)
+    let cos_q2 = if raw_cos > 1.0 {
+        1.0
+    } else if raw_cos < -1.0 {
+        -1.0
+    } else {
+        raw_cos
+    }
+    let q2_mag = std.f64.acos(cos_q2)
+    let q2 = if elbow_up { -q2_mag } else { q2_mag }
+    let k1 = l1 + l2 * std.f64.cos(q2)
+    let k2 = l2 * std.f64.sin(q2)
+    let q1 = std.f64.atan2(target_y, target_x) - std.f64.atan2(k2, k1)
+    Option.Some((q1, q2))
+}
+
+pub fn solve_two_link_ik_default(
+    l1: f64, l2: f64, target_x: f64, target_y: f64,
+) -> Option<(f64, f64)> {
+    solve_two_link_ik(l1, l2, target_x, target_y, true)
+}

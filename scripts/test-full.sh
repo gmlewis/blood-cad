@@ -22,7 +22,7 @@ trap cleanup EXIT
 
 blood check
 blood lint
-blood test pkg/geom pkg/sketch pkg/step pkg/collision pkg/motion pkg/mechanisms pkg/urdf pkg/brep pkg/cad pkg/components pkg/view pkg/cli templates/starter
+blood test pkg/geom pkg/sketch pkg/step pkg/collision pkg/motion pkg/common pkg/mechanisms pkg/urdf pkg/brep pkg/cad pkg/components pkg/view pkg/cli templates/starter
 
 echo "== examples"
 blood run bracket.main -- --info --step "$tmp/bracket.step" --svg "$tmp/bracket.svg"
@@ -37,8 +37,8 @@ blood run robot_arm.main -- --assembly "$tmp/arm-asm.step"
 grep -q "NEXT_ASSEMBLY_USAGE_OCCURRENCE" "$tmp/arm-asm.step"
 blood run robot_arm.main -- -u "$tmp/arm-short.urdf"
 grep -q "<robot" "$tmp/arm-short.urdf"
-blood run flange.main -- --plan - > "$tmp/plan.txt"
-grep -q "Assembly plan for flange" "$tmp/plan.txt"
+blood run robot_arm.main -- --plan - > "$tmp/plan.txt"
+grep -q "Attach forearm to upper_arm" "$tmp/plan.txt"
 blood run ./examples/tree-repair -- --info --step "$tmp/tree.step" --3mf > "$tmp/tree.txt"
 test -f "$tmp/tree.3mf"
 [ "$(head -c 2 "$tmp/tree.3mf")" = "PK" ]

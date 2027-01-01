@@ -19,7 +19,7 @@ pub struct CompiledModel {
     pub joints: Vec<urdf.Joint>
     pub transmissions: Vec<urdf.Transmission>
     pub loops: Vec<urdf.LoopConstraint>
-    pub mates: Map<str, MateConnector>
+    pub mates: Map<str, common.MateConnector>
     pub warnings: Vec<str>
 }
 
@@ -36,7 +36,7 @@ struct CompileState {
     joints: Vec<urdf.Joint>
     transmissions: Vec<urdf.Transmission>
     loops: Vec<urdf.LoopConstraint>
-    mates: Map<str, MateConnector>
+    mates: Map<str, common.MateConnector>
     warnings: Vec<str>
     component_name: str
 }
@@ -89,14 +89,14 @@ fn unique_link_name(st: CompileState, preferred: str) -> str {
     }
 }
 
-fn mate_of(c: Component, name: str) -> MateConnector {
+fn mate_of(c: Component, name: str) -> common.MateConnector {
     match c.mates.lookup(name) {
         .Some(m) => m
         .None => origin_mate()
     }
 }
 
-fn resolve_mate(c: Component, name: str, role: str, mut st: CompileState) -> MateConnector {
+fn resolve_mate(c: Component, name: str, role: str, mut st: CompileState) -> common.MateConnector {
     match c.mates.lookup(name) {
         .Some(m) => m
         .None => {
@@ -107,7 +107,7 @@ fn resolve_mate(c: Component, name: str, role: str, mut st: CompileState) -> Mat
 }
 
 fn explode_displacement(
-    a: Attachment, parent_mate: MateConnector, comp_world: geom.Transform, scale: f64,
+    a: Attachment, parent_mate: common.MateConnector, comp_world: geom.Transform, scale: f64,
 ) -> geom.Vec3 {
     match a.explode {
         .Some(ExplodeSpec.AlongMate { distance_mm, order }) => {
@@ -539,8 +539,8 @@ fn build_urdf_link(draft: LinkDraft) -> urdf.Link {
     mut_link
 }
 
-fn copy_mates(m: Map<str, MateConnector>) -> Map<str, MateConnector> {
-    let out = Map.new<str, MateConnector>()
+fn copy_mates(m: Map<str, common.MateConnector>) -> Map<str, common.MateConnector> {
+    let out = Map.new<str, common.MateConnector>()
     let names = m.keys_view()
     for i in 0..names.len() {
         match m.lookup(names[i]) {

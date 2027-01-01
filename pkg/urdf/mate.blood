@@ -1,0 +1,78 @@
+namespace urdf
+
+fn origin_of_mm_transform(t: geom.Transform) -> Origin {
+    let rpy_deg = t.rot.to_euler_deg()
+    Origin.from_mm_deg(t.trans.x, t.trans.y, t.trans.z, rpy_deg.x, rpy_deg.y, rpy_deg.z)
+}
+
+fn origin_of_mate(mate: common.MateConnector) -> Origin {
+    origin_of_mm_transform(mate.placement)
+}
+
+/// Snaps a child mate onto a parent mate. Returns the joint origin (child-link pose at q=0,
+/// meters/radians) and the joint axis expressed in the child frame, following the shared
+/// anti-parallel insertion convention for shaft/bore and plane/plane interfaces.
+pub fn snap_mates(
+    parent: common.MateConnector, child: common.MateConnector, offset: f64, angle_rad: f64,
+    flip_axis: bool,
+) -> (Origin, geom.Vec3) {
+    let (placement, axis) = common.snap_mates_axis(
+        parent, child, offset * 1000.0, angle_rad, flip_axis)
+    (origin_of_mm_transform(placement), axis)
+}
+
+/// Builds a joint by snapping a child component's mate onto a parent's mate.
+pub fn Joint.from_mates(
+    move name: str, joint_type: JointType, move parent_link: str,
+    parent_mate: common.MateConnector, move child_link: str, child_mate: common.MateConnector,
+    offset: f64, angle_rad: f64, flip_axis: bool, limit: Option<JointLimit>,
+    dynamics: Option<JointDynamics>,
+) -> Joint {
+    let (origin, axis) = snap_mates(parent_mate, child_mate, offset, angle_rad, flip_axis)
+    let base = Joint.new(name, joint_type, parent_link, child_link)
+        .with_origin(origin)
+        .with_axis(axis)
+    let with_limit = match limit {
+        Option.Some(lim) => base.with_limit(lim)
+        Option.None => base
+    }
+    match dynamics {
+        Option.Some(dyn) => with_limit.with_dynamics(dyn)
+        Option.None => with_limit
+    }
+}
+
+/// Builds a joint from a shared mate pair.
+pub fn Joint.from_pair(
+    move name: str, joint_type: JointType, move parent_link: str,
+    parent_mate: common.MateConnector, move child_link: str, child_mate: common.MateConnector,
+    pair: common.MatePair, limit: Option<JointLimit>, dynamics: Option<JointDynamics>,
+) -> Joint {
+    Joint.from_mates(
+        name, joint_type, parent_link, parent_mate, child_link, child_mate,
+        pair.offset_mm * 0.001, geom.deg_to_rad(pair.twist_deg), pair.flip_axis, limit, dynamics,
+    )
+}
+
+fn rebase_origin(inv: geom.Transform, origin: Origin) -> Origin {
+    Origin.from_transform(inv.compose(origin.to_transform()))
+}
+
+/// Moves the link's coordinate frame onto `mate`, rewriting every inertial, visual, and
+/// collision origin accordingly.
+pub fn Link.rebase_to_mate(move l: Link, mate: common.MateConnector) -> Link {
+    let inv = origin_of_mate(mate).to_transform().inverse()
+    let visuals: Vec<Visual> = []
+    for visual in move l.visuals.clone() {
+        visuals.push(Visual { origin: rebase_origin(inv, visual.origin), ..visual })
+    }
+    let collisions: Vec<Collision> = []
+    for collision in move l.collisions.clone() {
+        collisions.push(Collision { origin: rebase_origin(inv, collision.origin), ..collision })
+    }
+    let inertial: Option<Inertial> = match l.inertial {
+        Option.Some(i) => Option.Some(Inertial { origin: rebase_origin(inv, i.origin), ..i })
+        Option.None => Option.None
+    }
+    Link { inertial, visuals, collisions, ..l }
+}

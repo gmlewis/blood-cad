@@ -1,0 +1,194 @@
+namespace cad
+
+/// One ordered assembly step.
+pub struct AssemblyStep {
+    pub sequence: u64
+    pub title: str
+    pub component: str
+    pub joint: Option<str>
+    pub fasteners: Vec<str>
+    pub tools: Vec<str>
+    pub notes: str
+}
+
+/// Creates an assembly step; `sequence` is the 1-based build order.
+pub fn AssemblyStep.new(
+    sequence: u64, move title: str, move component: str, move joint: Option<str>,
+    move fasteners: Vec<str>, move tools: Vec<str>, move notes: str,
+) -> AssemblyStep {
+    AssemblyStep { sequence, title, component, joint, fasteners, tools, notes }
+}
+
+fn ap_leaf_name(path: str) -> str {
+    let parts = path.split("/")
+    if parts.len() > 0 { parts[parts.len() - 1].clone() } else { path.clone() }
+}
+
+fn ap_array_has(items: Vec<str>, item: str) -> bool {
+    for value in items {
+        if value == item {
+            return true
+        }
+    }
+    false
+}
+
+fn ap_array_join(items: Vec<str>, separator: str) -> str {
+    let out = ""
+    for i in 0..items.len() {
+        if i > 0 { out.push(separator) }
+        out.push(items[i].clone())
+    }
+    out
+}
+
+/// Renders one step as a single human-readable line.
+pub fn AssemblyStep.to_line(s: AssemblyStep) -> str {
+    let joint = match s.joint {
+        Option.Some(name) => " (${name})"
+        Option.None => ""
+    }
+    let fasteners = if s.fasteners.len() == 0 {
+        ""
+    } else {
+        ", fasteners: ${ap_array_join(s.fasteners, ", ")}"
+    }
+    let tools = if s.tools.len() == 0 {
+        ""
+    } else {
+        " [${ap_array_join(s.tools, ", ")}]"
+    }
+    let notes = if s.notes == "" { "" } else { " -- ${s.notes}" }
+    "${s.sequence}. ${s.title} @ ${ap_leaf_name(s.component)}${joint}${fasteners}${tools}${notes}"
+}
+
+fn ap_hex_key_for_thread(thread: str) -> str {
+    if thread == "M2" { "1.5 mm hex key" }
+    else if thread == "M2.5" { "2 mm hex key" }
+    else if thread == "M3" { "2.5 mm hex key" }
+    else if thread == "M4" { "3 mm hex key" }
+    else if thread == "M5" { "4 mm hex key" }
+    else if thread == "M6" { "5 mm hex key" }
+    else if thread == "M8" { "6 mm hex key" }
+    else if thread == "M10" { "8 mm hex key" }
+    else { "hex key" }
+}
+
+fn ap_tool_for_fastener(f: Fastener) -> str {
+    match f.kind {
+        FastenerKind.Bolt | FastenerKind.Screw => ap_hex_key_for_thread(f.thread)
+        FastenerKind.Nut => "wrench"
+        FastenerKind.Washer => "hand tools"
+        FastenerKind.Insert => "soldering iron"
+    }
+}
+
+fn ap_fastener_note(f: Fastener) -> str {
+    let thread = if f.thread == "" { "" } else { " ${f.thread}" }
+    let length = if f.length_mm > 0.0 { " x ${geom.fmt_num(f.length_mm)} mm" } else { "" }
+    let torque = if f.torque_nm > 0.0 { ", ${geom.fmt_num(f.torque_nm)} N\u{00b7}m" } else { "" }
+    "${f.quantity} x${thread}${length}${torque}"
+}
+
+fn ap_collect_component_names(c: Component, mut names: Vec<str>) {
+    names.push(c.name.clone())
+    for att in c.attachments {
+        names.push(att.joint_name.clone())
+        ap_collect_component_names(att.child, mut names)
+    }
+}
+
+fn ap_fastener_is_mounting(f: Fastener, self_name: str, component_names: Vec<str>) -> bool {
+    for reference in f.references {
+        if reference != self_name && ap_array_has(component_names, reference) {
+            return true
+        }
+    }
+    false
+}
+
+fn ap_fastener_refs_any(f: Fastener, targets: Vec<str>) -> bool {
+    for reference in f.references {
+        if ap_array_has(targets, reference) {
+            return true
+        }
+    }
+    false
+}
+
+fn ap_collect_steps(
+    c: Component, path: str, component_names: Vec<str>, mut steps: Vec<AssemblyStep>,
+) {
+    let attach_fasteners: Vec<str> = []
+    let fasteners = c.fasteners.clone()
+    let attachments = c.attachments.clone()
+    for att in attachments {
+        for fastener in fasteners {
+            let targets: Vec<str> = [att.child.name.clone(), att.joint_name.clone()]
+            if ap_fastener_refs_any(fastener, targets) &&
+                !ap_array_has(attach_fasteners, fastener.name) {
+                attach_fasteners.push(fastener.name.clone())
+            }
+        }
+    }
+    for fastener in fasteners {
+        if !ap_fastener_is_mounting(fastener, c.name, component_names) &&
+            !ap_array_has(attach_fasteners, fastener.name) {
+            let tools: Vec<str> = [ap_tool_for_fastener(fastener)]
+            let notes = ap_fastener_note(fastener)
+            steps.push(AssemblyStep.new(
+                steps.len() + 1, "Install ${fastener.name}", path.clone(), Option.None,
+                [fastener.name.clone()], tools, notes))
+        }
+    }
+    for att in attachments {
+        let child_path = "${path}/${att.child.name}"
+        ap_collect_steps(att.child, child_path, component_names, mut steps)
+        let used_fasteners: Vec<str> = []
+        let tools: Vec<str> = []
+        for fastener in att.child.fasteners {
+            let targets: Vec<str> = [c.name.clone(), att.joint_name.clone()]
+            if ap_fastener_refs_any(fastener, targets) {
+                used_fasteners.push(fastener.name.clone())
+                let tool = ap_tool_for_fastener(fastener)
+                if !ap_array_has(tools, tool) {
+                    tools.push(tool)
+                }
+            }
+        }
+        for fastener in fasteners {
+            let targets: Vec<str> = [att.child.name.clone(), att.joint_name.clone()]
+            if ap_fastener_refs_any(fastener, targets) {
+                if !ap_array_has(used_fasteners, fastener.name) {
+                    used_fasteners.push(fastener.name.clone())
+                }
+                let tool = ap_tool_for_fastener(fastener)
+                if !ap_array_has(tools, tool) {
+                    tools.push(tool)
+                }
+            }
+        }
+        let notes = "mate ${c.name}/${att.parent_mate} -> ${att.child.name}/${att.child_mate}"
+        steps.push(AssemblyStep.new(
+            steps.len() + 1, "Attach ${att.child.name} to ${c.name}", child_path,
+            Option.Some(att.joint_name.clone()), used_fasteners, tools, notes))
+    }
+}
+
+/// Builds the assembly plan by walking the tree depth first.
+pub fn Component.assembly_plan(c: Component) -> Vec<AssemblyStep> {
+    let component_names: Vec<str> = []
+    ap_collect_component_names(c, mut component_names)
+    let steps: Vec<AssemblyStep> = []
+    ap_collect_steps(c, c.name, component_names, mut steps)
+    steps
+}
+
+/// The assembly plan as one numbered line per step.
+pub fn Component.assembly_plan_lines(c: Component) -> str {
+    let out = ""
+    for step in c.assembly_plan() {
+        out.push("${step.to_line()}\n")
+    }
+    out
+}

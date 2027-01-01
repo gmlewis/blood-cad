@@ -263,22 +263,22 @@ test "attach_to reaches a nested component anywhere in the tree" {
 }
 
 test "shared mate snap axis follows shaft-into-bore and plane-face conventions" {
-    let bore = MateConnector.new("bore").with_kind(MateKind.CylindricalBore).with_gender(MateGender.Female)
-    let shaft = MateConnector.new("shaft").with_kind(MateKind.CylindricalShaft).with_gender(MateGender.Male)
-    assert interface_anti_parallel(MateKind.CylindricalBore, MateKind.CylindricalShaft)
-    assert interface_anti_parallel(MateKind.PlaneFace, MateKind.PlaneFace)
-    assert !interface_anti_parallel(MateKind.Datum, MateKind.Datum)
+    let bore = common.MateConnector.new("bore").with_kind(common.MateKind.CylindricalBore).with_gender(common.MateGender.Female)
+    let shaft = common.MateConnector.new("shaft").with_kind(common.MateKind.CylindricalShaft).with_gender(common.MateGender.Male)
+    assert interface_anti_parallel(common.MateKind.CylindricalBore, common.MateKind.CylindricalShaft)
+    assert interface_anti_parallel(common.MateKind.PlaneFace, common.MateKind.PlaneFace)
+    assert !interface_anti_parallel(common.MateKind.Datum, common.MateKind.Datum)
     let (_, axis) = snap_mates_axis(bore, shaft, 0.0, 0.0, false)
     assert std.f64.abs(axis.z + 1.0) < 1.0e-9
     let (_, flipped) = snap_mates_axis(bore, shaft, 0.0, 0.0, true)
     assert std.f64.abs(flipped.z + 1.0) < 1.0e-9
-    let top = MateConnector.from_mm_deg("top", 0.0, 0.0, 30.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
-        .with_kind(MateKind.PlaneFace)
-    let bottom = MateConnector.new("bottom").with_axis(geom.Vec3.unit_z().neg()).with_kind(MateKind.PlaneFace)
+    let top = common.MateConnector.from_mm_deg("top", 0.0, 0.0, 30.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+        .with_kind(common.MateKind.PlaneFace)
+    let bottom = common.MateConnector.new("bottom").with_axis(geom.Vec3.unit_z().neg()).with_kind(common.MateKind.PlaneFace)
     let (placement, axis2) = snap_mates_axis(top, bottom, 0.0, 0.0, false)
     assert std.f64.abs(placement.trans.z - 30.0) < 1.0e-9
     assert std.f64.abs(axis2.z - 1.0) < 1.0e-9
-    let (offset_placement, offset_axis) = snap_mates_axis(MateConnector.new("p"), MateConnector.new("c"), 100.0, 0.0, false)
+    let (offset_placement, offset_axis) = snap_mates_axis(common.MateConnector.new("p"), common.MateConnector.new("c"), 100.0, 0.0, false)
     assert std.f64.abs(offset_placement.trans.z - 100.0) < 1.0e-9
     assert std.f64.abs(offset_axis.z - 1.0) < 1.0e-9
 }

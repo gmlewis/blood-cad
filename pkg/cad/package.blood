@@ -14,5 +14,6 @@ Package {
         Dep { name: "kernel", allow_ffi: true }
         Dep { name: "collision" }
         Dep { name: "motion" }
+        Dep { name: "common" }
     ]
 }

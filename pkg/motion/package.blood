@@ -3,6 +3,6 @@
 Package {
     name: "motion"
     version: "0.1.0"
-    deps: [Dep { name: "geom" }]
+    deps: [Dep { name: "geom" }, Dep { name: "common" }]
     caps: []
 }

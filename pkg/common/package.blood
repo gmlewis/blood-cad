@@ -1,0 +1,8 @@
+/// `common`: shared mate connector types and placement rules used by `urdf` and `cad`
+/// (millimeters/degrees internally, with meter/radian conversion helpers).
+Package {
+    name: "common"
+    version: "0.1.0"
+    deps: [Dep { name: "geom" }, Dep { name: "sketch" }]
+    caps: []
+}

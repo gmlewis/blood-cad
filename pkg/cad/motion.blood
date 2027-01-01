@@ -96,7 +96,7 @@ fn motion_names_json(c: Component) -> str {
 /// Derives a screw/revolute/prismatic part transform from a mate connector: rotation by
 /// `angle_rad` and translation by `slide_mm` along the mate axis, pivoted at the mate origin.
 pub fn motion_part_from_mate(
-    move target: str, mate: MateConnector, angle_rad: f64, slide_mm: f64,
+    move target: str, mate: common.MateConnector, angle_rad: f64, slide_mm: f64,
     match_mode: motion.MotionMatchMode, pivot_mode: motion.MotionPivotMode,
 ) -> motion.MotionPartTransform {
     let u = mate.axis.normalize()

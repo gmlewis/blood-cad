@@ -93,19 +93,97 @@ fn explode_collect_traces(
     }
 }
 
+/// Design node name for one body in a link.
+pub fn design_node_name(link_name: str, body: BodyPart) -> str {
+    match body.part_group {
+        Option.Some(group) => if body.name.contains("/") {
+            "${link_name}_${group}"
+        } else {
+            "${link_name}_${body.name}"
+        }
+        Option.None => if body.name.is_empty() {
+            "${link_name}_body"
+        } else {
+            "${link_name}_${body.name}"
+        }
+    }
+}
+
+fn explode_component_offsets(
+    c: Component, comp_world: geom.Transform, parent_offset: geom.Vec3, scale: f64,
+    mut offsets: Map<str, (f64, f64, f64)>,
+    mut merged_offsets: Map<str, (f64, f64, f64)>,
+) {
+    offsets.insert(c.name.clone(), (parent_offset.x, parent_offset.y, parent_offset.z))
+    for att in c.attachments.clone() {
+        let parent_mate = mate_of(c, att.parent_mate)
+        let child_mate = mate_of(att.child, att.child_mate)
+        let t_child = snap_mates(parent_mate, child_mate, att.spec.offset_mm, att.spec.angle_deg, att.spec.flip_axis)
+        let child_world = geom.Transform {
+            rot: comp_world.rot.mul(t_child.rot)
+            trans: comp_world.apply_point(t_child.trans)
+        }
+        let d = explode_displacement(att, parent_mate, comp_world, scale)
+        let child_offset = parent_offset.add(d)
+        let is_merged = match att.spec.kind {
+            ConnectionKind.MergeRigid => true
+            _ => false
+        }
+        if is_merged {
+            merged_offsets.insert(att.child.name.clone(),
+                (child_offset.x, child_offset.y, child_offset.z))
+        }
+        explode_component_offsets(att.child, child_world, child_offset, scale, mut offsets, mut merged_offsets)
+    }
+}
+
+fn explode_offset_maps(
+    c: Component, scale: f64,
+) -> (Map<str, (f64, f64, f64)>, Map<str, (f64, f64, f64)>) {
+    let offsets = Map.new<str, (f64, f64, f64)>()
+    let merged_offsets = Map.new<str, (f64, f64, f64)>()
+    explode_component_offsets(c, geom.Transform.identity(), geom.Vec3.zero(), scale,
+        mut offsets, mut merged_offsets)
+    (offsets, merged_offsets)
+}
+
+fn body_explode_offset(
+    link_name: str, body: BodyPart, offsets: Map<str, (f64, f64, f64)>,
+    merged_offsets: Map<str, (f64, f64, f64)>,
+) -> (f64, f64, f64) {
+    let base = offsets.lookup(link_name.clone()) ?? (0.0, 0.0, 0.0)
+    let best_len = -1i64
+    let best = base
+    let keys = merged_offsets.keys_view()
+    for i in 0..keys.len() {
+        let k = keys[i].clone()
+        if k != link_name && (body.name == k || body.name.starts_with("${k}_") ||
+            body.name.starts_with("${k}/")) && k.len().to_i64() > best_len {
+            best_len = k.len().to_i64()
+            best = merged_offsets.lookup(k.clone()) ?? (0.0, 0.0, 0.0)
+        }
+    }
+    best
+}
+
 /// Exploded, role-colored design with opt-in dashed coaxial trace guides.
 pub fn Component.to_exploded_design_full(
     c: Component, scale: f64, trace_lines: bool, cap: Option<DetailLevel>,
 ) -> brep.Design {
     let model = c.compile_exploded(scale)
+    let (offsets, merged_offsets) = explode_offset_maps(c, scale)
     let nodes: Vec<brep.SceneNode> = []
     for link in model.links.clone() {
-        let world = geom.Transform { rot: link.world.rot, trans: link.world.trans.add(link.explode_offset) }
         for b in link.bodies.clone() {
             if !body_passes_detail_cap(b, cap) {
                 continue
             }
-            let name = if b.name.is_empty() { "${link.name}_body" } else { "${link.name}_${b.name}" }
+            let off = body_explode_offset(link.component_name, b, offsets, merged_offsets)
+            let world = geom.Transform {
+                rot: link.world.rot
+                trans: link.world.trans.add(geom.Vec3 { x: off.0, y: off.1, z: off.2 })
+            }
+            let name = design_node_name(link.name, b)
             let old = b.body.placement
             let placed = b.body.clone().with_name(name).with_placement(world.compose(old))
             let colored = if explode_is_default_color(placed.color) {
@@ -132,11 +210,13 @@ pub fn Component.to_exploded_design_full(
 /// Explicit per-node explode offsets, one per exploded design node in node order.
 pub fn Component.explode_offsets(c: Component, scale: f64) -> Vec<(str, (f64, f64, f64))> {
     let model = c.compile_exploded(scale)
+    let (offsets, merged_offsets) = explode_offset_maps(c, scale)
     let out: Vec<(str, (f64, f64, f64))> = []
-    for link in model.links {
-        for b in link.bodies {
-            let name = if b.name.is_empty() { "${link.name}_body" } else { "${link.name}_${b.name}" }
-            out.push((name, (link.explode_offset.x, link.explode_offset.y, link.explode_offset.z)))
+    for link in model.links.clone() {
+        for b in link.bodies.clone() {
+            let name = design_node_name(link.name, b)
+            let off = body_explode_offset(link.component_name, b, offsets, merged_offsets)
+            out.push((name, off))
         }
     }
     out
@@ -215,12 +295,8 @@ fn explode_finite(v: f64) -> bool {
 }
 
 fn explode_offset_map(c: Component, scale: f64) -> Map<str, (f64, f64, f64)> {
-    let m = Map.new<str, (f64, f64, f64)>()
-    let model = c.compile_exploded(scale)
-    for link in model.links {
-        m.insert(link.name.clone(), (link.explode_offset.x, link.explode_offset.y, link.explode_offset.z))
-    }
-    m
+    let (offsets, _) = explode_offset_maps(c, scale)
+    offsets
 }
 
 fn walk_explode_tree(

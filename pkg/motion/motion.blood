@@ -272,6 +272,7 @@ pub enum MotionSource {
     Reversed { base: Box<MotionClip> }
     TimeScaled { base: Box<MotionClip>, factor: f64 }
     Precomputed { times: Vec<f64>, samples: Vec<MotionSample> }
+    Rig { rig: Box<MotionRig> }
 }
 
 /// Immutable, named kinematic animation clip mapping time in seconds to a `MotionSample`.
@@ -458,6 +459,7 @@ pub fn MotionClip.evaluate(c: MotionClip, time_s: f64, reversed: bool) -> Motion
             inner.evaluate(t_eff * factor, false).clone()
         }
         MotionSource.Precomputed { times, samples } => evaluate_precomputed(times, samples, t_eff).clone()
+        MotionSource.Rig { rig } => rig.get().clone().evaluate(t_eff)
     }
 }
 

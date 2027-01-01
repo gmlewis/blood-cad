@@ -1,0 +1,221 @@
+namespace common
+
+/// What a mate frame represents.
+@derive(Copy, Show, Eq)
+pub enum MateKind {
+    PlaneFace
+    CylindricalBore
+    CylindricalShaft
+    Threaded
+    ProfileSlot
+    Datum
+}
+
+@derive(Copy, Show, Eq)
+pub enum MateGender {
+    Neutral
+    Male
+    Female
+}
+
+/// A named mating frame in a component's local coordinates (mm/degrees). The placement's
+/// rotation maps the mate's local frame; `axis` is the mating direction expressed in the
+/// mate's local frame (default +Z).
+pub struct MateConnector {
+    pub name: str
+    pub placement: geom.Transform
+    pub axis: geom.Vec3
+    pub kind: MateKind
+    pub gender: MateGender
+    pub diameter_mm: f64
+    pub depth_mm: f64
+    pub fit: sketch.Fit
+    pub description: str
+    pub hole_pattern: sketch.HolePattern
+}
+
+pub fn MateConnector.new(move name: str) -> MateConnector {
+    MateConnector {
+        name
+        placement: geom.Transform.identity()
+        axis: geom.Vec3.unit_z()
+        kind: MateKind.Datum
+        gender: MateGender.Neutral
+        diameter_mm: 0.0
+        depth_mm: 0.0
+        fit: sketch.Fit.Nominal
+        description: ""
+        hole_pattern: sketch.HolePattern.None
+    }
+}
+
+/// A mate at `(x, y, z)` mm with Euler rotation `(rx, ry, rz)` degrees.
+pub fn MateConnector.from_mm_deg(
+    move name: str, x_mm: f64, y_mm: f64, z_mm: f64, rx_deg: f64, ry_deg: f64, rz_deg: f64,
+    axis: geom.Vec3,
+) -> MateConnector {
+    MateConnector {
+        name
+        placement: geom.Transform.from_euler_deg(rx_deg, ry_deg, rz_deg).with_translation(x_mm, y_mm, z_mm)
+        axis
+        kind: MateKind.Datum
+        gender: MateGender.Neutral
+        diameter_mm: 0.0
+        depth_mm: 0.0
+        fit: sketch.Fit.Nominal
+        description: ""
+        hole_pattern: sketch.HolePattern.None
+    }
+}
+
+/// Converts a connector to URDF boundary units (meters, radians).
+pub fn MateConnector.to_m_rad(m: MateConnector) -> (geom.Vec3, geom.Vec3) {
+    let rpy_deg = m.placement.rot.to_euler_deg()
+    (
+        geom.Vec3 {
+            x: m.placement.trans.x * 0.001
+            y: m.placement.trans.y * 0.001
+            z: m.placement.trans.z * 0.001
+        },
+        geom.Vec3 {
+            x: geom.deg_to_rad(rpy_deg.x)
+            y: geom.deg_to_rad(rpy_deg.y)
+            z: geom.deg_to_rad(rpy_deg.z)
+        }
+    )
+}
+
+/// Builds a connector from URDF units (meters, radians).
+pub fn MateConnector.from_m_rad(
+    move name: str, xyz_m: geom.Vec3, rpy_rad: geom.Vec3, axis: geom.Vec3,
+) -> MateConnector {
+    MateConnector {
+        name
+        placement: geom.Transform.from_euler_deg(
+            geom.rad_to_deg(rpy_rad.x), geom.rad_to_deg(rpy_rad.y), geom.rad_to_deg(rpy_rad.z),
+        ).with_translation(xyz_m.x * 1000.0, xyz_m.y * 1000.0, xyz_m.z * 1000.0)
+        axis: axis.normalize()
+        kind: MateKind.Datum
+        gender: MateGender.Neutral
+        diameter_mm: 0.0
+        depth_mm: 0.0
+        fit: sketch.Fit.Nominal
+        description: ""
+        hole_pattern: sketch.HolePattern.None
+    }
+}
+
+pub fn MateConnector.with_placement(move m: MateConnector, placement: geom.Transform) -> MateConnector {
+    MateConnector { placement, ..m }
+}
+
+pub fn MateConnector.at(move m: MateConnector, x_mm: f64, y_mm: f64, z_mm: f64) -> MateConnector {
+    let placement = m.placement.translate(x_mm, y_mm, z_mm)
+    MateConnector { placement, ..m }
+}
+
+pub fn MateConnector.with_axis(move m: MateConnector, axis: geom.Vec3) -> MateConnector {
+    MateConnector { axis, ..m }
+}
+
+pub fn MateConnector.with_kind(move m: MateConnector, kind: MateKind) -> MateConnector {
+    MateConnector { kind, ..m }
+}
+
+pub fn MateConnector.with_gender(move m: MateConnector, gender: MateGender) -> MateConnector {
+    MateConnector { gender, ..m }
+}
+
+pub fn MateConnector.with_diameter(move m: MateConnector, diameter_mm: f64) -> MateConnector {
+    MateConnector { diameter_mm, ..m }
+}
+
+pub fn MateConnector.with_depth(move m: MateConnector, depth_mm: f64) -> MateConnector {
+    MateConnector { depth_mm, ..m }
+}
+
+pub fn MateConnector.with_fit(move m: MateConnector, fit: sketch.Fit) -> MateConnector {
+    MateConnector { fit, ..m }
+}
+
+pub fn MateConnector.with_description(move m: MateConnector, move description: str) -> MateConnector {
+    MateConnector { description, ..m }
+}
+
+pub fn MateConnector.with_hole_pattern(move m: MateConnector, move pattern: sketch.HolePattern) -> MateConnector {
+    MateConnector { hole_pattern: pattern, ..m }
+}
+
+/// Mating direction of `m` in the owning component's frame.
+pub fn MateConnector.direction(m: MateConnector) -> geom.Vec3 {
+    m.placement.apply_dir(m.axis.normalize())
+}
+
+/// Origin of the mate frame in the owning component's frame (mm).
+pub fn MateConnector.origin(m: MateConnector) -> geom.Vec3 { m.placement.trans }
+
+/// Transform placing a child component so its `child` mate meets the `parent` mate.
+///
+/// Mirrors the shared connector convention: the child frame is placed at the parent mate's
+/// placement, moved along the parent's local mating axis by `offset_mm`, twisted by `angle_deg`
+/// degrees about that axis, and the child mate's own placement is inverted.
+pub fn snap_mates(
+    parent: MateConnector, child: MateConnector, offset_mm: f64, angle_deg: f64, flip_axis: bool,
+) -> geom.Transform {
+    let u = parent.axis.normalize()
+    let t_offset = geom.Transform {
+        rot: geom.Mat3.from_axis_angle_deg(u, angle_deg)
+        trans: u.scale(offset_mm)
+    }
+    let _ = flip_axis
+    parent.placement.compose(t_offset).compose(child.placement.inverse())
+}
+
+/// Transform of a mate's frame expressed in a new frame after `t` moves the component.
+pub fn MateConnector.transformed(move m: MateConnector, t: geom.Transform) -> MateConnector {
+    let placement = t.compose(m.placement)
+    MateConnector { placement, ..m }
+}
+
+/// Whether two mating interface kinds assemble anti-parallel by convention.
+pub fn interface_anti_parallel(a: MateKind, b: MateKind) -> bool {
+    match (a, b) {
+        (MateKind.CylindricalShaft, MateKind.CylindricalBore) => true
+        (MateKind.CylindricalBore, MateKind.CylindricalShaft) => true
+        (MateKind.PlaneFace, MateKind.PlaneFace) => true
+        _ => false
+    }
+}
+
+/// Snaps a child mate onto a parent mate and returns `(placement, joint_axis)` using the shared
+/// connector convention.
+pub fn snap_mates_axis(
+    parent: MateConnector, child: MateConnector, offset_mm: f64, angle_rad: f64, flip_axis: bool,
+) -> (geom.Transform, geom.Vec3) {
+    let placement = snap_mates(parent, child, offset_mm, geom.rad_to_deg(angle_rad), flip_axis)
+    let u = parent.axis.normalize()
+    let dir = if flip_axis { u.neg() } else { u }
+    let raw = child.placement.apply_dir(dir).normalize()
+    let axis = if interface_anti_parallel(parent.kind, child.kind) &&
+        raw.dot(child.axis.normalize()) > 0.0 {
+        raw.neg()
+    } else {
+        raw
+    }
+    (placement, axis)
+}
+
+/// Shared mate-pair record: connector names plus offset, twist, and flip.
+pub struct MatePair {
+    pub parent: str
+    pub child: str
+    pub offset_mm: f64
+    pub twist_deg: f64
+    pub flip_axis: bool
+}
+
+pub fn MatePair.new(
+    move parent: str, move child: str, offset_mm: f64, twist_deg: f64, flip_axis: bool,
+) -> MatePair {
+    MatePair { parent, child, offset_mm, twist_deg, flip_axis }
+}

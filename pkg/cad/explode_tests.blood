@@ -210,3 +210,44 @@ test "explode_diagnostics reports ineffective specs and order regressions" {
     assert json.contains("no effect")
     assert json.contains("is_ok")
 }
+
+test "merge_rigid respects explode specs and gives merged fasteners unique names" {
+    let screw_a = Component.new("screw_a")
+        .add_body(BodyPart.cylinder_mm("ISO4762-M3-8/body", 3.0, 8.0)
+            .with_part_group("ISO4762-M3-8"))
+        .add_mate_mm_deg("head", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    let screw_b = Component.new("screw_b")
+        .add_body(BodyPart.cylinder_mm("ISO4762-M3-8/body", 3.0, 8.0)
+            .with_part_group("ISO4762-M3-8"))
+        .add_mate_mm_deg("head", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    let plate = Component.new("plate")
+        .add_body(BodyPart.box_mm("plate_body", 30.0, 30.0, 5.0))
+        .add_mate_mm_deg("hole_a", -8.0, 0.0, 2.5, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+        .add_mate_mm_deg("hole_b", 8.0, 0.0, 2.5, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+        .attach_exploded("screw_a_merge", "hole_a", screw_a, "head", JointSpec.merge_rigid(),
+            ExplodeSpec.offset_mm(0.0, 0.0, 12.0, 1))
+        .attach_exploded("screw_b_merge", "hole_b", screw_b, "head", JointSpec.merge_rigid(),
+            ExplodeSpec.offset_mm(0.0, 0.0, 18.0, 1))
+    let model = plate.compile()
+    assert model.links.len() == 1
+    assert model.joints.len() == 0
+    let offsets = plate.explode_offsets(1.0)
+    assert offsets.len() == 3
+    assert ex_near(ex_offset_z_of(offsets, "plate_plate_body"), 0.0)
+    assert ex_near(ex_offset_z_of(offsets, "plate_screw_a_ISO4762-M3-8"), 12.0)
+    assert ex_near(ex_offset_z_of(offsets, "plate_screw_b_ISO4762-M3-8"), 18.0)
+}
+
+test "direct body whose name shares a prefix with a kinematic child keeps its own link offset" {
+    let web = Component.new("gear_web")
+        .add_body(BodyPart.box_mm("gear_web_plate", 10.0, 10.0, 2.0))
+        .add_mate_mm_deg("mount", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    let chassis = Component.new("wall_chassis")
+        .add_body(BodyPart.box_mm("gear_web_boss_r", 4.0, 4.0, 4.0))
+        .add_mate_mm_deg("web_mount", 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+        .attach_exploded("web_joint", "web_mount", web, "mount", JointSpec.fixed(),
+            ExplodeSpec.offset_mm(0.0, 0.0, 50.0, 1))
+    let offsets = chassis.explode_offsets(1.0)
+    assert ex_near(ex_offset_z_of(offsets, "wall_chassis_gear_web_boss_r"), 0.0)
+    assert ex_near(ex_offset_z_of(offsets, "gear_web_gear_web_plate"), 50.0)
+}

@@ -194,6 +194,7 @@ pkg/geom/                Vec2/Vec3/Mat3/Transform/Plane/Aabb/Rgb/units/fmt
 pkg/sketch/              Seg2/Loop2/Profile2D/Sketch2D/PointPattern2D/HolePattern/Fit
 pkg/collision/           OBB/AABB placed-shape interference classification (SAT)
 pkg/motion/              MotionClip / MotionSample / MotionPartTransform / Quat / motions@1 JSON
+pkg/common/              shared MateConnector / MateKind / MateGender / MatePair and placement rules
 pkg/brep/                fluent brep.Shape / SceneNode / Design, kernel evaluation, STEP/STL
 pkg/urdf/                Robot/Link/Joint/Inertial/FK/diagnostics/XML parser+writer/MJCF options/ROS 2 bundle
 pkg/step/                  STEP text formatting (step_str, ISO reals), tolerances, entity ids, raw entities
