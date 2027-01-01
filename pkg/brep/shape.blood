@@ -426,10 +426,20 @@ pub struct Design {
     pub name: str
     pub description: str
     pub nodes: Vec<SceneNode>
+    pub timestamp: Option<str>
+    pub command: Option<str>
 }
 
 pub fn Design.new(move name: str) -> Design {
-    Design { name, description: "", nodes: [] }
+    Design { name, description: "", nodes: [], timestamp: Option.None, command: Option.None }
+}
+
+pub fn Design.with_timestamp(move d: Design, move timestamp: str) -> Design {
+    Design { timestamp: Option.Some(timestamp), ..d }
+}
+
+pub fn Design.with_command(move d: Design, move command: str) -> Design {
+    Design { command: Option.Some(command), ..d }
 }
 
 pub fn Design.with_description(move d: Design, move description: str) -> Design {

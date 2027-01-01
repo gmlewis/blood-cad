@@ -1115,6 +1115,7 @@ pub unsafe extern "C" fn bc_step_write(
     file_name: *const u8, file_name_len: usize,
     part_number: *const u8, part_number_len: usize,
     description: *const u8, description_len: usize,
+    time_stamp: *const u8, time_stamp_len: usize,
 ) -> i64 {
     let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
     let Some(session) = st.steps.get(&sess) else {
@@ -1128,6 +1129,7 @@ pub unsafe extern "C" fn bc_step_write(
     header.part_number = str_arg(part_number, part_number_len);
     let description = str_arg(description, description_len);
     header.description = if description.is_empty() { "blood-cad model".to_string() } else { description };
+    header.time_stamp = str_arg(time_stamp, time_stamp_len);
     header.originating_system = "blood-cad".to_string();
     header.preprocessor_version = "blood-cad".to_string();
 
@@ -1161,14 +1163,15 @@ pub unsafe extern "C" fn bc_step_write(
     }
 }
 
-fn render_step(st: &State, sess: u64) -> Result<String, String> {
+fn render_step(st: &State, sess: u64, file_name: &str, description: &str, time_stamp: &str) -> Result<String, String> {
     let session = st.steps.get(&sess).ok_or_else(|| format!("invalid STEP session {sess}"))?;
     if session.bodies.is_empty() {
         return Err("STEP session has no bodies".to_string());
     }
     let mut header = solidcore_step::write::product::Header::default();
-    header.file_name = "model.step".to_string();
-    header.description = "blood-cad model".to_string();
+    header.file_name = if file_name.is_empty() { "model.step".to_string() } else { file_name.to_string() };
+    header.description = if description.is_empty() { "blood-cad model".to_string() } else { description.to_string() };
+    header.time_stamp = time_stamp.to_string();
     header.originating_system = "blood-cad".to_string();
     header.preprocessor_version = "blood-cad".to_string();
     let export_bodies: Vec<solidcore_step::write::product::ExportBody> = session
@@ -1194,9 +1197,15 @@ fn render_step(st: &State, sess: u64) -> Result<String, String> {
 /// Copy the STEP text of a session into `out`. With `out_len == 0` returns the required byte
 /// length; otherwise copies `min(out_len, required)` bytes and returns the full length.
 #[no_mangle]
-pub unsafe extern "C" fn bc_step_render(sess: u64, out: *mut u8, out_len: usize) -> u64 {
+pub unsafe extern "C" fn bc_step_render(
+    sess: u64,
+    out: *mut u8, out_len: usize,
+    file_name: *const u8, file_name_len: usize,
+    description: *const u8, description_len: usize,
+    time_stamp: *const u8, time_stamp_len: usize,
+) -> u64 {
     let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
-    let text = match render_step(&st, sess) {
+    let text = match render_step(&st, sess, &str_arg(file_name, file_name_len), &str_arg(description, description_len), &str_arg(time_stamp, time_stamp_len)) {
         Ok(t) => t,
         Err(e) => {
             st.last_error = e;
@@ -1367,7 +1376,7 @@ pub unsafe extern "C" fn bc_loft(
 // ---------------------------------------------------------------------------------------------
 // STEP assembly export (AP242 product structure with placed child products)
 
-fn asm_render(st: &State, sess: u64, file_name: &str, description: &str) -> Result<String, String> {
+fn asm_render(st: &State, sess: u64, file_name: &str, description: &str, time_stamp: &str) -> Result<String, String> {
     let session = st.asms.get(&sess).ok_or_else(|| format!("invalid assembly session {sess}"))?;
     if session.products.is_empty() {
         return Err("assembly session has no products".to_string());
@@ -1375,6 +1384,7 @@ fn asm_render(st: &State, sess: u64, file_name: &str, description: &str) -> Resu
     let mut header = solidcore_step::write::product::Header::default();
     header.file_name = file_name.to_string();
     header.description = description.to_string();
+    header.time_stamp = time_stamp.to_string();
     header.originating_system = "blood-cad".to_string();
     header.preprocessor_version = "blood-cad".to_string();
     let products: Vec<solidcore_step::write::product::ExportProduct> = session
@@ -1530,12 +1540,14 @@ pub unsafe extern "C" fn bc_asm_write(
     path: *const u8, path_len: usize,
     file_name: *const u8, file_name_len: usize,
     description: *const u8, description_len: usize,
+    time_stamp: *const u8, time_stamp_len: usize,
 ) -> i64 {
     let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
     let path = str_arg(path, path_len);
     let file_name = str_arg(file_name, file_name_len);
     let description = str_arg(description, description_len);
-    let text = match asm_render(&st, sess, &file_name, &description) {
+    let time_stamp = str_arg(time_stamp, time_stamp_len);
+    let text = match asm_render(&st, sess, &file_name, &description, &time_stamp) {
         Ok(t) => t,
         Err(e) => return err0(&mut st, e) as i64,
     };
@@ -1550,9 +1562,20 @@ pub unsafe extern "C" fn bc_asm_write(
 
 /// Render assembly STEP into a buffer (`out_len == 0` returns required length).
 #[no_mangle]
-pub unsafe extern "C" fn bc_asm_render(sess: u64, out: *mut u8, out_len: usize) -> u64 {
+pub unsafe extern "C" fn bc_asm_render(
+    sess: u64,
+    out: *mut u8, out_len: usize,
+    file_name: *const u8, file_name_len: usize,
+    description: *const u8, description_len: usize,
+    time_stamp: *const u8, time_stamp_len: usize,
+) -> u64 {
     let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
-    let text = match asm_render(&st, sess, "assembly.step", "blood-cad assembly") {
+    let fn_arg = str_arg(file_name, file_name_len);
+    let file_name = if fn_arg.is_empty() { "assembly.step".to_string() } else { fn_arg };
+    let desc_arg = str_arg(description, description_len);
+    let description = if desc_arg.is_empty() { "blood-cad assembly".to_string() } else { desc_arg };
+    let time_stamp = str_arg(time_stamp, time_stamp_len);
+    let text = match asm_render(&st, sess, &file_name, &description, &time_stamp) {
         Ok(t) => t,
         Err(e) => {
             st.last_error = e;

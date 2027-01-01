@@ -22,8 +22,8 @@ pub extern service Solidcore {
     fn bc_asm_set_root(sess: u64, product_idx: u32) -> i32 = "bc_asm_set_root"
     fn bc_asm_add_body(sess: u64, product_idx: u32, h: u64, name: [u8], r: f32, g: f32, b: f32, opacity: f32, has_color: u32) -> i32 = "bc_asm_add_body"
     fn bc_asm_add_child(sess: u64, parent_idx: u32, child_idx: u32, occ_name: [u8], m: [f64]) -> i32 = "bc_asm_add_child"
-    fn bc_asm_write(sess: u64, path: [u8], file_name: [u8], description: [u8]) -> i64 = "bc_asm_write"
-    fn bc_asm_render(sess: u64, mut out: [u8]) -> u64 = "bc_asm_render"
+    fn bc_asm_write(sess: u64, path: [u8], file_name: [u8], description: [u8], time_stamp: [u8]) -> i64 = "bc_asm_write"
+    fn bc_asm_render(sess: u64, mut out: [u8], file_name: [u8], description: [u8], time_stamp: [u8]) -> u64 = "bc_asm_render"
     fn bc_asm_free(sess: u64) -> i32 = "bc_asm_free"
     fn bc_revolve(
         types: [u8], data: [f64], roles: [u8], starts: [u32], counts: [u32],
@@ -50,8 +50,8 @@ pub extern service Solidcore {
     ) -> i32 = "bc_shell"
     fn bc_step_session_new() -> u64 = "bc_step_session_new"
     fn bc_step_add(sess: u64, h: u64, name: [u8], r: f32, g: f32, b: f32, opacity: f32, has_color: u32) -> i32 = "bc_step_add"
-    fn bc_step_write(sess: u64, path: [u8], file_name: [u8], part_number: [u8], description: [u8]) -> i64 = "bc_step_write"
-    fn bc_step_render(sess: u64, mut out: [u8]) -> u64 = "bc_step_render"
+    fn bc_step_write(sess: u64, path: [u8], file_name: [u8], part_number: [u8], description: [u8], time_stamp: [u8]) -> i64 = "bc_step_write"
+    fn bc_step_render(sess: u64, mut out: [u8], file_name: [u8], description: [u8], time_stamp: [u8]) -> u64 = "bc_step_render"
     fn bc_step_session_free(sess: u64) -> i32 = "bc_step_session_free"
     fn bc_step_import(data: [u8]) -> u64 = "bc_step_import"
     fn bc_import_count(imp: u64) -> u32 = "bc_import_count"
