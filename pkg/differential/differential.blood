@@ -1,0 +1,289 @@
+namespace differential
+
+/// Parametric 2-motor, 2-DOF bevel gear differential.
+///
+/// Used in robotics wrists, ankles, and hips so two stationary motors share their combined
+/// torque across both pitch and roll axes:
+/// - Input bevel A (`input-a`) and Input bevel B (`input-b`): opposing coaxial bevel gears
+///   along the `±X` axis (`input_teeth`).
+/// - Output bevel (`output-bevel`): perpendicular bevel gear along `+Z` (`output_teeth`)
+///   carried by the rotating pitch spider.
+///
+/// Exact 2-DOF kinematics:
+///   `pitch = (theta_a + theta_b) / 2`
+///   `roll  = (Z_in / Z_out) * (theta_a - theta_b) / 2`
+@derive(Copy, Show)
+pub struct BevelDifferentialParams {
+    pub module_mm: f64
+    pub input_teeth: u64
+    pub output_teeth: u64
+    pub face_width_mm: f64
+    pub input_bore_diameter_mm: f64
+    pub output_bore_diameter_mm: f64
+    pub backlash_mm: f64
+}
+
+/// Build and validate `BevelDifferentialParams`. Arguments follow the struct field order;
+/// all have defaults.
+pub fn BevelDifferentialParams.new(
+    module_mm: f64 = 2.0,
+    input_teeth: u64 = 20,
+    output_teeth: u64 = 20,
+    face_width_mm: f64 = 8.0,
+    input_bore_diameter_mm: f64 = 8.0,
+    output_bore_diameter_mm: f64 = 8.0,
+    backlash_mm: f64 = 0.1,
+) -> Result<BevelDifferentialParams, common.SpecError> {
+    if module_mm <= 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("module_mm must be positive")
+        }
+    }
+    if input_teeth < 12 || output_teeth < 12 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "input_teeth and output_teeth must be >= 12",
+            )
+        }
+    }
+    if face_width_mm <= 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("face_width_mm must be positive")
+        }
+    }
+    if input_bore_diameter_mm < 0.0 || output_bore_diameter_mm < 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("bore diameters must be >= 0")
+        }
+    }
+    Result.Ok {
+        value: BevelDifferentialParams {
+            module_mm
+            input_teeth
+            output_teeth
+            face_width_mm
+            input_bore_diameter_mm
+            output_bore_diameter_mm
+            backlash_mm
+        }
+    }
+}
+
+/// Derived geometry and 2-DOF coupling ratios for a bevel differential.
+@derive(Copy, Show)
+pub struct BevelDifferentialLayout {
+    pub params: BevelDifferentialParams
+    /// Pitch radius of each input bevel gear (`m * Z_in / 2`).
+    pub input_pitch_radius_mm: f64
+    /// Pitch radius of the output bevel gear (`m * Z_out / 2`).
+    pub output_pitch_radius_mm: f64
+    /// Roll gear ratio `Z_out / Z_in`.
+    pub roll_ratio: f64
+    /// Mounting distance from the cone apex to the back face of each input bevel.
+    pub input_apex_offset_mm: f64
+    /// Mounting distance from the cone apex to the back face of the output bevel.
+    pub output_apex_offset_mm: f64
+}
+
+/// Compute the derived layout of a 2-DOF bevel differential.
+pub fn bevel_differential_layout(
+    params: BevelDifferentialParams,
+) -> BevelDifferentialLayout {
+    let r_in = params.module_mm * params.input_teeth.to_f64() / 2.0
+    let r_out = params.module_mm * params.output_teeth.to_f64() / 2.0
+    let roll_ratio = params.output_teeth.to_f64() / params.input_teeth.to_f64()
+    BevelDifferentialLayout {
+        params
+        input_pitch_radius_mm: r_in
+        output_pitch_radius_mm: r_out
+        roll_ratio
+        input_apex_offset_mm: r_out
+        output_apex_offset_mm: r_in
+    }
+}
+
+/// Forward kinematics: map motor angles `(theta_a_rad, theta_b_rad)` to
+/// `(pitch_rad, roll_rad)`.
+pub fn differential_forward_kinematics(
+    layout: BevelDifferentialLayout, theta_a_rad: f64, theta_b_rad: f64,
+) -> (f64, f64) {
+    let pitch = (theta_a_rad + theta_b_rad) / 2.0
+    let roll = (theta_a_rad - theta_b_rad) / (2.0 * layout.roll_ratio)
+    (pitch, roll)
+}
+
+/// Inverse kinematics: map desired `(pitch_rad, roll_rad)` to motor angles
+/// `(theta_a_rad, theta_b_rad)`.
+pub fn differential_inverse_kinematics(
+    layout: BevelDifferentialLayout, pitch_rad: f64, roll_rad: f64,
+) -> (f64, f64) {
+    let delta = layout.roll_ratio * roll_rad
+    (pitch_rad + delta, pitch_rad - delta)
+}
+
+fn diff_connector(
+    move name: str, placement: geom.Transform, axis: geom.Vec3, diameter_mm: f64,
+    depth_mm: f64, move description: str,
+) -> common.MateConnector {
+    common.MateConnector.new(name)
+        .with_placement(placement)
+        .with_axis(axis)
+        .with_kind(common.MateKind.CylindricalBore)
+        .with_gender(common.MateGender.Female)
+        .with_diameter(diameter_mm)
+        .with_depth(depth_mm)
+        .with_description(description)
+}
+
+/// Build a parametric 2-DOF bevel gear differential as a `step_common.Component` centered
+/// at the cone intersection `(0, 0, 0)`:
+/// - Input bevel A along `+X` (at `x = -output_pitch_radius`)
+/// - Input bevel B along `-X` (at `x = +output_pitch_radius`)
+/// - Output bevel along `+Z` (at `z = +input_pitch_radius`)
+/// - Pitch spider block connecting the axes.
+pub fn bevel_differential(
+    params: BevelDifferentialParams,
+    detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+) -> Result<step_common.Component, common.SpecError> {
+    let layout = bevel_differential_layout(params)
+    let in_params = match gears.BevelGearParams.new(
+        params.module_mm, params.input_teeth, params.output_teeth, 90.0, Option.None, 20.0,
+        params.face_width_mm, params.input_bore_diameter_mm, params.backlash_mm, 1.0, 1.25,
+        6, 4,
+    ) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let out_params = match gears.BevelGearParams.new(
+        params.module_mm, params.output_teeth, params.input_teeth, 90.0, Option.None, 20.0,
+        params.face_width_mm, params.output_bore_diameter_mm, params.backlash_mm, 1.0, 1.25,
+        6, 4,
+    ) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let bevel_a = match gears.bevel_gear(in_params, detail, false, geom.Rgb.orange()) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let bevel_b = match gears.bevel_gear(
+        in_params, detail, false, geom.Rgb.new(0.90, 0.40, 0.10),
+    ) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let bevel_out = match gears.bevel_gear(out_params, detail, false, geom.Rgb.blue()) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let name = "bevel-diff-m${geom.fmt_num(params.module_mm)}-z${params.input_teeth}-${params.output_teeth}"
+    let features = step_common.FeatureRecord.new(
+        ["input-bevel-a", "input-bevel-b", "output-bevel", "pitch-spider-hub"],
+        [], [],
+    )
+    let comp = step_common.Component.new(
+        name,
+        step_common.Metadata.new(
+            "2-DOF bevel differential (m=${geom.fmt_num(params.module_mm)}, Zin=${params.input_teeth}, Zout=${params.output_teeth})",
+            "",
+            "bevel differential",
+            "m${geom.fmt_num(params.module_mm)}-${params.input_teeth}-${params.output_teeth}",
+            Option.Some(2.0 * layout.input_apex_offset_mm),
+            Option.None,
+            "Parametric 2-motor, 2-DOF bevel gear differential for robotics wrists, ankles, and hips.",
+        ),
+        "2-motor, 2-DOF bevel gear differential sharing motor torque across pitch and roll axes.",
+        Option.Some(features),
+    )
+    // Exact local Z tooth phasing before ry = ±90° so both opposing input bevels mesh
+    // cleanly into the perpendicular output bevel without tooth interpenetration.
+    let half_pitch_in = 180.0 / params.input_teeth.to_f64()
+    let phase_b_deg = half_pitch_in
+    let phase_a_deg = if (params.input_teeth + params.output_teeth) % 2 == 0 {
+        half_pitch_in
+    } else {
+        0.0
+    }
+    // Place input bevel A at x = -output_pitch_radius facing +X.
+    for layer in bevel_a.layers() {
+        comp = comp.add_layer(
+            layer.shape.clone(), "input-a-${layer.name}", layer.color,
+            geom.Transform.compose(
+                geom.Transform.from_rotation_y_deg(90.0)
+                    .with_translation(-layout.input_apex_offset_mm, 0.0, 0.0),
+                geom.Transform.compose(
+                    geom.Transform.from_rotation_z_deg(phase_a_deg), layer.placement,
+                ),
+            ),
+        )
+    }
+    // Place input bevel B at x = +output_pitch_radius facing -X.
+    for layer in bevel_b.layers() {
+        comp = comp.add_layer(
+            layer.shape.clone(), "input-b-${layer.name}", layer.color,
+            geom.Transform.compose(
+                geom.Transform.from_rotation_y_deg(-90.0)
+                    .with_translation(layout.input_apex_offset_mm, 0.0, 0.0),
+                geom.Transform.compose(
+                    geom.Transform.from_rotation_z_deg(phase_b_deg), layer.placement,
+                ),
+            ),
+        )
+    }
+    // Place output bevel at z = +input_pitch_radius facing -Z.
+    for layer in bevel_out.layers() {
+        comp = comp.add_layer(
+            layer.shape.clone(), "output-${layer.name}", layer.color,
+            geom.Transform.compose(
+                geom.Transform.from_rotation_x_deg(180.0)
+                    .with_translation(0.0, 0.0, layout.output_apex_offset_mm),
+                layer.placement,
+            ),
+        )
+    }
+    // Central pitch spider hub tying the bevel axes together at the cone center, sized to
+    // stay strictly clear of input-a, input-b, and output-bevel.
+    let in_geom = in_params.geometry()
+    let out_geom = out_params.geometry()
+    let max_spider_r_raw = layout.output_apex_offset_mm -
+        out_geom.axial_face_width_mm - 0.5
+    let max_spider_r = if max_spider_r_raw > 1.0 { max_spider_r_raw } else { 1.0 }
+    let raw_spider_r = if params.input_bore_diameter_mm > 4.0 {
+        params.input_bore_diameter_mm * 0.6
+    } else {
+        4.0
+    }
+    let spider_r = if raw_spider_r < max_spider_r { raw_spider_r } else { max_spider_r }
+    let max_spider_len_raw = 2.0 *
+        (layout.input_apex_offset_mm - in_geom.axial_face_width_mm - 0.5)
+    let max_spider_len = if max_spider_len_raw > 1.0 { max_spider_len_raw } else { 1.0 }
+    let raw_spider_len = 2.0 * layout.input_apex_offset_mm * 0.6
+    let spider_len = if raw_spider_len < max_spider_len { raw_spider_len } else { max_spider_len }
+    // The kernel cylinder is centered on its origin, so the rotated hub is centered at the
+    // cone intersection.
+    comp = comp.add_layer(
+        brep.Shape.cylinder(2.0 * spider_r, spider_len), "pitch-spider", geom.Rgb.gray(),
+        geom.Transform.from_rotation_y_deg(90.0),
+    )
+    Result.Ok {
+        value: comp
+            .with_connector_unchecked(diff_connector(
+                "motor-a-input",
+                geom.Transform.from_translation(-layout.input_apex_offset_mm, 0.0, 0.0),
+                geom.Vec3.unit_x(), params.input_bore_diameter_mm, in_geom.axial_face_width_mm,
+                "left motor A coaxial input bore (+X)",
+            ))
+            .with_connector_unchecked(diff_connector(
+                "motor-b-input",
+                geom.Transform.from_translation(layout.input_apex_offset_mm, 0.0, 0.0),
+                geom.Vec3 { x: -1.0, y: 0.0, z: 0.0 }, params.input_bore_diameter_mm,
+                in_geom.axial_face_width_mm, "right motor B coaxial input bore (-X)",
+            ))
+            .with_connector_unchecked(diff_connector(
+                "output-shaft",
+                geom.Transform.from_translation(0.0, 0.0, layout.output_apex_offset_mm),
+                geom.Vec3 { x: 0.0, y: 0.0, z: -1.0 }, params.output_bore_diameter_mm,
+                out_geom.axial_face_width_mm, "2-DOF differential output shaft (-Z)",
+            ))
+    }
+}

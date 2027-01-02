@@ -1,0 +1,282 @@
+namespace gears
+
+/// Build an external straight bevel gear.
+///
+/// Axis +Z. The large flat face is at z = 0 and the small end at z = axial_face_width_mm;
+/// the pitch cone apex is at z = apex_distance_mm. Teeth are the Tredgold back-cone
+/// equivalent involute; the exact octoid/spherical involute is not modeled. The root fillet
+/// is optional and is applied in the back-cone construction plane. No hub, web, or crown is
+/// modeled for the flat end face.
+pub fn bevel_gear(
+    params: BevelGearParams,
+    detail: cad.DetailLevel = cad.DetailLevel.Detailed,
+    orient_to_reference: bool = false,
+    color: geom.Rgb = geom.Rgb.orange(),
+) -> Result<step_common.Component, common.SpecError> {
+    let g = params.geometry()
+    match params.end_face {
+        BevelEndFace.BackCone => {
+            return bevel_gear_back_cone(params, g, detail, orient_to_reference, color)
+        }
+        BevelEndFace.Flat => ()
+    }
+    let (outline, gap_pts, gap_deviation) = match bevel_outline(params, g) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let has_bore = params.bore_diameter_mm > 0.0
+    let has_hub = params.hub_diameter_mm > 0.0
+    let round_bore: Option<(geom.Vec2, f64)> = if has_bore {
+        Option.Some((geom.Vec2.zero(), params.bore_diameter_mm))
+    } else {
+        Option.None
+    }
+    let shape = brep.ConicalExtrusion.new(
+        outline, g.axial_face_width_mm, g.apex_distance_mm, [], round_bore,
+    ).as_shape()
+    let tip_radius = g.apex_distance_mm *
+        std.f64.tan(g.face_cone_angle_deg * std.f64.PI / 180.0)
+    let name = "bevel-gear-${params.designation()}"
+    let features = step_common.FeatureRecord.new(
+        ["body", "straight-bevel-cones", "flat-back", "flat-front"],
+        [
+            step_common.Approximation.new(
+                "involute-flank", step_common.ApproximationKind.PolylineArc,
+                step_common.chord_deviation(tip_radius, params.involute_points.to_i64()),
+                "involute_points=${params.involute_points} (upper bound)",
+            ),
+            step_common.Approximation.new(
+                "tip-and-root-arc", step_common.ApproximationKind.PolylineArc,
+                step_common.chord_deviation(tip_radius, params.arc_points.to_i64()),
+                "arc_points=${params.arc_points} (upper bound)",
+            ),
+        ],
+        [
+            step_common.Omission.new(
+                "exact-octoid-or-spherical-involute",
+                "the tooth sector is the Tredgold back-cone equivalent spur gear projected to the pitch apex; the exact octoid/spherical involute is not modeled",
+            ),
+            step_common.Omission.new("crown", "no lengthwise or heightwise crowning"),
+            step_common.Omission.new("profile-shift", "no profile shift is modeled"),
+            step_common.Omission.new(
+                "keyway", "no keyway is modeled; represent it with an evaluated cut",
+            ),
+            step_common.Omission.new(
+                "set-screw", "no tapped set-screw hole is modeled",
+            ),
+            step_common.Omission.new(
+                "contact-analysis",
+                "static envelope; no contact, load, wear, or strength rating",
+            ),
+        ],
+    )
+    if params.tip_chamfer_mm > 0.0 {
+        features = features.add_modeled("tip-chamfer")
+    } else {
+        features = features.add_omitted(
+            step_common.Omission.new("tip-chamfer", "not modeled by this builder"),
+        )
+    }
+    if gap_pts < params.arc_points {
+        features = features.add_approximated(
+            step_common.Approximation.new(
+                "root-gap-chord", step_common.ApproximationKind.PolylineArc,
+                gap_deviation,
+                "root_gap_segments=${gap_pts} (reduced to seat the root fillet)",
+            ),
+        )
+    }
+    if params.root_fillet_radius_mm > 0.0 {
+        features = features
+            .add_modeled("root-fillet")
+            .add_approximated(step_common.Approximation.new(
+                "root-fillet-arc", step_common.ApproximationKind.PolylineArc,
+                step_common.chord_deviation(
+                    params.root_fillet_radius_mm, params.fillet_segments.to_i64(),
+                ),
+                "fillet_segments=${params.fillet_segments} (back-cone construction radius)",
+            ))
+    } else {
+        features = features.add_omitted(
+            step_common.Omission.new("root-fillet", "sharp root corners at this builder"),
+        )
+    }
+    if has_bore {
+        features = features.add_modeled("bore")
+    } else {
+        features = features.add_omitted(
+            step_common.Omission.new(
+                "bore", "bore_diameter_mm is 0; no central bore is modeled",
+            ),
+        )
+    }
+    if has_hub {
+        features = features.add_modeled("hub")
+    } else {
+        features = features.add_omitted(
+            step_common.Omission.new("hub", "no hub is modeled"),
+        )
+    }
+    if tip_radius > g.standard_outer_radius_mm + 1.0e-9 {
+        features = features.add_approximated(
+            step_common.Approximation.new(
+                "flat-back-envelope", step_common.ApproximationKind.EngineeringDefault,
+                tip_radius - g.standard_outer_radius_mm,
+                "flat back through the reference plane; standard back-cone OD = d + 2*h_a*cos(delta)",
+            ),
+        )
+    }
+    let pa = params.pressure_angle_deg * std.f64.PI / 180.0
+    let z_min = 2.0 / (std.f64.sin(pa) * std.f64.sin(pa))
+    if g.virtual_teeth < z_min {
+        features = features.add_omitted(
+            step_common.Omission.new(
+                "undercut",
+                "equivalent tooth count ${geom.fmt_num(g.virtual_teeth)} is below the standard no-undercut limit ${geom.fmt_num(z_min)}; the profile is the theoretical involute, not a cutter-generated trochoid",
+            ),
+        )
+    } else {
+        features = features.add_omitted(
+            step_common.Omission.new(
+                "undercut", "not modeled; the profile is the theoretical involute",
+            ),
+        )
+    }
+    let component = step_common.Component.new(
+        name,
+        step_common.Metadata.new(
+            "Bevel gear ${params.designation()}",
+            "ISO 23509 bevel geometry; Tredgold back-cone equivalent spur gear (approximate tooth form)",
+            "external straight bevel gear",
+            params.designation(),
+            Option.None,
+            Option.None,
+            "Pitch, face, and root cones follow standard straight-bevel practice. The tooth sector is the back-cone equivalent spur gear projected to the pitch apex. End faces are planes perpendicular to the gear axis.",
+        ),
+        "External straight bevel gear with flat axial end faces, an optional central bore, an optional root fillet, and an optional hub behind the large face. Teeth are the Tredgold back-cone equivalent involute; the exact octoid/spherical involute is not modeled. The root fillet is applied in the back-cone construction plane. No web or crown.",
+        Option.Some(features),
+    ).add_layer(shape, "body", color, geom.Transform.identity())
+    if has_hub {
+        let hub_shape = if has_bore {
+            brep.RevolvedProfile.tube(
+                params.hub_diameter_mm, params.bore_diameter_mm, params.hub_length_mm,
+            ).as_shape()
+        } else {
+            brep.RevolvedProfile.cylinder(
+                params.hub_diameter_mm, params.hub_length_mm,
+            ).as_shape()
+        }
+        component = component.add_layer(
+            hub_shape, "hub", color,
+            geom.Transform.from_translation(0.0, 0.0, -params.hub_length_mm),
+        )
+    }
+    let result = with_bevel_connectors(component, params, g, tip_radius)
+    if orient_to_reference && has_hub {
+        Result.Ok { value: result.translate(0.0, 0.0, params.hub_length_mm) }
+    } else {
+        Result.Ok { value: result }
+    }
+}
+
+/// Radial rectangular cutter that opens a parallel keyway through the bore, from
+/// `back_z_mm` to `front_z_mm`.
+fn bevel_keyway_cutter(
+    params: BevelGearParams, back_z_mm: f64, front_z_mm: f64,
+) -> brep.SceneNode {
+    let bore_r = params.bore_diameter_mm / 2.0
+    let floor_r = bore_r + params.keyway_depth_mm
+    let half = params.keyway_width_mm / 2.0
+    let ang = params.keyway_angle_deg * std.f64.PI / 180.0
+    let ux = std.f64.cos(ang)
+    let uy = std.f64.sin(ang)
+    let vx = -uy
+    let vy = ux
+    let outer: Vec<geom.Vec2> = [
+        geom.Vec2 { x: 0.0 * ux + half * vx, y: 0.0 * uy + half * vy },
+        geom.Vec2 { x: 0.0 * ux - half * vx, y: 0.0 * uy - half * vy },
+        geom.Vec2 { x: floor_r * ux - half * vx, y: floor_r * uy - half * vy },
+        geom.Vec2 { x: floor_r * ux + half * vx, y: floor_r * uy + half * vy },
+    ]
+    let height = front_z_mm - back_z_mm + 2.0
+    let profile = sketch.Profile2D.new(sketch.Loop2.polygon(outer)).normalized()
+    brep.Shape.extruded(profile, geom.Plane.XY, height)
+        .with_name("keyway-cutter")
+        .translate(0.0, 0.0, back_z_mm - 1.0)
+}
+
+/// Radial drill that opens the set-screw hole from the hub outside diameter into the bore
+/// at axial position `z_mm`.
+fn bevel_set_screw_cutter(params: BevelGearParams, z_mm: f64) -> brep.SceneNode {
+    let hub_r = params.hub_diameter_mm / 2.0
+    let start_r = hub_r + 1.0
+    let length = start_r + 1.0
+    let ang = params.set_screw_angle_deg * std.f64.PI / 180.0
+    let ux = std.f64.cos(ang)
+    let uy = std.f64.sin(ang)
+    // A +Z cylinder rotated onto +Y and then about Z so its axis points inward along -u,
+    // starting one millimeter outside the hub and ending past the axis.
+    brep.Shape.cylinder(
+        params.set_screw_diameter_mm + params.set_screw_clearance_mm, length,
+    ).with_name("set-screw-hole-cutter")
+        .rotate_x(-90.0)
+        .rotate_z(params.set_screw_angle_deg + 90.0)
+        .translate((start_r - length / 2.0) * ux, (start_r - length / 2.0) * uy, z_mm)
+}
+
+/// Hub as one revolved solid: a cylindrical hub of `hub_length_mm`, followed by a back-cone
+/// conical backing out to the root circle at the gear's back-cone angle (90 - pitch angle).
+/// The axial backing length equals `(root_radius_mm - hub_r) * tan(pitch_angle)`.
+fn bevel_hub_backing_shape(
+    params: BevelGearParams, bore_radius_mm: f64, root_radius_mm: f64,
+) -> brep.Shape {
+    let hub_r = params.hub_diameter_mm / 2.0
+    let setback = (root_radius_mm - hub_r) * std.f64.tan(bevel_pitch_angle_rad(params))
+    let top = params.hub_length_mm + setback
+    if bore_radius_mm > 0.0 {
+        brep.RevolvedProfile.polyline([
+            geom.Vec2 { x: bore_radius_mm, y: 0.0 },
+            geom.Vec2 { x: hub_r, y: 0.0 },
+            geom.Vec2 { x: hub_r, y: params.hub_length_mm },
+            geom.Vec2 { x: root_radius_mm, y: top },
+            geom.Vec2 { x: bore_radius_mm, y: top },
+        ], true).as_shape()
+    } else {
+        brep.RevolvedProfile.polyline([
+            geom.Vec2 { x: 0.0, y: 0.0 },
+            geom.Vec2 { x: hub_r, y: 0.0 },
+            geom.Vec2 { x: hub_r, y: params.hub_length_mm },
+            geom.Vec2 { x: root_radius_mm, y: top },
+            geom.Vec2 { x: 0.0, y: top },
+        ]).as_shape()
+    }
+}
+
+/// Move each tooth's tip-land profile points onto the face (tip) cone: the back row onto
+/// the cone's intersection circle with the back cone, the front row onto the cone at the
+/// front plane. The tip land then coincides with the analytic outer shell.
+fn bevel_snap_tip_land(
+    mut back: Vec<geom.Vec3>, mut front: Vec<geom.Vec3>, tips: Vec<(i64, i64)>,
+    r_tip: f64, z_tip: f64, front_z: f64, front_radius: f64,
+) -> () {
+    for tip_range in tips {
+        let (tip_start, tip_end) = tip_range
+        for i in tip_start..(tip_end + 1) {
+            let idx = i.to_u64()
+            let bp = back[idx]
+            let ba = std.f64.atan2(bp.y, bp.x)
+            back[idx] = geom.Vec3 {
+                x: r_tip * std.f64.cos(ba)
+                y: r_tip * std.f64.sin(ba)
+                z: z_tip
+            }
+            let fp = front[idx]
+            let fa = std.f64.atan2(fp.y, fp.x)
+            front[idx] = geom.Vec3 {
+                x: front_radius * std.f64.cos(fa)
+                y: front_radius * std.f64.sin(fa)
+                z: front_z
+            }
+        }
+    }
+}

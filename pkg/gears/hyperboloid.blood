@@ -1,0 +1,677 @@
+namespace gears
+
+/// Validated request for a skew-axis hyperboloidal involute gear.
+///
+/// A pair of meshing hyperboloidal gears rolls on two tangent one-sheeted hyperboloids of
+/// revolution whose axes are skew by `shaft_angle_deg` at a shortest center distance
+/// `a = r1 + r2`. At `shaft_angle_deg = 0`, the hyperboloids degenerate smoothly into
+/// parallel cylinders (standard spur gears). As `|shaft_angle_deg|` increases, the cylinders
+/// flare into hourglasses whose straight generatrix teeth remain in continuous line contact
+/// across the full face width.
+@derive(Copy, Show)
+pub struct HyperboloidGearParams {
+    pub module_mm: f64
+    pub teeth: u64
+    pub mate_teeth: u64
+    pub shaft_angle_deg: f64
+    pub throat_helix_angle_deg: Option<f64>
+    pub pressure_angle_deg: f64
+    pub contact_length_mm: f64
+    pub axial_offset_mm: f64
+    pub bore_diameter_mm: f64
+    pub backlash_mm: f64
+    pub addendum_factor: f64
+    pub dedendum_factor: f64
+    pub involute_points: u64
+    pub arc_points: u64
+    pub bore_segments: u64
+    pub phase_deg: f64
+}
+
+/// Derived analytical dimensions of a hyperboloidal gear at its throat and flared ends.
+@derive(Copy, Show)
+pub struct HyperboloidGearGeometry {
+    pub module_mm: f64
+    pub transverse_module_mm: f64
+    pub teeth: u64
+    pub pressure_angle_deg: f64
+    pub transverse_pressure_angle_deg: f64
+    pub shaft_angle_deg: f64
+    pub throat_helix_angle_deg: f64
+    pub throat_pitch_radius_mm: f64
+    pub throat_base_radius_mm: f64
+    pub throat_root_radius_mm: f64
+    pub throat_outer_radius_mm: f64
+    pub end_pitch_radius_mm: f64
+    pub end_outer_radius_mm: f64
+    pub axial_length_mm: f64
+    pub z_min_mm: f64
+    pub z_max_mm: f64
+    pub waist_ratio: f64
+}
+
+/// Derived analytical dimensions of a meshing pair of hyperboloidal gears.
+@derive(Copy, Show)
+pub struct HyperboloidGearPairGeometry {
+    pub driver: HyperboloidGearGeometry
+    pub driven: HyperboloidGearGeometry
+    pub center_distance_mm: f64
+    pub shaft_angle_deg: f64
+    pub gear_ratio: f64
+    pub contact_length_mm: f64
+    pub axial_offset_mm: f64
+}
+
+/// Exact rolling-hyperboloid throat helix angle `beta_1` (degrees) for a gear of `teeth`
+/// meshing with a mate of `mate_teeth` at skew shaft angle `shaft_angle_deg`:
+/// `tan(beta_1) = (z_1 * sin(Sigma)) / (z_2 + z_1 * cos(Sigma))`. The mate gear's angle
+/// satisfies `beta_1 + beta_2 = shaft_angle_deg`.
+pub fn hyperboloid_throat_helix_angle_deg(
+    teeth: u64, mate_teeth: u64, shaft_angle_deg: f64,
+) -> f64 {
+    let sigma = shaft_angle_deg * std.f64.PI / 180.0
+    let z1 = teeth.to_f64()
+    let z2 = mate_teeth.to_f64()
+    let num = z1 * std.f64.sin(sigma)
+    let den = z2 + z1 * std.f64.cos(sigma)
+    std.f64.atan2(num, den) * 180.0 / std.f64.PI
+}
+
+/// Validate a hyperboloidal gear request. Arguments follow the `HyperboloidGearParams`
+/// field order; all but `module_mm` and `teeth` have defaults.
+pub fn HyperboloidGearParams.new(
+    module_mm: f64,
+    teeth: u64,
+    mate_teeth: u64 = 0,
+    shaft_angle_deg: f64 = 30.0,
+    throat_helix_angle_deg: Option<f64> = Option.None,
+    pressure_angle_deg: f64 = 20.0,
+    contact_length_mm: f64 = 30.0,
+    axial_offset_mm: f64 = 0.0,
+    bore_diameter_mm: f64 = 0.0,
+    backlash_mm: f64 = 0.05,
+    addendum_factor: f64 = 1.0,
+    dedendum_factor: f64 = 1.25,
+    involute_points: u64 = 6,
+    arc_points: u64 = 3,
+    bore_segments: u64 = 32,
+    phase_deg: f64 = 0.0,
+) -> Result<HyperboloidGearParams, common.SpecError> {
+    match common.require_positive("gear module", module_mm) {
+        Result.Ok { .. } => ()
+        Result.Err { error } => return Result.Err { error }
+    }
+    if teeth < 6 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("gear teeth must be >= 6")
+        }
+    }
+    let resolved_mate = if mate_teeth == 0 { teeth } else { mate_teeth }
+    if resolved_mate < 6 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("mate teeth must be >= 6")
+        }
+    }
+    if shaft_angle_deg <= -120.0 || shaft_angle_deg >= 120.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "shaft angle must be strictly between -120 and 120 degrees",
+            )
+        }
+    }
+    match throat_helix_angle_deg {
+        Option.Some(beta) => if beta <= -70.0 || beta >= 70.0 {
+            return Result.Err {
+                error: common.SpecError.InvalidParameter(
+                    "throat helix angle must be strictly between -70 and 70 degrees",
+                )
+            }
+        }
+        Option.None => ()
+    }
+    match common.require_in_range("pressure angle", pressure_angle_deg, 10.0, 35.0) {
+        Result.Ok { .. } => ()
+        Result.Err { error } => return Result.Err { error }
+    }
+    match common.require_positive("contact length", contact_length_mm) {
+        Result.Ok { .. } => ()
+        Result.Err { error } => return Result.Err { error }
+    }
+    match common.require_non_negative("bore diameter", bore_diameter_mm) {
+        Result.Ok { .. } => ()
+        Result.Err { error } => return Result.Err { error }
+    }
+    match common.require_non_negative("gear backlash", backlash_mm) {
+        Result.Ok { .. } => ()
+        Result.Err { error } => return Result.Err { error }
+    }
+    if backlash_mm >= std.f64.PI * module_mm / 2.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "gear backlash must be below half the normal circular pitch (pi * module / 2)",
+            )
+        }
+    }
+    match common.require_positive("addendum factor", addendum_factor) {
+        Result.Ok { .. } => ()
+        Result.Err { error } => return Result.Err { error }
+    }
+    match common.require_positive("dedendum factor", dedendum_factor) {
+        Result.Ok { .. } => ()
+        Result.Err { error } => return Result.Err { error }
+    }
+    if involute_points < 2 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("involute_points must be >= 2")
+        }
+    }
+    if arc_points < 2 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("arc_points must be >= 2")
+        }
+    }
+    if bore_segments < 8 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("bore_segments must be >= 8")
+        }
+    }
+    let params = HyperboloidGearParams {
+        module_mm
+        teeth
+        mate_teeth: resolved_mate
+        shaft_angle_deg
+        throat_helix_angle_deg
+        pressure_angle_deg
+        contact_length_mm
+        axial_offset_mm
+        bore_diameter_mm
+        backlash_mm
+        addendum_factor
+        dedendum_factor
+        involute_points
+        arc_points
+        bore_segments
+        phase_deg
+    }
+    let g = params.geometry()
+    if g.throat_root_radius_mm <= 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidDimension(
+                "hyperboloid gear throat root radius must be > 0",
+            )
+        }
+    }
+    if bore_diameter_mm > 0.0 &&
+        bore_diameter_mm / 2.0 >= g.throat_root_radius_mm - 0.5 * module_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidDimension(
+                "bore diameter leaves insufficient material beneath the throat tooth roots",
+            )
+        }
+    }
+    Result.Ok { value: params }
+}
+
+/// Throat helix angle in degrees (explicit override or derived from `shaft_angle_deg` and
+/// tooth counts).
+pub fn HyperboloidGearParams.resolved_throat_helix_angle_deg(p: HyperboloidGearParams) -> f64 {
+    match p.throat_helix_angle_deg {
+        Option.Some(beta) => beta
+        Option.None => hyperboloid_throat_helix_angle_deg(
+            p.teeth, p.mate_teeth, p.shaft_angle_deg,
+        )
+    }
+}
+
+/// Radial hourglass scale factor `R(u) / r_throat = sqrt(1 + (u * sin(beta) / r_throat)^2)`
+/// at contact-line parameter `u_mm` (mm from the throat).
+pub fn hyperboloid_section_scale(g: HyperboloidGearGeometry, u_mm: f64) -> f64 {
+    let beta = g.throat_helix_angle_deg * std.f64.PI / 180.0
+    let s = u_mm * std.f64.sin(beta) / g.throat_pitch_radius_mm
+    std.f64.sqrt(1.0 + s * s)
+}
+
+/// Azimuthal twist angle (radians) of the straight contact generatrix on the pitch
+/// hyperboloid at contact-line parameter `u_mm`: `-atan2(u * sin(beta), r_throat)`.
+pub fn hyperboloid_generatrix_twist_rad(g: HyperboloidGearGeometry, u_mm: f64) -> f64 {
+    let beta = g.throat_helix_angle_deg * std.f64.PI / 180.0
+    -std.f64.atan2(u_mm * std.f64.sin(beta), g.throat_pitch_radius_mm)
+}
+
+/// Compute the derived analytical dimensions of the hyperboloidal gear.
+pub fn HyperboloidGearParams.geometry(p: HyperboloidGearParams) -> HyperboloidGearGeometry {
+    let beta_deg = p.resolved_throat_helix_angle_deg()
+    let beta = beta_deg * std.f64.PI / 180.0
+    let cos_b = std.f64.cos(beta)
+    let mt = p.module_mm / cos_b
+    let rp = mt * p.teeth.to_f64() / 2.0
+    let alpha_n = p.pressure_angle_deg * std.f64.PI / 180.0
+    let alpha_t = std.f64.atan(std.f64.tan(alpha_n) / cos_b)
+    let rb = rp * std.f64.cos(alpha_t)
+    let rr = rp - p.dedendum_factor * p.module_mm
+    let ra = rp + p.addendum_factor * p.module_mm
+    let u_min = p.axial_offset_mm - p.contact_length_mm / 2.0
+    let u_max = p.axial_offset_mm + p.contact_length_mm / 2.0
+    let s_min = std.f64.sqrt(
+        1.0 + (u_min * std.f64.sin(beta) / rp) * (u_min * std.f64.sin(beta) / rp),
+    )
+    let s_max = std.f64.sqrt(
+        1.0 + (u_max * std.f64.sin(beta) / rp) * (u_max * std.f64.sin(beta) / rp),
+    )
+    let max_scale = if s_max > s_min { s_max } else { s_min }
+    let z_min_mm = u_min * cos_b
+    let z_max_mm = u_max * cos_b
+    HyperboloidGearGeometry {
+        module_mm: p.module_mm
+        transverse_module_mm: mt
+        teeth: p.teeth
+        pressure_angle_deg: p.pressure_angle_deg
+        transverse_pressure_angle_deg: alpha_t * 180.0 / std.f64.PI
+        shaft_angle_deg: p.shaft_angle_deg
+        throat_helix_angle_deg: beta_deg
+        throat_pitch_radius_mm: rp
+        throat_base_radius_mm: rb
+        throat_root_radius_mm: rr
+        throat_outer_radius_mm: ra
+        end_pitch_radius_mm: rp * max_scale
+        end_outer_radius_mm: ra * max_scale
+        axial_length_mm: z_max_mm - z_min_mm
+        z_min_mm
+        z_max_mm
+        waist_ratio: max_scale
+    }
+}
+
+/// Compact designation string `m<module>-z<teeth>-a<shaft angle>`.
+pub fn HyperboloidGearParams.designation(p: HyperboloidGearParams) -> str {
+    "m${geom.fmt_num(p.module_mm)}-z${p.teeth}-a${geom.fmt_num(p.shaft_angle_deg)}"
+}
+
+/// Exact skew-axis throat center distance `r1 + r2 + offset_mm`.
+pub fn hyperboloid_pair_center_distance(
+    driver: HyperboloidGearParams, driven: HyperboloidGearParams, offset_mm: f64 = 0.0,
+) -> f64 {
+    driver.geometry().throat_pitch_radius_mm +
+        driven.geometry().throat_pitch_radius_mm + offset_mm
+}
+
+/// Validate compatibility between `driver` and `driven` and return the pair's derived
+/// dimensions.
+pub fn hyperboloid_pair_geometry(
+    driver: HyperboloidGearParams, driven: HyperboloidGearParams, offset_mm: f64 = 0.0,
+) -> Result<HyperboloidGearPairGeometry, common.SpecError> {
+    if !common.near(driver.module_mm, driven.module_mm, 1.0e-9) {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "hyperboloid gear pair requires the same normal module",
+            )
+        }
+    }
+    if !common.near(driver.pressure_angle_deg, driven.pressure_angle_deg, 1.0e-9) {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "hyperboloid gear pair requires the same pressure angle",
+            )
+        }
+    }
+    if !common.near(driver.shaft_angle_deg, driven.shaft_angle_deg, 1.0e-9) {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "hyperboloid gear pair requires the same shaft angle",
+            )
+        }
+    }
+    if !common.near(driver.contact_length_mm, driven.contact_length_mm, 1.0e-9) {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "hyperboloid gear pair requires the same contact length",
+            )
+        }
+    }
+    if !common.near(driver.axial_offset_mm, driven.axial_offset_mm, 1.0e-9) {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "hyperboloid gear pair requires the same axial offset",
+            )
+        }
+    }
+    let dg = driver.geometry()
+    let mg = driven.geometry()
+    let beta_sum = dg.throat_helix_angle_deg + mg.throat_helix_angle_deg
+    if !common.near(beta_sum, driver.shaft_angle_deg, 1.0e-6) {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "hyperboloid gear pair requires driver and driven throat helix angles to sum to shaft_angle_deg",
+            )
+        }
+    }
+    Result.Ok {
+        value: HyperboloidGearPairGeometry {
+            driver: dg
+            driven: mg
+            center_distance_mm: dg.throat_pitch_radius_mm +
+                mg.throat_pitch_radius_mm + offset_mm
+            shaft_angle_deg: driver.shaft_angle_deg
+            gear_ratio: driven.teeth.to_f64() / driver.teeth.to_f64()
+            contact_length_mm: driver.contact_length_mm
+            axial_offset_mm: driver.axial_offset_mm
+        }
+    }
+}
+
+/// Closed CCW involute tooth outline at the throat (z = 0) using normal-module
+/// addendum/dedendum and transverse pressure angle `alpha_t`. One tooth is centered on `+X`
+/// when `phase_deg = 0`.
+fn hyperboloid_throat_outline(
+    params: HyperboloidGearParams, g: HyperboloidGearGeometry,
+) -> Vec<geom.Vec2> {
+    let n = params.teeth.to_f64()
+    let rb = g.throat_base_radius_mm
+    let rp = g.throat_pitch_radius_mm
+    let rr = g.throat_root_radius_mm
+    let ra = g.throat_outer_radius_mm
+    let beta = g.throat_helix_angle_deg * std.f64.PI / 180.0
+    let backlash_t = params.backlash_mm / std.f64.cos(beta)
+    let backlash_angle = backlash_t / (2.0 * rp)
+    let pitch_point = involute_xy(rb, involute_theta(rb, rp))
+    let face_angle = std.f64.atan2(pitch_point.y, pitch_point.x)
+    let center_angle = std.f64.PI / (2.0 * n) + face_angle - backlash_angle
+    let start_angle = involute_theta(rb, if rr > rb { rr } else { rb })
+    let stop_angle = involute_theta(rb, ra)
+    let inv_pts = params.involute_points
+    let arcs = params.arc_points
+    let d_theta = (stop_angle - start_angle) / inv_pts.to_f64()
+    // Build one tooth profile symmetric about +X.
+    let inv: Vec<geom.Vec2> = []
+    if rr < rb {
+        inv.push(rotate_xy(geom.Vec2 { x: rr, y: 0.0 }, -center_angle))
+    }
+    let angle = start_angle
+    for _i in 0..(inv_pts + 1) {
+        inv.push(rotate_xy(involute_xy(rb, angle), -center_angle))
+        angle += d_theta
+    }
+    let num_facets = inv.len()
+    let arc_tip = inv[num_facets - 1]
+    let arc_tip_angle = std.f64.abs(std.f64.atan2(arc_tip.y, arc_tip.x))
+    for i in 1..arcs {
+        let a = -arc_tip_angle + 2.0 * arc_tip_angle * i.to_f64() / arcs.to_f64()
+        inv.push(geom.Vec2 { x: ra * std.f64.cos(a), y: ra * std.f64.sin(a) })
+    }
+    for i in 0..num_facets {
+        let pt = inv[num_facets - 1 - i]
+        inv.push(geom.Vec2 { x: pt.x, y: -pt.y })
+    }
+    let root_start = std.f64.atan2(inv[inv.len() - 1].y, inv[inv.len() - 1].x)
+    let two_pi = 2.0 * std.f64.PI
+    let next_root = two_pi / n - root_start
+    for i in 1..arcs {
+        let a = root_start + (next_root - root_start) * i.to_f64() / arcs.to_f64()
+        inv.push(geom.Vec2 { x: rr * std.f64.cos(a), y: rr * std.f64.sin(a) })
+    }
+    // Replicate around the circle with optional clocking `phase_deg`.
+    let phase_rad = params.phase_deg * std.f64.PI / 180.0
+    let outline: Vec<geom.Vec2> = []
+    for t in 0..params.teeth {
+        let rot = phase_rad + two_pi * t.to_f64() / n
+        for pt in inv {
+            outline.push(rotate_xy(pt, rot))
+        }
+    }
+    let cleaned = clean_polygon(outline, 1.0e-12)
+    if sketch.polygon_area_2d(cleaned) < 0.0 {
+        let reversed: Vec<geom.Vec2> = []
+        for i in 0..cleaned.len() {
+            reversed.push(cleaned[cleaned.len() - 1 - i])
+        }
+        reversed
+    } else {
+        cleaned
+    }
+}
+
+/// Clockwise circular bore loop (opposite to the CCW outer profile) for `SweptProfile`.
+fn hyperboloid_bore_loop(radius_mm: f64, segments: u64) -> Vec<geom.Vec2> {
+    let two_pi = 2.0 * std.f64.PI
+    let pts: Vec<geom.Vec2> = []
+    for i in 0..segments {
+        let a = -two_pi * i.to_f64() / segments.to_f64()
+        pts.push(geom.Vec2 { x: radius_mm * std.f64.cos(a), y: radius_mm * std.f64.sin(a) })
+    }
+    pts
+}
+
+/// Map a 2D XY loop `(x, y)` into the `SweptProfile` local frame `(x, -y, 0)` so that with
+/// `tangent = (0, 0, 1)` and `normal = (sin(theta), -cos(theta), 0)` the swept vertex lands
+/// at the exact CCW rotation `(x cos(theta) - y sin(theta), x sin(theta) + y cos(theta))`.
+fn hyperboloid_sweep_profile_points(pts: Vec<geom.Vec2>) -> Vec<geom.Vec3> {
+    let out: Vec<geom.Vec3> = []
+    for pt in pts {
+        out.push(geom.Vec3 { x: pt.x, y: -pt.y, z: 0.0 })
+    }
+    out
+}
+
+/// Build the `SweepPath` and per-station `scales` for a hyperboloidal gear.
+fn hyperboloid_sweep_data(
+    params: HyperboloidGearParams, g: HyperboloidGearGeometry,
+) -> (brep.SweepPath, Vec<f64>) {
+    let u_min = params.axial_offset_mm - params.contact_length_mm / 2.0
+    let beta = g.throat_helix_angle_deg * std.f64.PI / 180.0
+    let cos_b = std.f64.cos(beta)
+    let u_end_abs = std.f64.abs(u_min)
+    let u_end_next = std.f64.abs(u_min + params.contact_length_mm)
+    let u_end_max = if u_end_abs > u_end_next { u_end_abs } else { u_end_next }
+    let total_gen_deg = 2.0 *
+        std.f64.atan2(u_end_max * std.f64.abs(std.f64.sin(beta)), g.throat_pitch_radius_mm) *
+        180.0 / std.f64.PI
+    let twist_steps = std.f64.ceil(total_gen_deg / 6.0).to_i64()
+    let min_steps = if std.f64.abs(g.throat_helix_angle_deg) > 1.0e-6 { 12 } else { 2 }
+    let total = if twist_steps > min_steps { twist_steps } else { min_steps }
+    let points: Vec<geom.Vec3> = []
+    let normals: Vec<geom.Vec3> = []
+    let tangents: Vec<geom.Vec3> = []
+    let scales: Vec<f64> = []
+    for i in 0..(total + 1) {
+        let u = u_min + params.contact_length_mm * i.to_f64() / total.to_f64()
+        let z = u * cos_b
+        let scale = hyperboloid_section_scale(g, u)
+        let twist = hyperboloid_generatrix_twist_rad(g, u)
+        points.push(geom.Vec3 { x: 0.0, y: 0.0, z })
+        normals.push(geom.Vec3 { x: std.f64.sin(twist), y: -std.f64.cos(twist), z: 0.0 })
+        tangents.push(geom.Vec3.unit_z())
+        scales.push(scale)
+    }
+    (brep.SweepPath.new(points, normals, tangents), scales)
+}
+
+/// Build a parametric skew-axis hyperboloidal gear component.
+///
+/// The gear axis lies along `+Z`, with the hyperboloid throat at `z = 0` and the body
+/// spanning `[geom.z_min_mm, geom.z_max_mm]`. When `smooth` is true (the default), the
+/// tooth flanks and root/tip lands are emitted as smooth ruled cubic B-spline surfaces; the
+/// optional central bore stays a straight unscaled cylinder.
+pub fn hyperboloid_gear(
+    params: HyperboloidGearParams,
+    detail: cad.DetailLevel = cad.DetailLevel.Detailed,
+    color: geom.Rgb = geom.Rgb.orange(),
+    smooth: bool = true,
+) -> Result<step_common.Component, common.SpecError> {
+    let hg = params.geometry()
+    let policy = cad.DetailPolicy.for_level(detail)
+    let outline = hyperboloid_throat_outline(params, hg)
+    let holes: Vec<Vec<geom.Vec3>> = if params.bore_diameter_mm > 0.0 {
+        [
+            hyperboloid_sweep_profile_points(hyperboloid_bore_loop(
+                params.bore_diameter_mm / 2.0, params.bore_segments,
+            )),
+        ]
+    } else {
+        []
+    }
+    let (path, scales) = hyperboloid_sweep_data(params, hg)
+    let profile = brep.SweepProfile.new(
+        hyperboloid_sweep_profile_points(outline),
+        geom.Vec3.zero(), holes, geom.Vec3.unit_z(), geom.Vec3.unit_x(),
+    )
+    let body = brep.SweptProfile.new(
+        path, profile, true, true, true, [], false, false, smooth, false, [], Option.None,
+        scales, [],
+    ).as_shape()
+    let name = "hyperboloid-gear-${params.designation()}"
+    let features = step_common.FeatureRecord.new(
+        ["body", "hyperboloid-pitch-envelope", "involute-tooth-envelope"],
+        [
+            step_common.Approximation.new(
+                "involute-flank", step_common.ApproximationKind.PolylineArc,
+                step_common.chord_deviation(
+                    hg.end_outer_radius_mm, params.involute_points.to_i64(),
+                ),
+                "involute_points=${params.involute_points} (upper bound)",
+            ),
+            step_common.Approximation.new(
+                "tip-and-root-arc", step_common.ApproximationKind.PolylineArc,
+                step_common.chord_deviation(hg.end_outer_radius_mm, params.arc_points.to_i64()),
+                "arc_points=${params.arc_points} (upper bound)",
+            ),
+        ],
+        [
+            step_common.Omission.new("hub", "no hub or web is modeled"),
+            step_common.Omission.new(
+                "keyway", "not modeled; represent it with an evaluated cut",
+            ),
+        ],
+    )
+    if params.bore_diameter_mm > 0.0 {
+        features = features
+            .add_modeled("bore")
+            .add_approximated(step_common.Approximation.new(
+                "straight-bore", step_common.ApproximationKind.PolylineArc,
+                step_common.chord_deviation(
+                    params.bore_diameter_mm / 2.0, params.bore_segments.to_i64(),
+                ),
+                "bore_segments=${params.bore_segments}",
+            ))
+    } else {
+        features = features.add_omitted(
+            step_common.Omission.new("bore", "bore_diameter_mm = 0 (solid body)"),
+        )
+    }
+    let _ = policy
+    let metadata = step_common.Metadata.new(
+        "Hyperboloid gear ${params.designation()}",
+        "ISO 21771 / skew-axis rolling hyperboloids",
+        "external hyperboloidal involute gear",
+        params.designation(),
+        Option.None,
+        Option.None,
+        "Normal module ${geom.fmt_num(params.module_mm)} mm, ${params.teeth} teeth, shaft angle ${geom.fmt_num(params.shaft_angle_deg)} deg, throat helix ${geom.fmt_num(hg.throat_helix_angle_deg)} deg, waist ratio ${geom.fmt_num(hg.waist_ratio)}.",
+    )
+    let comp = step_common.Component.new(
+        name, metadata, "Parametric skew-axis hyperboloidal involute gear.",
+        Option.Some(features),
+    ).add_layer(body, "body", color, geom.Transform.identity())
+    // Attach contact-plane mate connectors.
+    let beta = hg.throat_helix_angle_deg * std.f64.PI / 180.0
+    let comp = comp
+        .with_connector_unchecked(
+            common.MateConnector.new("bottom-face")
+                .with_placement(geom.Transform.from_translation(0.0, 0.0, hg.z_min_mm))
+                .with_axis(geom.Vec3 { x: 0.0, y: 0.0, z: -1.0 })
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(2.0 * hg.end_outer_radius_mm)
+                .with_description("bottom planar end face of the gear"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("top-face")
+                .with_placement(geom.Transform.from_translation(0.0, 0.0, hg.z_max_mm))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(2.0 * hg.end_outer_radius_mm)
+                .with_description("top planar end face of the gear"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("throat-datum")
+                .with_placement(geom.Transform.from_translation(0.0, 0.0, 0.0))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.Datum)
+                .with_diameter(2.0 * hg.throat_pitch_radius_mm)
+                .with_description("hyperboloid throat pitch circle datum at z = 0"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("pitch-generatrix")
+                .with_placement(geom.Transform.from_translation(
+                    hg.throat_pitch_radius_mm, 0.0, 0.0,
+                ))
+                .with_axis(geom.Vec3 {
+                    x: 0.0, y: -std.f64.sin(beta), z: std.f64.cos(beta),
+                })
+                .with_kind(common.MateKind.Datum)
+                .with_diameter(params.contact_length_mm)
+                .with_description(
+                    "straight contact generatrix line tangent to the pitch hyperboloid at the throat",
+                ),
+        )
+    if params.bore_diameter_mm > 0.0 {
+        comp = comp.with_connector_unchecked(
+            common.MateConnector.new("bore")
+                .with_placement(geom.Transform.from_translation(0.0, 0.0, hg.z_min_mm))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.CylindricalBore)
+                .with_gender(common.MateGender.Female)
+                .with_diameter(params.bore_diameter_mm)
+                .with_depth(hg.axial_length_mm)
+                .with_description("straight unscaled central shaft bore, entered from bottom-face"),
+        )
+    }
+    Result.Ok { value: comp }
+}
+
+/// Build a meshing pair of skew-axis hyperboloidal gears as an assembly.
+///
+/// The driver gear sits at the origin with its axis along `+Z` and one tooth centered on
+/// `+X` at the throat. The driven gear is placed at `(center_distance, 0, 0)` with its axis
+/// tilted by `shaft_angle_deg` around `+X` and clocked by `180 + 180 / driven.teeth`
+/// degrees around its own axis so a tooth space faces the driver's throat tooth.
+pub fn hyperboloid_gear_pair(
+    driver: HyperboloidGearParams,
+    driven: HyperboloidGearParams,
+    offset_mm: f64 = 0.0,
+    detail: cad.DetailLevel = cad.DetailLevel.Detailed,
+    smooth: bool = true,
+    driver_color: geom.Rgb = geom.Rgb.orange(),
+    driven_color: geom.Rgb = geom.Rgb.blue(),
+) -> Result<assemblies.Assembly, common.SpecError> {
+    let pair_geom = match hyperboloid_pair_geometry(driver, driven, offset_mm) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let driver_comp = match hyperboloid_gear(driver, detail, driver_color, smooth) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    // Bake the driven gear's local Z clocking into its profile so its assembly placement is
+    // a pure X-axis tilt plus X translation.
+    let driven_clocked = HyperboloidGearParams {
+        phase_deg: driven.phase_deg + 180.0 + 180.0 / driven.teeth.to_f64(),
+        ..driven
+    }
+    let driven_comp = match hyperboloid_gear(driven_clocked, detail, driven_color, smooth) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let name = "hyperboloid-pair-${driver.designation()}-${driven.designation()}"
+    Result.Ok {
+        value: assemblies.Assembly.new(
+            name,
+            "Skew-axis hyperboloidal gear pair at center distance ${geom.fmt_num(pair_geom.center_distance_mm)} mm and shaft angle ${geom.fmt_num(pair_geom.shaft_angle_deg)} deg.",
+            "",
+        ).add(driver_comp, geom.Transform.identity(), "driver")
+            .add(
+                driven_comp,
+                geom.Transform.from_rotation_x_deg(pair_geom.shaft_angle_deg)
+                    .with_translation(pair_geom.center_distance_mm, 0.0, 0.0),
+                "driven",
+            )
+    }
+}

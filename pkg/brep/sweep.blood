@@ -431,14 +431,24 @@ pub fn BevelGearBody.bounding_box(b: BevelGearBody) -> (f64, f64, f64, f64, f64,
 }
 
 /// Kernel equivalent: loft from the front profile to the back profile (degree 3 when
-/// `smooth`), then subtract an analytic circular bore between the root and front planes. The
-/// nominal compiler's cone-ended tooth caps and front chamfer are represented by the loft
-/// between the supplied back and front profiles; `chamfer_mm` is validated but not cut.
+/// `smooth`), then subtract an analytic circular bore between the root and front planes.
+/// The kernel loft caps require planar sections, so the back and front loops are projected
+/// onto the root and front planes; the cone-ended tooth caps and front chamfer are
+/// represented by the loft between the supplied profiles and `chamfer_mm` is validated but
+/// not cut.
 pub fn BevelGearBody.as_shape(b: BevelGearBody) -> Shape {
     if !b.validate() {
         return shapes_zero_box()
     }
-    let sections: Vec<Vec<geom.Vec3>> = [b.front.clone(), b.back.clone()]
+    let back_flat: Vec<geom.Vec3> = []
+    for p in b.back {
+        back_flat.push(geom.Vec3 { x: p.x, y: p.y, z: b.root_z_mm })
+    }
+    let front_flat: Vec<geom.Vec3> = []
+    for p in b.front {
+        front_flat.push(geom.Vec3 { x: p.x, y: p.y, z: b.front_z_mm })
+    }
+    let sections: Vec<Vec<geom.Vec3>> = [front_flat, back_flat]
     let deg = if b.smooth { 3 } else { 1 }
     let acc = Shape.lofted_3d(sections, deg).to_node().with_name("bevel")
     if b.bore_radius_mm > 0.0 {

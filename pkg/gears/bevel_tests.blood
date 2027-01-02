@@ -1,0 +1,979 @@
+namespace gears
+
+fn bv_close(actual: f64, expected: f64, tol: f64) -> () {
+    if !(std.f64.abs(actual - expected) <= tol) {
+        assert false
+    }
+}
+
+fn bv_close_rel(actual: f64, expected: f64, rel: f64) -> () {
+    let denom = if std.f64.abs(expected) > 1.0e-12 { std.f64.abs(expected) } else { 1.0 }
+    bv_close(actual, expected, denom * rel)
+}
+
+fn bv_count(haystack: str, needle: str) -> u64 {
+    haystack.split(needle).len() - 1
+}
+
+fn bv_p2040(bore: f64 = 0.0) -> BevelGearParams {
+    match BevelGearParams.new(2.0, 20, 40, 90.0, Option.None, 20.0, 10.0, bore) {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            BevelGearParams {
+                module_mm: 2.0, teeth: 20, mate_teeth: 40, shaft_angle_deg: 90.0,
+                pitch_angle_deg: Option.None, pressure_angle_deg: 20.0, face_width_mm: 10.0,
+                bore_diameter_mm: bore, backlash_mm: 0.0, addendum_factor: 1.0,
+                dedendum_factor: 1.25, involute_points: 12, arc_points: 8,
+                root_fillet_radius_mm: 0.0, fillet_segments: 4, tip_chamfer_mm: 0.0,
+                hub_diameter_mm: 0.0, hub_length_mm: 0.0, keyway_width_mm: 0.0,
+                keyway_depth_mm: 0.0, keyway_angle_deg: 90.0, set_screw_diameter_mm: 0.0,
+                set_screw_angle_deg: 180.0, set_screw_offset_mm: Option.None,
+                edge_chamfer_mm: 0.0, end_chamfer_mm: 0.0, tip_land_radius_mm: 0.0,
+                od_radius_mm: 0.0, front_recess_z_mm: Option.None,
+                front_recess_radius_mm: 0.0, tooth_phase_deg: 0.0,
+                set_screw_clearance_mm: 0.0, chamfer_hub_outer: true, profile_shift: 0.0,
+                flank_arc_radius_mm: 0.0, tip_cone_trim: false,
+                end_face: BevelEndFace.Flat,
+            }
+        }
+    }
+}
+
+fn bv_40_20(bore: f64 = 0.0) -> BevelGearParams {
+    match BevelGearParams.new(2.0, 40, 20, 90.0, Option.None, 20.0, 10.0, bore) {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            bv_p2040(bore)
+        }
+    }
+}
+
+fn bv_outline_for(params: BevelGearParams) -> Vec<geom.Vec2> {
+    let g = params.geometry()
+    match bevel_outline(params, g) {
+        Result.Ok { value } => value.0
+        Result.Err { .. } => {
+            assert false
+            []
+        }
+    }
+}
+
+fn bv_max_radius(points: Vec<geom.Vec2>) -> f64 {
+    let r = 0.0
+    for p in points {
+        let d = std.f64.sqrt(p.x * p.x + p.y * p.y)
+        if d > r {
+            r = d
+        }
+    }
+    r
+}
+
+fn bv_min_radius(points: Vec<geom.Vec2>) -> f64 {
+    let r = 1.0e300
+    for p in points {
+        let d = std.f64.sqrt(p.x * p.x + p.y * p.y)
+        if d < r {
+            r = d
+        }
+    }
+    r
+}
+
+fn bv_fraction(x: f64) -> f64 { x - std.f64.floor(x) }
+
+fn bv_volume(shape: brep.Shape) -> f64 needs { kernel.Solidcore } {
+    match shape.analysis_volume() {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            0.0
+        }
+    }
+}
+
+fn bv_component(result: Result<step_common.Component, common.SpecError>) -> step_common.Component {
+    match result {
+        Result.Ok { value } => value.clone()
+        Result.Err { .. } => {
+            assert false
+            step_common.Component.new("failed", step_common.Metadata.new("FAILED"))
+        }
+    }
+}
+
+fn bv_has_connector(part: step_common.Component, name: str) -> bool {
+    match part.connector(name) {
+        Result.Ok { .. } => true
+        Result.Err { .. } => false
+    }
+}
+
+test "bevel geometry follows standard straight-bevel formulas" {
+    let params = bv_p2040()
+    let g = params.geometry()
+    let delta = std.f64.atan(20.0 / 40.0)
+    let delta_deg = delta * 180.0 / std.f64.PI
+    bv_close(g.pitch_angle_deg, delta_deg, 1.0e-9)
+    bv_close(g.pitch_radius_mm, 20.0, 1.0e-12)
+    let cone = 20.0 / std.f64.sin(delta)
+    bv_close_rel(g.cone_distance_mm, cone, 1.0e-12)
+    bv_close_rel(g.apex_distance_mm, cone * std.f64.cos(delta), 1.0e-12)
+    bv_close_rel(g.virtual_pitch_radius_mm, 20.0 / std.f64.cos(delta), 1.0e-12)
+    bv_close_rel(g.virtual_teeth, 20.0 / std.f64.cos(delta), 1.0e-12)
+    let face = delta + std.f64.atan(2.0 / cone)
+    let root = delta - std.f64.atan(2.5 / cone)
+    bv_close(g.face_cone_angle_deg, face * 180.0 / std.f64.PI, 1.0e-9)
+    bv_close(g.root_cone_angle_deg, root * 180.0 / std.f64.PI, 1.0e-9)
+    bv_close_rel(g.axial_face_width_mm, 10.0 * std.f64.cos(delta), 1.0e-12)
+    bv_close_rel(g.small_end_scale, (cone - 10.0) / cone, 1.0e-12)
+}
+
+test "bevel geometry handles a miter pair and a non-right shaft angle" {
+    let miter = match BevelGearParams.new(2.0, 20, 20, 90.0, Option.None, 20.0, 8.0) {
+        Result.Ok { value } => value
+        Result.Err { .. } => { assert false; bv_p2040() }
+    }
+    bv_close(miter.geometry().pitch_angle_deg, 45.0, 1.0e-9)
+    let angled = match BevelGearParams.new(2.0, 20, 40, 120.0) {
+        Result.Ok { value } => value
+        Result.Err { .. } => { assert false; bv_p2040() }
+    }
+    bv_close(angled.geometry().pitch_angle_deg, 30.0, 1.0e-9)
+    let standalone = match
+        BevelGearParams.new(2.0, 16, 0, 90.0, Option.Some(30.0), 20.0, 8.0) {
+        Result.Ok { value } => value
+        Result.Err { .. } => { assert false; bv_p2040() }
+    }
+    bv_close(standalone.geometry().pitch_angle_deg, 30.0, 1.0e-12)
+    // A standalone gear ignores the shaft angle.
+    let ignored_shaft = match
+        BevelGearParams.new(2.0, 16, 0, 0.0, Option.Some(30.0), 20.0, 8.0) {
+        Result.Ok { value } => value
+        Result.Err { .. } => { assert false; bv_p2040() }
+    }
+    bv_close(ignored_shaft.geometry().pitch_angle_deg, 30.0, 1.0e-12)
+}
+
+test "bevel tooth sector projects the pitch point and cone extents exactly" {
+    let params = bv_p2040()
+    let g = params.geometry()
+    let empty_sector: Vec<geom.Vec2> = []
+    let (sector, _gap_pts, _gap_dev) = match bevel_tooth_sector(params, g) {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            let bad: (Vec<geom.Vec2>, u64, f64) = (empty_sector.clone(), 0u64, 0.0)
+            bad
+        }
+    }
+    let pitch = bevel_project_sector(g, [geom.Vec2 { x: g.virtual_pitch_radius_mm, y: 0.0 }])[0]
+    bv_close_rel(pitch.x, g.pitch_radius_mm, 1.0e-12)
+    bv_close(pitch.y, 0.0, 1.0e-12)
+    let outline = bv_outline_for(params)
+    let tip = g.apex_distance_mm *
+        std.f64.tan(g.face_cone_angle_deg * std.f64.PI / 180.0)
+    bv_close_rel(bv_max_radius(outline), tip, 1.0e-12)
+    let root = g.apex_distance_mm *
+        std.f64.tan(g.root_cone_angle_deg * std.f64.PI / 180.0)
+    assert bv_min_radius(outline) >= root - 1.0e-9
+    assert bv_min_radius(outline) <= root + 0.05
+    assert sketch.polygon_area_2d(outline) > 0.0
+    assert outline.len() == g.teeth * (sector.len() - 1)
+}
+
+test "bevel gear builds a watertight single-layer component" {
+    provide { kernel.Solidcore } {
+        let params = bv_p2040()
+        let component = bv_component(bevel_gear(params))
+        let layers = component.layers()
+        assert layers.len() == 1
+        let g = params.geometry()
+        let outline = bv_outline_for(params)
+        let area = sketch.polygon_area_2d(outline)
+        let h = g.axial_face_width_mm
+        let k = g.small_end_scale
+        let volume = bv_volume(layers[0].shape)
+        bv_close_rel(volume, area * h * (1.0 + k + k * k) / 3.0, 1.0e-6)
+        let tip = g.apex_distance_mm *
+            std.f64.tan(g.face_cone_angle_deg * std.f64.PI / 180.0)
+        let (x0, x1, y0, y1, z0, z1) = layers[0].shape.bounding_box()
+        bv_close_rel(x0, -tip, 1.0e-6)
+        bv_close_rel(x1, tip, 1.0e-6)
+        bv_close_rel(y0, -tip, 1.0e-6)
+        bv_close_rel(y1, tip, 1.0e-6)
+        bv_close(z0, 0.0, 1.0e-12)
+        bv_close_rel(z1, h, 1.0e-12)
+        let inventory = layers[0].shape.surface_inventory()
+        assert inventory.plane == 2 + outline.len()
+        assert inventory.cylinder == 0
+        assert inventory.cone == 0
+        assert inventory.bspline == 0
+        let step = component.to_step(true)?
+        assert !step.contains("B_SPLINE_SURFACE")
+        assert !step.contains("CONICAL_SURFACE(")
+        assert bv_count(step, "CYLINDRICAL_SURFACE(") == 0
+    }
+}
+
+test "bevel gear bore stays analytic and does not scale" {
+    provide { kernel.Solidcore } {
+        let params = bv_p2040(6.0)
+        let component = bv_component(bevel_gear(params))
+        let g = params.geometry()
+        let outline = bv_outline_for(params)
+        let area = sketch.polygon_area_2d(outline)
+        let h = g.axial_face_width_mm
+        let k = g.small_end_scale
+        let volume = bv_volume(component.layers()[0].shape)
+        let expected = area * h * (1.0 + k + k * k) / 3.0 - std.f64.PI * 9.0 * h
+        bv_close_rel(volume, expected, 1.0e-6)
+        let inventory = component.layers()[0].shape.surface_inventory()
+        assert inventory.cylinder == 1
+        let step = component.to_step(true)?
+        assert bv_count(step, "CYLINDRICAL_SURFACE(") == 1
+        assert bv_count(step, "CIRCLE(") >= 2
+    }
+}
+
+test "bevel gear connectors describe the faces, bore, and apex" {
+    provide { kernel.Solidcore } {
+        let params = bv_p2040(6.0)
+        let component = bv_component(bevel_gear(params))
+        assert component.connectors().len() == 5
+        for name in [
+            "bore", "reference-plane", "front-face", "pitch-apex", "reference-circle",
+        ] {
+            assert bv_has_connector(component, name)
+        }
+        let bore = match component.connector("bore") {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        assert bore.kind == common.MateKind.CylindricalBore
+        assert bore.gender == common.MateGender.Female
+        let apex = match component.connector("pitch-apex") {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        assert apex.kind == common.MateKind.Datum
+        let face = match component.connector("reference-plane") {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        assert face.kind == common.MateKind.PlaneFace
+    }
+}
+
+test "bevel gear rejects invalid requests" {
+    assert BevelGearParams.new(2.0, 5, 40).is_err()
+    assert BevelGearParams.new(2.0, 20, 40, 90.0, Option.None, 20.0, 20.0).is_err()
+    assert BevelGearParams.new(2.0, 20, 40, 90.0, Option.Some(30.0)).is_err()
+    assert BevelGearParams.new(2.0, 20).is_err()
+    assert BevelGearParams.new(2.0, 20, 40, 90.0, Option.None, 20.0, 10.0, 200.0).is_err()
+    assert BevelGearParams.new(2.0, 20, 40, 90.0, Option.None, 40.0).is_err()
+}
+
+fn bv_check_contact(
+    pair: assemblies.Assembly, driver: BevelGearParams, driven: BevelGearParams,
+) -> () {
+    let items = pair.items()
+    if items.len() != 2 {
+        assert false
+        return
+    }
+    let g1 = driver.geometry()
+    let g2 = driven.geometry()
+    let apex1 = items[0].placement.apply_point(
+        geom.Vec3 { x: 0.0, y: 0.0, z: g1.apex_distance_mm },
+    )
+    let apex2 = items[1].placement.apply_point(
+        geom.Vec3 { x: 0.0, y: 0.0, z: g2.apex_distance_mm },
+    )
+    for apex in [apex1, apex2] {
+        bv_close(apex.x, 0.0, 1.0e-9)
+        bv_close(apex.y, 0.0, 1.0e-9)
+        bv_close(apex.z, 0.0, 1.0e-9)
+    }
+    let a1 = items[0].placement.apply_dir(geom.Vec3.unit_z())
+    let a2 = items[1].placement.apply_dir(geom.Vec3.unit_z())
+    bv_close(a1.x, 0.0, 1.0e-12)
+    bv_close(a1.y, 0.0, 1.0e-12)
+    bv_close(a1.z, 1.0, 1.0e-12)
+    let dot = a1.x * a2.x + a1.y * a2.y + a1.z * a2.z
+    bv_close(dot, std.f64.cos(driver.shaft_angle_deg * std.f64.PI / 180.0), 1.0e-9)
+    let delta1 = g1.pitch_angle_deg * std.f64.PI / 180.0
+    let radius = g1.cone_distance_mm
+    let p_out = geom.Vec3 {
+        x: radius * std.f64.sin(delta1),
+        y: 0.0,
+        z: -radius * std.f64.cos(delta1)
+    }
+    let l1 = items[0].placement.inverse().apply_point(p_out)
+    bv_close(l1.x, g1.pitch_radius_mm, 1.0e-9)
+    bv_close(l1.y, 0.0, 1.0e-9)
+    bv_close(l1.z, 0.0, 1.0e-9)
+    let l2 = items[1].placement.inverse().apply_point(p_out)
+    let r2 = std.f64.sqrt(l2.x * l2.x + l2.y * l2.y)
+    bv_close(r2, g2.pitch_radius_mm, 1.0e-9)
+    bv_close(l2.z, 0.0, 1.0e-9)
+    let pitch2 = 2.0 * std.f64.PI / driven.teeth.to_f64()
+    let space = std.f64.PI / driven.teeth.to_f64()
+    let az = std.f64.atan2(l2.y, l2.x)
+    let frac = bv_fraction((az - space) / pitch2)
+    assert frac < 1.0e-9 || frac > 1.0 - 1.0e-9
+}
+
+test "bevel pair shares the apex and phases a space onto the contact" {
+    provide { kernel.Solidcore } {
+        let driver = bv_p2040()
+        let driven = bv_40_20()
+        let pair = match bevel_gear_pair(driver, driven) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        bv_check_contact(pair, driver, driven)
+    }
+}
+
+test "bevel pair phases an odd driven tooth count" {
+    provide { kernel.Solidcore } {
+        let driver = match BevelGearParams.new(2.0, 20, 41) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        let driven = match BevelGearParams.new(2.0, 41, 20) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        let pair = match bevel_gear_pair(driver, driven) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        bv_check_contact(pair, driver, driven)
+    }
+}
+
+fn bv_local_inside(
+    params: BevelGearParams, g: BevelGearGeometry, outline: Vec<geom.Vec2>, p: geom.Vec3,
+) -> bool {
+    if p.z < 0.0 || p.z > g.axial_face_width_mm {
+        return false
+    }
+    let s = (g.apex_distance_mm - p.z) / g.apex_distance_mm
+    if s <= 0.0 {
+        return false
+    }
+    let q = geom.Vec2 { x: p.x / s, y: p.y / s }
+    if !sketch.is_point_in_polygon(q, outline) {
+        return false
+    }
+    if params.bore_diameter_mm <= 0.0 {
+        return true
+    }
+    let rb = params.bore_diameter_mm / 2.0
+    p.x * p.x + p.y * p.y > rb * rb
+}
+
+/// Count sampled surface points of each gear, moved 0.001 mm into its material, that lie
+/// inside the other gear. A zero count is an interference sanity check, not a contact
+/// solve.
+fn bv_interference(
+    pair: assemblies.Assembly, driver: BevelGearParams, driven: BevelGearParams,
+) -> u64 {
+    let items = pair.items()
+    let placements: Vec<geom.Transform> = [items[0].placement, items[1].placement]
+    let params: Vec<BevelGearParams> = [driver, driven]
+    let geoms: Vec<BevelGearGeometry> = [driver.geometry(), driven.geometry()]
+    let outlines: Vec<Vec<geom.Vec2>> = [bv_outline_for(driver), bv_outline_for(driven)]
+    let hits = 0u64
+    for which in 0..2 {
+        let hg = geoms[which]
+        let ho = outlines[which]
+        let hp = placements[which]
+        let other = params[1 - which]
+        let og = geoms[1 - which]
+        let oo = outlines[1 - which]
+        let inv_other = placements[1 - which].inverse()
+        let n = ho.len()
+        let z_levels = 5u64
+        for k in 0..z_levels {
+            let z = hg.axial_face_width_mm * (k.to_f64() + 0.5) / z_levels.to_f64()
+            let s = (hg.apex_distance_mm - z) / hg.apex_distance_mm
+            let i = 0u64
+            while i < n {
+                let pt = ho[i]
+                let r = std.f64.sqrt(pt.x * pt.x + pt.y * pt.y)
+                let shrink = if r > 0.0 { (r - 1.0e-3) / r } else { 1.0 }
+                let world = hp.apply_point(
+                    geom.Vec3 { x: s * pt.x * shrink, y: s * pt.y * shrink, z },
+                )
+                if bv_local_inside(other, og, oo, inv_other.apply_point(world)) {
+                    hits += 1
+                }
+                i += 5
+            }
+        }
+    }
+    hits
+}
+
+test "bevel pair teeth clear at the nominal mesh" {
+    provide { kernel.Solidcore } {
+        let backlashes: Vec<f64> = [0.0, 0.05]
+        for bl in backlashes {
+            let driver = match
+                BevelGearParams.new(2.0, 20, 40, 90.0, Option.None, 20.0, 10.0, 0.0, bl) {
+                Result.Ok { value } => value
+                Result.Err { .. } => { assert false; return }
+            }
+            let driven = match
+                BevelGearParams.new(2.0, 40, 20, 90.0, Option.None, 20.0, 10.0, 0.0, bl) {
+                Result.Ok { value } => value
+                Result.Err { .. } => { assert false; return }
+            }
+            let pair = match bevel_gear_pair(driver, driven) {
+                Result.Ok { value } => value
+                Result.Err { .. } => { assert false; return }
+            }
+            assert bv_interference(pair, driver, driven) == 0
+        }
+    }
+}
+
+test "bevel root fillet adds material and is declared" {
+    provide { kernel.Solidcore } {
+        let sharp = bv_p2040()
+        let filleted = match
+            BevelGearParams.new(2.0, 20, 40, 90.0, Option.None, 20.0, 10.0, 0.0, 0.0, 1.0, 1.25,
+                12, 8, 0.2, 4) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        let sharp_component = bv_component(bevel_gear(sharp))
+        let filleted_component = bv_component(bevel_gear(filleted))
+        let sharp_volume = bv_volume(sharp_component.layers()[0].shape)
+        let filleted_volume = bv_volume(filleted_component.layers()[0].shape)
+        assert filleted_volume > sharp_volume
+        assert filleted_component.features().has_modeled("root-fillet")
+        assert filleted_component.features().has_approximated("root-fillet-arc")
+        let sharp_outline = bv_outline_for(sharp)
+        let filleted_outline = bv_outline_for(filleted)
+        assert bv_min_radius(filleted_outline) >= bv_min_radius(sharp_outline) - 1.0e-9
+        let step = filleted_component.to_step(true)?
+        assert step.contains("ADVANCED_FACE(")
+    }
+}
+
+test "bevel root fillet rejects an oversized request" {
+    assert BevelGearParams.new(2.0, 20, 40, 90.0, Option.None, 20.0, 10.0, 0.0, 0.0, 1.0,
+        1.25, 12, 8, 0.9).is_err()
+}
+
+test "bevel hub adds a back layer and moves the bore entrance" {
+    provide { kernel.Solidcore } {
+        let params = match
+            BevelGearParams.new(2.0, 20, 40, 90.0, Option.None, 20.0, 10.0, 6.0, 0.0, 1.0,
+                1.25, 12, 8, 0.0, 4, 0.0, 14.0, 8.0) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        let component = bv_component(bevel_gear(params))
+        let layers = component.layers()
+        assert layers.len() == 2
+        assert layers[1].name.contains("/hub")
+        let g = params.geometry()
+        let (_x0, _x1, _y0, _y1, z0, z1) = component.bounding_box()
+        bv_close_rel(z0, -8.0, 1.0e-6)
+        bv_close_rel(z1, g.axial_face_width_mm, 1.0e-6)
+        let hub_volume = bv_volume(layers[1].shape)
+        bv_close_rel(hub_volume, std.f64.PI * (7.0 * 7.0 - 3.0 * 3.0) * 8.0, 1.0e-6)
+        let bore = match component.connector("bore") {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        bv_close_rel(bore.placement.trans.z, -8.0, 1.0e-9)
+        bv_close_rel(bore.depth_mm, 8.0 + g.axial_face_width_mm, 1.0e-9)
+        assert component.connectors().len() == 7
+        assert bv_has_connector(component, "hub-face")
+        assert bv_has_connector(component, "hub-outer")
+        assert component.features().has_modeled("hub")
+    }
+}
+
+test "bevel hub without a bore is a solid back boss" {
+    provide { kernel.Solidcore } {
+        let params = match
+            BevelGearParams.new(2.0, 20, 40, 90.0, Option.None, 20.0, 10.0, 0.0, 0.0, 1.0,
+                1.25, 12, 8, 0.0, 4, 0.0, 14.0, 8.0) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        let component = bv_component(bevel_gear(params))
+        assert component.layers().len() == 2
+        let hub_volume = bv_volume(component.layers()[1].shape)
+        bv_close_rel(hub_volume, std.f64.PI * 7.0 * 7.0 * 8.0, 1.0e-6)
+        assert component.connectors().len() == 6
+    }
+}
+
+test "bevel hub rejects one-sided or undersized dimensions" {
+    assert BevelGearParams.new(2.0, 20, 40, 90.0, Option.None, 20.0, 10.0, 0.0, 0.0, 1.0,
+        1.25, 12, 8, 0.0, 4, 0.0, 14.0).is_err()
+    assert BevelGearParams.new(2.0, 20, 40, 90.0, Option.None, 20.0, 10.0, 6.0, 0.0, 1.0,
+        1.25, 12, 8, 0.0, 4, 0.0, 6.0, 8.0).is_err()
+}
+
+test "bevel back-cone end matches the McMaster 2600N5 envelope" {
+    provide { kernel.Solidcore } {
+        let params = match
+            BevelGearParams.new(2.0, 20, 20, 90.0, Option.None, 20.0, 10.0, 15.0, 0.0, 1.0,
+                1.25, 12, 8, 0.0, 4, 0.0, 34.0, 14.0, 0.0, 0.0, 90.0, 0.0, 180.0, Option.None,
+                0.0, 0.0, 0.0, 0.0, Option.None, 0.0, 0.0, 0.0, true, 0.0, 0.0, false,
+                BevelEndFace.BackCone) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        let g = params.geometry()
+        bv_close_rel(2.0 * g.pitch_radius_mm, 40.0, 1.0e-12)
+        assert std.f64.abs(2.0 * g.standard_outer_radius_mm - 42.8) <= 0.05
+        bv_close_rel(g.axial_face_width_mm, 10.0 * std.f64.cos(std.f64.PI / 4.0), 1.0e-12)
+        let component = bv_component(bevel_gear(params))
+        assert component.layers().len() == 2
+        let (x0, x1, _y0, _y1, z0, z1) = component.layers()[0].shape.bounding_box()
+        bv_close_rel(x1 - x0, 2.0 * g.standard_outer_radius_mm, 1.0e-6)
+        bv_close_rel(z1, g.axial_face_width_mm, 1.0e-12)
+        assert z0 < 0.0 && z0 > -0.05 * g.module_mm - 2.0
+        let features = component.features()
+        assert features.has_modeled("back-cone-end")
+        assert features.has_modeled("backing-plane")
+        assert features.has_approximated("root-cone-snap")
+        assert features.has_approximated("back-cone-cap")
+        assert features.has_modeled("bore")
+        assert features.has_modeled("hub")
+        assert !features.has_approximated("flat-back-envelope")
+        let inventory = component.layers()[0].shape.surface_inventory()
+        assert inventory.cylinder == 1
+        let step = component.to_step(true)?
+        assert step.contains("ADVANCED_FACE(")
+    }
+}
+
+test "back-cone end supports the root fillet and rejects an oversized hub" {
+    provide { kernel.Solidcore } {
+        let filleted = match
+            BevelGearParams.new(2.0, 20, 20, 90.0, Option.None, 20.0, 10.0, 15.0, 0.0, 1.0,
+                1.25, 12, 8, 0.2, 4, 0.0, 0.0, 0.0, 0.0, 0.0, 90.0, 0.0, 180.0, Option.None,
+                0.0, 0.0, 0.0, 0.0, Option.None, 0.0, 0.0, 0.0, true, 0.0, 0.0, false,
+                BevelEndFace.BackCone) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        let filleted_gear = bv_component(bevel_gear(filleted))
+        let step = filleted_gear.to_step(true)?
+        assert step.contains("ADVANCED_FACE(")
+        let big_hub = match
+            BevelGearParams.new(2.0, 20, 20, 90.0, Option.None, 20.0, 10.0, 15.0, 0.0, 1.0,
+                1.25, 12, 8, 0.0, 4, 0.0, 40.0, 8.0, 0.0, 0.0, 90.0, 0.0, 180.0, Option.None,
+                0.0, 0.0, 0.0, 0.0, Option.None, 0.0, 0.0, 0.0, true, 0.0, 0.0, false,
+                BevelEndFace.BackCone) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        assert bevel_gear(big_hub).is_err()
+    }
+}
+
+test "back-cone end works without a bore or hub" {
+    provide { kernel.Solidcore } {
+        let params = match
+            BevelGearParams.new(2.0, 20, 20, 90.0, Option.None, 20.0, 10.0, 0.0, 0.0, 1.0,
+                1.25, 12, 8, 0.0, 4, 0.0, 0.0, 0.0, 0.0, 0.0, 90.0, 0.0, 180.0, Option.None,
+                0.0, 0.0, 0.0, 0.0, Option.None, 0.0, 0.0, 0.0, true, 0.0, 0.0, false,
+                BevelEndFace.BackCone) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        let component = bv_component(bevel_gear(params))
+        assert component.layers().len() == 1
+        let inventory = component.layers()[0].shape.surface_inventory()
+        assert inventory.cylinder == 0
+        assert !bv_has_connector(component, "bore")
+        let step = component.to_step(true)?
+        assert bv_count(step, "CYLINDRICAL_SURFACE(") == 0
+    }
+}
+
+test "bevel tip chamfer is modeled on both end faces" {
+    provide { kernel.Solidcore } {
+        for end_face in [BevelEndFace.Flat, BevelEndFace.BackCone] {
+            let params = match
+                BevelGearParams.new(2.0, 20, 20, 90.0, Option.None, 20.0, 10.0, 6.0, 0.0,
+                    1.0, 1.25, 12, 8, 0.0, 4, 0.1, 0.0, 0.0, 0.0, 0.0, 90.0, 0.0, 180.0,
+                    Option.None, 0.0, 0.0, 0.0, 0.0, Option.None, 0.0, 0.0, 0.0, true, 0.0,
+                    0.0, false, end_face) {
+                Result.Ok { value } => value
+                Result.Err { .. } => { assert false; return }
+            }
+            let component = bv_component(bevel_gear(params))
+            assert component.features().has_modeled("tip-chamfer")
+            let step = component.to_step(true)?
+            assert step.contains("ADVANCED_FACE(")
+        }
+    }
+}
+
+test "bevel tip chamfer rejects an oversized request" {
+    let params = match
+        BevelGearParams.new(2.0, 20, 20, 90.0, Option.None, 20.0, 10.0, 0.0, 0.0, 1.0,
+            1.25, 12, 8, 0.0, 4, 5.0, 0.0, 0.0, 0.0, 0.0, 90.0, 0.0, 180.0, Option.None,
+            0.0, 0.0, 0.0, 0.0, Option.None, 0.0, 0.0, 0.0, true, 0.0, 0.0, false,
+            BevelEndFace.BackCone) {
+        Result.Ok { value } => value
+        Result.Err { .. } => { assert false; return }
+    }
+    provide { kernel.Solidcore } {
+        assert bevel_gear(params).is_err()
+    }
+}
+
+test "back-cone keyway and set-screw produce one evaluated layer" {
+    provide { kernel.Solidcore } {
+        let params = match
+            BevelGearParams.new(2.0, 20, 20, 90.0, Option.None, 20.0, 10.0, 15.0, 0.0,
+                1.0, 1.25, 12, 8, 0.0, 4, 0.0, 34.0, 14.0, 5.0, 2.3, 90.0, 5.0, 180.0,
+                Option.None, 0.375, 0.0, 0.0, 0.0, Option.None, 0.0, 0.0, 0.0, true, 0.0,
+                0.0, false, BevelEndFace.BackCone) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        let component = bv_component(bevel_gear(params))
+        assert component.layers().len() == 1
+        assert component.features().has_modeled("keyway")
+        assert component.features().has_modeled("set-screw-hole")
+        assert component.features().has_modeled("edge-chamfers")
+        assert component.connectors().len() == 10
+        assert bv_has_connector(component, "keyway")
+        assert bv_has_connector(component, "set-screw-hole")
+        assert bv_has_connector(component, "set-screw-thread")
+        let (x0, x1, _y0, _y1, z0, z1) = component.bounding_box()
+        let g = params.geometry()
+        bv_close_rel(x1 - x0, 2.0 * g.standard_outer_radius_mm, 1.0e-6)
+        let (root_z, root_radius) = bevel_back_cone_root(g)
+        bv_close_rel(
+            z0, root_z - params.hub_length_mm - (root_radius - params.hub_diameter_mm / 2.0),
+            1.0e-6,
+        )
+        bv_close_rel(z1, g.axial_face_width_mm, 1.0e-6)
+    }
+}
+
+test "bevel keyway and set-screw validation" {
+    assert BevelGearParams.new(2.0, 20, 20, 90.0, Option.None, 20.0, 10.0, 0.0, 0.0, 1.0,
+        1.25, 12, 8, 0.0, 4, 0.0, 0.0, 0.0, 5.0, 2.3, 90.0, 0.0, 180.0, Option.None, 0.0,
+        0.0, 0.0, 0.0, Option.None, 0.0, 0.0, 0.0, true, 0.0, 0.0, false,
+        BevelEndFace.BackCone).is_err()
+    assert BevelGearParams.new(2.0, 20, 20, 90.0, Option.None, 20.0, 10.0, 15.0, 0.0,
+        1.0, 1.25, 12, 8, 0.0, 4, 0.0, 34.0, 14.0, 5.0, 2.3, 90.0, 5.0, 270.0, Option.None,
+        0.0, 0.0, 0.0, 0.0, Option.None, 0.0, 0.0, 0.0, true, 0.0, 0.0, false,
+        BevelEndFace.BackCone).is_err()
+    assert BevelGearParams.new(2.0, 20, 20, 90.0, Option.None, 20.0, 10.0, 15.0, 0.0,
+        1.0, 1.25, 12, 8, 0.0, 4, 0.0, 34.0, 14.0, 0.0, 0.0, 90.0, 0.0, 180.0, Option.None,
+        0.375, 0.0, 0.0, 0.0, Option.None, 0.0, 0.0, 0.0, true, 0.0, 0.0, false,
+        BevelEndFace.Flat).is_err()
+}
+
+test "explicit end chamfer builds a closed band" {
+    provide { kernel.Solidcore } {
+        let params = match
+            BevelGearParams.new(2.0, 20, 20, 90.0, Option.None, 20.0, 10.0, 15.0, 0.0,
+                1.0, 1.25, 12, 8, 0.0, 4, 0.0, 34.0, 14.0, 0.0, 0.0, 90.0, 0.0, 180.0,
+                Option.None, 0.0, 0.375, 0.0, 0.0, Option.None, 0.0, 0.0, 0.0, true, 0.0,
+                0.0, false, BevelEndFace.BackCone) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        let component = bv_component(bevel_gear(params))
+        assert component.features().has_modeled("end-chamfer")
+        let inventory = component.layers()[0].shape.surface_inventory()
+        assert inventory.cylinder == 1
+        assert inventory.total() > 0
+        let step = component.to_step(true)?
+        assert step.contains("ADVANCED_FACE(")
+    }
+}
+
+test "bevel end chamfer validation" {
+    assert BevelGearParams.new(2.0, 20, 20, 90.0, Option.None, 20.0, 10.0, 15.0, 0.0,
+        1.0, 1.25, 12, 8, 0.0, 4, 0.0, 34.0, 14.0, 0.0, 0.0, 90.0, 0.0, 180.0, Option.None,
+        0.0, 1.5, 0.0, 0.0, Option.None, 0.0, 0.0, 0.0, true, 0.0, 0.0, false,
+        BevelEndFace.BackCone).is_err()
+    assert BevelGearParams.new(2.0, 20, 20, 90.0, Option.None, 20.0, 10.0, 15.0, 0.0,
+        1.0, 1.25, 12, 8, 0.0, 4, 0.0, 34.0, 14.0, 0.0, 0.0, 90.0, 0.0, 180.0, Option.None,
+        0.0, 0.3, 0.0, 0.0, Option.None, 0.0, 0.0, 0.0, true, 0.0, 0.0, false,
+        BevelEndFace.Flat).is_err()
+}
+
+test "tip land reproduces the golden outside diameter" {
+    provide { kernel.Solidcore } {
+        let land_radius = 21.0607
+        let params = match
+            BevelGearParams.new(2.0, 20, 20, 90.0, Option.None, 20.0, 10.0, 15.0, 0.0,
+                1.0, 1.25, 12, 8, 0.0, 4, 0.0, 34.0, 14.0, 0.0, 0.0, 90.0, 0.0, 180.0,
+                Option.None, 0.0, 0.0, land_radius, 0.0, Option.None, 0.0, 0.0, 0.0, true,
+                0.0, 0.0, false, BevelEndFace.BackCone) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        let component = bv_component(bevel_gear(params))
+        let (x0, x1, _y0, _y1, _z0, _z1) = component.bounding_box()
+        bv_close_rel(x1 - x0, 2.0 * land_radius, 1.0e-4)
+        let step = component.to_step(true)?
+        assert step.contains("ADVANCED_FACE(")
+    }
+}
+
+test "bevel large root fillet succeeds on module 1 with default involute points" {
+    provide { kernel.Solidcore } {
+        let params = match
+            BevelGearParams.new(1.0, 30, 30, 90.0, Option.None, 20.0, 6.54, 12.0, 0.0,
+                1.0, 1.25, 12, 8, 0.35, 4, 0.1, 0.0, 0.0, 0.0, 0.0, 90.0, 0.0, 180.0,
+                Option.None, 0.0, 0.0, 0.0, 0.0, Option.None, 0.0, 0.0, 0.0, true, 0.0,
+                0.0, false, BevelEndFace.BackCone) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        let component = bv_component(bevel_gear(params))
+        assert component.features().has_modeled("root-fillet")
+        assert component.features().has_modeled("tip-chamfer")
+        let step = component.to_step(true)?
+        assert step.contains("ADVANCED_FACE(")
+    }
+}
+
+test "bevel OD trim and front recess validation and connectors" {
+    provide { kernel.Solidcore } {
+        assert BevelGearParams.new(1.0, 30, 30, 90.0, Option.None, 20.0, 6.54, 12.0, 0.0,
+            1.0, 1.25, 12, 8, 0.0, 4, 0.0, 0.0, 0.0, 0.0, 0.0, 90.0, 0.0, 180.0, Option.None,
+            0.0, 0.0, 15.5303, 15.5303, Option.None, 0.0, 0.0, 0.0, true, 0.0, 0.0, false,
+            BevelEndFace.BackCone).is_err()
+        assert BevelGearParams.new(1.0, 30, 30, 90.0, Option.None, 20.0, 6.54, 12.0, 0.0,
+            1.0, 1.25, 12, 8, 0.0, 4, 0.0, 0.0, 0.0, 0.0, 0.0, 90.0, 0.0, 180.0, Option.None,
+            0.0, 0.0, 0.0, 0.0, Option.Some(3.0), 0.0, 0.0, 0.0, true, 0.0, 0.0, false,
+            BevelEndFace.BackCone).is_err()
+        assert BevelGearParams.new(1.0, 30, 30, 90.0, Option.None, 20.0, 6.54, 12.0, 0.0,
+            1.0, 1.25, 12, 8, 0.0, 4, 0.0, 0.0, 0.0, 0.0, 0.0, 90.0, 0.0, 180.0, Option.None,
+            0.0, 0.0, 0.0, 0.0, Option.Some(1.0), 9.0, 0.0, 0.0, true, 0.0, 0.0, false,
+            BevelEndFace.BackCone).is_err()
+        let params = match
+            BevelGearParams.new(1.0, 30, 30, 90.0, Option.None, 20.0, 6.54, 12.0, 0.0,
+                1.0, 1.25, 12, 8, 0.35, 4, 0.1, 24.0, 10.0, 4.0, 1.8, 90.0, 5.0, 180.0,
+                Option.None, 0.3, 0.0, 0.0, 15.5303, Option.Some(3.0), 11.1388, 0.0, 0.0,
+                true, 0.0, 0.0, false, BevelEndFace.BackCone) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        let component = bv_component(bevel_gear(params))
+        assert component.layers().len() == 1
+        let bore = match component.connector("bore") {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        // Bore runs from hub_back (-13.0) to front_recess_z (3.0) = 16.0 mm.
+        bv_close_rel(bore.depth_mm, 16.0, 1.0e-9)
+        let keyway = match component.connector("keyway") {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        bv_close_rel(keyway.depth_mm, 16.0, 1.0e-9)
+    }
+}
+
+test "bevel tooth phase rotates teeth without moving keyway or set screw" {
+    provide { kernel.Solidcore } {
+        let params = match
+            BevelGearParams.new(1.0, 30, 30, 90.0, Option.None, 20.0, 6.54, 12.0, 0.0,
+                1.0, 1.25, 12, 8, 0.0, 4, 0.0, 24.0, 10.0, 4.0, 1.8, 90.0, 5.0, 180.0,
+                Option.None, 0.0, 0.0, 0.0, 15.5303, Option.None, 0.0, 6.0, 0.04, true, 0.0,
+                0.0, false, BevelEndFace.BackCone) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        let component = bv_component(bevel_gear(params))
+        let kw = match component.connector("keyway") {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        assert std.f64.abs(kw.placement.trans.x) < 1.0e-9
+        assert kw.placement.trans.y > 7.7
+        let hole = match component.connector("set-screw-hole") {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        bv_close_rel(hole.diameter_mm, 5.04, 1.0e-9)
+        let thread = match component.connector("set-screw-thread") {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        bv_close_rel(thread.diameter_mm, 5.0, 1.0e-9)
+    }
+}
+
+test "bevel non-90 shaft angles use tan(delta) hub backing and orient to hub back" {
+    provide { kernel.Solidcore } {
+        let cases: Vec<(f64, f64, f64, f64, f64, f64, f64, f64)> = [
+            (45.0, 11.4132, 7.75, 25.0, 1.1737, 9.2145, 11.7375, 19.33),
+            (60.0, 9.5339, 12.6, 25.0, 1.1213, 6.9566, 11.3656, 22.3),
+            (120.0, 6.6918, 13.88, 26.0, 0.7496, 0.6559, 11.1896, 20.69),
+        ]
+        for entry in cases {
+            let (shaft_deg, face_w, hub_len, hub_dia, ded_factor, recess_z, recess_r,
+                expected_top) = entry
+            let params = match
+                BevelGearParams.new(1.5, 20, 20, shaft_deg, Option.None, 20.0, face_w, 8.0,
+                    0.0, 1.0, ded_factor, 12, 8, 0.0, 4, 0.0, hub_dia, hub_len, 0.0, 0.0,
+                    90.0, 0.0, 180.0, Option.None, 0.4, 0.0, 0.0, 0.0, Option.Some(recess_z),
+                    recess_r, 9.0, 0.0, false, 0.0, 0.0, false, BevelEndFace.BackCone) {
+                Result.Ok { value } => value
+                Result.Err { .. } => { assert false; return }
+            }
+            let component = bv_component(bevel_gear(params, cad.DetailLevel.Detailed, true))
+            let hub_face = match component.connector("hub-face") {
+                Result.Ok { value } => value
+                Result.Err { .. } => { assert false; return }
+            }
+            assert std.f64.abs(hub_face.placement.trans.z) < 1.0e-9
+            let front_face = match component.connector("front-face") {
+                Result.Ok { value } => value
+                Result.Err { .. } => { assert false; return }
+            }
+            assert std.f64.abs(front_face.placement.trans.z - expected_top) < 0.01
+        }
+    }
+}
+
+test "bevel profile shift, flank arc, root fillet, and tip cone validation" {
+    provide { kernel.Solidcore } {
+        assert BevelGearParams.new(1.5, 20, 20, 60.0, Option.None, 20.0, 9.5, 0.0, 0.0,
+            1.0, 1.25, 12, 8, 0.0, 4, 0.0, 0.0, 0.0, 0.0, 0.0, 90.0, 0.0, 180.0, Option.None,
+            0.0, 0.0, 0.0, 0.0, Option.None, 0.0, 0.0, 0.0, true, 1.5, 0.0, false,
+            BevelEndFace.BackCone).is_err()
+        assert BevelGearParams.new(1.5, 20, 20, 60.0, Option.None, 20.0, 9.5, 0.0, 0.0,
+            1.0, 1.25, 12, 8, 0.0, 4, 0.0, 0.0, 0.0, 0.0, 0.0, 90.0, 0.0, 180.0, Option.None,
+            0.0, 0.0, 0.0, 0.0, Option.None, 0.0, 0.0, 0.0, true, 0.0, -1.0, false,
+            BevelEndFace.BackCone).is_err()
+        assert BevelGearParams.new(1.5, 20, 20, 60.0, Option.None, 20.0, 9.5, 0.0, 0.0,
+            1.0, 1.25, 12, 8, 0.0, 4, 0.0, 0.0, 0.0, 0.0, 0.0, 90.0, 0.0, 180.0, Option.None,
+            0.0, 0.0, 0.0, 0.0, Option.None, 0.0, 0.0, 0.0, true, 0.0, 0.0, true,
+            BevelEndFace.BackCone).is_err()
+        assert BevelGearParams.new(1.5, 20, 20, 60.0, Option.None, 20.0, 9.5, 0.0, 0.0,
+            1.0, 1.25, 12, 8, 0.0, 4, 0.0, 0.0, 0.0, 0.0, 0.0, 90.0, 0.0, 180.0, Option.None,
+            0.0, 0.0, 0.0, 0.0, Option.None, 0.0, 0.0, 0.0, true, 0.0, 0.0, true,
+            BevelEndFace.Flat).is_err()
+        // Valid 120-degree shaft angle configuration with 0.42 * m root fillet, positive
+        // profile shift, circular-arc flank, and conical tip trim.
+        let params = match
+            BevelGearParams.new(1.5, 20, 20, 120.0, Option.None, 11.31, 6.6918, 8.0, 0.0,
+                1.0, 0.7496, 12, 8, 0.63, 8, 0.0, 26.0, 13.88, 0.0, 0.0, 90.0, 0.0, 180.0,
+                Option.None, 0.4, 0.0, 0.0, 0.0, Option.Some(0.6559), 11.1896, 9.0, 0.0,
+                false, 0.7304, 7.302, true, BevelEndFace.BackCone) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        let component = bv_component(bevel_gear(params, cad.DetailLevel.Detailed, true))
+        assert component.layers().len() == 1
+        let features = component.features()
+        assert features.has_modeled("profile-shift")
+        assert features.has_modeled("root-fillet")
+    }
+}
+
+/// The conical tip trim must put the tooth tip land exactly on the face cone. The
+/// Tredgold tip arc otherwise sits inside the cone at its ends and a boolean trim cannot
+/// add that material back.
+test "bevel tip-cone trim snaps the tip land onto the face cone" {
+    let params = match
+        BevelGearParams.new(1.5, 20, 20, 120.0, Option.None, 11.31, 6.6918, 8.0, 0.0,
+            1.0, 0.7496, 12, 8, 0.63, 8, 0.0, 26.0, 13.88, 0.0, 0.0, 90.0, 0.0, 180.0,
+            Option.None, 0.4, 0.0, 0.0, 0.0, Option.Some(0.6559), 11.1896, 9.0, 0.0, false,
+            0.7304, 7.302, true, BevelEndFace.BackCone) {
+        Result.Ok { value } => value
+        Result.Err { .. } => { assert false; return }
+    }
+    let g = params.geometry()
+    let sector = match bevel_tooth_sector(params, g) {
+        Result.Ok { value } => value.0
+        Result.Err { .. } => { assert false; return }
+    }
+    let (back, front, teeth, tips, _snap) = match
+        bevel_back_cone_data(g, sector, params.tooth_phase_deg) {
+        Result.Ok { value } => value
+        Result.Err { .. } => { assert false; return }
+    }
+    assert tips.len() == teeth.len()
+    let (root_z, root_radius) = bevel_back_cone_root(g)
+    let delta = g.pitch_angle_deg * std.f64.PI / 180.0
+    let r_tip = 0.0
+    for p in back {
+        let r = std.f64.sqrt(p.x * p.x + p.y * p.y)
+        if r > r_tip {
+            r_tip = r
+        }
+    }
+    let z_tip = root_z + (r_tip - root_radius) * std.f64.tan(delta)
+    let front_z = g.axial_face_width_mm
+    let front_radius = params.front_recess_radius_mm
+    let slope = (r_tip - front_radius) / (z_tip - front_z)
+    // Before the snap the tip-land back points sit inside the face cone and the front tip
+    // points sit well outside it.
+    let worst_inside = 0.0
+    let worst_front_outside = 0.0
+    for tip_range in tips {
+        let (tip_start, tip_end) = tip_range
+        for i in tip_start..(tip_end + 1) {
+            let idx = i.to_u64()
+            let p = back[idx]
+            let r = std.f64.sqrt(p.x * p.x + p.y * p.y)
+            let cone_r_p = front_radius + (p.z - front_z) * slope
+            let d = cone_r_p - r
+            if d > worst_inside {
+                worst_inside = d
+            }
+            let q = front[idx]
+            let fr = std.f64.sqrt(q.x * q.x + q.y * q.y)
+            let fd = fr - (front_radius + (q.z - front_z) * slope)
+            if fd > worst_front_outside {
+                worst_front_outside = fd
+            }
+        }
+    }
+    assert worst_inside > 1.0e-4
+    assert worst_front_outside > 0.1
+    bevel_snap_tip_land(mut back, mut front, tips, r_tip, z_tip, front_z, front_radius)
+    let tol = 1.0e-9
+    for tip_range in tips {
+        let (tip_start, tip_end) = tip_range
+        for i in tip_start..(tip_end + 1) {
+            let idx = i.to_u64()
+            let bp = back[idx]
+            let br = std.f64.sqrt(bp.x * bp.x + bp.y * bp.y)
+            let cone_r_bp = front_radius + (bp.z - front_z) * slope
+            bv_close(br, r_tip, tol)
+            bv_close(bp.z, z_tip, tol)
+            bv_close(br, cone_r_bp, tol)
+            let fp = front[idx]
+            let fr = std.f64.sqrt(fp.x * fp.x + fp.y * fp.y)
+            bv_close(fr, front_radius, tol)
+            bv_close(fp.z, front_z, tol)
+            bv_close(fr, front_radius + (fp.z - front_z) * slope, tol)
+        }
+    }
+}
+
+test "bevel designation formats module, teeth, and pitch angle" {
+    let p = bv_p2040()
+    assert p.designation() == "m2-z20-d26.57"
+}

@@ -1,0 +1,316 @@
+namespace gears
+
+fn bevel_connector(
+    move name: str, placement: geom.Transform, axis: geom.Vec3, kind: common.MateKind,
+    gender: common.MateGender, diameter_mm: f64, depth_mm: f64, move description: str,
+) -> common.MateConnector {
+    common.MateConnector.new(name)
+        .with_placement(placement)
+        .with_axis(axis)
+        .with_kind(kind)
+        .with_gender(gender)
+        .with_diameter(diameter_mm)
+        .with_depth(depth_mm)
+        .with_description(description)
+}
+
+/// Attach the backing plane, front face, bore, hub, and pitch datums to a back-cone-ended
+/// gear.
+fn with_back_cone_connectors(
+    move component: step_common.Component,
+    params: BevelGearParams,
+    g: BevelGearGeometry,
+    front_max_mm: f64,
+    root_z_mm: f64,
+    root_radius_mm: f64,
+) -> step_common.Component {
+    let has_hub = params.hub_diameter_mm > 0.0
+    let has_bore = params.bore_diameter_mm > 0.0
+    let delta = g.pitch_angle_deg * std.f64.PI / 180.0
+    let hub_back = if has_hub {
+        root_z_mm - params.hub_length_mm -
+            (root_radius_mm - params.hub_diameter_mm / 2.0) * std.f64.tan(delta)
+    } else {
+        root_z_mm
+    }
+    let front_z = g.axial_face_width_mm
+    let bore_top_z = match params.front_recess_z_mm {
+        Option.Some(rz) => rz
+        Option.None => front_z
+    }
+    let bore = if has_bore {
+        component.with_connector_unchecked(bevel_connector(
+            "bore", geom.Transform.from_translation(0.0, 0.0, hub_back),
+            geom.Vec3.unit_z(), common.MateKind.CylindricalBore, common.MateGender.Female,
+            params.bore_diameter_mm, bore_top_z - hub_back,
+            "central bore, entered from the backing/hub end",
+        ))
+    } else {
+        component
+    }
+    // Attach the face and datum connectors.
+    let base = bore
+        .with_connector_unchecked(bevel_connector(
+            "backing-plane", geom.Transform.from_translation(0.0, 0.0, root_z_mm),
+            geom.Vec3 { x: 0.0, y: 0.0, z: -1.0 }, common.MateKind.PlaneFace,
+            common.MateGender.Neutral, 2.0 * root_radius_mm, 0.0,
+            "flat backing face at the root circle",
+        ))
+        .with_connector_unchecked(bevel_connector(
+            "front-face", geom.Transform.from_translation(0.0, 0.0, front_z),
+            geom.Vec3.unit_z(), common.MateKind.PlaneFace, common.MateGender.Neutral,
+            2.0 * front_max_mm, 0.0, "small flat end face",
+        ))
+        .with_connector_unchecked(bevel_connector(
+            "pitch-apex", geom.Transform.from_translation(0.0, 0.0, g.apex_distance_mm),
+            geom.Vec3.unit_z(), common.MateKind.Datum, common.MateGender.Neutral,
+            2.0 * g.cone_distance_mm, 0.0, "pitch cone apex datum",
+        ))
+        .with_connector_unchecked(bevel_connector(
+            "reference-circle", geom.Transform.from_translation(0.0, 0.0, 0.0),
+            geom.Vec3.unit_z(), common.MateKind.Datum, common.MateGender.Neutral,
+            2.0 * g.pitch_radius_mm, 0.0, "outer reference circle datum",
+        ))
+    let with_hub = if has_hub {
+        base
+            .with_connector_unchecked(bevel_connector(
+                "hub-face", geom.Transform.from_translation(0.0, 0.0, hub_back),
+                geom.Vec3 { x: 0.0, y: 0.0, z: -1.0 }, common.MateKind.PlaneFace,
+                common.MateGender.Neutral, params.hub_diameter_mm, 0.0, "hub back face",
+            ))
+            .with_connector_unchecked(bevel_connector(
+                "hub-outer", geom.Transform.from_translation(0.0, 0.0, hub_back),
+                geom.Vec3 { x: 0.0, y: 0.0, z: -1.0 }, common.MateKind.CylindricalShaft,
+                common.MateGender.Male, params.hub_diameter_mm, params.hub_length_mm,
+                "hub outside diameter",
+            ))
+    } else {
+        base
+    }
+    let bore_r = params.bore_diameter_mm / 2.0
+    let keyed = if params.keyway_width_mm > 0.0 && bore_r > 0.0 {
+        let ang = params.keyway_angle_deg * std.f64.PI / 180.0
+        let floor_r = bore_r + params.keyway_depth_mm
+        with_hub.with_connector_unchecked(bevel_connector(
+            "keyway",
+            geom.Transform.from_translation(
+                floor_r * std.f64.cos(ang), floor_r * std.f64.sin(ang), hub_back,
+            ),
+            geom.Vec3.unit_z(), common.MateKind.ProfileSlot, common.MateGender.Neutral,
+            params.keyway_width_mm, bore_top_z - hub_back,
+            "parallel bore keyway, width given, entered from the hub end along +Z",
+        ))
+    } else {
+        with_hub
+    }
+    if params.set_screw_diameter_mm > 0.0 && has_hub {
+        let ang = params.set_screw_angle_deg * std.f64.PI / 180.0
+        let ux = std.f64.cos(ang)
+        let uy = std.f64.sin(ang)
+        let offset = match params.set_screw_offset_mm {
+            Option.Some(value) => value
+            Option.None => params.hub_length_mm / 2.0
+        }
+        let z_s = hub_back + offset
+        let hub_r = params.hub_diameter_mm / 2.0
+        let wall = hub_r - bore_r
+        keyed
+            .with_connector_unchecked(bevel_connector(
+                "set-screw-hole",
+                geom.Transform.from_translation(hub_r * ux, hub_r * uy, z_s),
+                geom.Vec3 { x: -ux, y: -uy, z: 0.0 }, common.MateKind.CylindricalBore,
+                common.MateGender.Female,
+                params.set_screw_diameter_mm + params.set_screw_clearance_mm, wall,
+                "modeled radial set-screw hole through the hub wall",
+            ))
+            .with_connector_unchecked(bevel_connector(
+                "set-screw-thread",
+                geom.Transform.from_translation(hub_r * ux, hub_r * uy, z_s),
+                geom.Vec3 { x: -ux, y: -uy, z: 0.0 }, common.MateKind.Threaded,
+                common.MateGender.Female, params.set_screw_diameter_mm, wall,
+                "declared set-screw thread; threads are not modeled",
+            ))
+    } else {
+        keyed
+    }
+}
+
+/// Build an external straight bevel pair in its meshing pose.
+///
+/// Both gears share the pitch cone apex at the world origin. The driver's axis is +Z and
+/// its body lies on -Z; the driven gear's axis is `(-sin Sigma, 0, cos Sigma)`, so its body
+/// lies on the opposite side of the apex and the two pitch cones are tangent along the
+/// common generator. The driven gear is phased about its own axis so that a tooth space
+/// faces the driver's tooth at that generator. This is a static assembly; it does not
+/// solve a kinematic train.
+pub fn bevel_gear_pair(
+    driver: BevelGearParams,
+    driven: BevelGearParams,
+    detail: cad.DetailLevel = cad.DetailLevel.Detailed,
+    driver_color: geom.Rgb = geom.Rgb.orange(),
+    driven_color: geom.Rgb = geom.Rgb.blue(),
+) -> Result<assemblies.Assembly, common.SpecError> {
+    if !common.near(driver.module_mm, driven.module_mm, 1.0e-9) {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("bevel pair requires the same module")
+        }
+    }
+    if !common.near(driver.pressure_angle_deg, driven.pressure_angle_deg, 1.0e-9) {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "bevel pair requires the same pressure angle",
+            )
+        }
+    }
+    if !common.near(driver.shaft_angle_deg, driven.shaft_angle_deg, 1.0e-9) {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "bevel pair requires the same shaft angle",
+            )
+        }
+    }
+    if !common.near(driver.addendum_factor, driven.addendum_factor, 1.0e-9) ||
+        !common.near(driver.dedendum_factor, driven.dedendum_factor, 1.0e-9) {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "bevel pair requires the same addendum and dedendum factors",
+            )
+        }
+    }
+    // Resolve the pitch geometry.
+    let g1 = driver.geometry()
+    let g2 = driven.geometry()
+    if !common.near(
+        g1.pitch_angle_deg + g2.pitch_angle_deg, driver.shaft_angle_deg, 1.0e-6,
+    ) {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "bevel pair pitch angles do not sum to the shaft angle",
+            )
+        }
+    }
+    if !common.near(g1.cone_distance_mm, g2.cone_distance_mm, 1.0e-6) {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("bevel pair cone distances differ")
+        }
+    }
+    // Build the two gear bodies.
+    let driver_component = match bevel_gear(driver, detail, false, driver_color) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let driven_component = match bevel_gear(driven, detail, false, driven_color) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    // Compute the meshing placements.
+    // Driver: apex at the origin, axis +Z, body on -Z.
+    let p1 = geom.Transform.from_translation(0.0, 0.0, -g1.apex_distance_mm)
+    // Driven: rotate its local +Z to (-sin Sigma, 0, cos Sigma), phase it about its own
+    // axis, then move its apex to the origin.
+    let sigma_deg = driver.shaft_angle_deg
+    let delta1 = g1.pitch_angle_deg * std.f64.PI / 180.0
+    let generator = geom.Vec3 {
+        x: std.f64.sin(delta1)
+        y: 0.0
+        z: -std.f64.cos(delta1)
+    }
+    let pre = geom.Transform.from_rotation_y_deg(sigma_deg)
+    let contact = geom.Transform.apply_dir(pre, generator)
+    let theta2 = std.f64.atan2(contact.y, contact.x)
+    let pitch2 = 2.0 * std.f64.PI / driven.teeth.to_f64()
+    let half_space = std.f64.PI / driven.teeth.to_f64()
+    let phase = theta2 - half_space -
+        pitch2 * std.f64.floor((theta2 - half_space) / pitch2)
+    let phase_deg = phase * 180.0 / std.f64.PI
+    let rot = geom.Transform.compose(
+        geom.Transform.from_rotation_y_deg(-sigma_deg),
+        geom.Transform.from_rotation_z_deg(phase_deg),
+    )
+    let apex2 = geom.Transform.apply_dir(
+        rot, geom.Vec3 { x: 0.0, y: 0.0, z: g2.apex_distance_mm },
+    )
+    let p2 = geom.Transform.compose(
+        geom.Transform.from_translation(-apex2.x, -apex2.y, -apex2.z), rot,
+    )
+    // Assemble the gear pair.
+    let name = "bevel-gear-pair-${driver.designation()}-${driven.designation()}"
+    Result.Ok {
+        value: assemblies.Assembly.new(
+            name,
+            "External straight bevel gear pair with the pitch apex at the origin and the driven gear phased for mesh. Static assembly; no kinematic constraints.",
+            "",
+        ).add(driver_component, p1, "driver").add(driven_component, p2, "driven")
+    }
+}
+
+/// Attach a bore (when present), the reference circle, the flat end faces, and the pitch
+/// apex to a straight bevel gear.
+fn with_bevel_connectors(
+    move component: step_common.Component,
+    params: BevelGearParams,
+    g: BevelGearGeometry,
+    tip_radius_mm: f64,
+) -> step_common.Component {
+    let inner_tip = tip_radius_mm * g.small_end_scale
+    let has_hub = params.hub_diameter_mm > 0.0
+    let bore_z = if has_hub { -params.hub_length_mm } else { 0.0 }
+    let bore_depth = g.axial_face_width_mm +
+        (if has_hub { params.hub_length_mm } else { 0.0 })
+    let bore = if params.bore_diameter_mm > 0.0 {
+        let desc = if has_hub {
+            "central bore, entered from the hub face"
+        } else {
+            "central bore, entered from the large end"
+        }
+        component.with_connector_unchecked(bevel_connector(
+            "bore", geom.Transform.from_translation(0.0, 0.0, bore_z),
+            geom.Vec3.unit_z(), common.MateKind.CylindricalBore, common.MateGender.Female,
+            params.bore_diameter_mm, bore_depth, desc,
+        ))
+    } else {
+        component
+    }
+    // Attach the face and datum connectors.
+    let with_faces = bore
+        .with_connector_unchecked(bevel_connector(
+            "reference-plane", geom.Transform.from_translation(0.0, 0.0, 0.0),
+            geom.Vec3 { x: 0.0, y: 0.0, z: -1.0 }, common.MateKind.PlaneFace,
+            common.MateGender.Neutral, 2.0 * tip_radius_mm, 0.0,
+            "large flat end face (back face)",
+        ))
+        .with_connector_unchecked(bevel_connector(
+            "front-face",
+            geom.Transform.from_translation(0.0, 0.0, g.axial_face_width_mm),
+            geom.Vec3.unit_z(), common.MateKind.PlaneFace, common.MateGender.Neutral,
+            2.0 * inner_tip, 0.0, "small flat end face",
+        ))
+        .with_connector_unchecked(bevel_connector(
+            "pitch-apex", geom.Transform.from_translation(0.0, 0.0, g.apex_distance_mm),
+            geom.Vec3.unit_z(), common.MateKind.Datum, common.MateGender.Neutral,
+            2.0 * g.cone_distance_mm, 0.0, "pitch cone apex datum",
+        ))
+        .with_connector_unchecked(bevel_connector(
+            "reference-circle", geom.Transform.from_translation(0.0, 0.0, 0.0),
+            geom.Vec3.unit_z(), common.MateKind.Datum, common.MateGender.Neutral,
+            2.0 * g.pitch_radius_mm, 0.0, "outer reference circle datum on the large face",
+        ))
+    if has_hub {
+        with_faces
+            .with_connector_unchecked(bevel_connector(
+                "hub-face",
+                geom.Transform.from_translation(0.0, 0.0, -params.hub_length_mm),
+                geom.Vec3 { x: 0.0, y: 0.0, z: -1.0 }, common.MateKind.PlaneFace,
+                common.MateGender.Neutral, params.hub_diameter_mm, 0.0, "hub back face",
+            ))
+            .with_connector_unchecked(bevel_connector(
+                "hub-outer",
+                geom.Transform.from_translation(0.0, 0.0, -params.hub_length_mm),
+                geom.Vec3 { x: 0.0, y: 0.0, z: -1.0 }, common.MateKind.CylindricalShaft,
+                common.MateGender.Male, params.hub_diameter_mm, params.hub_length_mm,
+                "hub outside diameter",
+            ))
+    } else {
+        with_faces
+    }
+}

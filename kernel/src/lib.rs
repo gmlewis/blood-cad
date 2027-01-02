@@ -934,6 +934,38 @@ fn select_edges(record: &solidcore_record::brep::Brep, sel: &Selector) -> Vec<us
                     _ => false,
                 }
             }
+            5 => {
+                // Edges at radius sel.axis[0] about the Z axis; when sel.axis[1] is
+                // non-zero, the edge must also lie on the plane z = sel.point[2].
+                let target_r = sel.axis[0];
+                let z_flag = sel.axis[1] != 0.0;
+                let z_want = sel.point[2];
+                let r_tol = sel.tol.max(1.0e-4);
+                let at_radius = |p: [f64; 3]| {
+                    let r = (p[0] * p[0] + p[1] * p[1]).sqrt();
+                    (r - target_r).abs() <= r_tol && (!z_flag || (p[2] - z_want).abs() <= r_tol)
+                };
+                match edge.curve {
+                    RCurve::Circle { ref frame, radius } => {
+                        let axis = normalize3(cross3(frame.x_axis, frame.y_axis));
+                        let centered = (frame.origin[0] * frame.origin[0]
+                            + frame.origin[1] * frame.origin[1])
+                            .sqrt() <= r_tol;
+                        axis[2].abs() >= 1.0 - 1.0e-5
+                            && centered
+                            && (radius - target_r).abs() <= r_tol
+                            && (!z_flag || (frame.origin[2] - z_want).abs() <= r_tol)
+                    }
+                    _ => {
+                        let p0 = record.vertices.get(edge.vertices[0] as usize).map(|v| v.point);
+                        let p1 = record.vertices.get(edge.vertices[1] as usize).map(|v| v.point);
+                        match (p0, p1) {
+                            (Some(a), Some(b)) => at_radius(a) && at_radius(b),
+                            _ => false,
+                        }
+                    }
+                }
+            }
             _ => false,
         };
         if keep {
@@ -945,7 +977,9 @@ fn select_edges(record: &solidcore_record::brep::Brep, sel: &Selector) -> Vec<us
 
 /// Round (`kind` 1) or chamfer (`kind` 0) the selected edges by `size`.
 /// Selector kinds: 0 all, 1 on plane (axis=normal, point=on plane, tol), 2 parallel to axis,
-/// 3 near point (point, tol), 4 inside box (point=center, axis=half extents, tol).
+/// 3 near point (point, tol), 4 inside box (point=center, axis=half extents, tol),
+/// 5 circular/line edges at Z-axis radius axis[0] (axis[1] non-zero also filters to the
+/// plane z = point[2], tol).
 #[no_mangle]
 pub unsafe extern "C" fn bc_blend_edges(
     h: u64,

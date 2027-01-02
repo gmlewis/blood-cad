@@ -1,0 +1,467 @@
+namespace gears
+
+/// Build the standard back-cone-ended gear: tooth ends on the back cone, a flat annular
+/// backing plane inside the root circle, an optional bore, and an optional flat-faced hub
+/// behind the backing.
+fn bevel_gear_back_cone(
+    params: BevelGearParams,
+    g: BevelGearGeometry,
+    detail: cad.DetailLevel,
+    orient_to_reference: bool,
+    color: geom.Rgb,
+) -> Result<step_common.Component, common.SpecError> {
+    let _ = detail
+    let sector = if params.tip_land_radius_mm > 0.0 {
+        // Solve the virtual tip radius so the projected maximum physical radius equals the
+        // requested tip-land radius.
+        let target = params.tip_land_radius_mm
+        let lo = g.virtual_pitch_radius_mm
+        let hi = g.virtual_pitch_radius_mm + g.addendum_mm
+        for _ in 0..48 {
+            let mid = 0.5 * (lo + hi)
+            let trial = match bevel_tooth_sector(params, g, Option.Some(mid)) {
+                Result.Ok { value } => value.0
+                Result.Err { error } => return Result.Err { error }
+            }
+            if bevel_sector_max_back_radius(g, trial) > target {
+                hi = mid
+            } else {
+                lo = mid
+            }
+        }
+        match bevel_tooth_sector(params, g, Option.Some(lo)) {
+            Result.Ok { value } => value.0
+            Result.Err { error } => return Result.Err { error }
+        }
+    } else {
+        match bevel_tooth_sector(params, g) {
+            Result.Ok { value } => value.0
+            Result.Err { error } => return Result.Err { error }
+        }
+    }
+    let (back, front, teeth, tips, snap_deviation) = match
+        bevel_back_cone_data(g, sector, params.tooth_phase_deg) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let (root_z, root_radius) = bevel_back_cone_root(g)
+    let rb = params.bore_diameter_mm / 2.0
+    if rb >= root_radius {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "bevel bore does not fit inside the back-cone root circle",
+            )
+        }
+    }
+    let back_max = 0.0
+    for p in back {
+        let r = std.f64.sqrt(p.x * p.x + p.y * p.y)
+        if r > back_max {
+            back_max = r
+        }
+    }
+    let front_max = 0.0
+    let front_min = 1.0e300
+    for p in front {
+        let r = std.f64.sqrt(p.x * p.x + p.y * p.y)
+        if r > front_max {
+            front_max = r
+        }
+        if r < front_min {
+            front_min = r
+        }
+    }
+    if rb > 0.0 && rb >= front_min {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "bevel bore does not fit inside the front root circle",
+            )
+        }
+    }
+    let has_bore = rb > 0.0
+    let has_hub = params.hub_diameter_mm > 0.0
+    if has_hub && params.hub_diameter_mm / 2.0 > root_radius {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "bevel hub does not fit inside the backing root circle",
+            )
+        }
+    }
+    let front_z = g.axial_face_width_mm
+    let delta = g.pitch_angle_deg * std.f64.PI / 180.0
+    let q = -g.pitch_radius_mm * std.f64.tan(delta)
+    // Crop every tooth's tip land onto the face (tip) cone. The tip cone runs through the
+    // outermost back-cone point and the front recess rim; its intersection with the back
+    // cone is the circle at (r_tip, z_tip).
+    let tip_cone_projected = params.tip_cone_trim &&
+        tips.len() == teeth.len() && tips.len() > 0
+    if tip_cone_projected {
+        let r_tip = if params.od_radius_mm > 0.0 && params.od_radius_mm < back_max {
+            params.od_radius_mm
+        } else {
+            back_max
+        }
+        let z_tip = root_z + (r_tip - root_radius) * std.f64.tan(delta)
+        bevel_snap_tip_land(
+            mut back, mut front, tips, r_tip, z_tip, front_z, params.front_recess_radius_mm,
+        )
+        front_max = 0.0
+        for p in front {
+            let r = std.f64.sqrt(p.x * p.x + p.y * p.y)
+            if r > front_max {
+                front_max = r
+            }
+        }
+    }
+    let body_shape = brep.BevelGearBody.new(
+        back, front, teeth, root_z, front_z, rb, q, 1.0 / std.f64.tan(delta),
+        tips, false, params.end_chamfer_mm,
+    ).as_shape()
+    let name = "bevel-gear-${params.designation()}"
+    let features = step_common.FeatureRecord.new(
+        [
+            "body", "straight-bevel-cones", "back-cone-end", "backing-plane", "front-face",
+        ],
+        [
+            step_common.Approximation.new(
+                "involute-flank", step_common.ApproximationKind.PolylineArc,
+                step_common.chord_deviation(back_max, params.involute_points.to_i64()),
+                "involute_points=${params.involute_points} (upper bound)",
+            ),
+            step_common.Approximation.new(
+                "tip-and-root-arc", step_common.ApproximationKind.PolylineArc,
+                step_common.chord_deviation(back_max, params.arc_points.to_i64()),
+                "arc_points=${params.arc_points} (upper bound)",
+            ),
+            step_common.Approximation.new(
+                "root-cone-snap", step_common.ApproximationKind.PolylineArc,
+                snap_deviation,
+                "root points projected to the coaxial root circle",
+            ),
+            step_common.Approximation.new(
+                "back-cone-cap", step_common.ApproximationKind.PolylineArc,
+                step_common.chord_deviation(back_max, params.involute_points.to_i64()),
+                "triangle strips between each tooth boundary and the root circle",
+            ),
+        ],
+        [
+            step_common.Omission.new(
+                "exact-octoid-or-spherical-involute",
+                "the tooth sector is the Tredgold back-cone equivalent spur gear projected to the pitch apex; the exact octoid/spherical involute is not modeled",
+            ),
+            step_common.Omission.new("crown", "no lengthwise or heightwise crowning"),
+            step_common.Omission.new("web", "no web is modeled"),
+            step_common.Omission.new(
+                "contact-analysis",
+                "static envelope; no contact, load, wear, or strength rating",
+            ),
+        ],
+    )
+    if tip_cone_projected {
+        features = features.add_modeled("tip-cone")
+    }
+    if params.profile_shift != 0.0 {
+        features = features.add_modeled("profile-shift")
+    } else {
+        features = features.add_omitted(
+            step_common.Omission.new("profile-shift", "no profile shift is modeled"),
+        )
+    }
+    if params.tip_chamfer_mm > 0.0 {
+        features = features.add_modeled("tip-chamfer")
+    } else {
+        features = features.add_omitted(
+            step_common.Omission.new("tip-chamfer", "not modeled by this builder"),
+        )
+    }
+    if params.root_fillet_radius_mm > 0.0 {
+        features = features.add_modeled("root-fillet")
+    } else {
+        features = features.add_omitted(
+            step_common.Omission.new(
+                "root-fillet", "root_fillet_radius_mm is 0; the root corners are sharp",
+            ),
+        )
+    }
+    let has_keyway = params.keyway_width_mm > 0.0
+    let has_set_screw = params.set_screw_diameter_mm > 0.0
+    if has_keyway {
+        if rb + params.keyway_depth_mm >= front_min {
+            return Result.Err {
+                error: common.SpecError.InvalidParameter(
+                    "bevel keyway depth leaves no wall at the small-end root circle",
+                )
+            }
+        }
+        features = features.add_modeled("keyway")
+    } else {
+        features = features.add_omitted(
+            step_common.Omission.new(
+                "keyway", "keyway_width_mm is 0; no keyway is modeled",
+            ),
+        )
+    }
+    if has_set_screw {
+        features = features.add_modeled("set-screw-hole")
+        features = features.add_omitted(
+            step_common.Omission.new(
+                "set-screw",
+                "the set screw is a separate part and is declared by the set-screw-thread connector, not modeled",
+            ),
+        )
+    } else {
+        features = features.add_omitted(
+            step_common.Omission.new(
+                "set-screw-hole",
+                "set_screw_diameter_mm is 0; no radial set-screw hole is modeled",
+            ),
+        )
+    }
+    if params.edge_chamfer_mm > 0.0 && (rb > 0.0 || has_hub) {
+        features = features.add_modeled("edge-chamfers")
+    } else {
+        features = features.add_omitted(
+            step_common.Omission.new(
+                "edge-chamfers",
+                "edge_chamfer_mm is 0; the tooth ends, bore, and hub edges are sharp",
+            ),
+        )
+    }
+    if params.end_chamfer_mm > 0.0 {
+        features = features.add_modeled("end-chamfer")
+    } else {
+        features = features.add_omitted(
+            step_common.Omission.new(
+                "end-chamfer", "end_chamfer_mm is 0; the front outline is sharp",
+            ),
+        )
+    }
+    if has_bore {
+        features = features.add_modeled("bore")
+    } else {
+        features = features.add_omitted(
+            step_common.Omission.new(
+                "bore", "bore_diameter_mm is 0; no central bore is modeled",
+            ),
+        )
+    }
+    if has_hub {
+        features = features.add_modeled("hub")
+    } else {
+        features = features.add_omitted(
+            step_common.Omission.new("hub", "no hub is modeled"),
+        )
+    }
+    let pa = params.pressure_angle_deg * std.f64.PI / 180.0
+    let z_min = 2.0 / (std.f64.sin(pa) * std.f64.sin(pa))
+    if g.virtual_teeth < z_min {
+        features = features.add_omitted(
+            step_common.Omission.new(
+                "undercut",
+                "equivalent tooth count ${geom.fmt_num(g.virtual_teeth)} is below the standard no-undercut limit ${geom.fmt_num(z_min)}; the profile is the theoretical involute, not a cutter-generated trochoid",
+            ),
+        )
+    } else {
+        features = features.add_omitted(
+            step_common.Omission.new(
+                "undercut", "not modeled; the profile is the theoretical involute",
+            ),
+        )
+    }
+    let body_node = body_shape.clone().with_name("body")
+    let tip_source = if tip_cone_projected {
+        " The tooth tips are cropped onto the standard face cone."
+    } else {
+        ""
+    }
+    let component = step_common.Component.new(
+        name,
+        step_common.Metadata.new(
+            "Bevel gear ${params.designation()}",
+            "ISO 23509 bevel geometry; Tredgold back-cone equivalent spur gear; standard back-cone tooth ends",
+            "external straight bevel gear",
+            params.designation(),
+            Option.None,
+            Option.None,
+            "Pitch, face, and root cones follow standard straight-bevel practice. Tooth ends lie on the standard back cone; the backing plane is the coaxial root circle. The tooth sector is the back-cone equivalent spur gear projected to the pitch apex.${tip_source}",
+        ),
+        "External straight bevel gear with standard back-cone tooth ends and a flat root-circle backing plane. Teeth are the Tredgold back-cone equivalent involute; the exact octoid/spherical involute is not modeled. Optional bore, flat-faced hub, keyway, and radial set-screw hole.",
+        Option.Some(features),
+    )
+    let hub_radius = params.hub_diameter_mm / 2.0
+    let hub_setback = if has_hub {
+        (root_radius - hub_radius) * std.f64.tan(delta)
+    } else {
+        0.0
+    }
+    let hub_back = root_z - params.hub_length_mm - hub_setback
+    let has_edge_chamfer = params.edge_chamfer_mm > 0.0 && (rb > 0.0 || has_hub)
+    let has_tip_cone_trim = params.tip_cone_trim
+    let has_od_trim = params.od_radius_mm > 0.0 && !has_tip_cone_trim
+    let has_front_recess = match params.front_recess_z_mm {
+        Option.Some(_) => true
+        Option.None => false
+    }
+    if has_keyway || has_set_screw || has_edge_chamfer || has_od_trim ||
+        has_tip_cone_trim || has_front_recess {
+        // The keyway, drill, OD trim, front recess, and chamfers must trim the fused body
+        // and hub; expose one evaluated boolean layer. When a front recess is present, its
+        // revolved cutter includes the front bore chamfer directly so only the hub's back
+        // face needs edge-chamfering; otherwise chamfer only the exterior bore circle(s)
+        // so the body/hub junction never acquires an internal groove.
+        let body_solid = if params.edge_chamfer_mm > 0.0 && rb > 0.0 && !has_front_recess {
+            let z_filter: Option<f64> = if has_hub { Option.Some(front_z) } else { Option.None }
+            let radii: Vec<f64> = [rb]
+            body_node.chamfer(
+                params.edge_chamfer_mm, brep.EdgeSelector.at_radii(radii, z_filter, 1.0e-3),
+            )
+        } else {
+            body_node
+        }
+        let children: Vec<brep.SceneNode> = [body_solid]
+        if has_hub {
+            let hub_shape = bevel_hub_backing_shape(params, rb, root_radius)
+            let hub_node = hub_shape.with_name("hub").translate(0.0, 0.0, hub_back)
+            let hub_solid = if has_edge_chamfer {
+                let radii: Vec<f64> = []
+                if params.chamfer_hub_outer {
+                    radii.push(params.hub_diameter_mm / 2.0)
+                }
+                if has_bore {
+                    radii.push(rb)
+                }
+                if radii.len() == 0 {
+                    hub_node
+                } else {
+                    hub_node.chamfer(
+                        params.edge_chamfer_mm,
+                        brep.EdgeSelector.at_radii(radii, Option.Some(hub_back), 1.0e-3),
+                    )
+                }
+            } else {
+                hub_node
+            }
+            children.push(hub_solid)
+        }
+        let fused = if children.len() == 1 {
+            children[0].clone()
+        } else {
+            brep.union_all(children, "bevel-gear-body")
+        }
+        let cutters: Vec<brep.SceneNode> = []
+        if has_keyway {
+            let keyway_top = match params.front_recess_z_mm {
+                Option.Some(rz) => rz
+                Option.None => front_z
+            }
+            cutters.push(bevel_keyway_cutter(params, hub_back, keyway_top))
+        }
+        if has_set_screw {
+            let offset = match params.set_screw_offset_mm {
+                Option.Some(value) => value
+                Option.None => params.hub_length_mm / 2.0
+            }
+            cutters.push(bevel_set_screw_cutter(params, hub_back + offset))
+        }
+        if has_od_trim {
+            cutters.push(
+                brep.RevolvedProfile.tube(
+                    2.0 * (back_max + 2.0), 2.0 * params.od_radius_mm,
+                    front_z - root_z + 2.0,
+                ).as_shape().with_name("od-trim-cutter").translate(0.0, 0.0, root_z - 1.0),
+            )
+        }
+        match params.front_recess_z_mm {
+            Option.Some(rz) => {
+                let cot_d = 1.0 / std.f64.tan(delta)
+                let r_floor = params.front_recess_radius_mm - (front_z - rz) * cot_d
+                let ext_z = if has_tip_cone_trim { 2.0 } else { 1.0 }
+                let r_top = params.front_recess_radius_mm + ext_z * cot_d
+                let z_top = front_z + ext_z
+                let profile: Vec<geom.Vec2> = if rb > 0.0 && params.edge_chamfer_mm > 0.0 {
+                    let c = params.edge_chamfer_mm
+                    let inset = if rb > 0.5 { 0.5 } else { 0.5 * rb }
+                    let r_in = rb - inset
+                    let z_in = rz - c - inset
+                    [
+                        geom.Vec2 { x: 0.0, y: z_in },
+                        geom.Vec2 { x: r_in, y: z_in },
+                        geom.Vec2 { x: rb + c, y: rz },
+                        geom.Vec2 { x: r_floor, y: rz },
+                        geom.Vec2 { x: r_top, y: z_top },
+                        geom.Vec2 { x: 0.0, y: z_top },
+                    ]
+                } else {
+                    [
+                        geom.Vec2 { x: 0.0, y: rz },
+                        geom.Vec2 { x: r_floor, y: rz },
+                        geom.Vec2 { x: r_top, y: z_top },
+                        geom.Vec2 { x: 0.0, y: z_top },
+                    ]
+                }
+                cutters.push(
+                    brep.RevolvedProfile.polyline(profile).as_shape()
+                        .with_name("front-recess-cutter"),
+                )
+            }
+            Option.None => ()
+        }
+        let stage1 = if cutters.len() == 0 {
+            fused
+        } else {
+            brep.difference(fused, cutters, "body-trimmed")
+        }
+        // When the tip lands were snapped onto the face cone above, the outer shell is
+        // already analytic; a boolean trim would only graze the near-coincident tip
+        // surface and leave slivers, so it is skipped.
+        let solid = if has_tip_cone_trim && !tip_cone_projected {
+            let r_back_tip = if params.od_radius_mm > 0.0 {
+                params.od_radius_mm
+            } else {
+                back_max
+            }
+            let z_back_tip = root_z + (r_back_tip - root_radius) * std.f64.tan(delta)
+            let dz_tip = z_back_tip - front_z
+            if std.f64.abs(dz_tip) <= 1.0e-12 {
+                return Result.Err {
+                    error: common.SpecError.InvalidParameter(
+                        "bevel tip cone endpoints have zero axial span",
+                    )
+                }
+            }
+            let slope = (r_back_tip - params.front_recess_radius_mm) / dz_tip
+            let z0 = root_z - 1.0
+            let z1 = front_z + 1.0
+            let r0 = params.front_recess_radius_mm + (z0 - front_z) * slope
+            let r1 = params.front_recess_radius_mm + (z1 - front_z) * slope
+            let r_edge = if r0 > r1 { r0 } else { r1 }
+            let r_out = (if r_edge > back_max { r_edge } else { back_max }) + 2.0
+            let tip_cutter = brep.RevolvedProfile.polyline([
+                geom.Vec2 { x: r0, y: z0 },
+                geom.Vec2 { x: r_out, y: z0 },
+                geom.Vec2 { x: r_out, y: z1 },
+                geom.Vec2 { x: r1, y: z1 },
+            ], true).as_shape().with_name("tip-cone-trim-cutter")
+            brep.difference(stage1, [tip_cutter], "body")
+        } else {
+            stage1
+        }
+        component = component.add_layer(solid.shape, "body", color, geom.Transform.identity())
+    } else {
+        component = component.add_layer(
+            body_shape, "body", color, geom.Transform.identity(),
+        )
+        if has_hub {
+            let hub_shape = bevel_hub_backing_shape(params, rb, root_radius)
+            component = component.add_layer(
+                hub_shape, "hub", color, geom.Transform.from_translation(0.0, 0.0, hub_back),
+            )
+        }
+    }
+    let result = with_back_cone_connectors(component, params, g, front_max, root_z, root_radius)
+    if orient_to_reference {
+        Result.Ok { value: result.translate(0.0, 0.0, -hub_back) }
+    } else {
+        Result.Ok { value: result }
+    }
+}

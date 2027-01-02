@@ -2156,6 +2156,21 @@ pub fn RevolvedProfile.polyline(points: Vec<geom.Vec2>, closed: bool = false) ->
 }
 
 /// Solid right circular cylinder with its base at z = 0 and its axis on +Z.
+/// Annular solid (washer or plain ring) with the given outside and inside diameters and
+/// axial height.
+pub fn RevolvedProfile.tube(
+    outer_diameter: f64, inner_diameter: f64, height: f64,
+) -> RevolvedProfile {
+    let ro = outer_diameter / 2.0
+    let ri = inner_diameter / 2.0
+    RevolvedProfile.polyline([
+        geom.Vec2 { x: ri, y: 0.0 },
+        geom.Vec2 { x: ro, y: 0.0 },
+        geom.Vec2 { x: ro, y: height },
+        geom.Vec2 { x: ri, y: height },
+    ], true)
+}
+
 pub fn RevolvedProfile.cylinder(diameter: f64, height: f64) -> RevolvedProfile {
     let r = diameter / 2.0
     RevolvedProfile.polyline([

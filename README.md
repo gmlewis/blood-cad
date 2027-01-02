@@ -203,7 +203,8 @@ pkg/mechanisms/          Ackermann steering, four-bar/five-bar solvers, sweeps, 
 pkg/cad/                 Component, BodyPart, PartMeta, mates, JointSpec, compile, BOM, analysis
 pkg/components/          involute gears, cycloidal disks, 6 gearbox topologies, motors, stages
 pkg/assemblies/          placed component instances, patterns, AP242 assembly STEP, part schedules
-pkg/gears/               involute outlines, internal ring gears, spur gears, gear pairs, planetary sets
+pkg/gears/               involute outlines, internal ring gears, spur/bevel/hyperboloid gears, pairs, planetary sets
+pkg/differential/        2-motor 2-DOF bevel gear differential with kinematics
 pkg/herringbone/         herringbone outlines and true-helix swept gear shapes
 pkg/stepped/             stepped (compound) planetary stage builders
 pkg/wolfrom/             Wolfrom (3K) planetary stage builders and design-space analysis
@@ -333,7 +334,10 @@ let report = comp.analyze()
   `arc_outline_segments`, `arc_circle_segments`.
 - Parametric gear stage packages: `pkg/gears` (`SpurGearParams`/`spur_gear`,
   `internal_ring_gear_exact`, `internal_mesh_interference`, `PlanetaryParams`/
-  `planetary_gear_set`, `gear_pair`, `external_involute_outline_ex`), `pkg/herringbone`
+  `planetary_gear_set`, `gear_pair`, `external_involute_outline_ex`, `BevelGearParams`/
+  `bevel_gear`/`bevel_gear_pair`, `HyperboloidGearParams`/`hyperboloid_gear`/
+  `hyperboloid_gear_pair`, `HyperboloidPipParams`/`hyperboloid_pip_fidget`), `pkg/differential`
+  (`BevelDifferentialParams`/`bevel_differential` and 2-DOF kinematics), `pkg/herringbone`
   (`hb_*` outline and `SweptProfile` helpers), `pkg/stepped` (`SteppedPlanetaryParams`/
   `stepped_planetary_gearbox`), `pkg/wolfrom` (`WolfromParams`/`wolfrom_gearbox` and analysis
   helpers), `pkg/cycloidal` (`CycloidalParams`/`cycloidal_layout`/`cycloidal_kinematics`/

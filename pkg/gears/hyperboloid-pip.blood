@@ -1,0 +1,366 @@
+namespace gears
+
+/// Validated request for a captive, print-in-place (PIP) skew-axis hyperboloidal gear
+/// fidget.
+///
+/// Two rolling hyperboloidal gears (driver on vertical +Z, driven tilted by
+/// `shaft_angle_deg` around +X) are permanently captured on twin skew axle posts rising
+/// from a flat palm-sized stadium base cradle (`z = 0`), each retained between a bottom
+/// thrust collar and a 45-degree conical top retention cap.
+@derive(Copy, Show)
+pub struct HyperboloidPipParams {
+    pub module_mm: f64
+    pub teeth: u64
+    pub mate_teeth: u64
+    pub shaft_angle_deg: f64
+    pub pressure_angle_deg: f64
+    pub contact_length_mm: f64
+    pub tolerance_mm: f64
+    pub axle_clearance_mm: f64
+    pub driver_bore_diameter_mm: f64
+    pub driven_bore_diameter_mm: f64
+    pub involute_points: u64
+    pub arc_points: u64
+}
+
+/// Resolved parameters, derived pair geometry, and cradle dimensions for a captive
+/// print-in-place hyperboloidal fidget.
+@derive(Copy, Show)
+pub struct HyperboloidPipLayout {
+    pub driver: HyperboloidGearParams
+    pub driven: HyperboloidGearParams
+    pub pair: HyperboloidGearPairGeometry
+    pub base_thickness_mm: f64
+    pub throat_z_mm: f64
+    pub radial_clearance_mm: f64
+    pub axial_clearance_mm: f64
+    pub tolerance_mm: f64
+}
+
+/// Validate a captive print-in-place hyperboloidal gear fidget request. Arguments follow
+/// the `HyperboloidPipParams` field order.
+pub fn HyperboloidPipParams.new(
+    module_mm: f64 = 2.0,
+    teeth: u64 = 16,
+    mate_teeth: u64 = 24,
+    shaft_angle_deg: f64 = 35.0,
+    pressure_angle_deg: f64 = 20.0,
+    contact_length_mm: f64 = 38.0,
+    tolerance_mm: f64 = common.DEFAULT_GEAR_TOLERANCE_MM,
+    axle_clearance_mm: f64 = 0.3,
+    driver_bore_diameter_mm: f64 = 10.0,
+    driven_bore_diameter_mm: f64 = 12.0,
+    involute_points: u64 = 6,
+    arc_points: u64 = 3,
+) -> Result<HyperboloidPipParams, common.SpecError> {
+    match common.require_positive("gear module", module_mm) {
+        Result.Ok { .. } => ()
+        Result.Err { error } => return Result.Err { error }
+    }
+    if teeth < 6 || mate_teeth < 6 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("gear teeth and mate_teeth must be >= 6")
+        }
+    }
+    if shaft_angle_deg < -45.0 || shaft_angle_deg > 45.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "print-in-place shaft angle must be in [-45, 45] degrees",
+            )
+        }
+    }
+    match common.require_in_range("pressure angle", pressure_angle_deg, 10.0, 35.0) {
+        Result.Ok { .. } => ()
+        Result.Err { error } => return Result.Err { error }
+    }
+    match common.require_positive("contact length", contact_length_mm) {
+        Result.Ok { .. } => ()
+        Result.Err { error } => return Result.Err { error }
+    }
+    match common.require_non_negative("tolerance", tolerance_mm) {
+        Result.Ok { .. } => ()
+        Result.Err { error } => return Result.Err { error }
+    }
+    match common.require_positive("axle clearance", axle_clearance_mm) {
+        Result.Ok { .. } => ()
+        Result.Err { error } => return Result.Err { error }
+    }
+    if driver_bore_diameter_mm < 4.0 || driven_bore_diameter_mm < 4.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "captive fidget bore diameters must be >= 4.0 mm for sturdy axle posts",
+            )
+        }
+    }
+    if axle_clearance_mm >= driver_bore_diameter_mm * 0.25 ||
+        axle_clearance_mm >= driven_bore_diameter_mm * 0.25 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "axle clearance must be less than a quarter of each bore diameter",
+            )
+        }
+    }
+    let p = HyperboloidPipParams {
+        module_mm
+        teeth
+        mate_teeth
+        shaft_angle_deg
+        pressure_angle_deg
+        contact_length_mm
+        tolerance_mm
+        axle_clearance_mm
+        driver_bore_diameter_mm
+        driven_bore_diameter_mm
+        involute_points
+        arc_points
+    }
+    match hyperboloid_pip_layout(p) {
+        Result.Ok { .. } => Result.Ok { value: p }
+        Result.Err { error } => Result.Err { error }
+    }
+}
+
+/// Derive the gear parameters, throat height, and captive base/axle dimensions.
+pub fn hyperboloid_pip_layout(
+    params: HyperboloidPipParams,
+) -> Result<HyperboloidPipLayout, common.SpecError> {
+    let tip_relief = if 0.75 * params.tolerance_mm < 0.45 * params.module_mm {
+        0.75 * params.tolerance_mm
+    } else {
+        0.45 * params.module_mm
+    }
+    let addendum_factor = 1.0 - tip_relief / params.module_mm
+    let backlash_mm = 0.5 * params.tolerance_mm
+    let driver = match HyperboloidGearParams.new(
+        params.module_mm, params.teeth, params.mate_teeth, params.shaft_angle_deg, Option.None,
+        params.pressure_angle_deg, params.contact_length_mm, 0.0,
+        params.driver_bore_diameter_mm, backlash_mm, addendum_factor, 1.25,
+        params.involute_points, params.arc_points,
+    ) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let driven = match HyperboloidGearParams.new(
+        params.module_mm, params.mate_teeth, params.teeth, params.shaft_angle_deg, Option.None,
+        params.pressure_angle_deg, params.contact_length_mm, 0.0,
+        params.driven_bore_diameter_mm, backlash_mm, addendum_factor, 1.25,
+        params.involute_points, params.arc_points,
+    ) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let pair = match hyperboloid_pair_geometry(driver, driven) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let radial_clearance_mm = params.axle_clearance_mm
+    let axial_clearance_mm = params.axle_clearance_mm * 1.25
+    let sigma_rad = params.shaft_angle_deg * std.f64.PI / 180.0
+    let sin_s = std.f64.abs(std.f64.sin(sigma_rad))
+    let cos_s = std.f64.cos(sigma_rad)
+    let collar_r2 = params.driven_bore_diameter_mm * 0.5 + 2.0
+    // Make the base thick enough that 100% of the tilted axle's bottom face sits strictly
+    // inside z in [1.0, base_thickness_mm - 1.0], with zero gap above the base and zero
+    // protrusion below z = 0.
+    let min_base = 2.0 * collar_r2 * sin_s + 2.0
+    let base_thickness_mm = if min_base > 8.0 { min_base } else { 8.0 }
+    // Ensure neither gear ever touches the base plate at any rotation angle.
+    let h1_half = pair.driver.axial_length_mm * 0.5
+    let h2_drop = pair.driven.end_outer_radius_mm * sin_s +
+        pair.driven.axial_length_mm * 0.5 * cos_s
+    let max_drop = if h1_half > h2_drop { h1_half } else { h2_drop }
+    let throat_z_mm = base_thickness_mm + axial_clearance_mm + 2.5 + max_drop
+    Result.Ok {
+        value: HyperboloidPipLayout {
+            driver
+            driven
+            pair
+            base_thickness_mm
+            throat_z_mm
+            radial_clearance_mm
+            axial_clearance_mm
+            tolerance_mm: params.tolerance_mm
+        }
+    }
+}
+
+fn pip_arc(start: geom.Vec2, end: geom.Vec2, center: geom.Vec2) -> sketch.Seg2 {
+    let r = std.f64.sqrt((start.x - center.x) * (start.x - center.x) +
+        (start.y - center.y) * (start.y - center.y))
+    let a0 = std.f64.atan2(start.y - center.y, start.x - center.x)
+    let a1 = std.f64.atan2(end.y - center.y, end.x - center.x)
+    let delta = a1 - a0
+    while delta > std.f64.PI {
+        delta = delta - 2.0 * std.f64.PI
+    }
+    while delta <= -std.f64.PI {
+        delta = delta + 2.0 * std.f64.PI
+    }
+    sketch.Seg2.Arc {
+        center
+        radius: r
+        start_deg: geom.rad_to_deg(a0)
+        sweep_deg: geom.rad_to_deg(delta)
+    }
+}
+
+/// Exact analytic stadium/capsule base plate on `z in [0, thickness]` connecting `(0, 0)`
+/// and `(x2, y2)` with end radius `radius`.
+fn pip_capsule_base_shape(
+    x2: f64, y2: f64, radius: f64, thickness: f64,
+) -> brep.Shape {
+    let len = std.f64.sqrt(x2 * x2 + y2 * y2)
+    let ux = x2 / len
+    let uy = y2 / len
+    let nx = -uy
+    let ny = ux
+    let a = geom.Vec2 { x: -radius * nx, y: -radius * ny }
+    let b = geom.Vec2 { x: x2 - radius * nx, y: y2 - radius * ny }
+    let m2 = geom.Vec2 { x: x2 + radius * ux, y: y2 + radius * uy }
+    let c = geom.Vec2 { x: x2 + radius * nx, y: y2 + radius * ny }
+    let d = geom.Vec2 { x: radius * nx, y: radius * ny }
+    let m1 = geom.Vec2 { x: -radius * ux, y: -radius * uy }
+    let p1 = geom.Vec2.zero()
+    let p2 = geom.Vec2 { x: x2, y: y2 }
+    let segs: Vec<sketch.Seg2> = [
+        sketch.Seg2.Line { a, b },
+        pip_arc(b, m2, p2),
+        pip_arc(m2, c, p2),
+        sketch.Seg2.Line { a: c, b: d },
+        pip_arc(d, m1, p1),
+        pip_arc(m1, a, p1),
+    ]
+    brep.ExtrudedArcProfile.new(segs, thickness).as_shape()
+}
+
+/// One analytic revolved axle post with a bottom thrust collar, straight bearing journal,
+/// and 45-degree conical top retention cap.
+fn pip_captive_axle_shape(
+    z_lo: f64, z_gear_bot: f64, z_gear_top: f64, bore_radius: f64,
+    radial_clearance: f64, axial_clearance: f64,
+) -> brep.Shape {
+    let r_collar = bore_radius + 2.0
+    let r_shaft = bore_radius - radial_clearance
+    let r_cap = bore_radius + 2.2
+    let z_bot = z_gear_bot - axial_clearance
+    let z_top = z_gear_top + axial_clearance
+    let cone_h = r_cap - r_shaft
+    let z_cone_top = z_top + cone_h
+    let z_cap_top = z_cone_top + 2.5
+    brep.RevolvedProfile.polyline([
+        geom.Vec2 { x: 0.0, y: z_lo },
+        geom.Vec2 { x: r_collar, y: z_lo },
+        geom.Vec2 { x: r_collar, y: z_bot },
+        geom.Vec2 { x: r_shaft, y: z_bot },
+        geom.Vec2 { x: r_shaft, y: z_top },
+        geom.Vec2 { x: r_cap, y: z_cone_top },
+        geom.Vec2 { x: r_cap, y: z_cap_top },
+        geom.Vec2 { x: 0.0, y: z_cap_top },
+    ]).as_shape()
+}
+
+/// Build a captive, print-in-place skew-axis hyperboloidal gear fidget assembly.
+///
+/// Both rolling hyperboloidal gears are permanently captured on twin skew axle posts
+/// rising from a flat build-plate base cradle (`z = 0`). The driver spins on the vertical
+/// `+Z` post; the driven gear spins on the tilted post at
+/// `(center_distance, 0, throat_z)` with axis angle `shaft_angle_deg`.
+pub fn hyperboloid_pip_fidget(
+    params: HyperboloidPipParams,
+    smooth: bool = true,
+    driver_color: geom.Rgb = geom.Rgb.orange(),
+    driven_color: geom.Rgb = geom.Rgb.blue(),
+    frame_color: geom.Rgb = geom.Rgb.gray(),
+) -> Result<assemblies.Assembly, common.SpecError> {
+    let layout = match hyperboloid_pip_layout(params) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let driver_comp = match hyperboloid_gear(layout.driver, cad.DetailLevel.Detailed, driver_color, smooth) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let driven_clocked = HyperboloidGearParams {
+        phase_deg: 180.0 + 180.0 / layout.driven.teeth.to_f64(),
+        ..layout.driven
+    }
+    let driven_comp = match hyperboloid_gear(driven_clocked, cad.DetailLevel.Detailed, driven_color, smooth) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    // Build the captive cradle: flat stadium base plate + vertical post 1 + tilted post 2,
+    // each with a bottom thrust collar and 45-degree top cap.
+    let a = layout.pair.center_distance_mm
+    let sigma_rad = params.shaft_angle_deg * std.f64.PI / 180.0
+    let cos_s = std.f64.cos(sigma_rad)
+    let base_h = layout.base_thickness_mm
+    let zc = layout.throat_z_mm
+    let sin_s = std.f64.abs(std.f64.sin(sigma_rad))
+    let r_bore_1 = params.driver_bore_diameter_mm * 0.5
+    let r_bore_2 = params.driven_bore_diameter_mm * 0.5
+    let r_collar_2 = r_bore_2 + 2.0
+    let y_base_2 = (zc - base_h * 0.5) * std.f64.tan(sigma_rad)
+    let r_pad = (if r_bore_1 > r_bore_2 { r_bore_1 } else { r_bore_2 }) + 7.5
+    let base_shape = pip_capsule_base_shape(a, y_base_2, r_pad, base_h)
+    let post1_shape = pip_captive_axle_shape(
+        1.0,
+        zc - layout.pair.driver.axial_length_mm * 0.5,
+        zc + layout.pair.driver.axial_length_mm * 0.5,
+        r_bore_1, layout.radial_clearance_mm, layout.axial_clearance_mm,
+    )
+    // Place Post 2's bottom face so its highest edge sits 1.0 mm inside the base plate and
+    // its lowest edge sits >= 1.0 mm above z = 0.
+    let post2_z_lo = -(zc - base_h + r_collar_2 * sin_s + 1.0) / cos_s
+    let post2_shape = pip_captive_axle_shape(
+        post2_z_lo,
+        -layout.pair.driven.axial_length_mm * 0.5,
+        layout.pair.driven.axial_length_mm * 0.5,
+        r_bore_2, layout.radial_clearance_mm, layout.axial_clearance_mm,
+    )
+    let frame_meta = step_common.Metadata.new(
+        "PIP hyperboloid cradle ${params.teeth}x${params.mate_teeth}",
+        "print-in-place captive skew-axle cradle",
+        "fidget gear cradle",
+        "a${geom.fmt_num(a)}-s${geom.fmt_num(params.shaft_angle_deg)}",
+        Option.None, Option.None,
+        "Flat stadium base on z = 0 with twin captive skew axle posts, thrust collars, and 45-degree retention caps.",
+    )
+    let frame_features = step_common.FeatureRecord.new(
+        [
+            "stadium-base-plate", "driver-axle-post", "driven-skew-axle-post",
+            "thrust-collars", "conical-retention-caps",
+        ],
+        [], [],
+    )
+    let frame_comp = step_common.Component.new(
+        "pip-hyperboloid-cradle", frame_meta,
+        "Captive print-in-place twin-skew-axle fidget cradle holding both hyperboloidal gears permanently in mesh.",
+        Option.Some(frame_features),
+    ).add_layer(base_shape, "base-plate", frame_color, geom.Transform.identity())
+        .add_layer(post1_shape, "driver-axle", frame_color, geom.Transform.identity())
+        .add_layer(
+            post2_shape, "driven-axle", frame_color,
+            geom.Transform.from_rotation_x_deg(params.shaft_angle_deg)
+                .with_translation(a, 0.0, zc),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("bed-face")
+                .with_placement(geom.Transform.from_translation(0.0, 0.0, 0.0))
+                .with_axis(geom.Vec3 { x: 0.0, y: 0.0, z: -1.0 })
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(2.0 * r_pad)
+                .with_description("flat build-plate contact face of the cradle on z = 0"),
+        )
+    let name = "pip-hyperboloid-fidget-${params.teeth}x${params.mate_teeth}-a${geom.fmt_num(params.shaft_angle_deg)}"
+    let tilted = geom.Transform.from_rotation_x_deg(params.shaft_angle_deg)
+        .with_translation(a, 0.0, zc)
+    Result.Ok {
+        value: assemblies.Assembly.new(
+            name,
+            "Captive print-in-place skew-axis hyperboloidal gear fidget (${params.teeth}T:${params.mate_teeth}T, shaft angle ${geom.fmt_num(params.shaft_angle_deg)} deg, tolerance ${geom.fmt_num(params.tolerance_mm)} mm).",
+            "",
+        ).add(frame_comp, geom.Transform.identity(), "cradle")
+            .add(driver_comp, geom.Transform.from_translation(0.0, 0.0, zc), "driver")
+            .add(driven_comp, tilted, "driven")
+    }
+}

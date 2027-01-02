@@ -1,0 +1,199 @@
+namespace gears
+
+fn hy_close(actual: f64, expected: f64, tol: f64) -> bool {
+    std.f64.abs(actual - expected) < tol
+}
+
+fn hy_ok(result: Result<HyperboloidGearParams, common.SpecError>) -> HyperboloidGearParams {
+    match result {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            HyperboloidGearParams {
+                module_mm: 2.0, teeth: 16, mate_teeth: 16, shaft_angle_deg: 0.0,
+                throat_helix_angle_deg: Option.None, pressure_angle_deg: 20.0,
+                contact_length_mm: 20.0, axial_offset_mm: 0.0, bore_diameter_mm: 0.0,
+                backlash_mm: 0.05, addendum_factor: 1.0, dedendum_factor: 1.25,
+                involute_points: 6, arc_points: 3, bore_segments: 32, phase_deg: 0.0,
+            }
+        }
+    }
+}
+
+test "hyperboloid parallel-axis limit matches cylindrical spur gear" {
+    let g1 = HyperboloidGearParams.new(2.0, 16, 24, 0.0, Option.None, 20.0, 20.0)
+    let g2 = HyperboloidGearParams.new(2.0, 24, 16, 0.0, Option.None, 20.0, 20.0)
+    let p1 = hy_ok(g1)
+    let p2 = hy_ok(g2)
+    let d1 = p1.geometry()
+    let d2 = p2.geometry()
+    assert hy_close(d1.throat_helix_angle_deg, 0.0, 1.0e-12)
+    assert hy_close(d2.throat_helix_angle_deg, 0.0, 1.0e-12)
+    assert hy_close(d1.throat_pitch_radius_mm, 16.0, 1.0e-12)
+    assert hy_close(d2.throat_pitch_radius_mm, 24.0, 1.0e-12)
+    assert hy_close(d1.waist_ratio, 1.0, 1.0e-12)
+    assert hy_close(d2.waist_ratio, 1.0, 1.0e-12)
+    assert hy_close(d1.axial_length_mm, 20.0, 1.0e-12)
+    let cd = hyperboloid_pair_center_distance(p1, p2)
+    assert hy_close(cd, 40.0, 1.0e-12)
+}
+
+test "hyperboloid equal-tooth skew pair is symmetric at any shaft angle" {
+    let p1 = hy_ok(HyperboloidGearParams.new(2.5, 20, 20, 40.0, Option.None, 20.0, 36.0))
+    let p2 = hy_ok(HyperboloidGearParams.new(2.5, 20, 20, 40.0, Option.None, 20.0, 36.0))
+    let d1 = p1.geometry()
+    let d2 = p2.geometry()
+    assert hy_close(d1.throat_helix_angle_deg, 20.0, 1.0e-9)
+    assert hy_close(d2.throat_helix_angle_deg, 20.0, 1.0e-9)
+    assert hy_close(d1.throat_pitch_radius_mm, d2.throat_pitch_radius_mm, 1.0e-12)
+    assert hy_close(d1.waist_ratio, d2.waist_ratio, 1.0e-12)
+    assert d1.waist_ratio > 1.02
+}
+
+test "hyperboloid orthogonal axes satisfy exact r1/r2 = z1^2/z2^2" {
+    let p1 = hy_ok(HyperboloidGearParams.new(2.0, 12, 24, 90.0, Option.None, 20.0, 24.0))
+    let p2 = hy_ok(HyperboloidGearParams.new(2.0, 24, 12, 90.0, Option.None, 20.0, 24.0))
+    let d1 = p1.geometry()
+    let d2 = p2.geometry()
+    assert hy_close(d1.throat_helix_angle_deg + d2.throat_helix_angle_deg, 90.0, 1.0e-9)
+    let ratio = d1.throat_pitch_radius_mm / d2.throat_pitch_radius_mm
+    assert hy_close(ratio, 0.25, 1.0e-9)
+}
+
+test "hyperboloid pair contact generatrix and normal pitch coincide at every u" {
+    let sigma_deg = 35.0
+    let sigma = sigma_deg * std.f64.PI / 180.0
+    let g1 = hy_ok(HyperboloidGearParams.new(2.5, 16, 24, sigma_deg, Option.None, 20.0, 36.0))
+    let g2 = hy_ok(HyperboloidGearParams.new(2.5, 24, 16, sigma_deg, Option.None, 20.0, 36.0))
+    let d1 = g1.geometry()
+    let d2 = g2.geometry()
+    let a = hyperboloid_pair_center_distance(g1, g2)
+    let b1 = d1.throat_helix_angle_deg * std.f64.PI / 180.0
+    let b2 = d2.throat_helix_angle_deg * std.f64.PI / 180.0
+    for i in 0..21 {
+        let u = -18.0 + 36.0 * i.to_f64() / 20.0
+        let p1x = d1.throat_pitch_radius_mm
+        let p1y = -u * std.f64.sin(b1)
+        let p1z = u * std.f64.cos(b1)
+        let l2x = -d2.throat_pitch_radius_mm
+        let l2y = u * std.f64.sin(b2)
+        let l2z = u * std.f64.cos(b2)
+        let p2x = a + l2x
+        let p2y = l2y * std.f64.cos(sigma) - l2z * std.f64.sin(sigma)
+        let p2z = l2y * std.f64.sin(sigma) + l2z * std.f64.cos(sigma)
+        assert hy_close(p1x, p2x, 1.0e-9)
+        assert hy_close(p1y, p2y, 1.0e-9)
+        assert hy_close(p1z, p2z, 1.0e-9)
+        let r1c = d1.throat_pitch_radius_mm * std.f64.cos(b1)
+        let u1s = u * std.f64.sin(b1)
+        let pn1 = 2.0 * std.f64.PI / g1.teeth.to_f64() *
+            std.f64.sqrt(r1c * r1c + u1s * u1s)
+        let r2c = d2.throat_pitch_radius_mm * std.f64.cos(b2)
+        let u2s = u * std.f64.sin(b2)
+        let pn2 = 2.0 * std.f64.PI / g2.teeth.to_f64() *
+            std.f64.sqrt(r2c * r2c + u2s * u2s)
+        assert hy_close(pn1, pn2, 1.0e-9)
+    }
+}
+
+test "hyperboloid gear pair compiles to smooth STEP with connectors" {
+    provide { kernel.Solidcore } {
+        let driver = hy_ok(HyperboloidGearParams.new(
+            2.5, 16, 24, 35.0, Option.None, 20.0, 36.0, 0.0, 10.0, 0.05,
+        ))
+        let driven = hy_ok(HyperboloidGearParams.new(
+            2.5, 24, 16, 35.0, Option.None, 20.0, 36.0, 0.0, 12.0, 0.05,
+        ))
+        let single = match hyperboloid_gear(driver, cad.DetailLevel.Detailed, geom.Rgb.orange(), true) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        assert bv_has_connector(single, "bore")
+        assert bv_has_connector(single, "bottom-face")
+        assert bv_has_connector(single, "top-face")
+        assert bv_has_connector(single, "throat-datum")
+        assert bv_has_connector(single, "pitch-generatrix")
+        let pair = match hyperboloid_gear_pair(driver, driven) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let step = pair.to_step()?
+        assert step.contains("ISO-10303-21;")
+        assert step.contains("hyperboloid-gear-m2.5-z16-a35")
+        assert step.contains("hyperboloid-gear-m2.5-z24-a35")
+        let (x0, x1, _y0, _y1, _z0, _z1) = pair.bounding_box()
+        let d1 = driver.geometry()
+        let d2 = driven.geometry()
+        // The cubic loft interpolates the twisted station sections, so the outer tips sit
+        // within a percent of the analytic end outer radius.
+        assert x0 < -0.98 * d1.end_outer_radius_mm
+        let cd = hyperboloid_pair_center_distance(driver, driven)
+        assert x1 > cd + 0.98 * d2.end_outer_radius_mm
+    }
+}
+
+test "hyperboloid parameter validation rejects invalid inputs" {
+    assert HyperboloidGearParams.new(2.0, 5).is_err()
+    assert HyperboloidGearParams.new(2.0, 16, 0, 125.0).is_err()
+    assert HyperboloidGearParams.new(2.0, 16, 0, 30.0, Option.None, 20.0, 30.0, 0.0, 30.0).is_err()
+    let d1 = hy_ok(HyperboloidGearParams.new(2.0, 16, 24, 30.0, Option.None, 20.0, 30.0))
+    let d2 = hy_ok(HyperboloidGearParams.new(2.0, 24, 16, 45.0, Option.None, 20.0, 30.0))
+    assert hyperboloid_gear_pair(d1, d2).is_err()
+}
+
+test "hyperboloid pip layout and fidget build" {
+    provide { kernel.Solidcore } {
+        let params = match HyperboloidPipParams.new() {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let layout = match hyperboloid_pip_layout(params) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        assert layout.base_thickness_mm >= 8.0
+        assert layout.throat_z_mm > layout.base_thickness_mm
+        assert layout.axial_clearance_mm > layout.radial_clearance_mm
+        let fidget = match hyperboloid_pip_fidget(params) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        assert fidget.count() == 3
+        let items = fidget.items()
+        assert items[0].instance_name == "cradle"
+        assert items[1].instance_name == "driver"
+        assert items[2].instance_name == "driven"
+        let frame = items[0].component
+        assert bv_has_connector(frame, "bed-face")
+        let (x0, x1, y0, y1, z0, z1) = frame.bounding_box()
+        assert hy_close(z0, 0.0, 1.0e-6)
+        assert z1 > layout.base_thickness_mm
+        assert x1 > layout.pair.center_distance_mm
+        assert y1 > 0.0 && y0 < 0.0
+        let step = fidget.to_step()?
+        assert step.contains("pip-hyperboloid-cradle")
+        assert step.contains("hyperboloid-gear")
+    }
+}
+
+test "hyperboloid pip rejects invalid requests" {
+    assert HyperboloidPipParams.new(2.0, 5).is_err()
+    assert HyperboloidPipParams.new(2.0, 16, 24, 60.0).is_err()
+    assert HyperboloidPipParams.new(2.0, 16, 24, 35.0, 20.0, 38.0, 0.002, 2.6, 10.0, 12.0).is_err()
+    assert HyperboloidPipParams.new(2.0, 16, 24, 35.0, 20.0, 38.0, 0.002, 0.3, 3.0, 12.0).is_err()
+}

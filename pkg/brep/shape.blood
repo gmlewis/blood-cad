@@ -1,7 +1,6 @@
 namespace brep
 
 /// Which edges a fillet or chamfer applies to.
-@derive(Copy)
 pub enum EdgeSelector {
     All
     /// Edges lying on the plane through `point` with normal `normal` (within `tol` mm).
@@ -12,6 +11,9 @@ pub enum EdgeSelector {
     NearPoint { point: geom.Vec3, tol: f64 }
     /// Edges whose endpoints lie inside the axis-aligned box `center +/- half`.
     InBox { center: geom.Vec3, half: geom.Vec3 }
+    /// Circular edges at any of `radii` about the Z axis, optionally restricted to the
+    /// plane `z = z_mm`.
+    AtRadii { radii: Vec<f64>, z_mm: Option<f64>, tol: f64 }
 }
 
 /// Which faces a shell leaves open.
@@ -48,6 +50,14 @@ pub fn EdgeSelector.near_point(point: geom.Vec3, tol: f64) -> EdgeSelector {
 
 pub fn EdgeSelector.in_box(center: geom.Vec3, half: geom.Vec3) -> EdgeSelector {
     EdgeSelector.InBox { center, half }
+}
+
+/// Circular edges at the given radii about the Z axis, optionally only on the plane
+/// `z = z_mm`.
+pub fn EdgeSelector.at_radii(
+    radii: Vec<f64>, z_mm: Option<f64> = Option.None, tol: f64 = 0.001,
+) -> EdgeSelector {
+    EdgeSelector.AtRadii { radii: radii.clone(), z_mm, tol }
 }
 
 pub fn FaceSelector.none() -> FaceSelector { FaceSelector.None }

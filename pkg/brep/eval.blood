@@ -38,19 +38,48 @@ pub fn Bounds.center(b: Bounds) -> geom.Vec3 { b.min.add(b.max).scale(0.5) }
 
 pub fn Bounds.to_aabb(b: Bounds) -> geom.Aabb { geom.Aabb { min: b.min, max: b.max } }
 
-fn selector_args(sel: EdgeSelector) -> (u32, f64, f64, f64, f64, f64, f64, f64) {
+fn selector_passes(sel: EdgeSelector) -> Vec<(u32, f64, f64, f64, f64, f64, f64, f64)> {
+    let out: Vec<(u32, f64, f64, f64, f64, f64, f64, f64)> = []
     match sel {
-        EdgeSelector.All => (0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        EdgeSelector.All => out.push((0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
         EdgeSelector.OnPlane { normal, point, tol } => {
-            (1, normal.x, normal.y, normal.z, point.x, point.y, point.z, tol)
+            out.push((1, normal.x, normal.y, normal.z, point.x, point.y, point.z, tol))
         }
-        EdgeSelector.ParallelTo { dir } => (2, dir.x, dir.y, dir.z, 0.0, 0.0, 0.0, 1.0e-4)
+        EdgeSelector.ParallelTo { dir } => {
+            out.push((2, dir.x, dir.y, dir.z, 0.0, 0.0, 0.0, 1.0e-4))
+        }
         EdgeSelector.NearPoint { point, tol } => {
-            (3, 0.0, 0.0, 0.0, point.x, point.y, point.z, tol)
+            out.push((3, 0.0, 0.0, 0.0, point.x, point.y, point.z, tol))
         }
         EdgeSelector.InBox { center, half } => {
-            (4, half.x, half.y, half.z, center.x, center.y, center.z, 0.01)
+            out.push((4, half.x, half.y, half.z, center.x, center.y, center.z, 0.01))
         }
+        EdgeSelector.AtRadii { radii, z_mm, tol } => {
+            let z_flag: f64 = match z_mm {
+                Option.Some(_) => 1.0
+                Option.None => 0.0
+            }
+            let z_val: f64 = match z_mm {
+                Option.Some(z) => z
+                Option.None => 0.0
+            }
+            for r in radii {
+                out.push((5, r, z_flag, 0.0, 0.0, 0.0, z_val, tol))
+            }
+        }
+    }
+    out
+}
+
+fn blend_selected(
+    h: u64, kind: u32, size: f64, passes: Vec<(u32, f64, f64, f64, f64, f64, f64, f64)>,
+    what: str,
+) -> () needs { kernel.Solidcore } fails { kernel.Error } {
+    for pass in passes {
+        let (k, ax, ay, az, px, py, pz, tol) = pass
+        kernel.require_ok(
+            kernel.Solidcore.bc_blend_edges(h, kind, size, k, ax, ay, az, px, py, pz, tol), what,
+        )?
     }
 }
 
@@ -213,14 +242,12 @@ fn eval_shape(move shape: Shape) -> u64 needs { kernel.Solidcore } fails { kerne
         }
         Shape.Fillet { base, radius, selector } => {
             let h = eval_node(base.take())?
-            let (k, ax, ay, az, px, py, pz, tol) = selector_args(selector)
-            kernel.require_ok(kernel.Solidcore.bc_blend_edges(h, 1, radius, k, ax, ay, az, px, py, pz, tol), "fillet")?
+            blend_selected(h, 1, radius, selector_passes(selector), "fillet")?
             h
         }
         Shape.Chamfer { base, size, selector } => {
             let h = eval_node(base.take())?
-            let (k, ax, ay, az, px, py, pz, tol) = selector_args(selector)
-            kernel.require_ok(kernel.Solidcore.bc_blend_edges(h, 0, size, k, ax, ay, az, px, py, pz, tol), "chamfer")?
+            blend_selected(h, 0, size, selector_passes(selector), "chamfer")?
             h
         }
         Shape.Shell { base, thickness, selector } => {

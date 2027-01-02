@@ -1,0 +1,73 @@
+namespace differential
+
+fn diff_params_ok(
+    result: Result<BevelDifferentialParams, common.SpecError>,
+) -> BevelDifferentialParams {
+    match result {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            BevelDifferentialParams {
+                module_mm: 2.0, input_teeth: 20, output_teeth: 20,
+                face_width_mm: 8.0, input_bore_diameter_mm: 8.0,
+                output_bore_diameter_mm: 8.0, backlash_mm: 0.1,
+            }
+        }
+    }
+}
+
+test "bevel differential forward and inverse 2-DOF kinematics round-trip" {
+    assert BevelDifferentialParams.new(2.0, 6).is_err()
+    let params = diff_params_ok(BevelDifferentialParams.new(2.0, 20, 30))
+    let layout = bevel_differential_layout(params)
+    assert std.f64.abs(layout.roll_ratio - 1.5) < 1.0e-9
+    // Pure pitch: both motors rotate together -> roll == 0.
+    let (p1, r1) = differential_forward_kinematics(layout, 1.2, 1.2)
+    assert std.f64.abs(p1 - 1.2) < 1.0e-9
+    assert std.f64.abs(r1) < 1.0e-9
+    // Pure roll: motors rotate opposite -> pitch == 0.
+    let (p2, r2) = differential_forward_kinematics(layout, 1.5, -1.5)
+    assert std.f64.abs(p2) < 1.0e-9
+    assert std.f64.abs(r2 - 1.0) < 1.0e-9
+    // Combined round-trip: FK(IK(pitch, roll)) == (pitch, roll).
+    let (ta, tb) = differential_inverse_kinematics(layout, 0.7, -0.45)
+    let (p3, r3) = differential_forward_kinematics(layout, ta, tb)
+    assert std.f64.abs(p3 - 0.7) < 1.0e-9
+    assert std.f64.abs(r3 + 0.45) < 1.0e-9
+}
+
+test "bevel differential compiles to valid STEP with 2-DOF connectors" {
+    provide { kernel.Solidcore } {
+        let params = diff_params_ok(BevelDifferentialParams.new())
+        let comp = match bevel_differential(params) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let names: Vec<str> = []
+        for connector in comp.connectors() {
+            names.push(connector.name.clone())
+        }
+        assert names.contains("motor-a-input")
+        assert names.contains("motor-b-input")
+        assert names.contains("output-shaft")
+        let output = match comp.connector("output-shaft") {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        assert output.axis.z < -0.99
+        assert output.depth_mm > 0.0
+        assert comp.layers().len() == 4
+        let (x0, x1, _y0, _y1, z0, z1) = comp.bounding_box()
+        assert x0 < -20.0 && x1 > 20.0
+        assert z0 < 0.0 && z1 > 20.0
+        let step_text = comp.to_step(true)?
+        assert step_text.contains("ISO-10303-21;")
+        assert step_text.contains("MANIFOLD_SOLID_BREP")
+    }
+}
