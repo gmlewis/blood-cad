@@ -1,7 +1,8 @@
 namespace step
 
-/// Typed decoding of complex-instance parts (`#id=(PART(...) PART(...));`). Part payloads
-/// keep their raw argument text in `args`; marker parts carry no payload.
+/// Typed decoding of complex-instance parts (`#id=(PART(...) PART(...));`). Part payloads that
+/// are parsed into typed entity structs carry those structs; unparsed parts keep their raw
+/// argument text in `args`; marker parts carry no payload.
 pub enum TypedComplexPart {
     GeomRepCtx { args: str }
     RepCtx { args: str }
@@ -21,10 +22,10 @@ pub enum TypedComplexPart {
     GeometricRepresentationItem
     Surface
     BoundedSurface
-    RatBSpline { args: str }
-    BSplineSurf { args: str }
-    BSplineSurfKnots { args: str }
-    RatBSplineSurf { args: str }
+    RatBSpline(RationalBSplineCurve)
+    BSplineSurf(BSplineSurface)
+    BSplineSurfKnots(BSplineSurfaceWithKnots)
+    RatBSplineSurf(RationalBSplineSurface)
     Raw { name: str, args: str }
 }
 
@@ -35,6 +36,42 @@ fn strip_outer_parens_text(s: str) -> str {
     } else {
         t.clone()
     }
+}
+
+fn try_parse_rational_b_spline_curve(args: str) -> Option<RationalBSplineCurve> {
+    let parsed: Option<RationalBSplineCurve> = try {
+        Option.Some(parse_rational_b_spline_curve(args)?)
+    } catch {
+        StepParseErrorInfo { .. } => Option.None
+    }
+    parsed
+}
+
+fn try_parse_b_spline_surface(args: str) -> Option<BSplineSurface> {
+    let parsed: Option<BSplineSurface> = try {
+        Option.Some(parse_b_spline_surface(args)?)
+    } catch {
+        StepParseErrorInfo { .. } => Option.None
+    }
+    parsed
+}
+
+fn try_parse_b_spline_surface_with_knots(args: str) -> Option<BSplineSurfaceWithKnots> {
+    let parsed: Option<BSplineSurfaceWithKnots> = try {
+        Option.Some(parse_b_spline_surface_with_knots(args)?)
+    } catch {
+        StepParseErrorInfo { .. } => Option.None
+    }
+    parsed
+}
+
+fn try_parse_rational_b_spline_surface(args: str) -> Option<RationalBSplineSurface> {
+    let parsed: Option<RationalBSplineSurface> = try {
+        Option.Some(parse_rational_b_spline_surface(args)?)
+    } catch {
+        StepParseErrorInfo { .. } => Option.None
+    }
+    parsed
 }
 
 /// Decode one complex part by its STEP type name.
@@ -78,13 +115,25 @@ pub fn ComplexPart.typed(c: ComplexPart) -> TypedComplexPart {
     } else if name == "BOUNDED_SURFACE" {
         TypedComplexPart.BoundedSurface
     } else if name == "RATIONAL_B_SPLINE_CURVE" {
-        TypedComplexPart.RatBSpline { args }
+        match try_parse_rational_b_spline_curve(args) {
+            Option.Some(v) => TypedComplexPart.RatBSpline(v)
+            Option.None => TypedComplexPart.Raw { name: name.clone(), args: args.clone() }
+        }
     } else if name == "B_SPLINE_SURFACE" {
-        TypedComplexPart.BSplineSurf { args }
+        match try_parse_b_spline_surface(args) {
+            Option.Some(v) => TypedComplexPart.BSplineSurf(v)
+            Option.None => TypedComplexPart.Raw { name: name.clone(), args: args.clone() }
+        }
     } else if name == "B_SPLINE_SURFACE_WITH_KNOTS" {
-        TypedComplexPart.BSplineSurfKnots { args }
+        match try_parse_b_spline_surface_with_knots(args) {
+            Option.Some(v) => TypedComplexPart.BSplineSurfKnots(v)
+            Option.None => TypedComplexPart.Raw { name: name.clone(), args: args.clone() }
+        }
     } else if name == "RATIONAL_B_SPLINE_SURFACE" {
-        TypedComplexPart.RatBSplineSurf { args }
+        match try_parse_rational_b_spline_surface(args) {
+            Option.Some(v) => TypedComplexPart.RatBSplineSurf(v)
+            Option.None => TypedComplexPart.Raw { name: name.clone(), args: args.clone() }
+        }
     } else {
         TypedComplexPart.Raw { name: name, args: args }
     }
@@ -106,5 +155,98 @@ pub fn ComplexInstance.typed_part(c: ComplexInstance, i: u64) -> Option<TypedCom
         Option.None
     } else {
         Option.Some(c.parts[i].typed())
+    }
+}
+
+/// Emit a typed complex part back to its STEP text.
+pub fn TypedComplexPart.to_step(p: TypedComplexPart) -> str {
+    match p {
+        TypedComplexPart.GeomRepCtx { args } => "GEOMETRIC_REPRESENTATION_CONTEXT${args}"
+        TypedComplexPart.RepCtx { args } => "REPRESENTATION_CONTEXT${args}"
+        TypedComplexPart.GlobUncCtx { args } => "GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT${args}"
+        TypedComplexPart.GlobUnitCtx { args } => "GLOBAL_UNIT_ASSIGNED_CONTEXT${args}"
+        TypedComplexPart.ConversionBasedUnit { args } => "CONVERSION_BASED_UNIT${args}"
+        TypedComplexPart.NamedUnit { args } => "NAMED_UNIT${args}"
+        TypedComplexPart.SiUnit { args } => "SI_UNIT${args}"
+        TypedComplexPart.LengthUnit { args } => "LENGTH_UNIT${args}"
+        TypedComplexPart.MassUnit { args } => "MASS_UNIT${args}"
+        TypedComplexPart.PlaneAngleUnit { args } => "PLANE_ANGLE_UNIT${args}"
+        TypedComplexPart.SolidAngleUnit { args } => "SOLID_ANGLE_UNIT${args}"
+        TypedComplexPart.RepRel { args } => "REPRESENTATION_RELATIONSHIP${args}"
+        TypedComplexPart.RepRelWT { args } => "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION${args}"
+        TypedComplexPart.ShapeRepRel => "SHAPE_REPRESENTATION_RELATIONSHIP()"
+        TypedComplexPart.RepresentationItem { arg } => "REPRESENTATION_ITEM(${arg})"
+        TypedComplexPart.GeometricRepresentationItem => "GEOMETRIC_REPRESENTATION_ITEM()"
+        TypedComplexPart.Surface => "SURFACE()"
+        TypedComplexPart.BoundedSurface => "BOUNDED_SURFACE()"
+        TypedComplexPart.RatBSpline(v) => v.to_step()
+        TypedComplexPart.BSplineSurf(v) => v.to_step()
+        TypedComplexPart.BSplineSurfKnots(v) => v.to_step()
+        TypedComplexPart.RatBSplineSurf(v) => v.to_step()
+        TypedComplexPart.Raw { name, args } => "${name}${args}"
+    }
+}
+
+fn step_entity_args_prefix(text: str, prefix_len: u64) -> str {
+    let n = text.len()
+    if n <= prefix_len + 1 {
+        ""
+    } else {
+        text[prefix_len + 1..n - 1].clone()
+    }
+}
+
+/// Non-rational B-spline surface with knots in the compact 13-argument simple form instead of
+/// the parenthesized complex form.
+fn complex_bspline_surface_simple_form(parts: Vec<ComplexPart>) -> Option<str> {
+    let surf: Option<BSplineSurface> = Option.None
+    let knots: Option<BSplineSurfaceWithKnots> = Option.None
+    let name: Option<str> = Option.None
+    let has_bounded = false
+    let has_surface = false
+    let has_geom_item = false
+    let extra = false
+    for part in parts {
+        match part.typed() {
+            TypedComplexPart.BoundedSurface => has_bounded = true
+            TypedComplexPart.Surface => has_surface = true
+            TypedComplexPart.GeometricRepresentationItem => has_geom_item = true
+            TypedComplexPart.BSplineSurf(s) => surf = Option.Some(s)
+            TypedComplexPart.BSplineSurfKnots(k) => knots = Option.Some(k)
+            TypedComplexPart.RepresentationItem { arg } => name = Option.Some(arg.clone())
+            _ => extra = true
+        }
+    }
+    match (surf, knots, name) {
+        (Option.Some(s), Option.Some(k), Option.Some(n)) => if has_bounded && has_surface &&
+            has_geom_item && !extra {
+            let surf_name_len = "B_SPLINE_SURFACE".len()
+            let knots_name_len = "B_SPLINE_SURFACE_WITH_KNOTS".len()
+            let args = step_entity_args_prefix(s.to_step(), surf_name_len)
+            let knot_args = step_entity_args_prefix(k.to_step(), knots_name_len)
+            Option.Some("B_SPLINE_SURFACE_WITH_KNOTS(${n},${args},${knot_args})")
+        } else {
+            Option.None
+        }
+        _ => Option.None
+    }
+}
+
+/// Serialize a complex instance: the compact simple form when applicable, otherwise the
+/// parenthesized multi-line complex form.
+pub fn complex_instance_to_step(c: ComplexInstance) -> str {
+    match complex_bspline_surface_simple_form(c.parts.clone()) {
+        Option.Some(text) => text
+        Option.None => {
+            let body = ""
+            let n = c.parts.len()
+            for i in 0..n {
+                if i > 0 {
+                    body.push("\n")
+                }
+                body.push(c.parts[i].typed().to_step())
+            }
+            "(\n${body}\n)"
+        }
     }
 }

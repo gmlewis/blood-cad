@@ -375,7 +375,7 @@ test "parse_repository_from_string_complex_b_spline_surface_with_knots_part" {
         Option.Some(AnyEntity.ComplexInstance(ci)) => {
             assert ci.parts.len() == 1
             match ci.typed_part(0) {
-                Option.Some(TypedComplexPart.BSplineSurfKnots { .. }) => ()
+                Option.Some(TypedComplexPart.BSplineSurfKnots(_)) => ()
                 _ => assert false
             }
         }
@@ -399,7 +399,7 @@ test "parse_repository_from_string_complex_rational_b_spline_surface_part" {
         Option.Some(AnyEntity.ComplexInstance(ci)) => {
             assert ci.parts.len() == 1
             match ci.typed_part(0) {
-                Option.Some(TypedComplexPart.RatBSplineSurf { .. }) => ()
+                Option.Some(TypedComplexPart.RatBSplineSurf(_)) => ()
                 _ => assert false
             }
         }
@@ -423,7 +423,7 @@ test "parse_repository_from_string_complex_b_spline_surface_part" {
         Option.Some(AnyEntity.ComplexInstance(ci)) => {
             assert ci.parts.len() == 1
             match ci.typed_part(0) {
-                Option.Some(TypedComplexPart.BSplineSurf { .. }) => ()
+                Option.Some(TypedComplexPart.BSplineSurf(_)) => ()
                 _ => assert false
             }
         }
@@ -474,7 +474,7 @@ test "parse_repository_from_string_complex_rational_b_spline_curve_part" {
         Option.Some(AnyEntity.ComplexInstance(ci)) => {
             assert ci.parts.len() == 1
             match ci.typed_part(0) {
-                Option.Some(TypedComplexPart.RatBSpline { .. }) => ()
+                Option.Some(TypedComplexPart.RatBSpline(_)) => ()
                 _ => assert false
             }
         }

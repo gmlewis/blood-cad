@@ -1,0 +1,575 @@
+namespace step
+
+/// STEP `ELLIPSE` entity: an ellipse in the plane of `position`; the two semi-axis lengths are
+/// stored as raw STEP literal strings.
+pub struct Ellipse {
+    pub name: str
+    pub position: Ref
+    pub semi_axis_1_literal: str
+    pub semi_axis_2_literal: str
+}
+
+pub fn Ellipse.new(
+    move name: str, position: Ref, move semi_axis_1_literal: str,
+    move semi_axis_2_literal: str,
+) -> Ellipse {
+    Ellipse { name, position, semi_axis_1_literal, semi_axis_2_literal }
+}
+
+pub fn Ellipse.to_step(e: Ellipse) -> str {
+    "ELLIPSE(${step_str_or_dollar(e.name)},${ref_to_step(e.position)},${e.semi_axis_1_literal},${e.semi_axis_2_literal})"
+}
+
+/// STEP `PARABOLA` entity: a parabola in the plane of `position` with the given focal distance
+/// in model units.
+pub struct Parabola {
+    pub name: str
+    pub position: Ref
+    pub focal_dist: f64
+}
+
+pub fn Parabola.new(move name: str, position: Ref, focal_dist: f64) -> Parabola {
+    Parabola { name, position, focal_dist }
+}
+
+pub fn Parabola.to_step(p: Parabola) -> str {
+    "PARABOLA(${step_str(p.name)},${ref_to_step(p.position)},${fmt_num(p.focal_dist)})"
+}
+
+/// STEP `HYPERBOLA` entity: a hyperbola in the plane of `position`, with real and imaginary
+/// semi-axis lengths in model units.
+pub struct Hyperbola {
+    pub name: str
+    pub position: Ref
+    pub semi_axis: f64
+    pub semi_imag_axis: f64
+}
+
+pub fn Hyperbola.new(
+    move name: str, position: Ref, semi_axis: f64, semi_imag_axis: f64,
+) -> Hyperbola {
+    Hyperbola { name, position, semi_axis, semi_imag_axis }
+}
+
+pub fn Hyperbola.to_step(h: Hyperbola) -> str {
+    "HYPERBOLA(${step_str(h.name)},${ref_to_step(h.position)},${fmt_num(h.semi_axis)},${fmt_num(h.semi_imag_axis)})"
+}
+
+/// STEP `CYLINDRICAL_SURFACE` entity: a cylinder about the z axis of `position`; the radius is
+/// stored as a raw STEP literal string.
+pub struct CylindricalSurface {
+    pub name: str
+    pub position: Ref
+    pub radius_literal: str
+}
+
+pub fn CylindricalSurface.new(
+    move name: str, position: Ref, move radius_literal: str,
+) -> CylindricalSurface {
+    CylindricalSurface { name, position, radius_literal }
+}
+
+pub fn CylindricalSurface.to_step(s: CylindricalSurface) -> str {
+    "CYLINDRICAL_SURFACE(${step_str_or_dollar(s.name)},${ref_to_step(s.position)},${s.radius_literal})"
+}
+
+/// STEP `CONICAL_SURFACE` entity: a cone of revolution about the z axis of `position`; radius
+/// at the reference plane and semi-angle are stored as raw STEP literal strings.
+pub struct ConicalSurface {
+    pub name: str
+    pub position: Ref
+    pub radius_literal: str
+    pub semi_angle_literal: str
+}
+
+pub fn ConicalSurface.new(
+    move name: str, position: Ref, move radius_literal: str, move semi_angle_literal: str,
+) -> ConicalSurface {
+    ConicalSurface { name, position, radius_literal, semi_angle_literal }
+}
+
+pub fn ConicalSurface.to_step(s: ConicalSurface) -> str {
+    "CONICAL_SURFACE(${step_str_or_dollar(s.name)},${ref_to_step(s.position)},${s.radius_literal},${s.semi_angle_literal})"
+}
+
+/// STEP `SPHERICAL_SURFACE` entity: a sphere centered at `position`; the radius is stored as a
+/// raw STEP literal string.
+pub struct SphericalSurface {
+    pub name: str
+    pub position: Ref
+    pub radius_literal: str
+}
+
+pub fn SphericalSurface.new(
+    move name: str, position: Ref, move radius_literal: str,
+) -> SphericalSurface {
+    SphericalSurface { name, position, radius_literal }
+}
+
+pub fn SphericalSurface.to_step(s: SphericalSurface) -> str {
+    "SPHERICAL_SURFACE(${step_str_or_dollar(s.name)},${ref_to_step(s.position)},${s.radius_literal})"
+}
+
+/// STEP `TOROIDAL_SURFACE` entity: a torus about the z axis of `position`; major and minor
+/// radii are stored as raw STEP literal strings.
+pub struct ToroidalSurface {
+    pub name: str
+    pub position: Ref
+    pub major_radius_literal: str
+    pub minor_radius_literal: str
+}
+
+pub fn ToroidalSurface.new(
+    move name: str, position: Ref, move major_radius_literal: str,
+    move minor_radius_literal: str,
+) -> ToroidalSurface {
+    ToroidalSurface { name, position, major_radius_literal, minor_radius_literal }
+}
+
+pub fn ToroidalSurface.to_step(s: ToroidalSurface) -> str {
+    "TOROIDAL_SURFACE(${step_str_or_dollar(s.name)},${ref_to_step(s.position)},${s.major_radius_literal},${s.minor_radius_literal})"
+}
+
+/// STEP `B_SPLINE_CURVE` entity: a B-spline curve of the given degree through `control_points`.
+pub struct BSplineCurve {
+    pub name: str
+    pub degree: i64
+    pub control_points: Vec<Ref>
+    pub curve_form: str
+    pub closed_curve: bool
+    pub self_intersect: bool
+}
+
+pub fn BSplineCurve.new(
+    move name: str, degree: i64, move control_points: Vec<Ref>, move curve_form: str,
+    closed_curve: bool, self_intersect: bool,
+) -> BSplineCurve {
+    BSplineCurve { name, degree, control_points, curve_form, closed_curve, self_intersect }
+}
+
+pub fn BSplineCurve.to_step(c: BSplineCurve) -> str {
+    "B_SPLINE_CURVE(${step_str_or_dollar(c.name)},${c.degree},(${refs_to_step(c.control_points)}),${c.curve_form},${bool_to_step(c.closed_curve)},${bool_to_step(c.self_intersect)})"
+}
+
+/// STEP `B_SPLINE_CURVE_WITH_KNOTS` entity: a B-spline curve with explicit knot multiplicities
+/// and knot values stored as raw strings.
+pub struct BSplineCurveWithKnots {
+    pub name: str
+    pub degree: i64
+    pub control_points: Vec<Ref>
+    pub curve_form: str
+    pub closed_curve: bool
+    pub self_intersect: bool
+    pub knot_multiplicities: Vec<i64>
+    pub knots: Vec<str>
+    pub knot_spec: str
+}
+
+pub fn BSplineCurveWithKnots.new(
+    move name: str, degree: i64, move control_points: Vec<Ref>, move curve_form: str,
+    closed_curve: bool, self_intersect: bool, move knot_multiplicities: Vec<i64>,
+    move knots: Vec<str>, move knot_spec: str,
+) -> BSplineCurveWithKnots {
+    BSplineCurveWithKnots {
+        name,
+        degree,
+        control_points,
+        curve_form,
+        closed_curve,
+        self_intersect,
+        knot_multiplicities,
+        knots,
+        knot_spec,
+    }
+}
+
+fn i64_list_to_step(values: Vec<i64>) -> str {
+    let out = ""
+    let n = values.len()
+    for i in 0..n {
+        if i > 0 {
+            out.push(",")
+        }
+        out.push("${values[i]}")
+    }
+    out
+}
+
+fn literal_list_to_step(values: Vec<str>) -> str {
+    let out = ""
+    let n = values.len()
+    for i in 0..n {
+        if i > 0 {
+            out.push(",")
+        }
+        out.push(values[i].clone())
+    }
+    out
+}
+
+pub fn BSplineCurveWithKnots.to_step(c: BSplineCurveWithKnots) -> str {
+    "B_SPLINE_CURVE_WITH_KNOTS(${step_str_or_dollar(c.name)},${c.degree},(${refs_to_step(c.control_points)}),${c.curve_form},${bool_to_step(c.closed_curve)},${bool_to_step(c.self_intersect)},(${i64_list_to_step(c.knot_multiplicities)}),(${literal_list_to_step(c.knots)}),${c.knot_spec})"
+}
+
+/// STEP `RATIONAL_B_SPLINE_CURVE` entity: homogeneous weight per control point.
+pub struct RationalBSplineCurve {
+    pub weights: Vec<str>
+}
+
+pub fn RationalBSplineCurve.new(move weights: Vec<str>) -> RationalBSplineCurve {
+    RationalBSplineCurve { weights }
+}
+
+pub fn RationalBSplineCurve.to_step(c: RationalBSplineCurve) -> str {
+    "RATIONAL_B_SPLINE_CURVE((${literal_list_to_step(c.weights)}))"
+}
+
+/// STEP `B_SPLINE_SURFACE` entity: a tensor-product B-spline surface with a row-major grid of
+/// control point refs.
+pub struct BSplineSurface {
+    pub u_degree: i64
+    pub v_degree: i64
+    pub control_points_list: Vec<Vec<Ref>>
+    pub surface_form: str
+    pub u_closed: bool
+    pub v_closed: bool
+    pub self_intersect: bool
+}
+
+pub fn BSplineSurface.new(
+    u_degree: i64, v_degree: i64, move control_points_list: Vec<Vec<Ref>>,
+    move surface_form: str, u_closed: bool, v_closed: bool, self_intersect: bool,
+) -> BSplineSurface {
+    BSplineSurface {
+        u_degree,
+        v_degree,
+        control_points_list,
+        surface_form,
+        u_closed,
+        v_closed,
+        self_intersect,
+    }
+}
+
+fn ref_rows_to_step(rows: Vec<Vec<Ref>>) -> str {
+    let out = ""
+    let n = rows.len()
+    for i in 0..n {
+        if i > 0 {
+            out.push(",")
+        }
+        out.push("(${refs_to_step(rows[i])})")
+    }
+    out
+}
+
+pub fn BSplineSurface.to_step(s: BSplineSurface) -> str {
+    "B_SPLINE_SURFACE(${s.u_degree},${s.v_degree},(${ref_rows_to_step(s.control_points_list)}),${s.surface_form},${bool_to_step(s.u_closed)},${bool_to_step(s.v_closed)},${bool_to_step(s.self_intersect)})"
+}
+
+/// STEP `B_SPLINE_SURFACE_WITH_KNOTS` entity: u/v knot multiplicities and u/v knot values for a
+/// B-spline surface.
+pub struct BSplineSurfaceWithKnots {
+    pub u_multiplicities: Vec<i64>
+    pub v_multiplicities: Vec<i64>
+    pub u_knots: Vec<str>
+    pub v_knots: Vec<str>
+    pub knot_spec: str
+}
+
+pub fn BSplineSurfaceWithKnots.new(
+    move u_multiplicities: Vec<i64>, move v_multiplicities: Vec<i64>,
+    move u_knots: Vec<str>, move v_knots: Vec<str>, move knot_spec: str,
+) -> BSplineSurfaceWithKnots {
+    BSplineSurfaceWithKnots { u_multiplicities, v_multiplicities, u_knots, v_knots, knot_spec }
+}
+
+pub fn BSplineSurfaceWithKnots.to_step(k: BSplineSurfaceWithKnots) -> str {
+    "B_SPLINE_SURFACE_WITH_KNOTS((${i64_list_to_step(k.u_multiplicities)}),(${i64_list_to_step(k.v_multiplicities)}),(${literal_list_to_step(k.u_knots)}),(${literal_list_to_step(k.v_knots)}),${k.knot_spec})"
+}
+
+/// STEP `RATIONAL_B_SPLINE_SURFACE` entity: homogeneous weight per control point, row-major.
+pub struct RationalBSplineSurface {
+    pub weights: Vec<Vec<str>>
+}
+
+pub fn RationalBSplineSurface.new(move weights: Vec<Vec<str>>) -> RationalBSplineSurface {
+    RationalBSplineSurface { weights }
+}
+
+pub fn RationalBSplineSurface.to_step(s: RationalBSplineSurface) -> str {
+    let out = ""
+    let n = s.weights.len()
+    for i in 0..n {
+        if i > 0 {
+            out.push(",")
+        }
+        out.push("(${literal_list_to_step(s.weights[i])})")
+    }
+    "RATIONAL_B_SPLINE_SURFACE((${out}))"
+}
+
+/// STEP `transition_code` enumeration: continuity across a `COMPOSITE_CURVE_SEGMENT` joint.
+@derive(Copy, Show, Eq)
+pub enum TransitionCode {
+    Discontinuous
+    Continuous
+    ContSameGradient
+    ContSameGradientSameCurvature
+}
+
+pub fn TransitionCode.to_step(t: TransitionCode) -> str {
+    match t {
+        TransitionCode.Discontinuous => ".DISCONTINUOUS."
+        TransitionCode.Continuous => ".CONTINUOUS."
+        TransitionCode.ContSameGradient => ".CONTSAMEGRADIENT."
+        TransitionCode.ContSameGradientSameCurvature => ".CONTSAMEGRADIENTSAMECURVATURE."
+    }
+}
+
+pub fn TransitionCode.from_string(s: str) -> Option<TransitionCode> {
+    if s == ".DISCONTINUOUS." {
+        Option.Some(TransitionCode.Discontinuous)
+    } else if s == ".CONTINUOUS." {
+        Option.Some(TransitionCode.Continuous)
+    } else if s == ".CONTSAMEGRADIENT." {
+        Option.Some(TransitionCode.ContSameGradient)
+    } else if s == ".CONTSAMEGRADIENTSAMECURVATURE." {
+        Option.Some(TransitionCode.ContSameGradientSameCurvature)
+    } else {
+        Option.None
+    }
+}
+
+/// STEP `COMPOSITE_CURVE_SEGMENT` entity: one segment of a composite curve.
+pub struct CompositeCurveSegment {
+    pub transition: TransitionCode
+    pub same_sense: bool
+    pub parent_curve: Ref
+}
+
+pub fn CompositeCurveSegment.new(
+    move transition: TransitionCode, same_sense: bool, parent_curve: Ref,
+) -> CompositeCurveSegment {
+    CompositeCurveSegment { transition, same_sense, parent_curve }
+}
+
+pub fn CompositeCurveSegment.to_step(s: CompositeCurveSegment) -> str {
+    "COMPOSITE_CURVE_SEGMENT(${TransitionCode.to_step(s.transition)},${bool_to_step(s.same_sense)},${ref_to_step(s.parent_curve)})"
+}
+
+/// STEP `COMPOSITE_CURVE` entity: an ordered list of `COMPOSITE_CURVE_SEGMENT`s.
+pub struct CompositeCurve {
+    pub name: str
+    pub segments: Vec<Ref>
+    pub self_intersect: bool
+}
+
+pub fn CompositeCurve.new(
+    move name: str, move segments: Vec<Ref>, self_intersect: bool,
+) -> CompositeCurve {
+    CompositeCurve { name, segments, self_intersect }
+}
+
+pub fn CompositeCurve.to_step(c: CompositeCurve) -> str {
+    "COMPOSITE_CURVE(${step_str(c.name)},(${refs_to_step(c.segments)}),${bool_to_step(c.self_intersect)})"
+}
+
+/// STEP `TRIMMED_CURVE` entity: a basis curve restricted by the trim points `trim_1` and `trim_2`.
+pub struct TrimmedCurve {
+    pub name: str
+    pub basis_curve: Ref
+    pub trim_1: str
+    pub trim_2: str
+    pub sense_agreement: bool
+    pub master_representation: str
+}
+
+pub fn TrimmedCurve.new(
+    move name: str, basis_curve: Ref, move trim_1: str, move trim_2: str,
+    sense_agreement: bool, move master_representation: str,
+) -> TrimmedCurve {
+    TrimmedCurve { name, basis_curve, trim_1, trim_2, sense_agreement, master_representation }
+}
+
+pub fn TrimmedCurve.to_step(c: TrimmedCurve) -> str {
+    "TRIMMED_CURVE(${step_str_or_dollar(c.name)},${ref_to_step(c.basis_curve)},${c.trim_1},${c.trim_2},${bool_to_step(c.sense_agreement)},${c.master_representation})"
+}
+
+/// STEP `OFFSET_CURVE_3D` entity: a curve offset by `distance` from `basis_curve`.
+pub struct OffsetCurve3D {
+    pub name: str
+    pub basis_curve: Ref
+    pub distance: f64
+    pub ref_direction: Ref
+}
+
+pub fn OffsetCurve3D.new(
+    move name: str, basis_curve: Ref, distance: f64, ref_direction: Ref,
+) -> OffsetCurve3D {
+    OffsetCurve3D { name, basis_curve, distance, ref_direction }
+}
+
+pub fn OffsetCurve3D.to_step(c: OffsetCurve3D) -> str {
+    "OFFSET_CURVE_3D(${step_str(c.name)},${ref_to_step(c.basis_curve)},${fmt_num(c.distance)},${ref_to_step(c.ref_direction)})"
+}
+
+/// STEP `OFFSET_SURFACE` entity: a surface offset by `distance` along the normal of
+/// `basis_surface`.
+pub struct OffsetSurface {
+    pub name: str
+    pub basis_surface: Ref
+    pub distance: f64
+    pub self_intersect: bool
+}
+
+pub fn OffsetSurface.new(
+    move name: str, basis_surface: Ref, distance: f64, self_intersect: bool,
+) -> OffsetSurface {
+    OffsetSurface { name, basis_surface, distance, self_intersect }
+}
+
+pub fn OffsetSurface.to_step(s: OffsetSurface) -> str {
+    "OFFSET_SURFACE(${step_str(s.name)},${ref_to_step(s.basis_surface)},${fmt_num(s.distance)},${bool_to_step(s.self_intersect)})"
+}
+
+/// STEP `SURFACE_OF_LINEAR_EXTRUSION` entity: a surface extruding `swept_curve` along
+/// `extrusion_axis`.
+pub struct SurfaceOfLinearExtrusion {
+    pub name: str
+    pub swept_curve: Ref
+    pub extrusion_axis: Ref
+}
+
+pub fn SurfaceOfLinearExtrusion.new(
+    move name: str, swept_curve: Ref, extrusion_axis: Ref,
+) -> SurfaceOfLinearExtrusion {
+    SurfaceOfLinearExtrusion { name, swept_curve, extrusion_axis }
+}
+
+pub fn SurfaceOfLinearExtrusion.to_step(s: SurfaceOfLinearExtrusion) -> str {
+    "SURFACE_OF_LINEAR_EXTRUSION(${step_str(s.name)},${ref_to_step(s.swept_curve)},${ref_to_step(s.extrusion_axis)})"
+}
+
+/// STEP `SURFACE_OF_REVOLUTION` entity: a surface swept by `swept_curve` about `axis_position`.
+pub struct SurfaceOfRevolution {
+    pub name: str
+    pub swept_curve: Ref
+    pub axis_position: Ref
+}
+
+pub fn SurfaceOfRevolution.new(
+    move name: str, swept_curve: Ref, axis_position: Ref,
+) -> SurfaceOfRevolution {
+    SurfaceOfRevolution { name, swept_curve, axis_position }
+}
+
+pub fn SurfaceOfRevolution.to_step(s: SurfaceOfRevolution) -> str {
+    "SURFACE_OF_REVOLUTION(${step_str(s.name)},${ref_to_step(s.swept_curve)},${ref_to_step(s.axis_position)})"
+}
+
+/// STEP `SWEPT_SURFACE` entity: base entity for a surface swept from a curve.
+pub struct SweptSurface {
+    pub name: str
+    pub swept_curve: Ref
+}
+
+pub fn SweptSurface.new(move name: str, swept_curve: Ref) -> SweptSurface {
+    SweptSurface { name, swept_curve }
+}
+
+pub fn SweptSurface.to_step(s: SweptSurface) -> str {
+    "SWEPT_SURFACE(${step_str(s.name)},${ref_to_step(s.swept_curve)})"
+}
+
+/// STEP `RECTANGULAR_TRIMMED_SURFACE` entity: a basis surface restricted to the parameter
+/// rectangle [u1,u2] x [v1,v2].
+pub struct RectangularTrimmedSurface {
+    pub name: str
+    pub basis_surface: Ref
+    pub u1: str
+    pub u2: str
+    pub v1: str
+    pub v2: str
+    pub usense: bool
+    pub vsense: bool
+}
+
+pub fn RectangularTrimmedSurface.new(
+    move name: str, basis_surface: Ref, move u1: str, move u2: str, move v1: str,
+    move v2: str, usense: bool, vsense: bool,
+) -> RectangularTrimmedSurface {
+    RectangularTrimmedSurface { name, basis_surface, u1, u2, v1, v2, usense, vsense }
+}
+
+pub fn RectangularTrimmedSurface.to_step(s: RectangularTrimmedSurface) -> str {
+    "RECTANGULAR_TRIMMED_SURFACE(${step_str_or_dollar(s.name)},${ref_to_step(s.basis_surface)},${s.u1},${s.u2},${s.v1},${s.v2},${bool_to_step(s.usense)},${bool_to_step(s.vsense)})"
+}
+
+/// STEP `PCURVE` entity: a parametric-space curve on `basis_surface`.
+pub struct PCurve {
+    pub name: str
+    pub basis_surface: Ref
+    pub reference_to_curve: Ref
+}
+
+pub fn PCurve.new(
+    move name: str, basis_surface: Ref, reference_to_curve: Ref,
+) -> PCurve {
+    PCurve { name, basis_surface, reference_to_curve }
+}
+
+pub fn PCurve.to_step(c: PCurve) -> str {
+    "PCURVE(${step_str(c.name)},${ref_to_step(c.basis_surface)},${ref_to_step(c.reference_to_curve)})"
+}
+
+/// STEP `SURFACE_CURVE` entity: a 3D curve with associated pcurves on adjacent surfaces.
+pub struct SurfaceCurve {
+    pub name: str
+    pub curve_3d: Ref
+    pub associated_geometry: Vec<Ref>
+    pub master_representation: str
+}
+
+pub fn SurfaceCurve.new(
+    move name: str, curve_3d: Ref, move associated_geometry: Vec<Ref>,
+    move master_representation: str,
+) -> SurfaceCurve {
+    SurfaceCurve { name, curve_3d, associated_geometry, master_representation }
+}
+
+pub fn SurfaceCurve.to_step(c: SurfaceCurve) -> str {
+    "SURFACE_CURVE(${step_str(c.name)},${ref_to_step(c.curve_3d)},(${refs_to_step(c.associated_geometry)}),${c.master_representation})"
+}
+
+/// STEP `DEFINITIONAL_REPRESENTATION` entity: wraps the 2D curve(s) of a pcurve together with
+/// their representation context.
+pub struct DefinitionalRepresentation {
+    pub name: str
+    pub items: Vec<Ref>
+    pub context_of_items: Ref
+}
+
+pub fn DefinitionalRepresentation.new(
+    move name: str, move items: Vec<Ref>, context_of_items: Ref,
+) -> DefinitionalRepresentation {
+    DefinitionalRepresentation { name, items, context_of_items }
+}
+
+pub fn DefinitionalRepresentation.to_step(r: DefinitionalRepresentation) -> str {
+    "DEFINITIONAL_REPRESENTATION(${step_str(r.name)},(${refs_to_step(r.items)}),${ref_to_step(r.context_of_items)})"
+}
+
+/// STEP `POLYLINE` entity: a connected series of straight segments through ordered points.
+pub struct Polyline {
+    pub name: str
+    pub points: Vec<Ref>
+}
+
+pub fn Polyline.new(move name: str, move points: Vec<Ref>) -> Polyline {
+    Polyline { name, points }
+}
+
+pub fn Polyline.to_step(p: Polyline) -> str {
+    "POLYLINE(${step_str(p.name)},(${refs_to_step(p.points)}))"
+}

@@ -740,11 +740,13 @@ fn parse_refs(arg: str) -> Vec<Ref> fails { StepParseErrorInfo } {
     out
 }
 
+/// Parse a STEP BOOLEAN (`.T.`, `.F.`) or LOGICAL (`.T.`, `.F.`, `.U.`) literal; `.U.`
+/// (unknown) maps to `false`.
 fn parse_step_bool(raw: str) -> bool fails { StepParseErrorInfo } {
     let t = raw.trim()
     if t == ".T." {
         true
-    } else if t == ".F." {
+    } else if t == ".F." || t == ".U." {
         false
     } else {
         fail parse_err_plain()
@@ -1651,6 +1653,74 @@ fn parse_typed_entity(name: str, args: str) -> Option<AnyEntity> fails { StepPar
         Option.Some(any_entity_line(parse_line(args)?))
     } else if name == "CIRCLE" {
         Option.Some(any_entity_circle(parse_circle(args)?))
+    } else if name == "ELLIPSE" {
+        Option.Some(any_entity_ellipse(parse_ellipse(args)?))
+    } else if name == "PARABOLA" {
+        Option.Some(any_entity_parabola(parse_parabola(args)?))
+    } else if name == "HYPERBOLA" {
+        Option.Some(any_entity_hyperbola(parse_hyperbola(args)?))
+    } else if name == "CYL_SURF" || name == "CYLINDRICAL_SURFACE" {
+        Option.Some(any_entity_cylindrical_surface(parse_cylindrical_surface(args)?))
+    } else if name == "CONICAL_SURFACE" {
+        Option.Some(any_entity_conical_surface(parse_conical_surface(args)?))
+    } else if name == "SPHERICAL_SURFACE" {
+        Option.Some(any_entity_spherical_surface(parse_spherical_surface(args)?))
+    } else if name == "TOROIDAL_SURFACE" {
+        Option.Some(any_entity_toroidal_surface(parse_toroidal_surface(args)?))
+    } else if name == "B_SPLINE_CURVE" {
+        Option.Some(any_entity_b_spline_curve(parse_b_spline_curve(args)?))
+    } else if name == "B_SPLINE_CURVE_WITH_KNOTS" {
+        Option.Some(any_entity_b_spline_curve_with_knots(
+            parse_b_spline_curve_with_knots(args)?
+        ))
+    } else if name == "RATIONAL_B_SPLINE_CURVE" {
+        Option.Some(any_entity_rational_b_spline_curve(
+            parse_rational_b_spline_curve(args)?
+        ))
+    } else if name == "B_SPLINE_SURFACE" {
+        Option.Some(any_entity_b_spline_surface(parse_b_spline_surface(args)?))
+    } else if name == "B_SPLINE_SURFACE_WITH_KNOTS" {
+        Option.Some(parse_b_spline_surface_with_knots_entity(args)?)
+    } else if name == "RATIONAL_B_SPLINE_SURFACE" {
+        Option.Some(any_entity_rational_b_spline_surface(
+            parse_rational_b_spline_surface(args)?
+        ))
+    } else if name == "COMPOSITE_CURVE_SEGMENT" {
+        Option.Some(any_entity_composite_curve_segment(
+            parse_composite_curve_segment(args)?
+        ))
+    } else if name == "COMPOSITE_CURVE" {
+        Option.Some(any_entity_composite_curve(parse_composite_curve(args)?))
+    } else if name == "TRIMMED_CURVE" {
+        Option.Some(any_entity_trimmed_curve(parse_trimmed_curve(args)?))
+    } else if name == "OFFSET_CURVE_3D" {
+        Option.Some(any_entity_offset_curve_3d(parse_offset_curve_3d(args)?))
+    } else if name == "OFFSET_SURFACE" {
+        Option.Some(any_entity_offset_surface(parse_offset_surface(args)?))
+    } else if name == "SURFACE_OF_LINEAR_EXTRUSION" {
+        Option.Some(any_entity_surface_of_linear_extrusion(
+            parse_surface_of_linear_extrusion(args)?
+        ))
+    } else if name == "SURFACE_OF_REVOLUTION" {
+        Option.Some(any_entity_surface_of_revolution(
+            parse_surface_of_revolution(args)?
+        ))
+    } else if name == "SWEPT_SURFACE" {
+        Option.Some(any_entity_swept_surface(parse_swept_surface(args)?))
+    } else if name == "RECTANGULAR_TRIMMED_SURFACE" {
+        Option.Some(any_entity_rectangular_trimmed_surface(
+            parse_rectangular_trimmed_surface(args)?
+        ))
+    } else if name == "POLYLINE" {
+        Option.Some(any_entity_polyline(parse_polyline(args)?))
+    } else if name == "PCURVE" {
+        Option.Some(any_entity_pcurve(parse_pcurve(args)?))
+    } else if name == "SURFACE_CURVE" {
+        Option.Some(any_entity_surface_curve(parse_surface_curve(args)?))
+    } else if name == "DEFINITIONAL_REPRESENTATION" {
+        Option.Some(any_entity_definitional_representation(
+            parse_definitional_representation(args)?
+        ))
     } else if name == "COLOUR_RGB" {
         Option.Some(any_entity_color_rgb(parse_color_rgb(args)?))
     } else if name == "PRODUCT" {

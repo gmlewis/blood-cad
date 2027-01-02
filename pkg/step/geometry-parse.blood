@@ -1,0 +1,425 @@
+namespace step
+
+fn parse_ellipse(args: str) -> Ellipse fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 4 {
+        fail parse_err_plain()
+    }
+    Ellipse.new(
+        strip_quotes(parts[0]),
+        Ref { id: parse_ref_int(parts[1])? },
+        parts[2].trim().clone(),
+        parts[3].trim().clone(),
+    )
+}
+
+fn parse_parabola(args: str) -> Parabola fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    Parabola.new(
+        strip_quotes(parts[0]),
+        Ref { id: parse_ref_int(parts[1])? },
+        parse_double(parts[2])?,
+    )
+}
+
+fn parse_hyperbola(args: str) -> Hyperbola fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 4 {
+        fail parse_err_plain()
+    }
+    Hyperbola.new(
+        strip_quotes(parts[0]),
+        Ref { id: parse_ref_int(parts[1])? },
+        parse_double(parts[2])?,
+        parse_double(parts[3])?,
+    )
+}
+
+fn parse_cylindrical_surface(args: str) -> CylindricalSurface fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    CylindricalSurface.new(
+        strip_quotes(parts[0]),
+        Ref { id: parse_ref_int(parts[1])? },
+        parts[2].trim().clone(),
+    )
+}
+
+fn parse_conical_surface(args: str) -> ConicalSurface fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 4 {
+        fail parse_err_plain()
+    }
+    ConicalSurface.new(
+        strip_quotes(parts[0]),
+        Ref { id: parse_ref_int(parts[1])? },
+        parts[2].trim().clone(),
+        parts[3].trim().clone(),
+    )
+}
+
+fn parse_spherical_surface(args: str) -> SphericalSurface fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    SphericalSurface.new(
+        strip_quotes(parts[0]),
+        Ref { id: parse_ref_int(parts[1])? },
+        parts[2].trim().clone(),
+    )
+}
+
+fn parse_toroidal_surface(args: str) -> ToroidalSurface fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 4 {
+        fail parse_err_plain()
+    }
+    ToroidalSurface.new(
+        strip_quotes(parts[0]),
+        Ref { id: parse_ref_int(parts[1])? },
+        parts[2].trim().clone(),
+        parts[3].trim().clone(),
+    )
+}
+
+fn parse_i64_list(arg: str) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for p in split_args(arg) {
+        out.push(parse_int_dec(p))
+    }
+    out
+}
+
+fn parse_literal_list(arg: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in split_args(arg) {
+        out.push(strip_quotes(p))
+    }
+    out
+}
+
+fn parse_b_spline_curve(args: str) -> BSplineCurve fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 6 {
+        fail parse_err_plain()
+    }
+    BSplineCurve.new(
+        strip_quotes(parts[0]),
+        parse_int_dec(parts[1]),
+        parse_refs(parts[2])?,
+        parts[3].trim().clone(),
+        parse_step_bool(parts[4])?,
+        parse_step_bool(parts[5])?,
+    )
+}
+
+fn parse_b_spline_curve_with_knots(
+    args: str,
+) -> BSplineCurveWithKnots fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 9 {
+        fail parse_err_plain()
+    }
+    BSplineCurveWithKnots.new(
+        strip_quotes(parts[0]),
+        parse_int_dec(parts[1]),
+        parse_refs(parts[2])?,
+        parts[3].trim().clone(),
+        parse_step_bool(parts[4])?,
+        parse_step_bool(parts[5])?,
+        parse_i64_list(parts[6]),
+        parse_literal_list(parts[7]),
+        parts[8].trim().clone(),
+    )
+}
+
+fn parse_composite_curve(args: str) -> CompositeCurve fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    CompositeCurve.new(
+        strip_quotes(parts[0]),
+        parse_refs(parts[1])?,
+        parse_step_bool(parts[2])?,
+    )
+}
+
+fn parse_composite_curve_segment(
+    args: str,
+) -> CompositeCurveSegment fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    let transition: TransitionCode = match TransitionCode.from_string(parts[0].trim()) {
+        Option.Some(t) => t
+        Option.None => {
+            fail parse_err_plain()
+            TransitionCode.Discontinuous
+        }
+    }
+    CompositeCurveSegment.new(
+        transition,
+        parse_step_bool(parts[1])?,
+        Ref { id: parse_ref_int(parts[2])? },
+    )
+}
+
+fn parse_rational_b_spline_curve(
+    args: str,
+) -> RationalBSplineCurve fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 1 {
+        fail parse_err_plain()
+    }
+    RationalBSplineCurve.new(parse_literal_list(parts[0]))
+}
+
+fn parse_b_spline_surface_parts(
+    parts: Vec<str>, offset: u64,
+) -> BSplineSurface fails { StepParseErrorInfo } {
+    let row_parts = split_args(parts[offset + 2])
+    let rows: Vec<Vec<Ref>> = []
+    for row_part in row_parts {
+        rows.push(parse_refs(row_part)?)
+    }
+    BSplineSurface.new(
+        parse_int_dec(parts[offset]),
+        parse_int_dec(parts[offset + 1]),
+        rows,
+        parts[offset + 3].trim().clone(),
+        parse_step_bool(parts[offset + 4])?,
+        parse_step_bool(parts[offset + 5])?,
+        parse_step_bool(parts[offset + 6])?,
+    )
+}
+
+fn parse_b_spline_surface(args: str) -> BSplineSurface fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 7 {
+        fail parse_err_plain()
+    }
+    parse_b_spline_surface_parts(parts, 0)?
+}
+
+fn parse_b_spline_surface_with_knots_parts(
+    parts: Vec<str>, offset: u64,
+) -> BSplineSurfaceWithKnots {
+    BSplineSurfaceWithKnots.new(
+        parse_i64_list(parts[offset]),
+        parse_i64_list(parts[offset + 1]),
+        parse_literal_list(parts[offset + 2]),
+        parse_literal_list(parts[offset + 3]),
+        parts[offset + 4].trim().clone(),
+    )
+}
+
+fn parse_b_spline_surface_with_knots(
+    args: str,
+) -> BSplineSurfaceWithKnots fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 5 {
+        fail parse_err_plain()
+    }
+    parse_b_spline_surface_with_knots_parts(parts, 0)
+}
+
+fn parse_b_spline_surface_with_knots_entity(
+    args: str,
+) -> AnyEntity fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() == 5 {
+        any_entity_b_spline_surface_with_knots(
+            parse_b_spline_surface_with_knots_parts(parts, 0),
+        )
+    } else if parts.len() == 13 {
+        let surf = parse_b_spline_surface_parts(parts, 1)?
+        let knots = parse_b_spline_surface_with_knots_parts(parts, 8)
+        let surf_text = surf.to_step()
+        let knots_text = knots.to_step()
+        let surf_name_len = "B_SPLINE_SURFACE".len()
+        let knots_name_len = "B_SPLINE_SURFACE_WITH_KNOTS".len()
+        let surf_args = step_entity_args_prefix(surf_text, surf_name_len)
+        let knots_args = step_entity_args_prefix(knots_text, knots_name_len)
+        let ci_parts: Vec<ComplexPart> = [
+            ComplexPart.new("BOUNDED_SURFACE", "()"),
+            ComplexPart.new("B_SPLINE_SURFACE", "(${surf_args})"),
+            ComplexPart.new("B_SPLINE_SURFACE_WITH_KNOTS", "(${knots_args})"),
+            ComplexPart.new("GEOMETRIC_REPRESENTATION_ITEM", "()"),
+            ComplexPart.new("REPRESENTATION_ITEM", "(${parts[0].trim()})"),
+            ComplexPart.new("SURFACE", "()"),
+        ]
+        any_entity_complex_instance(ComplexInstance.new(ci_parts))
+    } else {
+        fail parse_err_plain()
+        AnyEntity.RawEntity(RawEntity.new("B_SPLINE_SURFACE_WITH_KNOTS", "()"))
+    }
+}
+
+fn parse_rational_b_spline_surface(
+    args: str,
+) -> RationalBSplineSurface fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 1 {
+        fail parse_err_plain()
+    }
+    let row_parts = split_args(parts[0])
+    let rows: Vec<Vec<str>> = []
+    for row_part in row_parts {
+        rows.push(parse_literal_list(row_part))
+    }
+    RationalBSplineSurface.new(rows)
+}
+
+fn parse_trimmed_curve(args: str) -> TrimmedCurve fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 6 {
+        fail parse_err_plain()
+    }
+    TrimmedCurve.new(
+        strip_quotes(parts[0]),
+        Ref { id: parse_ref_int(parts[1])? },
+        parts[2].trim().clone(),
+        parts[3].trim().clone(),
+        parse_step_bool(parts[4])?,
+        parts[5].trim().clone(),
+    )
+}
+
+fn parse_offset_curve_3d(args: str) -> OffsetCurve3D fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 4 {
+        fail parse_err_plain()
+    }
+    OffsetCurve3D.new(
+        strip_quotes(parts[0]),
+        Ref { id: parse_ref_int(parts[1])? },
+        parse_double(parts[2])?,
+        Ref { id: parse_ref_int(parts[3])? },
+    )
+}
+
+fn parse_offset_surface(args: str) -> OffsetSurface fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 4 {
+        fail parse_err_plain()
+    }
+    OffsetSurface.new(
+        strip_quotes(parts[0]),
+        Ref { id: parse_ref_int(parts[1])? },
+        parse_double(parts[2])?,
+        parse_step_bool(parts[3])?,
+    )
+}
+
+fn parse_surface_of_linear_extrusion(
+    args: str,
+) -> SurfaceOfLinearExtrusion fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    SurfaceOfLinearExtrusion.new(
+        strip_quotes(parts[0]),
+        Ref { id: parse_ref_int(parts[1])? },
+        Ref { id: parse_ref_int(parts[2])? },
+    )
+}
+
+fn parse_surface_of_revolution(
+    args: str,
+) -> SurfaceOfRevolution fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    SurfaceOfRevolution.new(
+        strip_quotes(parts[0]),
+        Ref { id: parse_ref_int(parts[1])? },
+        Ref { id: parse_ref_int(parts[2])? },
+    )
+}
+
+fn parse_swept_surface(args: str) -> SweptSurface fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 2 {
+        fail parse_err_plain()
+    }
+    SweptSurface.new(
+        strip_quotes(parts[0]),
+        Ref { id: parse_ref_int(parts[1])? },
+    )
+}
+
+fn parse_rectangular_trimmed_surface(
+    args: str,
+) -> RectangularTrimmedSurface fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 8 {
+        fail parse_err_plain()
+    }
+    RectangularTrimmedSurface.new(
+        strip_quotes(parts[0]),
+        Ref { id: parse_ref_int(parts[1])? },
+        parts[2].trim().clone(),
+        parts[3].trim().clone(),
+        parts[4].trim().clone(),
+        parts[5].trim().clone(),
+        parse_step_bool(parts[6])?,
+        parse_step_bool(parts[7])?,
+    )
+}
+
+fn parse_polyline(args: str) -> Polyline fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 2 {
+        fail parse_err_plain()
+    }
+    Polyline.new(strip_quotes(parts[0]), parse_refs(parts[1])?)
+}
+
+fn parse_pcurve(args: str) -> PCurve fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    PCurve.new(
+        strip_quotes(parts[0]),
+        Ref { id: parse_ref_int(parts[1])? },
+        Ref { id: parse_ref_int(parts[2])? },
+    )
+}
+
+fn parse_surface_curve(args: str) -> SurfaceCurve fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 4 {
+        fail parse_err_plain()
+    }
+    SurfaceCurve.new(
+        strip_quotes(parts[0]),
+        Ref { id: parse_ref_int(parts[1])? },
+        parse_refs(parts[2])?,
+        parts[3].trim().clone(),
+    )
+}
+
+fn parse_definitional_representation(
+    args: str,
+) -> DefinitionalRepresentation fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    DefinitionalRepresentation.new(
+        strip_quotes(parts[0]),
+        parse_refs(parts[1])?,
+        Ref { id: parse_ref_int(parts[2])? },
+    )
+}

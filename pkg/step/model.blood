@@ -522,15 +522,7 @@ pub fn ComplexInstance.new(move parts: Vec<ComplexPart>) -> ComplexInstance {
 }
 
 pub fn ComplexInstance.to_step(c: ComplexInstance) -> str {
-    let body = ""
-    let n = c.parts.len()
-    for i in 0..n {
-        if i > 0 {
-            body.push("\n")
-        }
-        body.push("${c.parts[i].name}${c.parts[i].args}")
-    }
-    "(\n${body}\n)"
+    complex_instance_to_step(c)
 }
 
 /// Closed sum over the STEP entity families the repository models. Unknown entity
@@ -547,6 +539,32 @@ pub enum AnyEntity {
     Vector(Vector)
     Line(Line)
     Circle(Circle)
+    Ellipse(Ellipse)
+    Parabola(Parabola)
+    Hyperbola(Hyperbola)
+    CylindricalSurface(CylindricalSurface)
+    ConicalSurface(ConicalSurface)
+    SphericalSurface(SphericalSurface)
+    ToroidalSurface(ToroidalSurface)
+    BSplineCurve(BSplineCurve)
+    BSplineCurveWithKnots(BSplineCurveWithKnots)
+    RationalBSplineCurve(RationalBSplineCurve)
+    BSplineSurface(BSplineSurface)
+    BSplineSurfaceWithKnots(BSplineSurfaceWithKnots)
+    RationalBSplineSurface(RationalBSplineSurface)
+    CompositeCurveSegment(CompositeCurveSegment)
+    CompositeCurve(CompositeCurve)
+    TrimmedCurve(TrimmedCurve)
+    OffsetCurve3D(OffsetCurve3D)
+    OffsetSurface(OffsetSurface)
+    SurfaceOfLinearExtrusion(SurfaceOfLinearExtrusion)
+    SurfaceOfRevolution(SurfaceOfRevolution)
+    SweptSurface(SweptSurface)
+    RectangularTrimmedSurface(RectangularTrimmedSurface)
+    Polyline(Polyline)
+    PCurve(PCurve)
+    SurfaceCurve(SurfaceCurve)
+    DefinitionalRepresentation(DefinitionalRepresentation)
     ColorRgb(ColorRgb)
     Product(Product)
     Representation(Representation)
@@ -614,6 +632,108 @@ pub fn any_entity_vector(move v: Vector) -> AnyEntity { AnyEntity.Vector(v) }
 pub fn any_entity_line(move l: Line) -> AnyEntity { AnyEntity.Line(l) }
 
 pub fn any_entity_circle(move c: Circle) -> AnyEntity { AnyEntity.Circle(c) }
+
+pub fn any_entity_ellipse(move e: Ellipse) -> AnyEntity { AnyEntity.Ellipse(e) }
+
+pub fn any_entity_parabola(move p: Parabola) -> AnyEntity { AnyEntity.Parabola(p) }
+
+pub fn any_entity_hyperbola(move h: Hyperbola) -> AnyEntity { AnyEntity.Hyperbola(h) }
+
+pub fn any_entity_cylindrical_surface(move s: CylindricalSurface) -> AnyEntity {
+    AnyEntity.CylindricalSurface(s)
+}
+
+pub fn any_entity_conical_surface(move s: ConicalSurface) -> AnyEntity {
+    AnyEntity.ConicalSurface(s)
+}
+
+pub fn any_entity_spherical_surface(move s: SphericalSurface) -> AnyEntity {
+    AnyEntity.SphericalSurface(s)
+}
+
+pub fn any_entity_toroidal_surface(move s: ToroidalSurface) -> AnyEntity {
+    AnyEntity.ToroidalSurface(s)
+}
+
+pub fn any_entity_b_spline_curve(move c: BSplineCurve) -> AnyEntity {
+    AnyEntity.BSplineCurve(c)
+}
+
+pub fn any_entity_b_spline_curve_with_knots(move c: BSplineCurveWithKnots) -> AnyEntity {
+    AnyEntity.BSplineCurveWithKnots(c)
+}
+
+pub fn any_entity_rational_b_spline_curve(move c: RationalBSplineCurve) -> AnyEntity {
+    AnyEntity.RationalBSplineCurve(c)
+}
+
+pub fn any_entity_b_spline_surface(move s: BSplineSurface) -> AnyEntity {
+    AnyEntity.BSplineSurface(s)
+}
+
+pub fn any_entity_b_spline_surface_with_knots(
+    move s: BSplineSurfaceWithKnots,
+) -> AnyEntity {
+    AnyEntity.BSplineSurfaceWithKnots(s)
+}
+
+pub fn any_entity_rational_b_spline_surface(move s: RationalBSplineSurface) -> AnyEntity {
+    AnyEntity.RationalBSplineSurface(s)
+}
+
+pub fn any_entity_composite_curve_segment(move c: CompositeCurveSegment) -> AnyEntity {
+    AnyEntity.CompositeCurveSegment(c)
+}
+
+pub fn any_entity_composite_curve(move c: CompositeCurve) -> AnyEntity {
+    AnyEntity.CompositeCurve(c)
+}
+
+pub fn any_entity_trimmed_curve(move c: TrimmedCurve) -> AnyEntity {
+    AnyEntity.TrimmedCurve(c)
+}
+
+pub fn any_entity_offset_curve_3d(move c: OffsetCurve3D) -> AnyEntity {
+    AnyEntity.OffsetCurve3D(c)
+}
+
+pub fn any_entity_offset_surface(move s: OffsetSurface) -> AnyEntity {
+    AnyEntity.OffsetSurface(s)
+}
+
+pub fn any_entity_surface_of_linear_extrusion(
+    move s: SurfaceOfLinearExtrusion,
+) -> AnyEntity {
+    AnyEntity.SurfaceOfLinearExtrusion(s)
+}
+
+pub fn any_entity_surface_of_revolution(move s: SurfaceOfRevolution) -> AnyEntity {
+    AnyEntity.SurfaceOfRevolution(s)
+}
+
+pub fn any_entity_swept_surface(move s: SweptSurface) -> AnyEntity {
+    AnyEntity.SweptSurface(s)
+}
+
+pub fn any_entity_rectangular_trimmed_surface(
+    move s: RectangularTrimmedSurface,
+) -> AnyEntity {
+    AnyEntity.RectangularTrimmedSurface(s)
+}
+
+pub fn any_entity_polyline(move p: Polyline) -> AnyEntity { AnyEntity.Polyline(p) }
+
+pub fn any_entity_pcurve(move c: PCurve) -> AnyEntity { AnyEntity.PCurve(c) }
+
+pub fn any_entity_surface_curve(move c: SurfaceCurve) -> AnyEntity {
+    AnyEntity.SurfaceCurve(c)
+}
+
+pub fn any_entity_definitional_representation(
+    move r: DefinitionalRepresentation,
+) -> AnyEntity {
+    AnyEntity.DefinitionalRepresentation(r)
+}
 
 pub fn any_entity_color_rgb(move c: ColorRgb) -> AnyEntity { AnyEntity.ColorRgb(c) }
 
@@ -763,6 +883,32 @@ pub fn AnyEntity.to_step(e: AnyEntity) -> str {
         AnyEntity.Vector(v) => v.to_step()
         AnyEntity.Line(v) => v.to_step()
         AnyEntity.Circle(v) => v.to_step()
+        AnyEntity.Ellipse(v) => v.to_step()
+        AnyEntity.Parabola(v) => v.to_step()
+        AnyEntity.Hyperbola(v) => v.to_step()
+        AnyEntity.CylindricalSurface(v) => v.to_step()
+        AnyEntity.ConicalSurface(v) => v.to_step()
+        AnyEntity.SphericalSurface(v) => v.to_step()
+        AnyEntity.ToroidalSurface(v) => v.to_step()
+        AnyEntity.BSplineCurve(v) => v.to_step()
+        AnyEntity.BSplineCurveWithKnots(v) => v.to_step()
+        AnyEntity.RationalBSplineCurve(v) => v.to_step()
+        AnyEntity.BSplineSurface(v) => v.to_step()
+        AnyEntity.BSplineSurfaceWithKnots(v) => v.to_step()
+        AnyEntity.RationalBSplineSurface(v) => v.to_step()
+        AnyEntity.CompositeCurveSegment(v) => v.to_step()
+        AnyEntity.CompositeCurve(v) => v.to_step()
+        AnyEntity.TrimmedCurve(v) => v.to_step()
+        AnyEntity.OffsetCurve3D(v) => v.to_step()
+        AnyEntity.OffsetSurface(v) => v.to_step()
+        AnyEntity.SurfaceOfLinearExtrusion(v) => v.to_step()
+        AnyEntity.SurfaceOfRevolution(v) => v.to_step()
+        AnyEntity.SweptSurface(v) => v.to_step()
+        AnyEntity.RectangularTrimmedSurface(v) => v.to_step()
+        AnyEntity.Polyline(v) => v.to_step()
+        AnyEntity.PCurve(v) => v.to_step()
+        AnyEntity.SurfaceCurve(v) => v.to_step()
+        AnyEntity.DefinitionalRepresentation(v) => v.to_step()
         AnyEntity.ColorRgb(v) => v.to_step()
         AnyEntity.Product(v) => v.to_step()
         AnyEntity.Representation(v) => v.to_step()

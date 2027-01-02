@@ -1,0 +1,308 @@
+namespace step
+
+fn geo_ref(v: i64) -> Ref {
+    Ref { id: EntityId { value: v } }
+}
+
+fn geo_refs(values: Vec<i64>) -> Vec<Ref> {
+    let out: Vec<Ref> = []
+    for v in values {
+        out.push(geo_ref(v))
+    }
+    out
+}
+
+test "ellipse to_step" {
+    let entity = Ellipse.new("", geo_ref(613), "0.123303040813508", "0.117733653429061")
+    assert entity.to_step() == "ELLIPSE('',#613,0.123303040813508,0.117733653429061)"
+}
+
+test "Parabola::to_step" {
+    let parabola = Parabola.new("test", geo_ref(10), 5.0)
+    assert parabola.to_step() == "PARABOLA('test',#10,5.0)"
+}
+
+test "Hyperbola::to_step" {
+    let hyperbola = Hyperbola.new("test", geo_ref(10), 10.0, 5.0)
+    assert hyperbola.to_step() == "HYPERBOLA('test',#10,10.0,5.0)"
+}
+
+test "cylindrical_surface to_step" {
+    let entity = CylindricalSurface.new("", geo_ref(602), "0.435")
+    assert entity.to_step() == "CYLINDRICAL_SURFACE('',#602,0.435)"
+}
+
+test "conical_surface to_step" {
+    let entity = ConicalSurface.new("", geo_ref(611), "0.3500599520011", "0.140686945962564")
+    assert entity.to_step() == "CONICAL_SURFACE('',#611,0.3500599520011,0.140686945962564)"
+}
+
+test "toroidal_surface to_step" {
+    let entity = ToroidalSurface.new("", geo_ref(98), "0.4", "0.4")
+    assert entity.to_step() == "TOROIDAL_SURFACE('',#98,0.4,0.4)"
+}
+
+test "spherical_surface to_step" {
+    let entity = SphericalSurface.new("", geo_ref(98), "2.75")
+    assert entity.to_step() == "SPHERICAL_SURFACE('',#98,2.75)"
+}
+
+test "BSplineCurve::to_step" {
+    let cps = geo_refs([10, 11])
+    let curve = BSplineCurve.new("test", 1, cps, ".UNSPECIFIED.", false, false)
+    assert curve.to_step() == "B_SPLINE_CURVE('test',1,(#10,#11),.UNSPECIFIED.,.F.,.F.)"
+}
+
+test "b_spline_curve_with_knots to_step" {
+    let entity = BSplineCurveWithKnots.new(
+        "",
+        3,
+        geo_refs([10, 11, 12, 13]),
+        ".UNSPECIFIED.",
+        false,
+        false,
+        [4, 4],
+        ["0.", "1."],
+        ".UNSPECIFIED.",
+    )
+    assert entity.to_step() == "B_SPLINE_CURVE_WITH_KNOTS('',3,(#10,#11,#12,#13),.UNSPECIFIED.,.F.,.F.,(4,4),(0.,1.),.UNSPECIFIED.)"
+}
+
+test "b_spline_surface_to_step" {
+    let rows: Vec<Vec<Ref>> = [geo_refs([1, 2]), geo_refs([3, 4])]
+    let s = BSplineSurface.new(2, 2, rows, ".UNSPECIFIED.", false, false, false)
+    assert s.to_step() == "B_SPLINE_SURFACE(2,2,((#1,#2),(#3,#4)),.UNSPECIFIED.,.F.,.F.,.F.)"
+}
+
+test "b_spline_surface_with_knots_to_step" {
+    let s = BSplineSurfaceWithKnots.new(
+        [3, 3],
+        [3, 2, 3],
+        ["-0.1", "0.2"],
+        ["-3.14159", "0.0", "3.14159"],
+        ".UNSPECIFIED.",
+    )
+    assert s.to_step() == "B_SPLINE_SURFACE_WITH_KNOTS((3,3),(3,2,3),(-0.1,0.2),(-3.14159,0.0,3.14159),.UNSPECIFIED.)"
+}
+
+test "rational_b_spline_curve_to_step" {
+    let c = RationalBSplineCurve.new(["1.", "0.5", "2."])
+    assert c.to_step() == "RATIONAL_B_SPLINE_CURVE((1.,0.5,2.))"
+}
+
+test "rational_b_spline_surface_to_step" {
+    let weights: Vec<Vec<str>> = [["1.", "0.5", "2."], ["0.25", "1.", "0.25"]]
+    let s = RationalBSplineSurface.new(weights)
+    assert s.to_step() == "RATIONAL_B_SPLINE_SURFACE(((1.,0.5,2.),(0.25,1.,0.25)))"
+}
+
+test "CompositeCurveSegment::to_step" {
+    let seg = CompositeCurveSegment.new(TransitionCode.Continuous, true, geo_ref(10))
+    assert seg.to_step() == "COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#10)"
+}
+
+test "CompositeCurve::to_step" {
+    let curve = CompositeCurve.new("test", geo_refs([10, 20]), false)
+    assert curve.to_step() == "COMPOSITE_CURVE('test',(#10,#20),.F.)"
+}
+
+test "TransitionCode::to_step" {
+    assert TransitionCode.to_step(TransitionCode.Discontinuous) == ".DISCONTINUOUS."
+    assert TransitionCode.to_step(TransitionCode.Continuous) == ".CONTINUOUS."
+    assert TransitionCode.to_step(TransitionCode.ContSameGradient) == ".CONTSAMEGRADIENT."
+    assert TransitionCode.to_step(TransitionCode.ContSameGradientSameCurvature) == ".CONTSAMEGRADIENTSAMECURVATURE."
+}
+
+test "TransitionCode::from_string" {
+    assert TransitionCode.from_string(".CONTINUOUS.") == Option.Some(TransitionCode.Continuous)
+    assert TransitionCode.from_string(".BOGUS.").is_none()
+}
+
+test "trim_curve to_step" {
+    let e = TrimmedCurve.new(
+        "",
+        geo_ref(12),
+        "(PARAMETER_VALUE(0.0))",
+        "(PARAMETER_VALUE(1.0))",
+        true,
+        ".PARAMETER.",
+    )
+    assert e.to_step() == "TRIMMED_CURVE('',#12,(PARAMETER_VALUE(0.0)),(PARAMETER_VALUE(1.0)),.T.,.PARAMETER.)"
+}
+
+test "OffsetCurve3D::to_step" {
+    let curve = OffsetCurve3D.new("test", geo_ref(10), 5.0, geo_ref(20))
+    assert curve.to_step() == "OFFSET_CURVE_3D('test',#10,5.0,#20)"
+}
+
+test "OffsetSurface::to_step" {
+    let surf = OffsetSurface.new("test", geo_ref(10), 5.0, false)
+    assert surf.to_step() == "OFFSET_SURFACE('test',#10,5.0,.F.)"
+}
+
+test "SurfaceOfLinearExtrusion::to_step" {
+    let surf = SurfaceOfLinearExtrusion.new("test", geo_ref(10), geo_ref(20))
+    assert surf.to_step() == "SURFACE_OF_LINEAR_EXTRUSION('test',#10,#20)"
+}
+
+test "SurfaceOfRevolution::to_step" {
+    let surf = SurfaceOfRevolution.new("test", geo_ref(10), geo_ref(20))
+    assert surf.to_step() == "SURFACE_OF_REVOLUTION('test',#10,#20)"
+}
+
+test "SweptSurface::to_step" {
+    let surf = SweptSurface.new("test", geo_ref(10))
+    assert surf.to_step() == "SWEPT_SURFACE('test',#10)"
+}
+
+test "rectangular_trimmed_surface_to_step" {
+    let s = RectangularTrimmedSurface.new(
+        "",
+        geo_ref(12),
+        "0.0",
+        "1.0",
+        "-0.5",
+        "0.5",
+        true,
+        true,
+    )
+    assert s.to_step() == "RECTANGULAR_TRIMMED_SURFACE('',#12,0.0,1.0,-0.5,0.5,.T.,.T.)"
+}
+
+test "Polyline::to_step" {
+    let poly = Polyline.new("test", geo_refs([10, 20]))
+    assert poly.to_step() == "POLYLINE('test',(#10,#20))"
+}
+
+test "PCurve::to_step" {
+    let c = PCurve.new("", geo_ref(41), geo_ref(66))
+    assert c.to_step() == "PCURVE('',#41,#66)"
+}
+
+test "SurfaceCurve::to_step" {
+    let c = SurfaceCurve.new("", geo_ref(27), geo_refs([40, 72]), ".PCURVE_S1.")
+    assert c.to_step() == "SURFACE_CURVE('',#27,(#40,#72),.PCURVE_S1.)"
+}
+
+test "DefinitionalRepresentation::to_step" {
+    let r = DefinitionalRepresentation.new("", geo_refs([67]), geo_ref(71))
+    assert r.to_step() == "DEFINITIONAL_REPRESENTATION('',(#67),#71)"
+}
+
+test "parse typed ELLIPSE entity" {
+    let content = "ISO-10303-21;\nDATA;\n#15=ELLIPSE('',#613,0.123303040813508,0.117733653429061);\nENDSEC;\nEND-ISO-10303-21;\n"
+    let repo = parse_repository_from_string(content)?
+    match repo.get(EntityId { value: 15 }) {
+        Option.Some(AnyEntity.Ellipse(e)) => {
+            assert e.semi_axis_1_literal == "0.123303040813508"
+            assert e.position.id.value == 613
+        }
+        _ => assert false
+    }
+}
+
+test "parse typed PARABOLA and HYPERBOLA entities" {
+    let content = "ISO-10303-21;\nDATA;\n#10=PARABOLA('par',#1,5.0);\n#11=HYPERBOLA('hyp',#1,10.0,5.0);\nENDSEC;\nEND-ISO-10303-21;\n"
+    let repo = parse_repository_from_string(content)?
+    match repo.get(EntityId { value: 10 }) {
+        Option.Some(AnyEntity.Parabola(p)) => assert std.f64.abs(p.focal_dist - 5.0) < 1.0e-12
+        _ => assert false
+    }
+    match repo.get(EntityId { value: 11 }) {
+        Option.Some(AnyEntity.Hyperbola(h)) => assert std.f64.abs(h.semi_imag_axis - 5.0) < 1.0e-12
+        _ => assert false
+    }
+}
+
+test "parse typed surface entities" {
+    let content = "ISO-10303-21;\nDATA;\n#123=CYLINDRICAL_SURFACE('',#602,0.435);\n#27=CONICAL_SURFACE('',#611,0.35,0.14);\n#97=TOROIDAL_SURFACE('',#98,0.4,0.4);\n#99=SPHERICAL_SURFACE('',#98,2.75);\n#100=CYL_SURF('',#602,0.5);\nENDSEC;\nEND-ISO-10303-21;\n"
+    let repo = parse_repository_from_string(content)?
+    assert repo.entity_type_name(123) == Option.Some("CYLINDRICAL_SURFACE")
+    assert repo.entity_type_name(27) == Option.Some("CONICAL_SURFACE")
+    match repo.get(EntityId { value: 97 }) {
+        Option.Some(AnyEntity.ToroidalSurface(s)) => assert s.major_radius_literal == "0.4"
+        _ => assert false
+    }
+    match repo.get(EntityId { value: 99 }) {
+        Option.Some(AnyEntity.SphericalSurface(s)) => assert s.radius_literal == "2.75"
+        _ => assert false
+    }
+    match repo.get(EntityId { value: 100 }) {
+        Option.Some(AnyEntity.CylindricalSurface(s)) => assert s.radius_literal == "0.5"
+        _ => assert false
+    }
+}
+
+test "parse typed B_SPLINE_CURVE and B_SPLINE_SURFACE entities" {
+    let content = "ISO-10303-21;\nDATA;\n#10=B_SPLINE_CURVE('curve',3,(#1,#2,#3,#4),.UNSPECIFIED.,.U.,.F.);\n#55=B_SPLINE_SURFACE(2,2,((#1,#2),(#3,#4)),.UNSPECIFIED.,.F.,.F.,.F.);\n#56=RATIONAL_B_SPLINE_SURFACE(((1.,0.5,2.),(0.25,1.,0.25)));\nENDSEC;\nEND-ISO-10303-21;\n"
+    let repo = parse_repository_from_string(content)?
+    match repo.get(EntityId { value: 10 }) {
+        Option.Some(AnyEntity.BSplineCurve(c)) => {
+            assert c.degree == 3
+            assert c.control_points.len() == 4
+            assert !c.closed_curve
+        }
+        _ => assert false
+    }
+    match repo.get(EntityId { value: 55 }) {
+        Option.Some(AnyEntity.BSplineSurface(s)) => {
+            assert s.u_degree == 2
+            assert s.control_points_list.len() == 2
+        }
+        _ => assert false
+    }
+    match repo.get(EntityId { value: 56 }) {
+        Option.Some(AnyEntity.RationalBSplineSurface(s)) => assert s.weights.len() == 2
+        _ => assert false
+    }
+}
+
+test "parse typed composite curve and surface entities" {
+    let content = "ISO-10303-21;\nDATA;\n#1=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#10);\n#2=COMPOSITE_CURVE('curve',(#1),.F.);\n#13=TRIMMED_CURVE('',#12,(PARAMETER_VALUE(0.0)),(PARAMETER_VALUE(1.0)),.T.,.PARAMETER.);\n#10=OFFSET_CURVE_3D('off',#1,5.0,#2);\n#11=OFFSET_SURFACE('off_surf',#1,5.0,.F.);\n#12=SURFACE_OF_LINEAR_EXTRUSION('swept',#1,#2);\n#14=SURFACE_OF_REVOLUTION('rev',#1,#2);\n#15=SWEPT_SURFACE('swept',#1);\n#16=RECTANGULAR_TRIMMED_SURFACE('',#12,0.0,1.0,-0.5,0.5,.T.,.T.);\n#17=POLYLINE('p',(#1,#2));\n#18=PCURVE('',#41,#66);\n#19=SURFACE_CURVE('',#27,(#40,#72),.PCURVE_S1.);\n#20=DEFINITIONAL_REPRESENTATION('',(#67),#71);\nENDSEC;\nEND-ISO-10303-21;\n"
+    let repo = parse_repository_from_string(content)?
+    assert repo.entity_type_name(2) == Option.Some("COMPOSITE_CURVE")
+    assert repo.entity_type_name(13) == Option.Some("TRIMMED_CURVE")
+    assert repo.entity_type_name(10) == Option.Some("OFFSET_CURVE_3D")
+    assert repo.entity_type_name(16) == Option.Some("RECTANGULAR_TRIMMED_SURFACE")
+    assert repo.entity_type_name(17) == Option.Some("POLYLINE")
+    assert repo.entity_type_name(18) == Option.Some("PCURVE")
+    assert repo.entity_type_name(19) == Option.Some("SURFACE_CURVE")
+    assert repo.entity_type_name(20) == Option.Some("DEFINITIONAL_REPRESENTATION")
+    let out = repo.to_step_data_section()
+    assert out.contains("#2=COMPOSITE_CURVE('curve',(#1),.F.);")
+    assert out.contains("#19=SURFACE_CURVE('',#27,(#40,#72),.PCURVE_S1.);")
+}
+
+test "complex bspline surface with knots serializes in simple form" {
+    let parts: Vec<ComplexPart> = [
+        ComplexPart.new("BOUNDED_SURFACE", "()"),
+        ComplexPart.new("B_SPLINE_SURFACE", "(2,2,((#1,#2),(#3,#4)),.UNSPECIFIED.,.F.,.F.,.F.)"),
+        ComplexPart.new("B_SPLINE_SURFACE_WITH_KNOTS", "((3,3),(3,2,3),(-0.1,0.2),(-3.14159,0.0,3.14159),.UNSPECIFIED.)"),
+        ComplexPart.new("GEOMETRIC_REPRESENTATION_ITEM", "()"),
+        ComplexPart.new("REPRESENTATION_ITEM", "('')"),
+        ComplexPart.new("SURFACE", "()"),
+    ]
+    let ci = ComplexInstance.new(parts)
+    assert ci.to_step() == "B_SPLINE_SURFACE_WITH_KNOTS('',2,2,((#1,#2),(#3,#4)),.UNSPECIFIED.,.F.,.F.,.F.,(3,3),(3,2,3),(-0.1,0.2),(-3.14159,0.0,3.14159),.UNSPECIFIED.)"
+}
+
+test "parse 13-arg B_SPLINE_SURFACE_WITH_KNOTS as complex instance" {
+    let content = "ISO-10303-21;\nDATA;\n#4=B_SPLINE_SURFACE_WITH_KNOTS('',1,1,((#1,#2),(#1,#2)),.UNSPECIFIED.,.F.,.F.,.F.,(2,2),(2,2),(0.,1.),(0.,1.),.UNSPECIFIED.);\nENDSEC;\nEND-ISO-10303-21;\n"
+    let repo = parse_repository_from_string(content)?
+    match repo.get(EntityId { value: 4 }) {
+        Option.Some(AnyEntity.ComplexInstance(ci)) => {
+            assert ci.parts.len() == 6
+            match ci.typed_part(1) {
+                Option.Some(TypedComplexPart.BSplineSurf(s)) => assert s.u_degree == 1
+                _ => assert false
+            }
+            match ci.typed_part(2) {
+                Option.Some(TypedComplexPart.BSplineSurfKnots(k)) => assert k.u_knots.len() == 2
+                _ => assert false
+            }
+        }
+        _ => assert false
+    }
+    let out = repo.to_step_data_section()
+    assert out.contains("#4=B_SPLINE_SURFACE_WITH_KNOTS('',1,1,((#1,#2),(#1,#2)),.UNSPECIFIED.,.F.,.F.,.F.,(2,2),(2,2),(0.,1.),(0.,1.),.UNSPECIFIED.);")
+}
