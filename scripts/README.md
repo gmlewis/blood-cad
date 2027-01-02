@@ -12,4 +12,5 @@
 
 No Python scripts are used in this repository. Optional external tools (`solidcraft-cli`,
 Blender CLI, `occt-draw`/`DRAWEXE`, `gmsh`) are checked at runtime and reported as errors
-when missing (`validate-step --no-mesh` skips tessellation).
+when missing (`validate-step --no-mesh` skips tessellation and skips the OCCT checkshape
+when OCCT is not installed).

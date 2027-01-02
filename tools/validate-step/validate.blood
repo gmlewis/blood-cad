@@ -1497,13 +1497,18 @@ fn run_draw_piped(tool: str, tcl: str, timeout_ms: u64) -> Option<(i64, str, str
 }
 
 /// Run OCCT `checkshape` through `occt-draw`/`DRAWEXE` piped over stdin.
-fn check_occt_checkshape(path: str) -> Check needs { std.sys.Host } {
+/// When `required` is false (tessellation disabled), a missing OCCT tool is skipped.
+fn check_occt_checkshape(path: str, required: bool) -> Check needs { std.sys.Host } {
     let tool = match find_occt_tool() {
         Option.Some(t) => t
-        Option.None => return check_fail(
-            "occt checkshape",
-            "neither occt-draw nor DRAWEXE is on PATH; OCCT is required for STEP validation",
-        )
+        Option.None => if required {
+            return check_fail(
+                "occt checkshape",
+                "neither occt-draw nor DRAWEXE is on PATH; OCCT is required for STEP validation",
+            )
+        } else {
+            return check_skip("occt checkshape", "skipped: OCCT not installed")
+        }
     }
     let esc = tcl_escape(path)
     let tcl = "pload ALL\ntestreadstep \"${esc}\" a\nnbshapes a\ncheckshape a\nexit\n"
@@ -1726,7 +1731,7 @@ pub fn validate_step_file(
             checks.push(check_skip("gmsh mesh", note))
         }
     } else {
-        checks.push(check_occt_checkshape(path))
+        checks.push(check_occt_checkshape(path, tessellate))
         if tessellate {
             checks.push(check_occt_mesh(path, deflection))
         }
