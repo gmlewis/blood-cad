@@ -51,6 +51,41 @@ pub fn MateGender.to_string(g: MateGender) -> str {
     }
 }
 
+/// Typed failure for connector lookup and validation.
+@derive(Show, Eq)
+pub enum MateError {
+    UnknownConnector { name: str }
+    DuplicateConnector { name: str }
+    InvalidConnector { reason: str }
+}
+
+/// Human-readable message for a mate error.
+pub fn MateError.message(e: MateError) -> str {
+    match e {
+        MateError.UnknownConnector { name } => "unknown mate connector: ${name}"
+        MateError.DuplicateConnector { name } => "duplicate mate connector: ${name}"
+        MateError.InvalidConnector { reason } => "invalid mate connector: ${reason}"
+    }
+}
+
+pub fn MateError.to_string(e: MateError) -> str { e.message() }
+
+/// Unit direction, or the zero vector when `v` has no usable length.
+pub fn normalize_dir(v: geom.Vec3) -> geom.Vec3 {
+    let len = v.length()
+    if len < 1.0e-12 {
+        geom.Vec3.zero()
+    } else {
+        v.scale(1.0 / len)
+    }
+}
+
+fn mate_finite(v: f64) -> bool { std.f64.is_finite(v) && !std.f64.is_nan(v) }
+
+fn mate_name_valid(name: str) -> bool {
+    name != "" && !name.contains(" ") && !name.contains("\t") && !name.contains("\n")
+}
+
 /// A named mating frame in a component's local coordinates (mm/degrees). The placement's
 /// rotation maps the mate's local frame; `axis` is the mating direction expressed in the
 /// mate's local frame (default +Z).
@@ -90,7 +125,7 @@ pub fn MateConnector.from_mm_deg(
     MateConnector {
         name
         placement: geom.Transform.from_euler_deg(rx_deg, ry_deg, rz_deg).with_translation(x_mm, y_mm, z_mm)
-        axis
+        axis: normalize_dir(axis)
         kind: MateKind.Datum
         gender: MateGender.Neutral
         diameter_mm: 0.0
@@ -202,6 +237,74 @@ pub fn snap_mates(
     }
     let _ = flip_axis
     parent.placement.compose(t_offset).compose(child.placement.inverse())
+}
+
+/// Check the structural invariants of one connector: non-empty whitespace-free name, finite
+/// frame and axis, unit axis, non-negative diameter/depth, consistent kind/gender, and a
+/// valid hole pattern when present.
+pub fn MateConnector.validate(m: MateConnector) -> Result<(), MateError> {
+    if !mate_name_valid(m.name) {
+        return .Err(MateError.InvalidConnector {
+            reason: "name must be non-empty and contain no whitespace, got \"${m.name}\""
+        })
+    }
+    let t = m.placement
+    if !mate_finite(t.trans.x) || !mate_finite(t.trans.y) || !mate_finite(t.trans.z) ||
+        !mate_finite(t.rot.m00) || !mate_finite(t.rot.m01) || !mate_finite(t.rot.m02) ||
+        !mate_finite(t.rot.m10) || !mate_finite(t.rot.m11) || !mate_finite(t.rot.m12) ||
+        !mate_finite(t.rot.m20) || !mate_finite(t.rot.m21) || !mate_finite(t.rot.m22) {
+        return .Err(MateError.InvalidConnector { reason: "placement must be finite in ${m.name}" })
+    }
+    if !mate_finite(m.axis.x) || !mate_finite(m.axis.y) || !mate_finite(m.axis.z) {
+        return .Err(MateError.InvalidConnector { reason: "axis must be finite in ${m.name}" })
+    }
+    let len = m.axis.length()
+    if len < 1.0e-12 {
+        return .Err(MateError.InvalidConnector { reason: "axis must be non-zero in ${m.name}" })
+    }
+    if std.f64.abs(len - 1.0) > 1.0e-6 {
+        return .Err(MateError.InvalidConnector { reason: "axis must be unit length in ${m.name}" })
+    }
+    if !mate_finite(m.diameter_mm) || m.diameter_mm < 0.0 {
+        return .Err(MateError.InvalidConnector {
+            reason: "diameter must be finite and non-negative in ${m.name}"
+        })
+    }
+    if !mate_finite(m.depth_mm) || m.depth_mm < 0.0 {
+        return .Err(MateError.InvalidConnector {
+            reason: "depth must be finite and non-negative in ${m.name}"
+        })
+    }
+    match (m.kind, m.gender) {
+        (MateKind.CylindricalBore, MateGender.Male) =>
+            return .Err(MateError.InvalidConnector {
+                reason: "a cylindrical bore cannot be male in ${m.name}"
+            })
+        (MateKind.CylindricalShaft, MateGender.Female) =>
+            return .Err(MateError.InvalidConnector {
+                reason: "a cylindrical shaft cannot be female in ${m.name}"
+            })
+        (MateKind.PlaneFace, MateGender.Male) | (MateKind.PlaneFace, MateGender.Female) =>
+            return .Err(MateError.InvalidConnector {
+                reason: "a plane face is neutral, not male/female, in ${m.name}"
+            })
+        (MateKind.ProfileSlot, MateGender.Male) | (MateKind.ProfileSlot, MateGender.Female) =>
+            return .Err(MateError.InvalidConnector {
+                reason: "a profile slot is neutral, not male/female, in ${m.name}"
+            })
+        (MateKind.Datum, MateGender.Male) | (MateKind.Datum, MateGender.Female) =>
+            return .Err(MateError.InvalidConnector {
+                reason: "a datum is neutral, not male/female, in ${m.name}"
+            })
+        _ => ()
+    }
+    match sketch.HolePattern.validate(m.hole_pattern) {
+        .Ok(_) => ()
+        .Err(reason) => return .Err(MateError.InvalidConnector {
+            reason: "hole pattern ${reason} in ${m.name}"
+        })
+    }
+    .Ok(())
 }
 
 /// Transform of a mate's frame expressed in a new frame after `t` moves the component.

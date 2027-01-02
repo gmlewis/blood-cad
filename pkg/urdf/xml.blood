@@ -395,13 +395,13 @@ fn loop_constraint_xml(level: u64, lc: LoopConstraint) -> str {
     s.push(geom.xml_escape(lc.name))
     s.push(" body1=")
     s.push(geom.xml_escape(lc.body1))
-    s.push(" anchor1=\"")
+    s.push(" anchor1=")
     s.push(fmt_vec3(lc.anchor1))
-    s.push("\" body2=")
+    s.push(" body2=")
     s.push(geom.xml_escape(lc.body2))
-    s.push(" anchor2=\"")
+    s.push(" anchor2=")
     s.push(fmt_vec3(lc.anchor2))
-    s.push("\" -->\n")
+    s.push(" -->\n")
     s
 }
 

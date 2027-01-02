@@ -86,7 +86,7 @@ pub fn project_point_to_line(p: geom.Vec2, a: geom.Vec2, b: geom.Vec2) -> geom.V
 }
 
 /// `count` hole centers evenly spaced on `radius`, starting at `start_angle_deg` (CCW from +X).
-pub fn bolt_circle(count: u64, radius: f64, start_angle_deg: f64) -> Vec<geom.Vec2> {
+pub fn bolt_circle(count: u64, radius: f64, start_angle_deg: f64 = 0.0) -> Vec<geom.Vec2> {
     let n = if count < 1 { 1 } else { count }
     let step = 360.0 / n.to_f64()
     let out: Vec<geom.Vec2> = []
@@ -98,7 +98,8 @@ pub fn bolt_circle(count: u64, radius: f64, start_angle_deg: f64) -> Vec<geom.Ve
 
 /// `cols * rows` hole centers on a rectangular pitch, centered on `center`, row-major.
 pub fn grid_of_holes(
-    cols: u64, rows: u64, pitch_x: f64, pitch_y: f64, center: geom.Vec2,
+    cols: u64, rows: u64, pitch_x: f64, pitch_y: f64,
+    center: geom.Vec2 = geom.Vec2.zero(),
 ) -> Vec<geom.Vec2> {
     let c = if cols < 1 { 1 } else { cols }
     let r = if rows < 1 { 1 } else { rows }

@@ -55,10 +55,12 @@ blood lint                                # gating: keep at 0 findings
 | `pkg/geom` | `geom` | math, transforms, planes, AABBs, colors, units, deterministic formatting |
 | `pkg/sketch` | `sketch` | segment loops, profiles, Sketch2D fluent kit, patterns, fit/hole patterns, 2D polygon/constraint helpers and fitted Profile2D hole helpers |
 | `pkg/kernel` | `kernel` | C ABI bindings (`kernel.Solidcore`) and error helpers |
-| `pkg/brep` | `brep` | fluent solid tree, evaluator, STEP/STL, mass/bounds/tessellation |
+| `pkg/brep` | `brep` | fluent solid tree, evaluator, STEP/STL/glTF, mass/bounds/tessellation, kernel analysis/section/planar-face queries, `ExtrudedArcProfile` |
+| `pkg/common` | `common` | shared mate connector types/validation (`MateKind`, `MateGender`, `MateConnector`, `MatePair`, `MateError`) |
 | `pkg/urdf` | `urdf` | robot model, inertia, FK, diagnostics, URDF XML parser/writer, MJCF |
 | `pkg/step` | `step` | STEP Part-21 parser/repository, `ImportedStep` queries/edits, text helpers: quoting, conforming reals, tolerances, ids, raw entities |
 | `pkg/mechanisms` | `mechanisms` | Ackermann steering, four-bar and five-bar kinematics, sweeps, workspaces, belt/lead-screw helpers |
+| `pkg/step_common` | `step_common` | S17 component model (`Metadata`, `FeatureRecord`, `Component`, `ComponentLayer`) over kernel `brep.Shape` geometry |
 | `pkg/cad` | `cad` | Component intent tree, mates, joints, compile, BOM, inspect, analysis |
 | `pkg/components` | `components` | gears, cycloidal disks, gearbox topologies, motors, actuators |
 | `pkg/view` | `view` | SVG renderer (shaded, four-view sheet) |
@@ -68,6 +70,7 @@ blood lint                                # gating: keep at 0 findings
 | `tools/validate-urdf` | `validate_urdf` | structural URDF validator (`--check-meshes`, `[PASS|FAIL]` output) |
 | `tools/validate-step` | `validate_step` | STEP validator (`--no-mesh`, `--gmsh`, `--json`, `--quiet`; envelope/reals/references/topology/orientation/planarity + OCCT/gmsh) |
 | `tools/step-stats` | `step_stats` | parse-only STEP structure introspection (`--json`, `--self-test`) |
+| `tools/schema-test` | `schema_test` | JSON Schema contract + example validator (`schemas/*.schema.json`) |
 | `package.lock` | — | pins the public `gmlewis/blood-gpui` (`gpui`) dependency |
 | `examples/*` | `bracket`, `flange`, `planetary`, `robot_arm`, `tree-repair` | runnable demos (+ `examples/run-example.sh`) |
 | `templates/starter` | `cad_starter` | starter design package + `scripts/new-example.sh` |

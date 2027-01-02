@@ -1,0 +1,175 @@
+namespace cad
+
+fn sb_close(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 1.0e-9 }
+
+fn sb_make_component() -> step_common.Component {
+    step_common.Component.new(
+        "bearing",
+        step_common.Metadata.new("TEST-BRG", "TEST 1", "bearing", "608"),
+    )
+        .with_description("synthetic two-layer component")
+        .add_layer(brep.Shape.box(10.0, 10.0, 4.0), "outer", geom.Rgb.gray())
+        .add_layer(
+            brep.Shape.box(6.0, 6.0, 4.0),
+            "inner",
+            geom.Rgb.orange(),
+            geom.Transform.from_translation(0.0, 0.0, 0.0),
+        )
+}
+
+test "parse detail level options" {
+    assert parse_detail_level("simplified") == Option.Some(DetailLevel.Simplified)
+    assert parse_detail_level("detailed") == Option.Some(DetailLevel.Detailed)
+    assert parse_detail_level("fully-modeled") == Option.Some(DetailLevel.FullyModeled)
+    assert parse_detail_level("fully_modeled") == Option.Some(DetailLevel.FullyModeled)
+    assert parse_detail_level("nonsense").is_none()
+}
+
+test "parse thread representation options" {
+    assert parse_thread_rep("none") == Option.Some(ThreadRepresentation.ThreadNone)
+    assert parse_thread_rep("cosmetic") == Option.Some(ThreadRepresentation.Cosmetic)
+    assert parse_thread_rep("helical") == Option.Some(ThreadRepresentation.Helical)
+    assert parse_thread_rep("square").is_none()
+}
+
+test "detail and thread names round-trip" {
+    assert detail_level_name(DetailLevel.Simplified) == "simplified"
+    assert detail_level_name(DetailLevel.Detailed) == "detailed"
+    assert detail_level_name(DetailLevel.FullyModeled) == "fully-modeled"
+    assert thread_rep_name(ThreadRepresentation.ThreadNone) == "none"
+    assert thread_rep_name(ThreadRepresentation.Cosmetic) == "cosmetic"
+    assert thread_rep_name(ThreadRepresentation.Helical) == "helical"
+    for name in ["simplified", "detailed", "fully-modeled"] {
+        assert parse_detail_level(name).is_some()
+    }
+    for name in ["none", "cosmetic", "helical"] {
+        assert parse_thread_rep(name).is_some()
+    }
+}
+
+test "step_component_layer_names returns model order names" {
+    let names = step_component_layer_names(sb_make_component())
+    assert names.len() == 2
+    assert names[0] == "bearing/outer"
+    assert names[1] == "bearing/inner"
+}
+
+test "step component converts to bodies with one part" {
+    provide { kernel.Solidcore } {
+        let comp = sb_make_component()
+        let part = PartMeta.new("TEST-BRG-608")
+            .with_description("bearing")
+            .with_process("purchased")
+        let bodies = BodyPart.from_step_component(comp, geom.Density.steel_mild(), Option.Some(part))
+        assert bodies.len() == 2
+        assert bodies[0].inertial.mass > 0.0
+        assert bodies[0].part.is_some()
+        assert bodies[1].part.is_none()
+        assert bodies[0].part_group == Option.Some("bearing")
+        assert bodies[1].part_group == Option.Some("bearing")
+        assert bodies[0].collisions.len() == 1
+    }
+}
+
+test "step component converts to a cad component with metadata" {
+    provide { kernel.Solidcore } {
+        let comp = sb_make_component()
+        let cad_comp = Component.from_step_component("screw", comp)
+        assert cad_comp.bodies.len() == 2
+        assert cad_comp.parameters.get_cloned("standard") == Option.Some("TEST 1")
+        assert cad_comp.parameters.get_cloned("designation") == Option.Some("TEST-BRG")
+        assert cad_comp.description == "synthetic two-layer component"
+    }
+}
+
+fn sb_multi_component() -> step_common.Component {
+    step_common.Component.new("multi", step_common.Metadata.new("MULTI"))
+        .add_layer(brep.Shape.box(10.0, 10.0, 10.0), "sun")
+        .add_layer(
+            brep.Shape.box(4.0, 4.0, 4.0),
+            "planet",
+            geom.Rgb.orange(),
+            geom.Transform.from_translation(20.0, 0.0, 0.0),
+        )
+        .with_connector_unchecked(common.MateConnector.new("sun-bore"))
+        .with_connector_unchecked(common.MateConnector.new("planet-face"))
+}
+
+test "step component layer split builds one body per selected layer" {
+    provide { kernel.Solidcore } {
+        let comp = sb_multi_component()
+        let sun = Component.from_step_layer("sun_link", comp, "sun")
+        assert sun.bodies.len() == 1
+        assert sun.bodies[0].name == "multi/sun"
+        assert sun.bodies[0].body.placement.trans.x == 0.0
+        assert sun.mates.contains("sun-bore")
+        assert !sun.mates.contains("planet-face")
+        assert sun.parameters.get_cloned("layer") == Option.Some("sun")
+        let pair = Component.from_step_layers("pair_link", comp, ["sun", "planet"], "sun,planet")
+        assert pair.bodies.len() == 2
+        assert pair.parameters.get_cloned("layer") == Option.Some("sun,planet")
+        assert pair.bodies[1].body.placement.trans.x == 20.0
+        let raw = Component.from_step_layers(
+            "raw_link", comp, ["planet"], "", geom.Density.aluminum_6061(), Option.None, "",
+            false, false,
+        )
+        assert raw.bodies.len() == 1
+        assert raw.bodies[0].body.placement.trans.x == 0.0
+    }
+}
+
+test "imported STEP body keeps the vendor geometry and a placed bbox" {
+    provide { kernel.Solidcore } {
+        let source = brep.Design.new("vendor")
+            .add(brep.Shape.box(10.0, 20.0, 30.0).with_name("vendor-board"))
+            .to_step_text()?
+        let part = PartMeta.new("VENDOR-BOARD")
+            .with_description("Vendor controller board")
+            .with_material("FR-4")
+            .with_process("purchased")
+            .with_cost_usd(100.0)
+        let body = BodyPart.imported_step_placed(
+            "board", source, "test", geom.Density.g_per_cm3(1.85), 5.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        )?
+        let (x0, x1, y0, y1, z0, z1) = body.body.bounding_box()?
+        assert std.f64.abs(x0) < 1.0e-3
+        assert std.f64.abs(x1 - 10.0) < 1.0e-3
+        assert std.f64.abs(y1 - y0 - 20.0) < 1.0e-2
+        assert std.f64.abs(z1 - z0 - 30.0) < 1.0e-2
+        assert body.inertial.mass > 0.0
+        let comp = Component.new("import-test").add_body(body).with_part(part)
+        let step = comp.to_step_file()?
+        assert step.contains("MANIFOLD_SOLID_BREP")
+        assert step.contains("board")
+    }
+}
+
+test "difference mass estimation clips overshooting cutters to base bbox" {
+    provide { kernel.Solidcore } {
+        let plate = brep.Shape.box(20.0, 20.0, 4.0).with_name("plate")
+        let drill = brep.Shape.cylinder(6.0, 200.0).with_name("drill")
+        let drilled = brep.difference(plate, [drill], "drilled_plate")
+        let body = BodyPart.from_scene_node(drilled, geom.Density.kg_per_m3(1000.0))
+        assert body.inertial.mass > 0.0014 && body.inertial.mass < 0.00155
+    }
+}
+
+test "from_scene_node uses true shape volume for hollow tubes and curved arcs" {
+    provide { kernel.Solidcore } {
+        let tube_profile = sketch.Profile2D.new(sketch.Loop2.circle(geom.Vec2.zero(), 50.0))
+            .add_hole(sketch.Loop2.circle(geom.Vec2.zero(), 45.0).reversed())
+            .normalized()
+        let tube = brep.Shape.extruded_between(tube_profile, geom.Plane.XY, -10.0, 10.0)
+            .with_name("thin-ring")
+        let body = BodyPart.from_scene_node(tube, geom.Density.kg_per_m3(1000.0))
+        assert body.inertial.mass > 0.027 && body.inertial.mass < 0.033
+        let arc_profile = sketch.Profile2D.new(sketch.Loop2.circle(geom.Vec2.zero(), 44.0))
+            .add_hole(sketch.Loop2.circle(geom.Vec2.zero(), 40.0).reversed())
+            .normalized()
+        let magnet = brep.Shape.extruded_between(arc_profile, geom.Plane.XY, -5.0, 5.0)
+            .with_name("arc-ring")
+        let mag_body = BodyPart.from_scene_node(magnet, geom.Density.kg_per_m3(7500.0))
+        let expected = std.f64.PI * (44.0 * 44.0 - 40.0 * 40.0) * 10.0 * 1.0e-9 * 7500.0
+        assert std.f64.abs(mag_body.inertial.mass - expected) / expected < 0.05
+    }
+}

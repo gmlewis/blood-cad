@@ -50,12 +50,37 @@ struct AsmSession {
     root: usize,
 }
 
+struct PlanarFaceData {
+    normal: [f64; 3],
+    point: [f64; 3],
+    u: [f64; 3],
+    v: [f64; 3],
+    area: f64,
+    boundary: Vec<[f64; 3]>,
+    face_id: i32,
+    surface_id: i32,
+}
+
+struct SectionRegionData {
+    area: f64,
+    perimeter: f64,
+    centroid: [f64; 3],
+    outer: Vec<[f64; 2]>,
+    holes: Vec<Vec<[f64; 2]>>,
+}
+
+struct SectionData {
+    regions: Vec<SectionRegionData>,
+}
+
 struct State {
     bodies: HashMap<u64, solidcore_ops::Body>,
     meshes: HashMap<u64, MeshData>,
     imports: HashMap<u64, Vec<solidcore_ops::Body>>,
     steps: HashMap<u64, StepSession>,
     asms: HashMap<u64, AsmSession>,
+    faces: HashMap<u64, Vec<PlanarFaceData>>,
+    sections: HashMap<u64, SectionData>,
     next_id: u64,
     last_error: String,
 }
@@ -69,6 +94,8 @@ fn state() -> &'static Mutex<State> {
             imports: HashMap::new(),
             steps: HashMap::new(),
             asms: HashMap::new(),
+            faces: HashMap::new(),
+            sections: HashMap::new(),
             next_id: 2,
             last_error: String::new(),
         })
@@ -1620,4 +1647,446 @@ pub unsafe extern "C" fn bc_asm_render(
 pub extern "C" fn bc_asm_free(sess: u64) -> i32 {
     let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
     if st.asms.remove(&sess).is_some() { 1 } else { 0 }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Planar face queries
+
+fn face_loop_area_3d(pts: &[[f64; 3]]) -> f64 {
+    let n = pts.len();
+    if n < 3 {
+        return 0.0;
+    }
+    let mut ax = 0.0;
+    let mut ay = 0.0;
+    let mut az = 0.0;
+    for i in 0..n {
+        let p = pts[i];
+        let q = pts[(i + 1) % n];
+        ax += p[1] * q[2] - p[2] * q[1];
+        ay += p[2] * q[0] - p[0] * q[2];
+        az += p[0] * q[1] - p[1] * q[0];
+    }
+    (ax * ax + ay * ay + az * az).sqrt() / 2.0
+}
+
+fn neg3(v: [f64; 3]) -> [f64; 3] {
+    [-v[0], -v[1], -v[2]]
+}
+
+fn collect_planar_faces(record: &solidcore_record::brep::Brep) -> Vec<PlanarFaceData> {
+    use solidcore_record::brep::{Loop as RLoop, Shell as RShell};
+    let mut out = Vec::new();
+    for (i, face) in record.faces.iter().enumerate() {
+        let mut forward = true;
+        for shell in &record.shells {
+            if let RShell::Faces { faces, .. } = shell {
+                for of in faces {
+                    if of.face as usize == i {
+                        forward = of.forward;
+                    }
+                }
+            }
+        }
+        let (normal, point, u_base) = match &face.surface {
+            RSurface::Plane { origin, u_axis, v_axis } => {
+                let natural = normalize3(cross3(*u_axis, *v_axis));
+                let outward = if forward { natural } else { neg3(natural) };
+                (outward, *origin, normalize3(*u_axis))
+            }
+            RSurface::PlaneThrough { origin, u_point, v_point } => {
+                let pu = sub3(*u_point, *origin);
+                let pv = sub3(*v_point, *origin);
+                let natural = normalize3(cross3(pu, pv));
+                let outward = if forward { natural } else { neg3(natural) };
+                (outward, *origin, normalize3(pu))
+            }
+            _ => continue,
+        };
+        let u = normalize3(u_base);
+        let v = normalize3(cross3(normal, u));
+        let mut boundary: Vec<[f64; 3]> = Vec::new();
+        let mut edge_count = 0usize;
+        let mut circle_radius: Option<f64> = None;
+        let mut circle_center: Option<[f64; 3]> = None;
+        if let Some(lp) = face.loops.first() {
+            match lp {
+                RLoop::Edges { edges } => {
+                    edge_count = edges.len();
+                    for oe in edges {
+                        if let Some(edge) = record.edges.get(oe.edge as usize) {
+                            match &edge.curve {
+                                RCurve::Circle { frame, radius } => {
+                                    circle_radius = Some(*radius);
+                                    circle_center = Some(frame.origin);
+                                }
+                                _ => {
+                                    circle_radius = None;
+                                    circle_center = None;
+                                }
+                            }
+                            let vi = if oe.forward { edge.vertices[0] } else { edge.vertices[1] };
+                            if let Some(vtx) = record.vertices.get(vi as usize) {
+                                boundary.push(vtx.point);
+                            }
+                        }
+                    }
+                }
+                RLoop::Vertex { vertex } => {
+                    if let Some(vtx) = record.vertices.get(*vertex as usize) {
+                        boundary.push(vtx.point);
+                    }
+                }
+            }
+        }
+        let mut area = face_loop_area_3d(&boundary);
+        let mut face_point = point;
+        if area < 1.0e-9 {
+            if edge_count == 1 {
+                if let Some(r) = circle_radius {
+                    area = PI * r * r;
+                }
+                if let Some(center) = circle_center {
+                    face_point = center;
+                }
+            }
+        }
+        out.push(PlanarFaceData {
+            normal,
+            point: face_point,
+            u,
+            v,
+            area,
+            boundary,
+            face_id: i as i32,
+            surface_id: i as i32,
+        });
+    }
+    out
+}
+
+/// Planar faces of a body; returns a face-list handle, or 0 on error.
+#[no_mangle]
+pub extern "C" fn bc_planar_faces(h: u64) -> u64 {
+    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+    let (record, _order) = {
+        let body = match st.bodies.get(&h) {
+            Some(b) => b,
+            None => return fail(&mut st, format!("invalid body handle {h}")),
+        };
+        match body.to_record() {
+            Ok(r) => r,
+            Err(e) => return fail(&mut st, format!("planar faces: {e}")),
+        }
+    };
+    let faces = collect_planar_faces(&record);
+    let id = st.new_id();
+    st.faces.insert(id, faces);
+    set_ok(&mut st);
+    id
+}
+
+#[no_mangle]
+pub extern "C" fn bc_faces_count(fh: u64) -> u32 {
+    let st = state().lock().unwrap_or_else(|e| e.into_inner());
+    st.faces.get(&fh).map(|v| v.len() as u32).unwrap_or(0)
+}
+
+/// Fill 16 f64 values: normal[3], point[3], u[3], v[3], area, boundary_len,
+/// face_id, surface_id.
+#[no_mangle]
+pub unsafe extern "C" fn bc_face_info(fh: u64, index: u32, out: *mut f64) -> i32 {
+    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+    let face = match st.faces.get(&fh).and_then(|v| v.get(index as usize)) {
+        Some(f) => f,
+        None => return -1,
+    };
+    let values = [
+        face.normal[0], face.normal[1], face.normal[2],
+        face.point[0], face.point[1], face.point[2],
+        face.u[0], face.u[1], face.u[2],
+        face.v[0], face.v[1], face.v[2],
+        face.area,
+        face.boundary.len() as f64,
+        face.face_id as f64,
+        face.surface_id as f64,
+    ];
+    if !out.is_null() {
+        for (i, v) in values.iter().enumerate() {
+            *out.add(i) = *v;
+        }
+    }
+    set_ok(&mut st);
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bc_face_boundary(fh: u64, index: u32, out: *mut f64) -> u32 {
+    let st = state().lock().unwrap_or_else(|e| e.into_inner());
+    let face = match st.faces.get(&fh).and_then(|v| v.get(index as usize)) {
+        Some(f) => f,
+        None => return 0,
+    };
+    if !out.is_null() {
+        for (i, p) in face.boundary.iter().enumerate() {
+            *out.add(i * 3) = p[0];
+            *out.add(i * 3 + 1) = p[1];
+            *out.add(i * 3 + 2) = p[2];
+        }
+    }
+    face.boundary.len() as u32
+}
+
+#[no_mangle]
+pub extern "C" fn bc_faces_free(fh: u64) -> i32 {
+    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+    if st.faces.remove(&fh).is_some() { 1 } else { 0 }
+}
+
+/// Count faces by surface class: plane, cylinder, cone, sphere, torus, bspline, swept, other.
+#[no_mangle]
+pub unsafe extern "C" fn bc_surface_inventory(h: u64, out: *mut i32) -> i32 {
+    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+    let (record, _order) = {
+        let body = match st.bodies.get(&h) {
+            Some(b) => b,
+            None => return err0(&mut st, format!("invalid body handle {h}")),
+        };
+        match body.to_record() {
+            Ok(r) => r,
+            Err(e) => return err0(&mut st, format!("surface inventory: {e}")),
+        }
+    };
+    let mut counts = [0i32; 8];
+    for face in &record.faces {
+        let idx = match &face.surface {
+            RSurface::Plane { .. } | RSurface::PlaneThrough { .. } => 0,
+            RSurface::Cylinder { .. } => 1,
+            RSurface::Cone { .. } => 2,
+            RSurface::Sphere { .. } | RSurface::BallPatch { .. } => 3,
+            RSurface::Torus { .. } => 4,
+            RSurface::Spline { .. } | RSurface::RationalSpline { .. } => 5,
+            RSurface::PlacedRevolution { .. } => 6,
+            _ => 7,
+        };
+        counts[idx] += 1;
+    }
+    if !out.is_null() {
+        for (i, c) in counts.iter().enumerate() {
+            *out.add(i) = *c;
+        }
+    }
+    set_ok(&mut st);
+    1
+}
+
+// ---------------------------------------------------------------------------------------------
+// Planar sections
+
+fn sample_loop2(loop2: &solidcore_record::Loop2, tol: f64) -> Vec<[f64; 2]> {
+    use solidcore_record::Seg2;
+    let mut out: Vec<[f64; 2]> = Vec::new();
+    let chord = tol.max(1.0e-5);
+    for seg in &loop2.segs {
+        match seg {
+            Seg2::Line { a, .. } => out.push([a.x, a.y]),
+            Seg2::Arc { center, radius, start, sweep } => {
+                let r = *radius;
+                let step = if r > chord {
+                    2.0 * ((r - chord) / r).clamp(-1.0, 1.0).acos()
+                } else {
+                    PI / 4.0
+                };
+                let n = ((sweep.abs() / step).ceil() as i64).max(1).min(4096) as usize;
+                for k in 0..n {
+                    let ang = start + sweep * (k as f64) / (n as f64);
+                    out.push([center.x + r * ang.cos(), center.y + r * ang.sin()]);
+                }
+            }
+            Seg2::Cubic { p0, p1, p2, p3 } => {
+                let n = 16usize;
+                for k in 0..n {
+                    let t = (k as f64) / (n as f64);
+                    let mt = 1.0 - t;
+                    let b0 = mt * mt * mt;
+                    let b1 = 3.0 * mt * mt * t;
+                    let b2 = 3.0 * mt * t * t;
+                    let b3 = t * t * t;
+                    out.push([
+                        b0 * p0.x + b1 * p1.x + b2 * p2.x + b3 * p3.x,
+                        b0 * p0.y + b1 * p1.y + b2 * p2.y + b3 * p3.y,
+                    ]);
+                }
+            }
+            Seg2::Conic { a, apex, b, w } => {
+                let n = 16usize;
+                for k in 0..n {
+                    let t = (k as f64) / (n as f64);
+                    let mt = 1.0 - t;
+                    let w0 = mt * mt;
+                    let w1 = 2.0 * t * mt * w;
+                    let w2 = t * t;
+                    let denom = w0 + w1 + w2;
+                    out.push([
+                        (w0 * a.x + w1 * apex.x + w2 * b.x) / denom,
+                        (w0 * a.y + w1 * apex.y + w2 * b.y) / denom,
+                    ]);
+                }
+            }
+            Seg2::Bezier { n, p } => {
+                let deg = (*n as usize).min(solidcore_record::profile::MAX_BEZIER_DEGREE);
+                let steps = 16usize;
+                for k in 0..steps {
+                    let t = (k as f64) / (steps as f64);
+                    let mt = 1.0 - t;
+                    let mut x = 0.0;
+                    let mut y = 0.0;
+                    for i in 0..=deg {
+                        let c = binom(deg, i) as f64 * mt.powi((deg - i) as i32) * t.powi(i as i32);
+                        x += c * p[i].x;
+                        y += c * p[i].y;
+                    }
+                    out.push([x, y]);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn binom(n: usize, k: usize) -> u64 {
+    let mut r: u64 = 1;
+    for i in 1..=k {
+        r = r * (n - k + i) as u64 / i as u64;
+    }
+    r
+}
+
+/// Plane section of a body. Plane origin `(ox, oy, oz)` with in-plane axes `u` and `v`.
+/// Returns a section handle, or 0 on error.
+#[no_mangle]
+pub unsafe extern "C" fn bc_section(
+    h: u64,
+    ox: f64, oy: f64, oz: f64,
+    ux: f64, uy: f64, uz: f64,
+    vx: f64, vy: f64, vz: f64,
+    tol_in: f64,
+) -> u64 {
+    use solidcore_record::{Plane as RPlane, Vec2 as RVec2, Vec3 as RVec3};
+    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+    let tol = if tol_in.is_finite() && tol_in > 0.0 { tol_in } else { 1.0e-6 };
+    let plane = RPlane {
+        origin: RVec3::new(ox, oy, oz),
+        x: RVec3::new(ux, uy, uz),
+        y: RVec3::new(vx, vy, vz),
+    };
+    let (regions, _) = {
+        let body = match st.bodies.get(&h) {
+            Some(b) => b,
+            None => return fail(&mut st, format!("invalid body handle {h}")),
+        };
+        let measured = match solidcore_ops::prism::section_measure(body, &plane, tol) {
+            Ok(r) => r,
+            Err(e) => return fail(&mut st, format!("section: {e}")),
+        };
+        let chord = tol.max(1.0e-4);
+        let mut out: Vec<SectionRegionData> = Vec::new();
+        for reg in measured {
+            let outer = sample_loop2(&reg.region.outer, chord);
+            let mut holes: Vec<Vec<[f64; 2]>> = Vec::new();
+            for hole in &reg.region.holes {
+                let mut pts: Vec<[f64; 2]> = sample_loop2(hole, chord);
+                let _ = (&mut pts, RVec2::new(0.0, 0.0));
+                holes.push(pts);
+            }
+            out.push(SectionRegionData {
+                area: reg.area,
+                perimeter: reg.perimeter,
+                centroid: [reg.centroid.x, reg.centroid.y, reg.centroid.z],
+                outer,
+                holes,
+            });
+        }
+        (out, ())
+    };
+    let id = st.new_id();
+    st.sections.insert(id, SectionData { regions });
+    set_ok(&mut st);
+    id
+}
+
+#[no_mangle]
+pub extern "C" fn bc_section_count(sh: u64) -> u32 {
+    let st = state().lock().unwrap_or_else(|e| e.into_inner());
+    st.sections.get(&sh).map(|s| s.regions.len() as u32).unwrap_or(0)
+}
+
+/// Fill 7 f64 values: area, perimeter, centroid[3], hole_count, outer_len.
+#[no_mangle]
+pub unsafe extern "C" fn bc_section_info(sh: u64, index: u32, out: *mut f64) -> i32 {
+    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+    let reg = match st.sections.get(&sh).and_then(|s| s.regions.get(index as usize)) {
+        Some(r) => r,
+        None => return -1,
+    };
+    let values = [
+        reg.area,
+        reg.perimeter,
+        reg.centroid[0], reg.centroid[1], reg.centroid[2],
+        reg.holes.len() as f64,
+        reg.outer.len() as f64,
+    ];
+    if !out.is_null() {
+        for (i, v) in values.iter().enumerate() {
+            *out.add(i) = *v;
+        }
+    }
+    set_ok(&mut st);
+    0
+}
+
+#[no_mangle]
+pub extern "C" fn bc_section_loop_len(sh: u64, index: u32, loop_index: u32) -> u32 {
+    let st = state().lock().unwrap_or_else(|e| e.into_inner());
+    let reg = match st.sections.get(&sh).and_then(|s| s.regions.get(index as usize)) {
+        Some(r) => r,
+        None => return 0,
+    };
+    if loop_index == 0 {
+        reg.outer.len() as u32
+    } else {
+        reg.holes.get((loop_index - 1) as usize).map(|l| l.len() as u32).unwrap_or(0)
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bc_section_loop_points(
+    sh: u64, index: u32, loop_index: u32, out: *mut f64,
+) -> u32 {
+    let st = state().lock().unwrap_or_else(|e| e.into_inner());
+    let reg = match st.sections.get(&sh).and_then(|s| s.regions.get(index as usize)) {
+        Some(r) => r,
+        None => return 0,
+    };
+    let pts: &[[f64; 2]] = if loop_index == 0 {
+        &reg.outer
+    } else {
+        match reg.holes.get((loop_index - 1) as usize) {
+            Some(l) => l,
+            None => return 0,
+        }
+    };
+    if !out.is_null() {
+        for (i, p) in pts.iter().enumerate() {
+            *out.add(i * 2) = p[0];
+            *out.add(i * 2 + 1) = p[1];
+        }
+    }
+    pts.len() as u32
+}
+
+#[no_mangle]
+pub extern "C" fn bc_section_free(sh: u64) -> i32 {
+    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+    if st.sections.remove(&sh).is_some() { 1 } else { 0 }
 }

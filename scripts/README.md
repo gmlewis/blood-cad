@@ -7,6 +7,7 @@
 | `new-example.sh` | Scaffold a new design package from `templates/starter`. |
 | `validate-step` | Validate STEP files (ISO 10303-21 envelope, real syntax, references, shell/edge topology, orientation, planarity, optional OCCT/gmsh tessellation). Wraps `tools/validate-step`. |
 | `validate-urdf` | Validate a URDF file (`xml_syntax`, `links`, `joints`, `topology`, optional meshes). Wraps `tools/validate-urdf`. |
+| `schema-test` | Validate every `schemas/*.schema.json` contract and its matching `.example.json` (required metadata, schema tag prefix, example conformance, negative checks). Wraps `tools/schema-test`. |
 | `test-all.sh` | Fast gate: `blood check`, `blood lint`, and core package tests. |
 | `test-full.sh` | Full gate: all package tests, examples, studios, generated designs, CLI contract, and optional SolidCraft snapshot. |
 

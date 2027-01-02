@@ -658,8 +658,14 @@ pub fn CompiledModel.to_robot(m: CompiledModel) -> urdf.Robot {
 }
 
 /// Build the URDF robot for this component; `robot_name` (or the component name) names the
-/// exported robot while the root link keeps the component name.
-pub fn Component.to_robot(c: Component) -> urdf.Robot {
-    c.compile().to_robot().with_name(c.display_name())
+/// exported robot while the root link keeps the component name. Passing `package_name` emits
+/// glTF mesh visuals (`package://<pkg>/meshes/<link>.gltf`) instead of primitive visuals.
+pub fn Component.to_robot(
+    c: Component, package_name: Option<str> = Option.None,
+) -> urdf.Robot {
+    match package_name {
+        Option.Some(pkg) => c.to_robot_with_meshes(pkg)
+        Option.None => c.compile().to_robot().with_name(c.display_name())
+    }
 }
 

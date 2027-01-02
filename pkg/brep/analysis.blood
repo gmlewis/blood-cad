@@ -1,0 +1,612 @@
+namespace brep
+
+// Kernel-backed geometry analysis ported from the sibling `cad` analysis, section, and
+// face-query APIs. Shapes are evaluated by the SolidCore kernel instead of the nominal
+// evaluator; volumes, centroids, sections, and faces are read from the evaluated B-rep.
+
+/// Why an analytic result is unavailable.
+@derive(Show, Eq)
+pub enum AnalysisError {
+    NotAnalytic { reason: str }
+    EmptySection
+    UnsupportedTransform { detail: str }
+    DegenerateProfile
+}
+
+pub fn AnalysisError.message(e: AnalysisError) -> str {
+    match e {
+        AnalysisError.NotAnalytic { reason } => "not analytically analyzable: ${reason}"
+        AnalysisError.EmptySection => "the section plane does not intersect the material"
+        AnalysisError.UnsupportedTransform { detail } =>
+            "world-z sections are not exact for the transform: ${detail}"
+        AnalysisError.DegenerateProfile => "the profile is degenerate"
+    }
+}
+
+/// Face counts by analytic surface class.
+@derive(Copy)
+pub struct SurfaceInventory {
+    pub plane: u64
+    pub cylinder: u64
+    pub cone: u64
+    pub sphere: u64
+    pub torus: u64
+    pub bspline: u64
+    pub swept: u64
+    pub other: u64
+}
+
+pub fn SurfaceInventory.empty() -> SurfaceInventory {
+    SurfaceInventory {
+        plane: 0, cylinder: 0, cone: 0, sphere: 0, torus: 0, bspline: 0, swept: 0, other: 0
+    }
+}
+
+pub fn SurfaceInventory.add(a: SurfaceInventory, b: SurfaceInventory) -> SurfaceInventory {
+    SurfaceInventory {
+        plane: a.plane + b.plane
+        cylinder: a.cylinder + b.cylinder
+        cone: a.cone + b.cone
+        sphere: a.sphere + b.sphere
+        torus: a.torus + b.torus
+        bspline: a.bspline + b.bspline
+        swept: a.swept + b.swept
+        other: a.other + b.other
+    }
+}
+
+pub fn SurfaceInventory.total(s: SurfaceInventory) -> u64 {
+    s.plane + s.cylinder + s.cone + s.sphere + s.torus + s.bspline + s.swept + s.other
+}
+
+/// One material annulus of a section, innermost-first.
+@derive(Copy)
+pub struct SectionRing {
+    pub inner_radius_mm: f64
+    pub outer_radius_mm: f64
+}
+
+/// Cross-section of a shape at one height in its local frame.
+pub struct Section {
+    pub z_mm: f64
+    pub area_mm2: f64
+    pub perimeter_mm: f64
+    pub outer_radius_mm: f64
+    pub inner_radius_mm: f64
+    pub rings: Vec<SectionRing>
+}
+
+/// Polygonal cross-section of a shape at one height along its axis, in the local frame.
+pub struct SectionLoops {
+    pub height_mm: f64
+    pub axis: geom.Vec3
+    pub axis_origin: geom.Vec3
+    pub u: geom.Vec3
+    pub v: geom.Vec3
+    pub outer: Vec<geom.Vec2>
+    pub holes: Vec<Vec<geom.Vec2>>
+}
+
+/// Local-frame point of a section vertex `(x, y)`.
+pub fn SectionLoops.point_at(s: SectionLoops, pt: geom.Vec2) -> geom.Vec3 {
+    s.axis_origin
+        .add(s.axis.scale(s.height_mm))
+        .add(s.u.scale(pt.x))
+        .add(s.v.scale(pt.y))
+}
+
+fn analysis_eval_shape(move shape: Shape) -> u64 needs { kernel.Solidcore } fails { kernel.Error } {
+    eval_node(shape.to_node())?
+}
+
+/// Evaluate a shape to a kernel body handle.
+fn analysis_body(move shape: Shape) -> Result<u64, AnalysisError> needs { kernel.Solidcore } {
+    try {
+        .Ok(analysis_eval_shape(shape)?)
+    } catch {
+        kernel.Error { message } => .Err(AnalysisError.NotAnalytic { reason: message })
+    }
+}
+
+/// Exact volume in mm^3 reported by the kernel, or a typed error when evaluation fails.
+pub fn Shape.analysis_volume(s: Shape) -> Result<f64, AnalysisError> needs { kernel.Solidcore } {
+    try {
+        let mp = s.clone().to_node().mass_properties()?
+        .Ok(mp.volume_mm3)
+    } catch {
+        kernel.Error { message } => .Err(AnalysisError.NotAnalytic { reason: message })
+    }
+}
+
+/// Exact centroid in the shape's local frame reported by the kernel.
+pub fn Shape.analysis_centroid(s: Shape) -> Result<geom.Vec3, AnalysisError> needs { kernel.Solidcore } {
+    try {
+        let mp = s.clone().to_node().mass_properties()?
+        .Ok(mp.centroid)
+    } catch {
+        kernel.Error { message } => .Err(AnalysisError.NotAnalytic { reason: message })
+    }
+}
+
+/// Triangle mesh in the shape's local frame as `(vertices, triangle faces)`.
+pub fn Shape.analysis_mesh(
+    s: Shape,
+) -> Result<(Vec<geom.Vec3>, Vec<Vec<u64>>), AnalysisError> needs { kernel.Solidcore } {
+    try {
+        let mesh = s.clone().to_node().tessellate(0.2)?
+        let vertices: Vec<geom.Vec3> = []
+        let vc = mesh.vertex_count()
+        for i in 0..vc {
+            vertices.push(mesh.vertex(i))
+        }
+        let faces: Vec<Vec<u64>> = []
+        let tc = mesh.triangle_count()
+        for k in 0..tc {
+            faces.push([
+                mesh.indices[k * 3].to_u64()
+                mesh.indices[k * 3 + 1].to_u64()
+                mesh.indices[k * 3 + 2].to_u64()
+            ])
+        }
+        .Ok((vertices, faces))
+    } catch {
+        kernel.Error { message } => .Err(AnalysisError.NotAnalytic { reason: message })
+    }
+}
+
+/// Local-frame axis-aligned bounding box `(x0, x1, y0, y1, z0, z1)` in millimeters.
+pub fn Shape.bounding_box(s: Shape) -> (f64, f64, f64, f64, f64, f64) needs { kernel.Solidcore } {
+    try {
+        s.clone().to_node().bounding_box()?
+    } catch {
+        kernel.Error { .. } => (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    }
+}
+
+/// Analytic face counts of the evaluated B-rep.
+pub fn Shape.surface_inventory(s: Shape) -> SurfaceInventory needs { kernel.Solidcore } {
+    let h = match analysis_body(s.clone()) {
+        .Ok(handle) => handle
+        .Err(_) => return SurfaceInventory.empty()
+    }
+    let out: Vec<i32> = Vec.filled(8, 0)
+    let ok = kernel.Solidcore.bc_surface_inventory(h, mut out)
+    kernel.Solidcore.bc_body_free(h)
+    if ok <= 0 {
+        return SurfaceInventory.empty()
+    }
+    SurfaceInventory {
+        plane: out[0].to_i64().to_u64()
+        cylinder: out[1].to_i64().to_u64()
+        cone: out[2].to_i64().to_u64()
+        sphere: out[3].to_i64().to_u64()
+        torus: out[4].to_i64().to_u64()
+        bspline: out[5].to_i64().to_u64()
+        swept: out[6].to_i64().to_u64()
+        other: out[7].to_i64().to_u64()
+    }
+}
+
+fn analysis_plane_axes(normal: geom.Vec3) -> (geom.Vec3, geom.Vec3) {
+    let len = normal.length()
+    let n = if len < 1.0e-12 { geom.Vec3.unit_z() } else { normal.scale(1.0 / len) }
+    if std.f64.abs(n.x) < 1.0e-9 && std.f64.abs(n.y) < 1.0e-9 {
+        if n.z >= 0.0 {
+            (geom.Vec3.unit_x(), geom.Vec3.unit_y())
+        } else {
+            (geom.Vec3.unit_x(), geom.Vec3.unit_y().neg())
+        }
+    } else {
+        let helper = if std.f64.abs(n.x) < 0.9 { geom.Vec3.unit_x() } else { geom.Vec3.unit_y() }
+        let y = n.cross(helper).normalize()
+        let x = y.cross(n).normalize()
+        (x, y)
+    }
+}
+
+fn analysis_loop_points(
+    sh: u64, index: u64, loop_index: u64,
+) -> Vec<geom.Vec2> needs { kernel.Solidcore } {
+    let count = kernel.Solidcore.bc_section_loop_len(sh, index.to_u32(), loop_index.to_u32()).to_u64()
+    let out: Vec<geom.Vec2> = []
+    if count == 0 {
+        return out
+    }
+    let buf: Vec<f64> = Vec.filled(count * 2, 0.0)
+    let n = kernel.Solidcore.bc_section_loop_points(
+        sh, index.to_u32(), loop_index.to_u32(), mut buf,
+    ).to_u64()
+    for i in 0..n {
+        out.push(geom.Vec2 { x: buf[i * 2], y: buf[i * 2 + 1] })
+    }
+    out
+}
+
+fn analysis_max_radius(pts: Vec<geom.Vec2>) -> f64 {
+    let r = 0.0
+    for i in 0..pts.len() {
+        let d = std.f64.sqrt(pts[i].x * pts[i].x + pts[i].y * pts[i].y)
+        if d > r { r = d }
+    }
+    r
+}
+
+fn analysis_min_radius(pts: Vec<geom.Vec2>) -> f64 {
+    if pts.len() == 0 {
+        return 0.0
+    }
+    let r = 1.0e300
+    for i in 0..pts.len() {
+        let d = std.f64.sqrt(pts[i].x * pts[i].x + pts[i].y * pts[i].y)
+        if d < r { r = d }
+    }
+    r
+}
+
+/// Horizontal cross-section at local `z`.
+pub fn Shape.section_at_local(s: Shape, z: f64) -> Result<Section, AnalysisError> needs { kernel.Solidcore } {
+    let h = analysis_body(s.clone())?
+    defer kernel.Solidcore.bc_body_free(h)
+    let sh = kernel.Solidcore.bc_section(
+        h, 0.0, 0.0, z, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0e-6,
+    )
+    if sh == 0 {
+        return .Err(AnalysisError.NotAnalytic { reason: kernel.last_error() })
+    }
+    defer kernel.Solidcore.bc_section_free(sh)
+    let count = kernel.Solidcore.bc_section_count(sh).to_u64()
+    if count == 0 {
+        return .Err(AnalysisError.EmptySection)
+    }
+    let area = 0.0
+    let perimeter = 0.0
+    let outer_radius = 0.0
+    let inner_radius = 1.0e300
+    let rings: Vec<SectionRing> = []
+    for i in 0..count {
+        let info: Vec<f64> = Vec.filled(7, 0.0)
+        let _ = kernel.Solidcore.bc_section_info(sh, i.to_u32(), mut info)
+        area = area + info[0]
+        perimeter = perimeter + info[1]
+        let hole_count = info[5].to_u64()
+        let outer = analysis_loop_points(sh, i, 0)
+        let r_out = analysis_max_radius(outer)
+        if r_out > outer_radius { outer_radius = r_out }
+        let r_in = if hole_count > 0 {
+            analysis_min_radius(analysis_loop_points(sh, i, 1))
+        } else {
+            0.0
+        }
+        if hole_count > 0 && r_in < inner_radius { inner_radius = r_in }
+        rings.push(SectionRing { inner_radius_mm: r_in, outer_radius_mm: r_out })
+    }
+    let inner = if inner_radius == 1.0e300 { 0.0 } else { inner_radius }
+    rings.sort_by { a, b =>
+        if a.inner_radius_mm < b.inner_radius_mm { .Less }
+        else if a.inner_radius_mm > b.inner_radius_mm { .Greater }
+        else { .Equal }
+    }
+    .Ok(Section {
+        z_mm: z
+        area_mm2: area
+        perimeter_mm: perimeter
+        outer_radius_mm: outer_radius
+        inner_radius_mm: inner
+        rings
+    })
+}
+
+/// World-z section for a placement whose rotation preserves +Z (mm units); other rotations fail
+/// with `UnsupportedTransform`.
+pub fn Shape.section_at_world_z(
+    s: Shape, rot: geom.Mat3, trans: geom.Vec3, z: f64,
+) -> Result<Section, AnalysisError> needs { kernel.Solidcore } {
+    let z_preserved = std.f64.abs(rot.m02) < 1.0e-7 && std.f64.abs(rot.m12) < 1.0e-7 &&
+        std.f64.abs(rot.m22 - 1.0) < 1.0e-7
+    if !z_preserved {
+        return .Err(AnalysisError.UnsupportedTransform { detail: "rotation does not map +Z to +Z" })
+    }
+    match s.section_at_local(z - trans.z) {
+        .Ok(sec) => .Ok(Section { z_mm: z, ..sec })
+        .Err(e) => .Err(e)
+    }
+}
+
+/// Axis a shape extends along: `(point on the axis at height 0, unit axis, length)`.
+pub fn Shape.section_axis(s: Shape) -> Result<(geom.Vec3, geom.Vec3, f64), AnalysisError> {
+    match s {
+        Shape.Extruded { plane, lo, hi, .. } => {
+            let axis = plane.normal()
+            .Ok((axis.scale(lo), axis, hi - lo))
+        }
+        Shape.Cylinder { height, .. } => .Ok((
+            geom.Vec3 { x: 0.0, y: 0.0, z: -height * 0.5 },
+            geom.Vec3.unit_z(),
+            height,
+        ))
+        _ => .Err(AnalysisError.UnsupportedTransform {
+            detail: "shape is not an extrusion or a straight sweep"
+        })
+    }
+}
+
+/// Polygonal cross-section of a shape at `height` along its axis (local `+Z` for extrusions
+/// and cylinders).
+pub fn Shape.section_loops(
+    s: Shape, height: f64, chord_tol: f64 = 0.005,
+) -> Result<SectionLoops, AnalysisError> needs { kernel.Solidcore } {
+    let (origin, axis, length) = match s.section_axis() {
+        .Ok(a) => a
+        .Err(e) => return .Err(e)
+    }
+    if height < -1.0e-7 || height > length + 1.0e-7 {
+        return .Err(AnalysisError.EmptySection)
+    }
+    let (u, v) = analysis_plane_axes(axis)
+    let plane_origin = origin.add(axis.scale(height))
+    let h = analysis_body(s.clone())?
+    defer kernel.Solidcore.bc_body_free(h)
+    let sh = kernel.Solidcore.bc_section(
+        h, plane_origin.x, plane_origin.y, plane_origin.z,
+        u.x, u.y, u.z, v.x, v.y, v.z, chord_tol,
+    )
+    if sh == 0 {
+        return .Err(AnalysisError.NotAnalytic { reason: kernel.last_error() })
+    }
+    defer kernel.Solidcore.bc_section_free(sh)
+    let count = kernel.Solidcore.bc_section_count(sh).to_u64()
+    if count == 0 {
+        return .Err(AnalysisError.EmptySection)
+    }
+    let info: Vec<f64> = Vec.filled(7, 0.0)
+    let _ = kernel.Solidcore.bc_section_info(sh, 0, mut info)
+    let hole_count = info[5].to_u64()
+    let outer = analysis_loop_points(sh, 0, 0)
+    let holes: Vec<Vec<geom.Vec2>> = []
+    for k in 0..hole_count {
+        holes.push(analysis_loop_points(sh, 0, k + 1))
+    }
+    .Ok(SectionLoops {
+        height_mm: height
+        axis
+        axis_origin: origin
+        u
+        v
+        outer
+        holes
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Planar face queries
+
+/// One planar B-Rep face in world coordinates.
+pub struct FaceInfo {
+    pub normal: geom.Vec3
+    pub point: geom.Vec3
+    pub area: f64
+    pub u: geom.Vec3
+    pub v: geom.Vec3
+    pub boundary: Vec<geom.Vec3>
+    pub face_id: i64
+    pub surface_id: i64
+}
+
+/// Average of the outer loop vertices, or the plane origin for loops with fewer than three
+/// vertices.
+pub fn FaceInfo.center(f: FaceInfo) -> geom.Vec3 {
+    let n = f.boundary.len()
+    if n < 3 {
+        return f.point
+    }
+    let x = 0.0
+    let y = 0.0
+    let z = 0.0
+    for i in 0..n {
+        x = x + f.boundary[i].x
+        y = y + f.boundary[i].y
+        z = z + f.boundary[i].z
+    }
+    let d = n.to_f64()
+    geom.Vec3 { x: x / d, y: y / d, z: z / d }
+}
+
+/// Map a world point into the face frame's 2D coordinates.
+pub fn FaceInfo.local_xy(f: FaceInfo, p: geom.Vec3) -> geom.Vec2 {
+    let d = p.sub(f.point)
+    geom.Vec2 { x: d.dot(f.u), y: d.dot(f.v) }
+}
+
+/// A queryable set of planar faces.
+pub struct FaceSet {
+    pub faces: Vec<FaceInfo>
+}
+
+pub fn FaceSet.length(s: FaceSet) -> u64 { s.faces.len() }
+
+pub fn FaceSet.is_empty(s: FaceSet) -> bool { s.faces.is_empty() }
+
+pub fn FaceSet.to_array(s: FaceSet) -> Vec<FaceInfo> { s.faces.clone() }
+
+/// Keep faces whose normal points along `dir` (cosine tolerance `tol`, default 1e-6).
+pub fn FaceSet.aligned_with(s: FaceSet, dir: geom.Vec3, tol: f64 = 1.0e-6) -> FaceSet {
+    let len = dir.length()
+    let d = if len < 1.0e-12 { dir } else { dir.scale(1.0 / len) }
+    let faces: Vec<FaceInfo> = []
+    for i in 0..s.faces.len() {
+        if s.faces[i].normal.dot(d) >= 1.0 - tol {
+            faces.push(s.faces[i].clone())
+        }
+    }
+    FaceSet { faces }
+}
+
+/// Order faces by the z coordinate of their plane origin.
+pub fn FaceSet.sort_by_z(s: FaceSet, ascending: bool = true) -> FaceSet {
+    let faces = s.faces.clone()
+    if ascending {
+        faces.sort_by { a, b =>
+            if a.point.z < b.point.z { .Less }
+            else if a.point.z > b.point.z { .Greater }
+            else { .Equal }
+        }
+    } else {
+        faces.sort_by { a, b =>
+            if b.point.z < a.point.z { .Less }
+            else if b.point.z > a.point.z { .Greater }
+            else { .Equal }
+        }
+    }
+    FaceSet { faces }
+}
+
+/// Return the first face satisfying `pred`.
+pub fn FaceSet.first_matching(s: FaceSet, pred: fn(FaceInfo) -> bool) -> Option<FaceInfo> {
+    for i in 0..s.faces.len() {
+        if pred(s.faces[i].clone()) {
+            return Option.Some(s.faces[i].clone())
+        }
+    }
+    Option.None
+}
+
+fn analysis_faces_of_handle(h: u64) -> Vec<FaceInfo> needs { kernel.Solidcore } {
+    let out: Vec<FaceInfo> = []
+    let fh = kernel.Solidcore.bc_planar_faces(h)
+    if fh == 0 {
+        return out
+    }
+    let count = kernel.Solidcore.bc_faces_count(fh).to_u64()
+    for i in 0..count {
+        let info: Vec<f64> = Vec.filled(16, 0.0)
+        if kernel.Solidcore.bc_face_info(fh, i.to_u32(), mut info) != 0 {
+            continue
+        }
+        let blen = info[13].to_u64()
+        let boundary: Vec<geom.Vec3> = []
+        if blen > 0 {
+            let buf: Vec<f64> = Vec.filled(blen * 3, 0.0)
+            let _ = kernel.Solidcore.bc_face_boundary(fh, i.to_u32(), mut buf)
+            for k in 0..blen {
+                boundary.push(geom.Vec3 { x: buf[k * 3], y: buf[k * 3 + 1], z: buf[k * 3 + 2] })
+            }
+        }
+        out.push(FaceInfo {
+            normal: geom.Vec3 { x: info[0], y: info[1], z: info[2] }
+            point: geom.Vec3 { x: info[3], y: info[4], z: info[5] }
+            u: geom.Vec3 { x: info[6], y: info[7], z: info[8] }
+            v: geom.Vec3 { x: info[9], y: info[10], z: info[11] }
+            area: info[12]
+            boundary
+            face_id: info[14].to_i64()
+            surface_id: info[15].to_i64()
+        })
+    }
+    kernel.Solidcore.bc_faces_free(fh)
+    out
+}
+
+/// Planar faces of the design's evaluated nodes in world coordinates.
+pub fn Design.planar_faces(d: Design) -> FaceSet needs { kernel.Solidcore } {
+    let faces: Vec<FaceInfo> = []
+    for i in 0..d.nodes.len() {
+        let node = d.nodes[i].clone()
+        let h_opt: Option<u64> = try {
+            Option.Some(eval_node(node)?)
+        } catch {
+            kernel.Error { .. } => Option.None
+        }
+        match h_opt {
+            Option.Some(h) => {
+                let found = analysis_faces_of_handle(h)
+                kernel.Solidcore.bc_body_free(h)
+                for j in 0..found.len() {
+                    faces.push(found[j].clone())
+                }
+            }
+            Option.None => ()
+        }
+    }
+    FaceSet { faces }
+}
+
+/// Planar faces of a single shape in its local frame.
+pub fn Shape.planar_faces(s: Shape) -> FaceSet needs { kernel.Solidcore } {
+    let h_opt: Option<u64> = try {
+        Option.Some(analysis_eval_shape(s.clone())?)
+    } catch {
+        kernel.Error { .. } => Option.None
+    }
+    match h_opt {
+        Option.Some(h) => {
+            let faces = analysis_faces_of_handle(h)
+            kernel.Solidcore.bc_body_free(h)
+            FaceSet { faces }
+        }
+        Option.None => FaceSet { faces: [] }
+    }
+}
+
+/// Rotation matrix whose columns are the face frame's `u`, `v`, and normal.
+fn face_frame_matrix(face: FaceInfo) -> geom.Mat3 {
+    geom.Mat3.new(
+        face.u.x, face.v.x, face.normal.x,
+        face.u.y, face.v.y, face.normal.y,
+        face.u.z, face.v.z, face.normal.z,
+    )
+}
+
+/// Place `profile` on `face` and extrude it `height_mm` along the face normal. With
+/// `into = false` the extrusion starts at the face and grows outward; with `into = true` it ends
+/// at the face and grows inward. `center` translates the profile in the face's `u`/`v` frame.
+pub fn profile_on_face(
+    profile: sketch.Profile2D, face: FaceInfo, height_mm: f64, into: bool, offset: f64,
+    center: geom.Vec2, move name: str, color: geom.Rgb,
+) -> SceneNode {
+    let shifted = if center.x == 0.0 && center.y == 0.0 {
+        profile
+    } else {
+        profile.translate(center.x, center.y)
+    }
+    let shift = if into { offset - height_mm } else { offset }
+    let origin = face.point.add(face.normal.scale(shift))
+    let placement = geom.Transform { rot: face_frame_matrix(face), trans: origin }
+    Shape.extruded(shifted, geom.Plane.XY, height_mm)
+        .with_name(name)
+        .with_color(color)
+        .with_placement(placement)
+}
+
+/// Add a profile extruded on `face` as a new design node.
+pub fn Design.add_profile_on_face(
+    move d: Design, profile: sketch.Profile2D, face: FaceInfo, height_mm: f64, into: bool = false,
+    offset: f64 = 0.0, center: geom.Vec2 = geom.Vec2.zero(), move name: str = "on-face",
+    color: geom.Rgb = geom.Rgb.orange(),
+) -> Design {
+    d.add(profile_on_face(profile, face, height_mm, into, offset, center, name, color))
+}
+
+/// Compatibility helper: the kernel glTF exporter tessellates every analytic, boolean,
+/// fillet/chamfer and imported STEP shape directly, so no node needs proxy replacement.
+pub fn gltf_safe_node(node: SceneNode) -> SceneNode {
+    node.clone()
+}
+
+/// Compatibility helper for the sibling proxy pass; the design is already safe to export.
+pub fn gltf_safe_design(d: Design) -> Design {
+    d.clone()
+}
+
+/// Build a `difference` that cuts `profile` `depth` into `base` from `face`, extending the
+/// cutter `overshoot` past the face so the boolean leaves no skin.
+pub fn cut_on_face(
+    move base: SceneNode, profile: sketch.Profile2D, face: FaceInfo, depth: f64,
+    move name: str = "cut-on-face", overshoot: f64 = 0.5, center: geom.Vec2 = geom.Vec2.zero(),
+    color: geom.Rgb = geom.Rgb.gray(),
+) -> SceneNode {
+    let cutter_name = "${name}-cutter"
+    let cutter = profile_on_face(
+        profile, face, depth + overshoot, true, overshoot, center, cutter_name, color,
+    )
+    difference(base, [cutter], name)
+}

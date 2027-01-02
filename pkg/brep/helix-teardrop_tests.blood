@@ -1,0 +1,75 @@
+namespace brep
+
+fn ht_close(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 1.0e-6 }
+
+test "helix_path generates correct number of points" {
+    let path = helix_path(
+        geom.Vec3.zero(),
+        geom.Vec3 { x: 10.0, y: 10.0, z: 20.0 },
+        2.0,
+        4,
+        0.0,
+        true,
+    )
+    assert path.points.len() == 9
+    assert ht_close(path.points[0].x, 10.0)
+    assert ht_close(path.points[0].y, 0.0)
+    assert ht_close(path.points[0].z, 0.0)
+    assert ht_close(path.points[1].y, -10.0)
+    assert ht_close(path.points[1].z, 5.0)
+    assert ht_close(path.points[2].x, -10.0)
+    assert ht_close(path.points[2].z, 10.0)
+    assert ht_close(path.points[8].x, 10.0)
+    assert ht_close(path.points[8].z, 40.0)
+    for n in path.normals {
+        assert ht_close(n.x, 0.0)
+        assert ht_close(n.y, 0.0)
+        assert ht_close(n.z, -1.0)
+    }
+    assert ht_close(path.tangents[0].x, 0.0)
+    assert ht_close(path.tangents[0].y, -1.0)
+    let rotated = helix_path(
+        geom.Vec3.zero(),
+        geom.Vec3 { x: 10.0, y: 10.0, z: 20.0 },
+        1.0,
+        4,
+        180.0,
+        true,
+    )
+    assert rotated.points.len() == 5
+    assert ht_close(rotated.points[0].x, -10.0)
+    assert ht_close(rotated.points[1].y, 10.0)
+    assert ht_close(rotated.points[4].x, -10.0)
+    assert ht_close(rotated.points[4].z, 20.0)
+}
+
+test "teardrop_profile_segments forms a valid closed 45-deg teardrop" {
+    provide { kernel.Solidcore } {
+        let segs = teardrop_profile_segments(2.0)
+        assert segs.len() == 4
+        let prof = ExtrudedArcProfile.new(segs, 10.0)
+        assert prof.validate()
+        let expected_vol = 2.0 * 2.0 * (3.0 * std.f64.PI / 4.0 + 1.0) * 10.0
+        assert std.f64.abs(prof.volume() - expected_vol) < 1.0e-3
+    }
+}
+
+test "horizontal_bore switches between Cylinder and teardrop" {
+    provide { kernel.Solidcore } {
+        let nom = horizontal_bore(1.7, 12.0, false, 45.0, "hole_nom")
+        let fdm = horizontal_bore(1.7, 12.0, true, 45.0, "hole_fdm")
+        match nom.shape {
+            Shape.Cylinder { diameter, .. } => assert ht_close(diameter, 3.4)
+            _ => assert false
+        }
+        match fdm.shape {
+            Shape.Extruded { .. } => ()
+            _ => assert false
+        }
+        let nom_step = Design.new("nom").add(nom).to_step_text()?
+        let fdm_step = Design.new("fdm").add(fdm).to_step_text()?
+        assert nom_step.contains("CYLINDRICAL_SURFACE")
+        assert fdm_step.contains("CYLINDRICAL_SURFACE")
+        assert fdm_step.contains("PLANE")
+    }
+}

@@ -33,12 +33,20 @@ pub fn PointPattern2D.grid(cols: u64, rows: u64, dx: f64, dy: f64, cx: f64, cy: 
     PointPattern2D { points: pts }
 }
 
-/// `count` points along a line starting at `(x0, y0)` with `spacing`, at `angle_deg`.
-pub fn PointPattern2D.line(count: u64, spacing: f64, angle_deg: f64, x0: f64, y0: f64) -> PointPattern2D {
+/// `count` points evenly spaced along a line at `angle_deg`, spaced by `spacing` and
+/// centered at `(cx, cy)`.
+pub fn PointPattern2D.line(count: u64, spacing: f64, angle_deg: f64, cx: f64, cy: f64) -> PointPattern2D {
     let pts: Vec<geom.Vec2> = []
-    let dir = geom.Vec2.polar(spacing, angle_deg)
+    if count == 0 {
+        return PointPattern2D { points: pts }
+    }
+    let rad = geom.deg_to_rad(angle_deg)
+    let ux = std.f64.cos(rad)
+    let uy = std.f64.sin(rad)
+    let half = (count.to_f64() - 1.0) * spacing * 0.5
     for i in 0..count {
-        pts.push(geom.Vec2 { x: x0 + dir.x * i.to_f64(), y: y0 + dir.y * i.to_f64() })
+        let s = i.to_f64() * spacing - half
+        pts.push(geom.Vec2 { x: cx + s * ux, y: cy + s * uy })
     }
     PointPattern2D { points: pts }
 }
@@ -49,8 +57,8 @@ pub fn PointPattern2D.rect(width: f64, height: f64, cx: f64, cy: f64) -> PointPa
     let hh = height * 0.5
     PointPattern2D {
         points: [
-            geom.Vec2 { x: cx - hw, y: cy - hh },
             geom.Vec2 { x: cx + hw, y: cy - hh },
+            geom.Vec2 { x: cx - hw, y: cy - hh },
             geom.Vec2 { x: cx + hw, y: cy + hh },
             geom.Vec2 { x: cx - hw, y: cy + hh },
         ]

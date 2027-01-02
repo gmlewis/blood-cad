@@ -1,0 +1,53 @@
+namespace brep
+
+/// Closed counter-clockwise teardrop profile centered at the origin with circular radius
+/// `radius` and a tangent triangular peak along +Y rising at `overhang_deg` from horizontal.
+pub fn teardrop_profile_segments(radius: f64, overhang_deg: f64 = 45.0) -> Vec<sketch.Seg2> {
+    let clamped = if overhang_deg < 20.0 {
+        20.0
+    } else if overhang_deg > 70.0 {
+        70.0
+    } else {
+        overhang_deg
+    }
+    let theta = clamped * std.f64.PI / 180.0
+    let sin_t = std.f64.sin(theta)
+    let cos_t = std.f64.cos(theta)
+    let tx = radius * sin_t
+    let ty = radius * cos_t
+    let peak_y = radius / cos_t
+    let zero = geom.Vec2.zero()
+    let p_left = geom.Vec2 { x: -tx, y: ty }
+    let p_bottom = geom.Vec2 { x: 0.0, y: -radius }
+    let p_right = geom.Vec2 { x: tx, y: ty }
+    let p_peak = geom.Vec2 { x: 0.0, y: peak_y }
+    [
+        arc_profile_arc(p_left, p_bottom, zero)
+        arc_profile_arc(p_bottom, p_right, zero)
+        sketch.Seg2.Line { a: p_right, b: p_peak }
+        sketch.Seg2.Line { a: p_peak, b: p_left }
+    ]
+}
+
+/// Extruded exact teardrop bore along +Z (`0..length`) with its peak along +Y.
+pub fn teardrop_bore(
+    radius: f64, length: f64, overhang_deg: f64 = 45.0, move name: str = "teardrop_bore",
+) -> SceneNode {
+    let segs = teardrop_profile_segments(radius, overhang_deg)
+    ExtrudedArcProfile.new(segs, length).as_shape().with_name(name)
+}
+
+/// Horizontal bore cutter along +Z (`0..length`): a teardrop when `fdm` is true, otherwise an
+/// exact circular cylinder.
+pub fn horizontal_bore(
+    radius: f64, length: f64, fdm: bool = false, overhang_deg: f64 = 45.0,
+    move name: str = "horizontal_bore",
+) -> SceneNode {
+    if fdm {
+        teardrop_bore(radius, length, overhang_deg, name)
+    } else {
+        Shape.cylinder(radius * 2.0, length)
+            .with_name(name)
+            .translate(0.0, 0.0, length * 0.5)
+    }
+}

@@ -22,7 +22,7 @@ trap cleanup EXIT
 
 blood check
 blood lint
-blood test pkg/geom pkg/sketch pkg/step pkg/collision pkg/motion pkg/common pkg/mechanisms pkg/urdf pkg/brep pkg/cad pkg/components pkg/view pkg/cli templates/starter tools/step-stats tools/validate-step
+blood test pkg/geom pkg/sketch pkg/step pkg/collision pkg/motion pkg/common pkg/step_common pkg/mechanisms pkg/urdf pkg/brep pkg/cad pkg/components pkg/view pkg/cli templates/starter tools/step-stats tools/validate-step tools/schema-test
 
 echo "== examples"
 blood run bracket.main -- --info --step "$tmp/bracket.step" --svg "$tmp/bracket.svg"
@@ -133,6 +133,7 @@ if blood run tools/validate-step -- --bogus 2> /dev/null; then
 fi
 blood run tools/validate-step -- --help | grep -q "validate_step"
 blood run tools/step-stats -- --self-test | grep -q "self-test: ok"
+./scripts/schema-test | grep -q "OK: 7 schema contract(s) validated"
 blood run tools/step-stats -- "$tmp/bracket.step" --json | grep -q '"MANIFOLD_SOLID_BREP": [1-9]'
 blood run tools/step-stats -- "$tmp/bracket.step" | grep -q "bbox_from_points_mm:"
 if blood run flange.main -- --detail chunky 2> /dev/null; then

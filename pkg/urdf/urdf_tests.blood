@@ -804,7 +804,7 @@ test "urdf xml serializes full robot" {
     assert xml.contains("<joint name=\"shoulder\">\n      <hardwareInterface>hardware_interface/EffortJointInterface</hardwareInterface>\n    </joint>")
     assert xml.contains("<actuator name=\"motor1\">")
     assert xml.contains("<mechanicalReduction>50</mechanicalReduction>")
-    assert xml.contains("<!-- loop_constraint: loop1 body1=base anchor1=\"0 0 0\" body2=arm anchor2=\"0.1 0 0\" -->")
+    assert xml.contains("<!-- loop_constraint: loop1 body1=base anchor1=0 0 0 body2=arm anchor2=0.1 0 0 -->")
     // Identity origins are omitted: only the joint origin line appears.
     let parts = xml.split("<origin")
     assert parts.len() == 2

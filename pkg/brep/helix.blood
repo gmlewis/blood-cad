@@ -1,0 +1,56 @@
+namespace brep
+
+/// Parametric helix path: positions, frame normals, and tangents along the Z axis.
+pub struct HelixPath {
+    pub points: Vec<geom.Vec3>
+    pub normals: Vec<geom.Vec3>
+    pub tangents: Vec<geom.Vec3>
+}
+
+fn helix_normalize(v: geom.Vec3) -> geom.Vec3 {
+    let len = std.f64.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
+    if len == 0.0 {
+        geom.Vec3.zero()
+    } else {
+        geom.Vec3 { x: v.x / len, y: v.y / len, z: v.z / len }
+    }
+}
+
+/// Helix path for sweeps centered on the Z axis starting at `start_angle` degrees.
+/// `size_per_turn` is `(x_radius, y_radius, z_rise)` per full turn; `clockwise` flips the winding.
+pub fn helix_path(
+    pos: geom.Vec3 = geom.Vec3.zero(),
+    size_per_turn: geom.Vec3 = geom.Vec3 { x: 1.0, y: 1.0, z: 1.0 },
+    num_turns: f64 = 1.0, num_segs_per_turn: u64 = 36, start_angle: f64 = 0.0,
+    clockwise: bool = true,
+) -> HelixPath {
+    let max_angle = 2.0 * std.f64.PI * num_turns
+    let total_segments = std.f64.ceil(num_turns * num_segs_per_turn.to_f64())
+    if total_segments < 1.0 {
+        return HelixPath { points: [], normals: [], tangents: [] }
+    }
+    let capacity = 1u64 + total_segments.to_u64()
+    let angle_delta = max_angle / total_segments
+    let delta_z = size_per_turn.z * num_turns / total_segments
+    let direction = if clockwise { -1.0 } else { 1.0 }
+    let start_rad = std.f64.PI * start_angle / 180.0
+    let points: Vec<geom.Vec3> = []
+    let normals: Vec<geom.Vec3> = []
+    let tangents: Vec<geom.Vec3> = []
+    for seg_idx in 0..capacity {
+        let angle = direction * (start_rad + seg_idx.to_f64() * angle_delta)
+        let cos_angle = std.f64.cos(angle)
+        let sin_angle = std.f64.sin(angle)
+        let x = pos.x + size_per_turn.x * cos_angle
+        let y = pos.y + size_per_turn.y * sin_angle
+        let z = pos.z + seg_idx.to_f64() * delta_z
+        points.push(geom.Vec3 { x, y, z })
+        let tangent = helix_normalize(geom.Vec3 {
+            x: -direction * sin_angle, y: direction * cos_angle, z: 0.0,
+        })
+        tangents.push(tangent)
+        let radial = geom.Vec3 { x: cos_angle, y: sin_angle, z: 0.0 }
+        normals.push(helix_normalize(radial.cross(tangent)))
+    }
+    HelixPath { points, normals, tangents }
+}

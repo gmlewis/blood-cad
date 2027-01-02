@@ -20,6 +20,12 @@ pub fn Profile2D.tangent_rect(width: f64, height: f64, radius: f64) -> Profile2D
     Profile2D.new(Loop2.rounded_rect(width, height, radius))
 }
 
+/// Counter-clockwise circle of `diameter` centered at the origin (named form of
+/// `Profile2D.circle`).
+pub fn Profile2D.centered_circle(diameter: f64) -> Profile2D {
+    Profile2D.circle(diameter)
+}
+
 fn hp_finite(value: f64) -> bool {
     !std.f64.is_nan(value) && std.f64.is_finite(value)
 }

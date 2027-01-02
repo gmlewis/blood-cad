@@ -1,0 +1,928 @@
+namespace urdf
+
+// Sibling test-name parity with gmlewis/urdf v0.2.70. Each test mirrors a sibling test case
+// with the same name, adapted to the Blood API (positional constructors, `geom` vectors and
+// `Option`/`Result` conventions).
+
+fn sib_near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 1.0e-9 }
+
+fn sib_near_inertia(a: Inertia, b: Inertia) -> bool {
+    sib_near(a.ixx, b.ixx) && sib_near(a.ixy, b.ixy) && sib_near(a.ixz, b.ixz) &&
+    sib_near(a.iyy, b.iyy) && sib_near(a.iyz, b.iyz) && sib_near(a.izz, b.izz)
+}
+
+fn sib_near_v3(a: geom.Vec3, b: geom.Vec3) -> bool {
+    sib_near(a.x, b.x) && sib_near(a.y, b.y) && sib_near(a.z, b.z)
+}
+
+fn sib_box_triangles(
+    min: geom.Vec3, max: geom.Vec3,
+) -> Vec<(geom.Vec3, geom.Vec3, geom.Vec3)> {
+    let x0 = min.x
+    let y0 = min.y
+    let z0 = min.z
+    let x1 = max.x
+    let y1 = max.y
+    let z1 = max.z
+    let p000 = geom.Vec3 { x: x0, y: y0, z: z0 }
+    let p001 = geom.Vec3 { x: x0, y: y0, z: z1 }
+    let p010 = geom.Vec3 { x: x0, y: y1, z: z0 }
+    let p011 = geom.Vec3 { x: x0, y: y1, z: z1 }
+    let p100 = geom.Vec3 { x: x1, y: y0, z: z0 }
+    let p101 = geom.Vec3 { x: x1, y: y0, z: z1 }
+    let p110 = geom.Vec3 { x: x1, y: y1, z: z0 }
+    let p111 = geom.Vec3 { x: x1, y: y1, z: z1 }
+    let out: Vec<(geom.Vec3, geom.Vec3, geom.Vec3)> = []
+    out.push((p000, p010, p011))
+    out.push((p000, p011, p001))
+    out.push((p100, p111, p110))
+    out.push((p100, p101, p111))
+    out.push((p000, p001, p101))
+    out.push((p000, p101, p100))
+    out.push((p010, p110, p111))
+    out.push((p010, p111, p011))
+    out.push((p000, p100, p110))
+    out.push((p000, p110, p010))
+    out.push((p001, p011, p111))
+    out.push((p001, p111, p101))
+    out
+}
+
+fn sib_has_diag_empty(ds: Vec<Diagnostic>, name: str) -> bool {
+    for d in ds {
+        match d {
+            Diagnostic.EmptyRobot { name: n } => if n == name { break true }
+            _ => ()
+        }
+    } else {
+        false
+    }
+}
+
+fn sib_has_diag_dup_link(ds: Vec<Diagnostic>, name: str) -> bool {
+    for d in ds {
+        match d {
+            Diagnostic.DuplicateLinkName { name: n } => if n == name { break true }
+            _ => ()
+        }
+    } else {
+        false
+    }
+}
+
+fn sib_has_diag_dup_joint(ds: Vec<Diagnostic>, name: str) -> bool {
+    for d in ds {
+        match d {
+            Diagnostic.DuplicateJointName { name: n } => if n == name { break true }
+            _ => ()
+        }
+    } else {
+        false
+    }
+}
+
+fn sib_has_diag_missing_parent(ds: Vec<Diagnostic>, joint: str, link: str) -> bool {
+    for d in ds {
+        match d {
+            Diagnostic.MissingParentLink { joint: j, link: l } =>
+                if j == joint && l == link { break true }
+            _ => ()
+        }
+    } else {
+        false
+    }
+}
+
+fn sib_has_diag_missing_child(ds: Vec<Diagnostic>, joint: str, link: str) -> bool {
+    for d in ds {
+        match d {
+            Diagnostic.MissingChildLink { joint: j, link: l } =>
+                if j == joint && l == link { break true }
+            _ => ()
+        }
+    } else {
+        false
+    }
+}
+
+fn sib_has_diag_self_loop(ds: Vec<Diagnostic>, joint: str, link: str) -> bool {
+    for d in ds {
+        match d {
+            Diagnostic.SelfLoopJoint { joint: j, link: l } =>
+                if j == joint && l == link { break true }
+            _ => ()
+        }
+    } else {
+        false
+    }
+}
+
+fn sib_has_diag_multiple_parent(ds: Vec<Diagnostic>, link: str) -> bool {
+    for d in ds {
+        match d {
+            Diagnostic.MultipleParentJoints { link: l } => if l == link { break true }
+            _ => ()
+        }
+    } else {
+        false
+    }
+}
+
+fn sib_has_diag_cycle(ds: Vec<Diagnostic>) -> bool {
+    for d in ds {
+        match d {
+            Diagnostic.KinematicCycle { .. } => break true
+            _ => ()
+        }
+    } else {
+        false
+    }
+}
+
+fn sib_has_diag_disconnected(ds: Vec<Diagnostic>, link: str) -> bool {
+    for d in ds {
+        match d {
+            Diagnostic.DisconnectedGraph { link: l } => if l == link { break true }
+            _ => ()
+        }
+    } else {
+        false
+    }
+}
+
+fn sib_has_diag_zero_axis(ds: Vec<Diagnostic>, joint: str) -> bool {
+    for d in ds {
+        match d {
+            Diagnostic.ZeroJointAxis { joint: j } => if j == joint { break true }
+            _ => ()
+        }
+    } else {
+        false
+    }
+}
+
+fn sib_has_diag_missing_limit(ds: Vec<Diagnostic>, joint: str) -> bool {
+    for d in ds {
+        match d {
+            Diagnostic.MissingJointLimit { joint: j } => if j == joint { break true }
+            _ => ()
+        }
+    } else {
+        false
+    }
+}
+
+fn sib_has_diag_invalid_limit(ds: Vec<Diagnostic>, joint: str) -> bool {
+    for d in ds {
+        match d {
+            Diagnostic.InvalidJointLimit { joint: j, .. } => if j == joint { break true }
+            _ => ()
+        }
+    } else {
+        false
+    }
+}
+
+fn sib_has_diag_invalid_mimic(ds: Vec<Diagnostic>, joint: str) -> bool {
+    for d in ds {
+        match d {
+            Diagnostic.InvalidMimicJoint { joint: j, .. } => if j == joint { break true }
+            _ => ()
+        }
+    } else {
+        false
+    }
+}
+
+fn sib_has_diag_invalid_mimic_detail(
+    ds: Vec<Diagnostic>, needle: str,
+) -> bool {
+    for d in ds {
+        match d {
+            Diagnostic.InvalidMimicJoint { detail, .. } =>
+                if detail.contains(needle) { break true }
+            _ => ()
+        }
+    } else {
+        false
+    }
+}
+
+fn sib_has_diag_non_positive(ds: Vec<Diagnostic>, link: str) -> bool {
+    for d in ds {
+        match d {
+            Diagnostic.NonPositiveMass { link: l, .. } => if l == link { break true }
+            _ => ()
+        }
+    } else {
+        false
+    }
+}
+
+fn sib_has_diag_non_physical(ds: Vec<Diagnostic>, link: str) -> bool {
+    for d in ds {
+        match d {
+            Diagnostic.NonPhysicalInertia { link: l, .. } => if l == link { break true }
+            _ => ()
+        }
+    } else {
+        false
+    }
+}
+
+fn sib_has_diag_invalid_geometry(ds: Vec<Diagnostic>, link: str) -> bool {
+    for d in ds {
+        match d {
+            Diagnostic.InvalidGeometry { link: l, .. } => if l == link { break true }
+            _ => ()
+        }
+    } else {
+        false
+    }
+}
+
+fn sib_any_error(ds: Vec<Diagnostic>) -> bool {
+    for d in ds {
+        if d.severity().is_error() {
+            break true
+        }
+    } else {
+        false
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Inertia (sibling inertia_test.mbt)
+
+test "analytical box inertia" {
+    let i = Inertial.from_box(2.0, 4.0, 6.0, 12.0)
+    assert sib_near(i.mass, 12.0)
+    assert sib_near(i.inertia.ixx, 12.0 * (16.0 + 36.0) / 12.0)
+    assert sib_near(i.inertia.iyy, 12.0 * (4.0 + 36.0) / 12.0)
+    assert sib_near(i.inertia.izz, 12.0 * (4.0 + 16.0) / 12.0)
+    assert sib_near(i.inertia.ixy, 0.0)
+}
+
+test "analytical cylinder tube and sphere inertia" {
+    let c = Inertial.from_cylinder(0.5, 2.0, 3.0)
+    assert sib_near(c.inertia.ixx, 3.0 * (3.0 * 0.25 + 4.0) / 12.0)
+    assert sib_near(c.inertia.izz, 3.0 * 0.25 / 2.0)
+    let t = Inertial.from_tube(0.0, 0.5, 2.0, 3.0)
+    assert sib_near_inertia(t.inertia, c.inertia)
+    let s = Inertial.from_sphere(0.5, 10.0)
+    assert sib_near(s.inertia.ixx, 2.0 * 10.0 * 0.25 / 5.0)
+    assert sib_near(s.inertia.ixx, s.inertia.izz)
+}
+
+test "triangle box matches analytical box exactly" {
+    let tri = sib_box_triangles(
+        geom.Vec3 { x: 1.0, y: 2.0, z: -1.0 },
+        geom.Vec3 { x: 3.0, y: 6.0, z: 5.0 },
+    )
+    let mesh = Inertial.from_triangles_density(tri, geom.Density.pla())
+    let analytic = Inertial.from_box_density(2.0, 4.0, 6.0, geom.Density.pla())
+        .with_origin(Origin.new(geom.Vec3 { x: 2.0, y: 4.0, z: 2.0 }, geom.Vec3.zero()))
+    assert sib_near(mesh.mass, analytic.mass)
+    assert sib_near(mesh.origin.xyz.x, 2.0)
+    assert sib_near(mesh.origin.xyz.y, 4.0)
+    assert sib_near(mesh.origin.xyz.z, 2.0)
+    assert sib_near_inertia(mesh.inertia, analytic.inertia)
+}
+
+test "triangle mesh handles millimeter input" {
+    let tri = sib_box_triangles(
+        geom.Vec3 { x: 1000.0, y: 2000.0, z: -1000.0 },
+        geom.Vec3 { x: 3000.0, y: 6000.0, z: 5000.0 },
+    )
+    let mesh = Inertial.from_triangles_mm_density(tri, geom.Density.pla())
+    let analytic = Inertial.from_box_density(2.0, 4.0, 6.0, geom.Density.pla())
+        .with_origin(Origin.new(geom.Vec3 { x: 2.0, y: 4.0, z: 2.0 }, geom.Vec3.zero()))
+    assert sib_near(mesh.mass, analytic.mass)
+    assert sib_near(mesh.origin.xyz.x, 2.0)
+    assert sib_near_inertia(mesh.inertia, analytic.inertia)
+}
+
+test "combine half boxes matches single box" {
+    let upper = Inertial.from_box_at(2.0, 2.0, 2.0, 1.0,
+        Origin.new(geom.Vec3 { x: 0.0, y: 0.0, z: 1.0 }, geom.Vec3.zero()))
+    let lower = Inertial.from_box_at(2.0, 2.0, 2.0, 1.0,
+        Origin.new(geom.Vec3 { x: 0.0, y: 0.0, z: -1.0 }, geom.Vec3.zero()))
+    let combined = Inertial.combine([upper, lower])
+    let single = Inertial.from_box(2.0, 2.0, 4.0, 2.0)
+    assert sib_near(combined.mass, single.mass)
+    assert sib_near(combined.origin.xyz.x, 0.0)
+    assert sib_near(combined.origin.xyz.y, 0.0)
+    assert sib_near(combined.origin.xyz.z, 0.0)
+    assert sib_near_inertia(combined.inertia, single.inertia)
+}
+
+test "parallel axis theorem shifts inertia" {
+    let base = Inertial.from_box(1.0, 1.0, 1.0, 2.0)
+    let shifted = Inertia.shift_by_offset(base.inertia, 2.0, 3.0, 0.0, 0.0)
+    assert sib_near(shifted.iyy, base.inertia.iyy + 2.0 * 9.0)
+    assert sib_near(shifted.izz, base.inertia.izz + 2.0 * 9.0)
+    assert sib_near(shifted.iyz, base.inertia.iyz)
+}
+
+test "transform_by maps the center of mass" {
+    let part = Inertial.from_box_at(1.0, 1.0, 1.0, 1.0,
+        Origin.new(geom.Vec3 { x: 1.0, y: 0.0, z: 0.0 }, geom.Vec3.zero()))
+    let moved = part.transform_by(transform_from_origin(
+        Origin.new(
+            geom.Vec3 { x: 0.0, y: 2.0, z: 0.0 },
+            geom.Vec3 { x: 0.0, y: 0.0, z: std.f64.PI / 2.0 },
+        )))
+    assert sib_near(moved.origin.xyz.x, 0.0)
+    assert sib_near(moved.origin.xyz.y, 3.0)
+    assert sib_near(moved.mass, part.mass)
+}
+
+test "rotate inertia leaves a sphere unchanged" {
+    let s = Inertial.from_sphere(0.5, 10.0)
+    let rotated = s.inertia.rotate(rotation_matrix_rpy(0.3, 0.4, 0.5))
+    assert sib_near_inertia(rotated, s.inertia)
+}
+
+test "geometry density dispatch" {
+    let rho = geom.Density.pla()
+    assert Inertial.from_geometry_density(Geometry.box_mm(10.0, 10.0, 10.0), rho).is_some()
+    assert Inertial.from_geometry_density(Geometry.mesh_mm("a.stl"), rho).is_none()
+}
+
+test "degenerate and empty inputs" {
+    let no_parts: Vec<Inertial> = []
+    let empty = Inertial.combine(no_parts)
+    assert sib_near(empty.mass, 0.0)
+    let no_tris: Vec<(geom.Vec3, geom.Vec3, geom.Vec3)> = []
+    let tri = Inertial.from_triangles_density(no_tris, geom.Density.pla())
+    assert sib_near(tri.mass, 0.0)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Diagnostics (sibling diagnostics_test.mbt)
+
+test "empty robot and root link" {
+    let robot = Robot.new("r")
+    let ds = robot.diagnostics()
+    assert sib_has_diag_empty(ds, "r")
+    assert robot.root_link().is_none()
+    let chain = Robot.new("chain")
+        .add_links([Link.new("a"), Link.new("b"), Link.new("c")])
+        .add_joints([Joint.fixed("j1", "a", "b"), Joint.fixed("j2", "b", "c")])
+    assert chain.root_link() == Option.Some("a")
+}
+
+test "duplicate names and missing references" {
+    let robot = Robot.new("r")
+        .add_links([Link.new("a"), Link.new("a")])
+        .add_joints([
+            Joint.fixed("j", "ghost", "a"),
+            Joint.fixed("j", "a", "a"),
+        ])
+    let ds = robot.diagnostics()
+    assert sib_has_diag_dup_link(ds, "a")
+    assert sib_has_diag_dup_joint(ds, "j")
+    assert sib_has_diag_missing_parent(ds, "j", "ghost")
+    assert sib_has_diag_self_loop(ds, "j", "a")
+}
+
+test "missing child and multiple parents" {
+    let robot = Robot.new("r")
+        .add_links([Link.new("a"), Link.new("b"), Link.new("c")])
+        .add_joints([
+            Joint.fixed("j1", "a", "c"),
+            Joint.fixed("j2", "b", "c"),
+            Joint.fixed("j3", "a", "ghost"),
+        ])
+    let ds = robot.diagnostics()
+    assert sib_has_diag_multiple_parent(ds, "c")
+    assert sib_has_diag_missing_child(ds, "j3", "ghost")
+    assert sib_any_error(ds)
+}
+
+test "kinematic cycles and disconnected graphs" {
+    let cycle = Robot.new("cycle")
+        .add_links([Link.new("a"), Link.new("b")])
+        .add_joints([
+            Joint.fixed("j1", "a", "b"),
+            Joint.fixed("j2", "b", "a"),
+        ])
+    let cds = cycle.diagnostics()
+    assert sib_has_diag_cycle(cds)
+    let split = Robot.new("split").add_links([Link.new("a"), Link.new("b")])
+    let sds = split.diagnostics()
+    assert sib_has_diag_disconnected(sds, "b")
+}
+
+test "joint axis and limit checks" {
+    let robot = Robot.new("r")
+        .add_links([Link.new("a"), Link.new("b")])
+        .add_joints([
+            Joint.revolute("zero_axis", "a", "b", JointLimit.limit(1.0, 1.0))
+                .with_axis(geom.Vec3.zero()),
+            Joint.new("no_limit", JointType.Revolute, "a", "b"),
+            Joint.prismatic("bad_limit", "a", "b",
+                JointLimit.new(Option.Some(1.0), Option.Some(0.0), -1.0, -1.0)),
+        ])
+    let ds = robot.diagnostics()
+    assert sib_has_diag_zero_axis(ds, "zero_axis")
+    assert sib_has_diag_missing_limit(ds, "no_limit")
+    assert sib_has_diag_invalid_limit(ds, "bad_limit")
+}
+
+test "invalid mimic joints" {
+    let robot = Robot.new("r")
+        .add_links([Link.new("a"), Link.new("b")])
+        .add_joints([
+            Joint.continuous("j1", "a", "b").with_mimic(JointMimic.new("missing", 1.0, 0.0)),
+            Joint.continuous("j2", "a", "b").with_mimic(JointMimic.new("j3", 1.0, 0.0)),
+            Joint.continuous("j3", "a", "b").with_mimic(JointMimic.new("j2", 1.0, 0.0)),
+        ])
+    let ds = robot.diagnostics()
+    assert sib_has_diag_invalid_mimic(ds, "j1")
+    assert sib_has_diag_invalid_mimic_detail(ds, "cycle")
+}
+
+test "severity helpers and checked output" {
+    let error = Severity.Error
+    let warning = Severity.Warning
+    assert error.is_error()
+    assert !warning.is_error()
+    assert Severity.all().len() == 3
+    let valid = Robot.new("r").add_link(Link.new("a"))
+    assert !valid.has_errors()
+    let checked_ok = try {
+        let text = valid.to_urdf_file_checked()?
+        text.contains("<link name=\"a\"/>")
+    } catch {
+        UrdfError { .. } => false
+    }
+    assert checked_ok
+    let invalid = Robot.new("r")
+    assert invalid.has_errors()
+}
+
+test "non-positive-definite inertia is caught" {
+    let robot = Robot.new("r")
+        .add_link(Link.new("bad_offdiag").with_inertial(
+            Inertial.new(1.0, Inertia.new(1.0, 10.0, 0.0, 1.0, 0.0, 1.0)),
+        ))
+        .add_link(Link.new("bad_principal_tri").with_inertial(
+            Inertial.new(1.0, Inertia.new(1.0, 0.9, 0.0, 1.0, 0.0, 1.0)),
+        ))
+    let ds = robot.diagnostics()
+    assert sib_has_diag_non_physical(ds, "bad_offdiag")
+    assert sib_has_diag_non_physical(ds, "bad_principal_tri")
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fluent builders (sibling fluent-builders_test.mbt)
+
+test "Link::with_body and with_colored_body add paired visual and collision" {
+    let cyl = Geometry.cylinder(0.04, 0.10)
+    let base = Link.new("base")
+        .with_colored_body(cyl, "slate", geom.Rgba.new(0.2, 0.25, 0.3, 1.0))
+        .with_inertial(Inertial.from_cylinder(0.04, 0.10, 0.5))
+    assert base.visuals.len() == 1
+    assert base.collisions.len() == 1
+    assert base.visuals[0].material.is_some()
+}
+
+test "Joint::with_gear_reduction and mimic_joint configure mimic accurately" {
+    let j_out = Joint.continuous("carrier_out", "housing", "carrier")
+        .with_gear_reduction("sun_in", 5.0, 0.0)
+    match j_out.mimic {
+        Option.Some(m) => {
+            assert m.joint == "sun_in"
+            assert sib_near(m.multiplier, 0.2)
+        }
+        Option.None => assert false
+    }
+    let j_rev = Joint.continuous("planet_rev", "carrier", "planet")
+        .mimic_joint("sun_in", -0.5, 0.1)
+    match j_rev.mimic {
+        Option.Some(m2) => {
+            assert sib_near(m2.multiplier, -0.5)
+            assert sib_near(m2.offset, 0.1)
+        }
+        Option.None => assert false
+    }
+}
+
+test "Robot::attach_* builds valid multi-link kinematic chain with transmissions" {
+    let cyl = Geometry.cylinder(0.03, 0.12)
+    let base = Link.new("base")
+        .with_body(cyl, "base_body")
+        .with_inertial(Inertial.from_cylinder(0.03, 0.12, 0.4))
+    let upper = Link.new("upper_arm")
+        .with_body(cyl, "upper_body")
+        .with_inertial(Inertial.from_cylinder(0.03, 0.12, 0.3))
+    let tool = Link.new("tool")
+        .with_body(Geometry.box(0.04, 0.04, 0.04), "tool_body")
+        .with_inertial(Inertial.from_box(0.04, 0.04, 0.04, 0.1))
+    let limit = JointLimit.new(
+        Option.Some(-std.f64.PI / 2.0), Option.Some(std.f64.PI / 2.0), 10.0, 5.0,
+    )
+    let robot = Robot.new("fluent_arm")
+        .add_link(base)
+        .attach_revolute(
+            "base", "shoulder", upper, limit,
+            Origin.new(geom.Vec3 { x: 0.0, y: 0.0, z: 0.06 }, geom.Vec3.zero()),
+            geom.Vec3.unit_z(), 5.0,
+        )
+        .attach_fixed(
+            "upper_arm", "tool_mount", tool,
+            Origin.new(geom.Vec3 { x: 0.0, y: 0.0, z: 0.12 }, geom.Vec3.zero()),
+        )
+    assert robot.links.len() == 3
+    assert robot.joints.len() == 2
+    assert robot.transmissions.len() == 1
+    assert !robot.has_errors()
+    let xml = robot.to_urdf_xml()
+    assert xml.contains("<robot name=\"fluent_arm\">")
+    assert xml.contains("shoulder_trans")
+}
+
+// ---------------------------------------------------------------------------------------------
+// Forward kinematics from mates (sibling mate_test.mbt)
+
+test "forward kinematics of a planar arm" {
+    let robot = Robot.new("robot")
+        .add_links([
+            Link.new("base"), Link.new("link1"), Link.new("link2"), Link.new("tool"),
+        ])
+        .add_joints([
+            Joint.revolute("j1", "base", "link1", JointLimit.limit(1.0, 1.0)),
+            Joint.revolute("j2", "link1", "link2", JointLimit.limit(1.0, 1.0))
+                .with_origin(Origin.new(geom.Vec3 { x: 1.0, y: 0.0, z: 0.0 }, geom.Vec3.zero())),
+            Joint.fixed("j3", "link2", "tool")
+                .with_origin(Origin.new(geom.Vec3 { x: 1.0, y: 0.0, z: 0.0 }, geom.Vec3.zero())),
+        ])
+    let q = Map.new<str, f64>()
+    q.insert("j1", std.f64.PI / 2.0)
+    q.insert("j2", 0.0)
+    let poses = robot.forward_kinematics(q)
+    let base_pose = poses.get_cloned("base") ?? geom.Transform.identity()
+    let link2_pose = poses.get_cloned("link2") ?? geom.Transform.identity()
+    let tool_pose = poses.get_cloned("tool") ?? geom.Transform.identity()
+    assert sib_near_v3(base_pose.trans, geom.Vec3.zero())
+    assert sib_near_v3(link2_pose.trans, geom.Vec3 { x: 0.0, y: 1.0, z: 0.0 })
+    assert sib_near_v3(tool_pose.trans, geom.Vec3 { x: 0.0, y: 2.0, z: 0.0 })
+    let q2 = Map.new<str, f64>()
+    q2.insert("j1", std.f64.PI / 2.0)
+    q2.insert("j2", -std.f64.PI / 2.0)
+    let poses2 = robot.forward_kinematics(q2)
+    let tool2 = poses2.get_cloned("tool") ?? geom.Transform.identity()
+    assert sib_near_v3(tool2.trans, geom.Vec3 { x: 1.0, y: 1.0, z: 0.0 })
+}
+
+test "forward kinematics resolves mimic joints" {
+    let robot = Robot.new("robot")
+        .add_links([Link.new("base"), Link.new("link1"), Link.new("link2")])
+        .add_joints([
+            Joint.revolute("j1", "base", "link1", JointLimit.limit(1.0, 1.0)),
+            Joint.revolute("j2", "link1", "link2", JointLimit.limit(1.0, 1.0))
+                .with_origin(Origin.new(geom.Vec3 { x: 1.0, y: 0.0, z: 0.0 }, geom.Vec3.zero()))
+                .with_mimic(JointMimic.new("j1", -2.0, 0.0)),
+        ])
+    let q = Map.new<str, f64>()
+    q.insert("j1", std.f64.PI / 2.0)
+    let poses = robot.forward_kinematics(q)
+    let link2 = poses.get_cloned("link2") ?? geom.Transform.identity()
+    assert sib_near_v3(link2.trans, geom.Vec3 { x: 0.0, y: 1.0, z: 0.0 })
+    assert sib_near_v3(link2.apply_dir(geom.Vec3.unit_x()), geom.Vec3 { x: 0.0, y: -1.0, z: 0.0 })
+}
+
+test "forward kinematics applies mimic offset" {
+    let robot = Robot.new("robot")
+        .add_links([Link.new("base"), Link.new("link1"), Link.new("link2")])
+        .add_joints([
+            Joint.revolute("j1", "base", "link1", JointLimit.limit(1.0, 1.0)),
+            Joint.revolute("j2", "link1", "link2", JointLimit.limit(1.0, 1.0))
+                .with_mimic(JointMimic.new("j1", -2.0, 0.5)),
+        ])
+    let q = Map.new<str, f64>()
+    q.insert("j1", 1.0)
+    let poses = robot.forward_kinematics(q)
+    let link2 = poses.get_cloned("link2") ?? geom.Transform.identity()
+    let angle = -0.5
+    assert sib_near_v3(
+        link2.apply_dir(geom.Vec3.unit_x()),
+        geom.Vec3 { x: std.f64.cos(angle), y: std.f64.sin(angle), z: 0.0 },
+    )
+}
+
+test "forward kinematics resolves chained signed multi-stage gearbox mimics" {
+    let robot = Robot.new("robot")
+        .add_links([
+            Link.new("casing"), Link.new("motor"), Link.new("stage1_out"),
+            Link.new("stage2_out"), Link.new("stage3_out"),
+        ])
+        .add_joints([
+            Joint.continuous("motor_j", "casing", "motor"),
+            Joint.continuous("stage1_j", "casing", "stage1_out")
+                .with_mimic(JointMimic.new("motor_j", 0.25, 0.0)),
+            Joint.continuous("stage2_j", "casing", "stage2_out")
+                .with_mimic(JointMimic.new("stage1_j", -1.0 / 11.0, 0.0)),
+            Joint.continuous("stage3_j", "casing", "stage3_out")
+                .with_mimic(JointMimic.new("stage2_j", -1.0 / 30.0, 0.0)),
+        ])
+    let q = Map.new<str, f64>()
+    q.insert("motor_j", 1320.0 * std.f64.PI / 2.0)
+    let poses = robot.forward_kinematics(q)
+    let out3 = poses.get_cloned("stage3_out") ?? geom.Transform.identity()
+    assert sib_near_v3(out3.apply_dir(geom.Vec3.unit_x()), geom.Vec3 { x: 0.0, y: 1.0, z: 0.0 })
+}
+
+// ---------------------------------------------------------------------------------------------
+// XML serialization (sibling xml_test.mbt)
+
+test "serializes meshes limits dynamics and mimic" {
+    let robot = Robot.new("r")
+        .add_link(Link.new("a").add_visual(
+            Visual.new(Geometry.mesh(
+                "package://pkg/a.gltf", geom.Vec3 { x: 0.001, y: 0.001, z: 0.001 },
+            )),
+        ))
+        .add_link(Link.new("b"))
+        .add_joint(
+            Joint.revolute("j", "a", "b",
+                JointLimit.new(Option.Some(-1.0), Option.Some(1.0), 2.0, 3.0))
+                .with_axis(geom.Vec3.unit_z())
+                .with_dynamics(JointDynamics.new(0.1, 0.2))
+                .with_mimic(JointMimic.new("other", 1.0, 0.0)),
+        )
+    let xml = robot.to_urdf_xml()
+    assert xml.contains("<mesh filename=\"package://pkg/a.gltf\" scale=\"0.001 0.001 0.001\"/>")
+    assert xml.contains("<limit lower=\"-1\" upper=\"1\" effort=\"2\" velocity=\"3\"/>")
+    assert xml.contains("<dynamics damping=\"0.1\" friction=\"0.2\"/>")
+    assert xml.contains("<mimic joint=\"other\" multiplier=\"1\" offset=\"0\"/>")
+    assert xml.contains("<axis xyz=\"0 0 1\"/>")
+}
+
+test "sanitizes documentation and escapes attributes" {
+    let robot = Robot.new("r")
+        .with_documentation("a -- b")
+        .add_link(Link.new("l&m"))
+    let xml = robot.to_urdf_xml()
+    assert xml.contains("<!-- a - - b -->")
+    assert xml.contains("<link name=\"l&amp;m\"/>")
+}
+
+// ---------------------------------------------------------------------------------------------
+// XML parser (sibling parse_test.mbt)
+
+test "roundtrips a complete robot" {
+    let robot = parse_sample_robot()
+    let xml = robot.to_urdf_xml()
+    match parse_urdf_from_string_result(xml) {
+        ParseUrdfResult.Ok { robot: parsed } => {
+            assert parsed.to_urdf_xml() == xml
+        }
+        ParseUrdfResult.Err { info } => {
+            dbg(format_urdf_parse_error(info))
+            assert false
+        }
+    }
+}
+
+test "reports mismatched closing tags with a position" {
+    let xml = "<robot name=\"r\">\n  <link name=\"a\">\n  </robot>\n"
+    match parse_urdf_from_string_result(xml) {
+        ParseUrdfResult.Err { info } => {
+            assert info.line.is_some()
+            assert info.col.is_some()
+            let text = format_urdf_parse_error(info)
+            assert text.contains("mismatched closing tag")
+            assert text.contains("@3:")
+            assert text.contains("Snippet:")
+        }
+        ParseUrdfResult.Ok { .. } => assert false
+    }
+}
+
+test "reports a missing robot name" {
+    let xml = "<robot>\n  <link name=\"a\"/>\n</robot>\n"
+    match parse_urdf_from_string_result(xml) {
+        ParseUrdfResult.Err { info } => {
+            assert info.line.is_some()
+            assert info.col.is_some()
+            assert info.message.contains("missing required attribute \"name\"")
+        }
+        ParseUrdfResult.Ok { .. } => assert false
+    }
+}
+
+test "reports an invalid float with line and column" {
+    let xml = "<robot name=\"r\">\n"
+    xml.push("  <link name=\"a\">\n")
+    xml.push("    <visual>\n")
+    xml.push("      <origin xyz=\"1.0 foo 3.0\"/>\n")
+    xml.push("      <geometry><box size=\"1 1 1\"/></geometry>\n")
+    xml.push("    </visual>\n")
+    xml.push("  </link>\n")
+    xml.push("</robot>\n")
+    match parse_urdf_from_string_result(xml) {
+        ParseUrdfResult.Err { info } => {
+            assert info.line.is_some()
+            assert info.col.is_some()
+            assert info.message.contains("invalid float \"foo\"")
+            assert format_urdf_parse_error(info).contains("@4:")
+        }
+        ParseUrdfResult.Ok { .. } => assert false
+    }
+}
+
+test "reports unterminated and truncated input" {
+    let cases = [
+        "<robot name=\"r\"><link name=\"a\">",
+        "<robot name=\"r\"",
+        "<robot name=\"r\"><!-- unclosed comment </robot>",
+        "",
+    ]
+    for xml in cases {
+        match parse_urdf_from_string_result(xml) {
+            ParseUrdfResult.Err { info } => {
+                let text = format_urdf_parse_error(info)
+                assert text.len() > 0
+            }
+            ParseUrdfResult.Ok { .. } => assert false
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// MJCF (sibling mjcf_test.mbt)
+
+test "mjcf export carries the expected model structure" {
+    let xml = mjcf_demo_robot_fixture().to_mjcf_with_options(
+        MjcfOptions.default().with_mesh_dir("../meshes"),
+    )
+    assert xml.contains("<mujoco model=\"mjcf-demo\">")
+    assert xml.contains("<compiler angle=\"radian\" meshdir=\"../meshes\"/>")
+    assert xml.contains("<option gravity=\"0 0 -9.81\" timestep=\"0.002\"/>")
+    assert xml.contains("<freejoint/>")
+    assert xml.contains("<inertial pos=\"0 0 0\" mass=\"1\" fullinertia=\"")
+    assert xml.contains("<joint name=\"j\" type=\"hinge\" axis=\"0 0 1\" range=\"-1 1\" limited=\"true\"/>")
+    assert xml.contains("<geom name=\"base_geom_0\" type=\"box\" size=\"0.05 0.05 0.05\"")
+    assert xml.contains("<equality>")
+    assert xml.contains("<site name=\"loop_site1\" pos=\"0.1 0 0\" size=\"0.005\"/>")
+    assert xml.contains("<site name=\"loop_site2\" pos=\"0.05 0 0\" size=\"0.005\"/>")
+    assert xml.contains("<connect name=\"loop\" site1=\"loop_site1\" site2=\"loop_site2\" solref=\"0.004 1\" solimp=\"0.99 0.999 0.001\"/>")
+    assert xml.contains("<actuator>")
+    assert xml.contains("<motor name=\"j_motor\" joint=\"j\" ctrlrange=\"-10 10\"/>")
+    assert xml.contains("<sensor>")
+    assert xml.contains("<accelerometer name=\"imu_link_imu_accel\" site=\"imu_link_imu\"/>")
+    assert xml.contains("<gyro name=\"imu_link_imu_gyro\" site=\"imu_link_imu\"/>")
+}
+
+test "urdf preserves loop constraints in comments" {
+    let urdf_xml = mjcf_demo_robot_fixture().to_urdf_xml()
+    assert urdf_xml.contains("<!-- loop_constraint:")
+    assert urdf_xml.contains("body1=base")
+    assert urdf_xml.contains("body2=arm")
+    assert urdf_xml.contains("anchor1=0.1 0 0")
+    assert urdf_xml.contains("anchor2=0.05 0 0")
+}
+
+test "mjcf options add ground lift, home keyframe, and contact excludes" {
+    let positions = Map.new<str, f64>()
+    positions.insert("j", 0.3)
+    let options = MjcfOptions.default()
+        .with_mesh_dir("../meshes")
+        .with_home_qpos(positions)
+        .with_default_damping(0.5)
+        .with_default_armature(0.01)
+        .with_exclude_adjacent_contacts(true)
+    let xml = mjcf_demo_robot_fixture().to_mjcf_with_options(options)
+    assert xml.contains("<body name=\"base\" pos=\"0 0 0.054")
+    assert xml.contains("<key name=\"home\" qpos=\"0 0 0.054")
+    assert xml.contains(" 1 0 0 0 0.3\"/>")
+    assert xml.contains("<default>")
+    assert xml.contains("<joint damping=\"0.5\" armature=\"0.01\"/>")
+    assert xml.contains("<exclude body1=\"base\" body2=\"arm\"/>")
+    assert xml.contains("<exclude body1=\"base\" body2=\"imu_link\"/>")
+    assert xml.contains("<exclude body1=\"arm\" body2=\"imu_link\"/>")
+    assert xml.contains("contype=\"1\"")
+    assert xml.contains("contype=\"4\"")
+}
+
+test "mjcf options freeze internal joints" {
+    let options = MjcfOptions.default().with_freeze_joints(["j"])
+    let xml = mjcf_demo_robot_fixture().to_mjcf_with_options(options)
+    assert !xml.contains("<joint name=\"j\"")
+    assert !xml.contains("<motor")
+    assert xml.contains("<equality>")
+}
+
+test "mjcf options emit explicit position and velocity actuators" {
+    let options = MjcfOptions.default().with_actuators([
+        MjcfActuator.position("j", "", 70.0, 3.0, -1.0, 1.0, Option.Some(10.0)),
+        MjcfActuator.velocity("wheel", "", 2.0, -30.0, 30.0, Option.Some(5.0)),
+    ])
+    let xml = mjcf_demo_robot_fixture().to_mjcf_with_options(options)
+    assert xml.contains("<position name=\"j_pos\" joint=\"j\" kp=\"70\" kv=\"3\" ctrlrange=\"-1 1\" forcerange=\"-10 10\"/>")
+    assert xml.contains("<velocity name=\"wheel_vel\" joint=\"wheel\" kv=\"2\" ctrlrange=\"-30 30\" forcerange=\"-5 5\"/>")
+    assert !xml.contains("<motor")
+}
+
+test "mjcf emits rolling cylinder geoms for tires" {
+    let base = Link.new("base")
+        .with_inertial(Inertial.from_box(0.1, 0.1, 0.1, 1.0))
+        .add_collision(Collision.new(Geometry.box(0.1, 0.1, 0.1)))
+    let tire = Link.new("lf_tire")
+        .with_inertial(Inertial.from_box(0.1, 0.1, 0.1, 0.2))
+        .add_collision(Collision.new(Geometry.cylinder(0.0889, 0.0381)))
+    let robot = Robot.new("tire-bot")
+        .add_link(base)
+        .add_link(tire)
+        .add_joint(
+            Joint.continuous("axle", "base", "lf_tire")
+                .with_axis(geom.Vec3 { x: 0.0, y: 1.0, z: 0.0 }),
+        )
+    let xml = robot.to_mjcf_string()
+    assert xml.contains("<geom name=\"lf_tire_geom_0\" type=\"cylinder\" size=\"0.0889 0.01905\"")
+    assert xml.contains("contype=\"2\"")
+    assert xml.contains("friction=\"1.2 0.01 0.001\"")
+}
+
+test "mjcf disables contact on internal cycloidal and harmonic stage parts" {
+    let casing = Link.new("casing")
+        .with_inertial(Inertial.from_box(0.1, 0.1, 0.1, 1.0))
+        .add_collision(Collision.new(Geometry.cylinder(0.04, 0.01)).with_name("stage1_cycloid_disk_1"))
+        .add_collision(Collision.new(Geometry.cylinder(0.03, 0.01)).with_name("stage2_flexspline_cup"))
+        .add_collision(Collision.new(Geometry.cylinder(0.025, 0.01)).with_name("stage2_wave_gen"))
+    let robot = Robot.new("multi-stage-bot").add_link(casing)
+    let xml = robot.to_mjcf_string()
+    assert xml.contains("contype=\"0\" conaffinity=\"0\"")
+    assert !xml.contains("contype=\"4\"")
+}
+
+test "mjcf preserves mesh scale on asset" {
+    let link = Link.new("part")
+        .with_inertial(Inertial.from_box(0.1, 0.1, 0.1, 1.0))
+        .add_visual(Visual.new(Geometry.mesh(
+            "package://pkg/meshes/part.stl", geom.Vec3 { x: 0.001, y: 0.001, z: 0.001 },
+        )))
+    let robot = Robot.new("scaled-mesh-bot").add_link(link)
+    let xml = robot.to_mjcf_string()
+    assert xml.contains("<mesh name=\"part_stl\" file=\"part.stl\" scale=\"0.001 0.001 0.001\"/>")
+}
+
+test "mjcf emits both visual and collision geoms when both are present" {
+    let link = Link.new("chassis")
+        .with_inertial(Inertial.from_box(0.2, 0.1, 0.05, 2.0))
+        .add_collision(Collision.new(Geometry.box(0.2, 0.1, 0.05)))
+        .add_visual(Visual.new(Geometry.mesh(
+            "package://pkg/meshes/chassis.stl", geom.Vec3 { x: 0.001, y: 0.001, z: 0.001 },
+        )))
+    let robot = Robot.new("dual-geom-bot").add_link(link)
+    let xml = robot.to_mjcf_string()
+    assert xml.contains("<mesh name=\"chassis_stl\" file=\"chassis.stl\" scale=\"0.001 0.001 0.001\"/>")
+    assert xml.contains("type=\"box\" size=\"0.1 0.05 0.025\"")
+    assert xml.contains("group=\"3\"")
+    assert xml.contains("type=\"mesh\" mesh=\"chassis_stl\"")
+    assert xml.contains("contype=\"0\" conaffinity=\"0\" group=\"1\"")
+}
+
+test "mjcf forcerange uses absolute value for negative limits" {
+    let options = MjcfOptions.default().with_actuators([
+        MjcfActuator.position("j", "", 70.0, 3.0, -1.0, 1.0, Option.Some(-10.0)),
+        MjcfActuator.velocity("wheel", "", 2.0, -30.0, 30.0, Option.Some(-5.0)),
+    ])
+    let xml = mjcf_demo_robot_fixture().to_mjcf_with_options(options)
+    assert xml.contains("forcerange=\"-10 10\"")
+    assert xml.contains("forcerange=\"-5 5\"")
+    assert !xml.contains("forcerange=\"--")
+}
+
+// ---------------------------------------------------------------------------------------------
+// ROS 2 bundle (sibling bundle_test.mbt)
+
+test "bundle package.xml content" {
+    let robot = Robot.new("bundle_bot")
+    let bundle = UrdfBundle.new("galileo_quadruped", robot)
+        .add_mesh_text("meshes/a.gltf", "{}\n")
+    assert bundle.meshes.len() == 1
+    let xml = bundle.package_xml(PackageMeta.new("2.0.0", "A test package", "MIT"))
+    assert xml.contains("<package format=\"3\">")
+    assert xml.contains("<name>galileo_quadruped</name>")
+    assert xml.contains("<version>2.0.0</version>")
+    assert xml.contains("<description>A test package</description>")
+    assert xml.contains("<license>MIT</license>")
+    assert xml.contains("<build_type>ament_cmake</build_type>")
+}
+
+test "bundle CMakeLists.txt content" {
+    let robot = Robot.new("bundle_bot")
+    let bundle = UrdfBundle.new("galileo_quadruped", robot)
+    let cmake = bundle.cmake_lists()
+    assert cmake.contains("cmake_minimum_required(VERSION 3.8)")
+    assert cmake.contains("project(galileo_quadruped)")
+    assert cmake.contains("find_package(ament_cmake REQUIRED)")
+    let install_line = "install(DIRECTORY urdf meshes mjcf parts printable DESTINATION share/"
+    install_line.push_scalar(36)
+    install_line.push("{PROJECT_NAME} OPTIONAL)")
+    assert cmake.contains(install_line)
+    assert cmake.contains("ament_package()")
+}

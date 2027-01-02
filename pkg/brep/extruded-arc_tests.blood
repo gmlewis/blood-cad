@@ -1,0 +1,198 @@
+namespace brep
+
+fn ea_arc(a: geom.Vec2, b: geom.Vec2, c: geom.Vec2) -> sketch.Seg2 {
+    let r = std.f64.sqrt((a.x - c.x) * (a.x - c.x) + (a.y - c.y) * (a.y - c.y))
+    let a0 = std.f64.atan2(a.y - c.y, a.x - c.x)
+    let a1 = std.f64.atan2(b.y - c.y, b.x - c.x)
+    let delta = ea_signed_sweep(a1 - a0)
+    sketch.Seg2.Arc {
+        center: c
+        radius: r
+        start_deg: geom.rad_to_deg(a0)
+        sweep_deg: geom.rad_to_deg(delta)
+    }
+}
+
+fn ea_line(a: geom.Vec2, b: geom.Vec2) -> sketch.Seg2 { sketch.Seg2.Line { a, b } }
+
+fn ea_v(x: f64, y: f64) -> geom.Vec2 { geom.Vec2 { x, y } }
+
+fn ea_keyed_profile() -> Vec<sketch.Seg2> {
+    let radius = 5.0
+    let hw = 1.5
+    let y_top = std.f64.sqrt(radius * radius - hw * hw)
+    let y_bottom = radius - 1.5
+    [
+        ea_arc(ea_v(-hw, y_top), ea_v(0.0, -radius), ea_v(0.0, 0.0))
+        ea_arc(ea_v(0.0, -radius), ea_v(hw, y_top), ea_v(0.0, 0.0))
+        ea_line(ea_v(hw, y_top), ea_v(hw, y_bottom))
+        ea_line(ea_v(hw, y_bottom), ea_v(-hw, y_bottom))
+        ea_line(ea_v(-hw, y_bottom), ea_v(-hw, y_top))
+    ]
+}
+
+fn ea_holed_profile() -> (Vec<sketch.Seg2>, Vec<sketch.Seg2>) {
+    let outer: Vec<sketch.Seg2> = [
+        ea_line(ea_v(5.0, -5.0), ea_v(5.0, 5.0))
+        ea_line(ea_v(5.0, 5.0), ea_v(-5.0, 5.0))
+        ea_line(ea_v(-5.0, 5.0), ea_v(-5.0, -5.0))
+        ea_line(ea_v(-5.0, -5.0), ea_v(5.0, -5.0))
+    ]
+    let hole: Vec<sketch.Seg2> = [
+        ea_arc(ea_v(2.0, 0.0), ea_v(0.0, 2.0), ea_v(0.0, 0.0))
+        ea_arc(ea_v(0.0, 2.0), ea_v(-2.0, 0.0), ea_v(0.0, 0.0))
+        ea_arc(ea_v(-2.0, 0.0), ea_v(0.0, -2.0), ea_v(0.0, 0.0))
+        ea_arc(ea_v(0.0, -2.0), ea_v(2.0, 0.0), ea_v(0.0, 0.0))
+    ]
+    (outer, hole)
+}
+
+fn ea_concave_profile() -> Vec<sketch.Seg2> {
+    [
+        ea_line(ea_v(0.0, 0.0), ea_v(20.0, 0.0))
+        ea_line(ea_v(20.0, 0.0), ea_v(20.0, 10.0))
+        ea_arc(ea_v(20.0, 10.0), ea_v(10.0, 20.0), ea_v(20.0, 20.0))
+        ea_line(ea_v(10.0, 20.0), ea_v(0.0, 20.0))
+        ea_line(ea_v(0.0, 20.0), ea_v(0.0, 0.0))
+    ]
+}
+
+fn ea_square() -> Vec<sketch.Seg2> {
+    [
+        ea_line(ea_v(-5.0, -5.0), ea_v(5.0, -5.0))
+        ea_line(ea_v(5.0, -5.0), ea_v(5.0, 5.0))
+        ea_line(ea_v(5.0, 5.0), ea_v(-5.0, 5.0))
+        ea_line(ea_v(-5.0, 5.0), ea_v(-5.0, -5.0))
+    ]
+}
+
+fn ea_circle(cx: f64, cy: f64, r: f64) -> Vec<sketch.Seg2> {
+    [
+        ea_arc(ea_v(cx + r, cy), ea_v(cx, cy + r), ea_v(cx, cy))
+        ea_arc(ea_v(cx, cy + r), ea_v(cx - r, cy), ea_v(cx, cy))
+        ea_arc(ea_v(cx - r, cy), ea_v(cx, cy - r), ea_v(cx, cy))
+        ea_arc(ea_v(cx, cy - r), ea_v(cx + r, cy), ea_v(cx, cy))
+    ]
+}
+
+test "arc profile has analytic cylinder faces and exact volume" {
+    provide { kernel.Solidcore } {
+        let profile = ExtrudedArcProfile.new(ea_keyed_profile(), 40.0)
+        assert profile.validate()
+        let shape = profile.as_shape()
+        let inventory = shape.surface_inventory()
+        assert inventory.plane == 5
+        assert inventory.cylinder == 2
+        assert inventory.cone == 0
+        let volume = profile.volume()
+        assert std.f64.abs(volume - 2970.718239149312) < 1.0e-3
+        let centroid = profile.centroid()
+        assert std.f64.abs(centroid.x) < 1.0e-6
+        assert std.f64.abs(centroid.y + 0.2423656308133004) < 1.0e-3
+        assert std.f64.abs(centroid.z - 20.0) < 1.0e-6
+        match shape.section_at_local(5.0) {
+            .Ok(section) => {
+                assert std.f64.abs(section.area_mm2 - 74.2679559787328) < 1.0e-3
+                assert std.f64.abs(section.perimeter_mm - 33.90839200991341) < 1.0e-3
+                assert std.f64.abs(section.outer_radius_mm - 5.0) < 1.0e-6
+            }
+            .Err(_) => assert false
+        }
+    }
+}
+
+test "arc profile supports analytic inner loops" {
+    provide { kernel.Solidcore } {
+        let (outer, hole) = ea_holed_profile()
+        let profile = ExtrudedArcProfile.new(outer, 10.0, Option.None, [hole])
+        assert profile.validate()
+        let shape = profile.as_shape()
+        let inventory = shape.surface_inventory()
+        assert inventory.plane == 6
+        assert inventory.cylinder == 4
+        let volume = profile.volume()
+        assert std.f64.abs(volume - (100.0 - 4.0 * std.f64.PI) * 10.0) < 1.0e-3
+        match shape.section_at_local(5.0) {
+            .Ok(section) => {
+                assert std.f64.abs(section.area_mm2 - (100.0 - 4.0 * std.f64.PI)) < 1.0e-3
+                assert std.f64.abs(section.perimeter_mm - (40.0 + 4.0 * std.f64.PI)) < 1.0e-3
+                assert std.f64.abs(section.inner_radius_mm - 2.0) < 1.0e-6
+            }
+            .Err(_) => assert false
+        }
+        let step = Design.new("holed")
+            .add(profile.as_shape().with_name("holed"))
+            .to_step_text()?
+        assert step.contains("MANIFOLD_SOLID_BREP")
+        assert step.contains("CLOSED_SHELL")
+        assert step.contains("CYLINDRICAL_SURFACE")
+    }
+}
+
+test "arc profile supports a concave minor arc as one cylinder" {
+    provide { kernel.Solidcore } {
+        let profile = ExtrudedArcProfile.new(ea_concave_profile(), 5.0)
+        assert profile.validate()
+        let shape = profile.as_shape()
+        let inventory = shape.surface_inventory()
+        assert inventory.plane == 6
+        assert inventory.cylinder == 1
+        let volume = profile.volume()
+        assert std.f64.abs(volume - (400.0 - 25.0 * std.f64.PI) * 5.0) < 1.0e-3
+        match shape.section_at_local(2.5) {
+            .Ok(section) => {
+                assert std.f64.abs(section.area_mm2 - (400.0 - 25.0 * std.f64.PI)) < 1.0e-3
+                assert std.f64.abs(section.perimeter_mm - (60.0 + 5.0 * std.f64.PI)) < 1.0e-3
+            }
+            .Err(_) => assert false
+        }
+    }
+}
+
+test "arc profile hole containment and minimum wall" {
+    let good = ExtrudedArcProfile.new(
+        ea_square(), 3.0, Option.None, [ea_circle(0.0, 0.0, 1.0)],
+    )
+    assert good.validate()
+    assert std.f64.abs(good.min_hole_wall_mm() - 4.0) < 0.1
+    let broken = ExtrudedArcProfile.new(
+        ea_square(), 3.0, Option.None, [ea_circle(5.0, 0.0, 1.0)],
+    )
+    assert !broken.holes_contained()
+    assert !broken.validate()
+    let overlapped = ExtrudedArcProfile.new(
+        ea_square(), 3.0, Option.None,
+        [ea_circle(-1.0, 0.0, 1.5), ea_circle(1.0, 0.0, 1.5)],
+    )
+    assert !overlapped.holes_contained()
+    let thin = ExtrudedArcProfile.new(
+        ea_square(), 3.0, Option.None, [ea_circle(3.5, 0.0, 1.0)],
+    )
+    assert thin.validate()
+    assert std.f64.abs(thin.min_hole_wall_mm() - 0.5) < 0.1
+    let plain = ExtrudedArcProfile.new(ea_square(), 3.0)
+    assert plain.min_hole_wall_mm() == 1.0 / 0.0
+    let info = good.hole_info()
+    assert info.len() == 1
+    assert std.f64.abs(info[0].center_mm.0) < 1.0e-6
+    assert std.f64.abs(info[0].center_mm.1) < 1.0e-6
+    assert std.f64.abs(info[0].outer_radius_mm - 1.0) < 0.01
+    assert std.f64.abs(info[0].inner_radius_mm - 1.0) < 0.01
+    assert std.f64.abs(info[0].wall_mm - 4.0) < 0.1
+}
+
+test "multi-hole extruded arc plate exports true holed smooth gltf" {
+    provide { kernel.Solidcore } {
+        let profile = ExtrudedArcProfile.new(
+            ea_square(), 8.0, Option.Some((ea_v(0.0, 0.0), 3.0)),
+            [ea_circle(-3.0, 0.0, 0.8), ea_circle(3.0, 0.0, 0.8)],
+        )
+        assert profile.validate()
+        let design = Design.new("plate").add(profile.as_shape().with_name("plate"))
+        let gltf = design.to_gltf("plate", 0.2)?
+        assert gltf.contains("\"2.0\"")
+        assert gltf.contains("VEC3")
+        let step = design.to_step_text()?
+        assert step.contains("MANIFOLD_SOLID_BREP")
+    }
+}

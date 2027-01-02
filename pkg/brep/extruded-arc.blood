@@ -1,0 +1,353 @@
+namespace brep
+
+// Exact line-plus-arc extruded profile ported from `gmlewis/step/cad/extruded-arc.mbt`.
+// Segments are `sketch.Seg2` lines and minor counter-clockwise/clockwise arcs; the profile
+// extrudes from z = 0 to `height_mm` through the kernel.
+
+const ArcLengthEps: f64 = 1.0e-7
+const ArcDegenerateEps: f64 = 1.0e-9
+const ArcAngleEps: f64 = 1.0e-9
+
+/// An extruded closed line-plus-arc profile with optional holes and round bore.
+pub struct ExtrudedArcProfile {
+    pub segments: Vec<sketch.Seg2>
+    pub height_mm: f64
+    pub round_bore: Option<(geom.Vec2, f64)>
+    pub holes: Vec<Vec<sketch.Seg2>>
+}
+
+pub fn ExtrudedArcProfile.new(
+    move segments: Vec<sketch.Seg2>, height_mm: f64,
+    round_bore: Option<(geom.Vec2, f64)> = Option.None,
+    move holes: Vec<Vec<sketch.Seg2>> = [],
+) -> ExtrudedArcProfile {
+    ExtrudedArcProfile { segments, height_mm, round_bore, holes }
+}
+
+fn ea_dist2(a: geom.Vec2, b: geom.Vec2) -> f64 {
+    let dx = a.x - b.x
+    let dy = a.y - b.y
+    std.f64.sqrt(dx * dx + dy * dy)
+}
+
+fn ea_signed_sweep(a: f64) -> f64 {
+    let two_pi = 2.0 * std.f64.PI
+    let x = a
+    while x > std.f64.PI {
+        x = x - two_pi
+    }
+    while x <= -std.f64.PI {
+        x = x + two_pi
+    }
+    x
+}
+
+/// Arc segment from `a` to `b` about `c` following the minor signed sweep.
+fn arc_profile_arc(a: geom.Vec2, b: geom.Vec2, c: geom.Vec2) -> sketch.Seg2 {
+    let r = ea_dist2(a, c)
+    let a0 = std.f64.atan2(a.y - c.y, a.x - c.x)
+    let a1 = std.f64.atan2(b.y - c.y, b.x - c.x)
+    let delta = ea_signed_sweep(a1 - a0)
+    sketch.Seg2.Arc {
+        center: c
+        radius: r
+        start_deg: geom.rad_to_deg(a0)
+        sweep_deg: geom.rad_to_deg(delta)
+    }
+}
+
+fn ea_loop_valid(segs: Vec<sketch.Seg2>) -> bool {
+    let n = segs.len()
+    if n < 3 {
+        return false
+    }
+    for i in 0..n {
+        let seg = segs[i]
+        let a = seg.start()
+        let b = seg.end()
+        if ea_dist2(a, b) < ArcLengthEps {
+            return false
+        }
+        match seg {
+            sketch.Seg2.Line { .. } => ()
+            sketch.Seg2.Arc { center, radius, .. } => {
+                let r1 = ea_dist2(a, center)
+                let r2 = ea_dist2(b, center)
+                if r1 < ArcDegenerateEps || std.f64.abs(r1 - r2) > 1.0e-6 {
+                    return false
+                }
+                let a0 = std.f64.atan2(a.y - center.y, a.x - center.x)
+                let a1 = std.f64.atan2(b.y - center.y, b.x - center.x)
+                let delta = ea_signed_sweep(a1 - a0)
+                let rad = std.f64.abs(delta)
+                if rad <= ArcDegenerateEps || rad > std.f64.PI + ArcAngleEps {
+                    return false
+                }
+                let _ = radius
+            }
+            sketch.Seg2.Cubic { .. } => return false
+        }
+        if i > 0 && ea_dist2(segs[i - 1].end(), a) > ArcLengthEps {
+            return false
+        }
+    }
+    if ea_dist2(segs[n - 1].end(), segs[0].start()) > ArcLengthEps {
+        return false
+    }
+    sketch.Loop2.new(segs.clone()).signed_area() > ArcDegenerateEps
+}
+
+/// Sample a line/arc loop into a polygon (start point of lines, `n` points per arc).
+fn ea_sample_loop(segs: Vec<sketch.Seg2>, n: u64) -> Vec<geom.Vec2> {
+    let out: Vec<geom.Vec2> = []
+    for i in 0..segs.len() {
+        let seg = segs[i]
+        match seg {
+            sketch.Seg2.Line { a, .. } => out.push(a)
+            sketch.Seg2.Arc { .. } => {
+                for pt in seg.sample(n) {
+                    out.push(pt)
+                }
+            }
+            sketch.Seg2.Cubic { .. } => {
+                for pt in seg.sample(n) {
+                    out.push(pt)
+                }
+            }
+        }
+    }
+    out
+}
+
+fn ea_point_in_polygon(p: geom.Vec2, poly: Vec<geom.Vec2>) -> bool {
+    let n = poly.len()
+    if n < 3 {
+        return false
+    }
+    let inside = false
+    for i in 0..n {
+        let a = poly[i]
+        let b = poly[(i + 1) % n]
+        let straddles = (a.y > p.y) != (b.y > p.y)
+        if straddles {
+            let x_cross = a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y)
+            if p.x < x_cross {
+                inside = !inside
+            }
+        }
+    }
+    inside
+}
+
+fn ea_orient2d(a: geom.Vec2, b: geom.Vec2, c: geom.Vec2) -> f64 {
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}
+
+fn ea_segments_cross(a1: geom.Vec2, a2: geom.Vec2, b1: geom.Vec2, b2: geom.Vec2) -> bool {
+    let d1 = ea_orient2d(b1, b2, a1)
+    let d2 = ea_orient2d(b1, b2, a2)
+    let d3 = ea_orient2d(a1, a2, b1)
+    let d4 = ea_orient2d(a1, a2, b2)
+    (((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0)) &&
+        ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0)))
+}
+
+fn ea_dist_point_seg(p: geom.Vec2, a: geom.Vec2, b: geom.Vec2) -> f64 {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let len2 = dx * dx + dy * dy
+    let t = if len2 < ArcDegenerateEps {
+        0.0
+    } else {
+        let raw = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2
+        if raw < 0.0 {
+            0.0
+        } else if raw > 1.0 {
+            1.0
+        } else {
+            raw
+        }
+    }
+    let ex = p.x - (a.x + t * dx)
+    let ey = p.y - (a.y + t * dy)
+    std.f64.sqrt(ex * ex + ey * ey)
+}
+
+/// Sampled geometry of one hole loop in the profile's local XY plane.
+@derive(Copy)
+pub struct ExtrudedArcHole {
+    pub center_mm: (f64, f64)
+    pub outer_radius_mm: f64
+    pub inner_radius_mm: f64
+    pub wall_mm: f64
+}
+
+/// True when every hole stays inside the outer loop without crossing it or another hole.
+pub fn ExtrudedArcProfile.holes_contained(p: ExtrudedArcProfile) -> bool {
+    let outer = ea_sample_loop(p.segments, 16)
+    if outer.len() < 3 {
+        return false
+    }
+    for hi in 0..p.holes.len() {
+        let pts = ea_sample_loop(p.holes[hi], 16)
+        for i in 0..pts.len() {
+            if !ea_point_in_polygon(pts[i], outer) {
+                return false
+            }
+        }
+        for i in 0..pts.len() {
+            let h1 = pts[i]
+            let h2 = pts[(i + 1) % pts.len()]
+            for j in 0..outer.len() {
+                if ea_segments_cross(h1, h2, outer[j], outer[(j + 1) % outer.len()]) {
+                    return false
+                }
+            }
+        }
+    }
+    for i in 0..p.holes.len() {
+        let a = ea_sample_loop(p.holes[i], 16)
+        for j in (i + 1)..p.holes.len() {
+            let b = ea_sample_loop(p.holes[j], 16)
+            for k in 0..b.len() {
+                if ea_point_in_polygon(b[k], a) {
+                    return false
+                }
+            }
+            for k in 0..a.len() {
+                if ea_point_in_polygon(a[k], b) {
+                    return false
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Check that the outer loop and every hole loop are closed counter-clockwise loops of lines
+/// and minor arcs, and that every hole lies inside the outer loop.
+pub fn ExtrudedArcProfile.validate(p: ExtrudedArcProfile) -> bool {
+    if p.height_mm <= 0.0 || !ea_loop_valid(p.segments) {
+        return false
+    }
+    for i in 0..p.holes.len() {
+        if !ea_loop_valid(p.holes[i]) {
+            return false
+        }
+    }
+    p.holes_contained()
+}
+
+/// Sampled geometry of every hole loop in declaration order.
+pub fn ExtrudedArcProfile.hole_info(p: ExtrudedArcProfile) -> Vec<ExtrudedArcHole> {
+    let outer = ea_sample_loop(p.segments, 16)
+    let n = outer.len()
+    let out: Vec<ExtrudedArcHole> = []
+    for hi in 0..p.holes.len() {
+        let pts = ea_sample_loop(p.holes[hi], 16)
+        let count = pts.len()
+        let area2 = 0.0
+        let cx6 = 0.0
+        let cy6 = 0.0
+        for i in 0..count {
+            let a = pts[i]
+            let b = pts[(i + 1) % count]
+            let cross = a.x * b.y - b.x * a.y
+            area2 = area2 + cross
+            cx6 = cx6 + (a.x + b.x) * cross
+            cy6 = cy6 + (a.y + b.y) * cross
+        }
+        let c = geom.Vec2 { x: cx6 / (3.0 * area2), y: cy6 / (3.0 * area2) }
+        let rmax = 0.0
+        let rmin = 1.0 / 0.0
+        let wall = 1.0 / 0.0
+        for i in 0..count {
+            let near = ea_dist_point_seg(c, pts[i], pts[(i + 1) % count])
+            if near < rmin {
+                rmin = near
+            }
+        }
+        for i in 0..count {
+            let a = pts[i]
+            let dr = ea_dist2(a, c)
+            if dr > rmax {
+                rmax = dr
+            }
+            if dr < rmin {
+                rmin = dr
+            }
+            for j in 0..n {
+                let d = ea_dist_point_seg(a, outer[j], outer[(j + 1) % n])
+                if d < wall {
+                    wall = d
+                }
+            }
+        }
+        out.push(ExtrudedArcHole {
+            center_mm: (c.x, c.y)
+            outer_radius_mm: rmax
+            inner_radius_mm: rmin
+            wall_mm: wall
+        })
+    }
+    out
+}
+
+/// Thinnest wall between any hole and the outer boundary (infinity when there are no holes).
+pub fn ExtrudedArcProfile.min_hole_wall_mm(p: ExtrudedArcProfile) -> f64 {
+    let best = 1.0 / 0.0
+    let info = p.hole_info()
+    for i in 0..info.len() {
+        if info[i].wall_mm < best {
+            best = info[i].wall_mm
+        }
+    }
+    best
+}
+
+fn ea_hole_loop(segs: Vec<sketch.Seg2>) -> sketch.Loop2 {
+    let out: Vec<sketch.Seg2> = []
+    for i in 0..segs.len() {
+        out.push(segs[i])
+    }
+    sketch.Loop2.new(out)
+}
+
+/// Build the `sketch.Profile2D` with normalized loop orientations (outer CCW, holes CW).
+pub fn ExtrudedArcProfile.to_profile(p: ExtrudedArcProfile) -> sketch.Profile2D {
+    let profile = sketch.Profile2D.new(ea_hole_loop(p.segments))
+    let out = profile
+    for i in 0..p.holes.len() {
+        out = out.add_hole(ea_hole_loop(p.holes[i]))
+    }
+    match p.round_bore {
+        Option.Some(bore) => {
+            if bore.1 > 0.0 {
+                out = out.add_hole(sketch.Loop2.circle(bore.0, bore.1 * 0.5))
+            }
+            out
+        }
+        Option.None => out
+    }.normalized()
+}
+
+/// Wrap the profile as a kernel extrusion shape from z = 0 to `height_mm`.
+pub fn ExtrudedArcProfile.as_shape(p: ExtrudedArcProfile) -> Shape {
+    Shape.extruded(p.to_profile(), geom.Plane.XY, p.height_mm)
+}
+
+/// Exact volume in mm^3 (kernel analysis), or 0 for a degenerate profile.
+pub fn ExtrudedArcProfile.volume(p: ExtrudedArcProfile) -> f64 needs { kernel.Solidcore } {
+    match p.as_shape().analysis_volume() {
+        .Ok(v) => v
+        .Err(_) => 0.0
+    }
+}
+
+/// Exact centroid in the local frame (kernel analysis).
+pub fn ExtrudedArcProfile.centroid(p: ExtrudedArcProfile) -> geom.Vec3 needs { kernel.Solidcore } {
+    match p.as_shape().analysis_centroid() {
+        .Ok(c) => c
+        .Err(_) => geom.Vec3.zero()
+    }
+}

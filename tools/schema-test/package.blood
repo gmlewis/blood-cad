@@ -1,0 +1,10 @@
+/// Validate `schemas/*.schema.json` contracts and examples: required schema metadata, schema
+/// tag prefixes, example conformance, and negative checks proving the validator is not vacuous.
+Package {
+    name: "schema_test"
+    version: "0.1.0"
+    entry: "schema_test.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio, .Tty]
+    deps: [Dep { name: "geom" }]
+    test_caps: [.Fs]
+}

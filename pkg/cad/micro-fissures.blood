@@ -1,0 +1,241 @@
+namespace cad
+
+// Unified internal micro-fissure reinforcement channels and blind-cutter layout ported from
+// `gmlewis/step/cad/micro-fissures.mbt`. Default channels are Ø0.5 mm.
+
+/// Default internal micro-fissure channel diameter in mm.
+pub const MICRO_FISSURE_DIAMETER_MM: f64 = 0.5
+
+fn mf_polygon_signed_area(pts: Vec<geom.Vec2>) -> f64 {
+    let n = pts.len()
+    if n < 3 {
+        return 0.0
+    }
+    let area2 = 0.0
+    for i in 0..n {
+        let p = pts[i]
+        let q = pts[(i + 1) % n]
+        area2 = area2 + (p.x * q.y - q.x * p.y)
+    }
+    0.5 * area2
+}
+
+fn mf_reverse(pts: Vec<geom.Vec2>) -> Vec<geom.Vec2> {
+    let out: Vec<geom.Vec2> = []
+    let n = pts.len()
+    for i in 0..n {
+        out.push(pts[n - 1 - i])
+    }
+    out
+}
+
+fn mf_ensure_ccw(pts: Vec<geom.Vec2>) -> Vec<geom.Vec2> {
+    if mf_polygon_signed_area(pts) < 0.0 {
+        mf_reverse(pts)
+    } else {
+        pts
+    }
+}
+
+fn mf_points_avoid_circles(
+    pts: Vec<geom.Vec2>, avoid: Vec<(f64, f64, f64)>,
+) -> bool {
+    for c in avoid {
+        let r2 = c.2 * c.2
+        for p in pts {
+            let dx = p.x - c.0
+            let dy = p.y - c.1
+            if dx * dx + dy * dy < r2 {
+                return false
+            }
+        }
+    }
+    true
+}
+
+fn mf_point_avoids_circles(
+    x: f64, y: f64, extra_r: f64, avoid: Vec<(f64, f64, f64)>,
+) -> bool {
+    for c in avoid {
+        let limit = c.2 + extra_r
+        let dx = x - c.0
+        let dy = y - c.1
+        if dx * dx + dy * dy < limit * limit {
+            return false
+        }
+    }
+    true
+}
+
+/// Counter-clockwise closed 2D circular hole polygon centered at `(cx, cy)` with radius
+/// `radius_mm`.
+pub fn circle_hole_loop(
+    cx: f64, cy: f64, radius_mm: f64, segments: u64 = 24,
+) -> Vec<geom.Vec2> {
+    let n = if segments < 6 { 6 } else { segments }
+    let pts: Vec<geom.Vec2> = []
+    for i in 0..n {
+        let a = 2.0 * std.f64.PI * i.to_f64() / n.to_f64()
+        pts.push(geom.Vec2 { x: cx + radius_mm * std.f64.cos(a), y: cy + radius_mm * std.f64.sin(a) })
+    }
+    pts
+}
+
+fn mf_ring_centers(
+    r: f64, phase_frac: f64, count: u64, half_d: f64, avoid: Vec<(f64, f64, f64)>,
+) -> Vec<geom.Vec2> {
+    let auto_n = (2.0 * std.f64.PI * r / 7.0 + 0.5).to_i64()
+    let n = if count > 0 {
+        count
+    } else if auto_n < 4 {
+        4u64
+    } else if auto_n > 24 {
+        24u64
+    } else {
+        auto_n.to_u64()
+    }
+    let pitch = 2.0 * std.f64.PI / n.to_f64()
+    let centers: Vec<geom.Vec2> = []
+    for i in 0..n {
+        let a = (i.to_f64() + phase_frac) * pitch
+        let cx = r * std.f64.cos(a)
+        let cy = r * std.f64.sin(a)
+        if mf_point_avoids_circles(cx, cy, half_d, avoid) {
+            centers.push(geom.Vec2 { x: cx, y: cy })
+        }
+    }
+    centers
+}
+
+/// Centers for internal micro-fissure channels inside the annular band
+/// `[inner_radius_mm + margin_mm, outer_radius_mm - margin_mm]`, skipping any center within
+/// `keepout_radius_mm + diameter_mm / 2` of an `avoid_circles` entry.
+pub fn micro_fissure_centers(
+    inner_radius_mm: f64, outer_radius_mm: f64, diameter_mm: f64 = MICRO_FISSURE_DIAMETER_MM,
+    margin_mm: f64 = 1.6, count: u64 = 0, avoid_circles: Vec<(f64, f64, f64)> = [],
+) -> Vec<geom.Vec2> {
+    let d = if diameter_mm < 0.2 { 0.2 } else { diameter_mm }
+    let half_d = 0.5 * d
+    let r_lo = inner_radius_mm + margin_mm
+    let r_hi = outer_radius_mm - margin_mm
+    let band = r_hi - r_lo
+    if band < d + 0.6 || r_lo <= 0.5 {
+        return []
+    }
+    let rings: Vec<(f64, f64)> = if band >= 5.0 {
+        [(r_lo + band * 0.33, 0.0), (r_lo + band * 0.67, 0.5)]
+    } else {
+        [(0.5 * (r_lo + r_hi), 0.0)]
+    }
+    let centers: Vec<geom.Vec2> = []
+    for spec in rings {
+        let ring = mf_ring_centers(spec.0, spec.1, count, half_d, avoid_circles)
+        for c in ring {
+            centers.push(c)
+        }
+    }
+    centers
+}
+
+/// Counter-clockwise closed 2D micro-fissure through-channel loops.
+pub fn micro_fissure_loops(
+    inner_radius_mm: f64, outer_radius_mm: f64, diameter_mm: f64 = MICRO_FISSURE_DIAMETER_MM,
+    margin_mm: f64 = 1.6, count: u64 = 0, segments: u64 = 12,
+    avoid_circles: Vec<(f64, f64, f64)> = [],
+) -> Vec<Vec<geom.Vec2>> {
+    let d = if diameter_mm < 0.2 { 0.2 } else { diameter_mm }
+    let r = 0.5 * d
+    let centers = micro_fissure_centers(
+        inner_radius_mm, outer_radius_mm, d, margin_mm, count, avoid_circles,
+    )
+    let loops: Vec<Vec<geom.Vec2>> = []
+    for c in centers {
+        loops.push(circle_hole_loop(c.x, c.y, r, segments))
+    }
+    loops
+}
+
+/// Blind vertical cylindrical cutter nodes inset by `cap_mm` from the top and bottom faces at
+/// each center.
+pub fn micro_fissure_blind_cutters(
+    centers: Vec<geom.Vec2>, z_bottom_mm: f64, z_top_mm: f64,
+    diameter_mm: f64 = MICRO_FISSURE_DIAMETER_MM, cap_mm: f64 = 1.0,
+    move name_prefix: str = "micro_fissure",
+) -> Vec<brep.SceneNode> {
+    let h = z_top_mm - z_bottom_mm - 2.0 * cap_mm
+    if h <= 1.0 || centers.len() == 0 {
+        return []
+    }
+    let d = if diameter_mm < 0.2 { 0.2 } else { diameter_mm }
+    let z0 = z_bottom_mm + cap_mm
+    let out: Vec<brep.SceneNode> = []
+    for i in 0..centers.len() {
+        let c = centers[i]
+        out.push(
+            brep.Shape.cylinder(d, h)
+                .with_name("${name_prefix}_${i}")
+                .with_placement(geom.Transform.from_translation(c.x, c.y, z0 + h * 0.5))
+        )
+    }
+    out
+}
+
+/// Thin concentric annular arc-slit micro-fissure loops.
+pub fn micro_fissure_arc_loops(
+    inner_radius_mm: f64, outer_radius_mm: f64, fissure_width_mm: f64 = 0.08,
+    margin_mm: f64 = 1.6, count: u64 = 0, avoid_circles: Vec<(f64, f64, f64)> = [],
+) -> Vec<Vec<geom.Vec2>> {
+    let w = if fissure_width_mm < 0.04 { 0.04 } else { fissure_width_mm }
+    let half_w = 0.5 * w
+    let r_lo = inner_radius_mm + margin_mm
+    let r_hi = outer_radius_mm - margin_mm
+    let band = r_hi - r_lo
+    if band < w + 0.6 || r_lo <= 0.5 {
+        return []
+    }
+    let rings: Vec<(f64, f64)> = if band >= 5.0 {
+        [(r_lo + band * 0.33, 0.0), (r_lo + band * 0.67, 0.5)]
+    } else {
+        [(0.5 * (r_lo + r_hi), 0.0)]
+    }
+    let loops: Vec<Vec<geom.Vec2>> = []
+    for spec in rings {
+        let r = spec.0
+        let phase_frac = spec.1
+        let auto_n = (2.0 * std.f64.PI * r / 12.0 + 0.5).to_i64()
+        let n = if count > 0 {
+            count
+        } else if auto_n < 3 {
+            3u64
+        } else if auto_n > 12 {
+            12u64
+        } else {
+            auto_n.to_u64()
+        }
+        let pitch = 2.0 * std.f64.PI / n.to_f64()
+        let span = pitch * 0.60
+        let arc_segs = 6u64
+        let r_in = r - half_w
+        let r_out = r + half_w
+        if r_in <= 0.2 {
+            continue
+        }
+        for i in 0..n {
+            let a0 = (i.to_f64() + phase_frac) * pitch
+            let a1 = a0 + span
+            let pts: Vec<geom.Vec2> = []
+            for s in 0..=arc_segs {
+                let a = a0 + (a1 - a0) * s.to_f64() / arc_segs.to_f64()
+                pts.push(geom.Vec2 { x: r_out * std.f64.cos(a), y: r_out * std.f64.sin(a) })
+            }
+            for s in 0..=arc_segs {
+                let a = a1 - (a1 - a0) * s.to_f64() / arc_segs.to_f64()
+                pts.push(geom.Vec2 { x: r_in * std.f64.cos(a), y: r_in * std.f64.sin(a) })
+            }
+            if mf_points_avoid_circles(pts, avoid_circles) {
+                loops.push(mf_ensure_ccw(pts))
+            }
+        }
+    }
+    loops
+}

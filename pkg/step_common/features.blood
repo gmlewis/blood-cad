@@ -1,0 +1,200 @@
+namespace step_common
+
+/// How a modeled feature departs from the ideal mathematical surface.
+@derive(Copy, Show, Eq)
+pub enum ApproximationKind {
+    PolylineArc
+    PolygonRevolve
+    SweptSpline
+    EngineeringDefault
+}
+
+/// Stable machine-readable token.
+pub fn ApproximationKind.to_string(k: ApproximationKind) -> str {
+    match k {
+        ApproximationKind.PolylineArc => "PolylineArc"
+        ApproximationKind.PolygonRevolve => "PolygonRevolve"
+        ApproximationKind.SweptSpline => "SweptSpline"
+        ApproximationKind.EngineeringDefault => "EngineeringDefault"
+    }
+}
+
+/// One approximated feature with its stated deviation and generator control.
+pub struct Approximation {
+    pub feature: str
+    pub kind: ApproximationKind
+    pub deviation_mm: f64
+    pub control: str
+}
+
+pub fn Approximation.new(
+    move feature: str, kind: ApproximationKind, deviation_mm: f64, move control: str,
+) -> Approximation {
+    Approximation { feature, kind, deviation_mm, control }
+}
+
+/// One-line human-readable record.
+pub fn Approximation.documentation(a: Approximation) -> str {
+    "${a.feature} (${a.kind.to_string()}, deviation ${geom.fmt_num(a.deviation_mm)} mm, control ${a.control})"
+}
+
+/// One intentionally omitted feature with its reason.
+pub struct Omission {
+    pub feature: str
+    pub reason: str
+}
+
+pub fn Omission.new(move feature: str, move reason: str) -> Omission {
+    Omission { feature, reason }
+}
+
+/// One-line human-readable record.
+pub fn Omission.documentation(o: Omission) -> str {
+    "${o.feature} (${o.reason})"
+}
+
+/// Machine-readable record of which features a component models, approximates, or omits.
+pub struct FeatureRecord {
+    pub modeled: Vec<str>
+    pub approximated: Vec<Approximation>
+    pub omitted: Vec<Omission>
+    pub tolerance_mm: f64
+}
+
+/// Empty record claiming no modeled features or approximations.
+pub fn FeatureRecord.empty() -> FeatureRecord {
+    FeatureRecord { modeled: [], approximated: [], omitted: [], tolerance_mm: 0.01 }
+}
+
+pub fn FeatureRecord.new(
+    modeled: Vec<str> = [], approximated: Vec<Approximation> = [], omitted: Vec<Omission> = [],
+    tolerance_mm: f64 = 0.01,
+) -> FeatureRecord {
+    FeatureRecord {
+        modeled: modeled.clone()
+        approximated: approximated.clone()
+        omitted: omitted.clone()
+        tolerance_mm
+    }
+}
+
+pub fn FeatureRecord.with_modeled(
+    move r: FeatureRecord, move modeled: Vec<str>,
+) -> FeatureRecord {
+    FeatureRecord { modeled, ..r }
+}
+
+pub fn FeatureRecord.with_approximated(
+    move r: FeatureRecord, move approximated: Vec<Approximation>,
+) -> FeatureRecord {
+    FeatureRecord { approximated, ..r }
+}
+
+pub fn FeatureRecord.with_omitted(
+    move r: FeatureRecord, move omitted: Vec<Omission>,
+) -> FeatureRecord {
+    FeatureRecord { omitted, ..r }
+}
+
+pub fn FeatureRecord.with_tolerance(move r: FeatureRecord, tolerance_mm: f64) -> FeatureRecord {
+    FeatureRecord { tolerance_mm, ..r }
+}
+
+pub fn FeatureRecord.add_modeled(move r: FeatureRecord, move feature: str) -> FeatureRecord {
+    let modeled = r.modeled
+    modeled.push(feature)
+    FeatureRecord { modeled, ..r }
+}
+
+pub fn FeatureRecord.add_approximated(
+    move r: FeatureRecord, move approximation: Approximation,
+) -> FeatureRecord {
+    let approximated = r.approximated
+    approximated.push(approximation)
+    FeatureRecord { approximated, ..r }
+}
+
+pub fn FeatureRecord.add_omitted(move r: FeatureRecord, move omission: Omission) -> FeatureRecord {
+    let omitted = r.omitted
+    omitted.push(omission)
+    FeatureRecord { omitted, ..r }
+}
+
+pub fn FeatureRecord.has_modeled(r: FeatureRecord, feature: str) -> bool {
+    for f in r.modeled {
+        if f == feature {
+            return true
+        }
+    }
+    false
+}
+
+pub fn FeatureRecord.has_approximated(r: FeatureRecord, feature: str) -> bool {
+    for a in r.approximated {
+        if a.feature == feature {
+            return true
+        }
+    }
+    false
+}
+
+pub fn FeatureRecord.has_omitted(r: FeatureRecord, feature: str) -> bool {
+    for o in r.omitted {
+        if o.feature == feature {
+            return true
+        }
+    }
+    false
+}
+
+pub fn FeatureRecord.omission_reason(r: FeatureRecord, feature: str) -> Option<str> {
+    for o in r.omitted {
+        if o.feature == feature {
+            return Option.Some(o.reason.clone())
+        }
+    }
+    Option.None
+}
+
+/// Multi-line STEP header block describing the record.
+pub fn FeatureRecord.documentation(r: FeatureRecord) -> str {
+    let s = ""
+    if r.modeled.len() > 0 {
+        s.push("Features modeled:      ")
+        for i in 0..r.modeled.len() {
+            if i > 0 {
+                s.push(", ")
+            }
+            s.push(r.modeled[i])
+        }
+        s.push("\n")
+    }
+    if r.approximated.len() > 0 {
+        s.push("Features approximated: ")
+        for i in 0..r.approximated.len() {
+            if i > 0 {
+                s.push("; ")
+            }
+            s.push(r.approximated[i].documentation())
+        }
+        s.push("\n")
+    }
+    if r.omitted.len() > 0 {
+        s.push("Features omitted:      ")
+        for i in 0..r.omitted.len() {
+            if i > 0 {
+                s.push("; ")
+            }
+            s.push(r.omitted[i].documentation())
+        }
+        s.push("\n")
+    }
+    s.push("Feature tolerance:     ${geom.fmt_num(r.tolerance_mm)} mm\n")
+    s
+}
+
+/// Maximum chord (sag) error of a circle of `radius` sampled into `segments` chords.
+pub fn chord_deviation(radius: f64, segments: i64) -> f64 {
+    let n = if segments < 3 { 3 } else { segments }
+    radius * (1.0 - std.f64.cos(std.f64.PI / n.to_f64()))
+}

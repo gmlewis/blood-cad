@@ -17,5 +17,6 @@ Package {
         Dep { name: "collision" }
         Dep { name: "motion" }
         Dep { name: "common" }
+        Dep { name: "step_common", allow_ffi: true }
     ]
 }

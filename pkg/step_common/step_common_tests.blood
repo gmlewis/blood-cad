@@ -1,0 +1,158 @@
+namespace step_common
+
+fn sc_close(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 1.0e-9 }
+
+test "placement identity leaves a point unchanged" {
+    let t = geom.Transform.identity()
+    let q = t.apply_point(geom.Vec3 { x: 1.0, y: 2.0, z: 3.0 })
+    assert sc_close(q.x, 1.0) && sc_close(q.y, 2.0) && sc_close(q.z, 3.0)
+}
+
+test "placement compose applies inner then outer" {
+    let inner = geom.Transform.from_translation(1.0, 0.0, 0.0)
+    let outer = geom.Transform.from_rotation_z_deg(90.0)
+    let t = outer.compose(inner)
+    let p = t.apply_point(geom.Vec3.zero())
+    assert sc_close(p.x, 0.0) && sc_close(p.y, 1.0) && sc_close(p.z, 0.0)
+}
+
+test "placement inverse round-trips a point" {
+    let t = geom.Transform.from_euler_deg(10.0, 20.0, 30.0).with_translation(10.0, -2.0, 5.0)
+    let p = geom.Vec3 { x: 3.0, y: 4.0, z: 5.0 }
+    let back = t.inverse().apply_point(t.apply_point(p))
+    assert sc_close(back.x, p.x) && sc_close(back.y, p.y) && sc_close(back.z, p.z)
+}
+
+test "component materializes layers with stable names and bounds" {
+    provide { kernel.Solidcore } {
+        let component = Component.new("test-part", Metadata.new("TEST - 1", "TEST", "test part", "1"))
+            .add_layer(brep.Shape.box(10.0, 20.0, 30.0), "body", geom.Rgb.blue())
+            .translate(100.0, 0.0, 0.0)
+        let nodes = component.nodes()
+        assert nodes.len() == 1
+        assert nodes[0].name == "test-part/body"
+        let (x0, x1, y0, y1, _z0, _z1) = component.bounding_box()
+        assert sc_close(x0, 95.0)
+        assert sc_close(x1, 105.0)
+        assert sc_close(y0, -10.0)
+        assert sc_close(y1, 10.0)
+        assert component.name() == "test-part"
+        assert component.metadata().designation == "TEST - 1"
+    }
+}
+
+test "component rotation composes with translation" {
+    provide { kernel.Solidcore } {
+        let component = Component.new("rot", Metadata.new("ROT"))
+            .add_layer(brep.Shape.box(10.0, 1.0, 1.0), "bar")
+            .translate(1.0, 0.0, 0.0)
+            .rotate_z(90.0)
+        let (x0, x1, y0, y1, _z0, _z1) = component.bounding_box()
+        assert sc_close(x0, -0.5)
+        assert sc_close(x1, 0.5)
+        assert sc_close(y0, 1.0 - 5.0)
+        assert sc_close(y1, 1.0 + 5.0)
+    }
+}
+
+test "component to_step emits one manifold solid per layer" {
+    provide { kernel.Solidcore } {
+        let component = Component.new("two-layer", Metadata.new("TWO"))
+            .add_layer(brep.Shape.box(1.0, 1.0, 1.0), "a")
+            .add_layer(brep.Shape.box(1.0, 1.0, 1.0), "b",
+                geom.Rgb.orange(), geom.Transform.from_translation(0.0, 0.0, 12.0))
+        let step = component.to_step()?
+        assert step.split("MANIFOLD_SOLID_BREP").len() >= 2
+    }
+}
+
+test "metadata summary and documentation include provenance" {
+    let metadata = Metadata.new("ISO 4762 - M4 x 20", "ISO 4762:2004", "socket head cap screw", "M4",
+        Option.Some(20.0), Option.None, "ISO 4762 table")
+    assert metadata.summary() == "ISO 4762 - M4 x 20"
+    let doc = metadata.documentation()
+    assert doc.contains("ISO 4762:2004")
+    assert doc.contains("M4")
+    assert doc.contains("Data source")
+}
+
+test "feature record records modeled approximated and omitted features" {
+    let record = FeatureRecord.new(
+        ["head-chamfer", "blind-hex-socket"],
+        [Approximation.new("socket-band", ApproximationKind.PolylineArc, 0.0011,
+            "circle_segments=64")],
+        [Omission.new("shank-tip-chamfer", "not modeled by this builder")],
+    ).with_tolerance(0.01)
+    assert record.has_modeled("head-chamfer")
+    assert !record.has_modeled("nut-face-chamfer")
+    assert record.has_approximated("socket-band")
+    assert record.omission_reason("shank-tip-chamfer").is_some()
+    assert record.omission_reason("head-chamfer").is_none()
+    let doc = record.documentation()
+    assert doc.contains("head-chamfer")
+    assert doc.contains("PolylineArc")
+    assert doc.contains("shank-tip-chamfer")
+    assert doc.contains("Feature tolerance")
+}
+
+test "component carries the feature record into step documentation" {
+    provide { kernel.Solidcore } {
+        let component = Component.new("feature-part", Metadata.new("FEATURE"),
+            "", Option.Some(FeatureRecord.new(["body"])))
+            .add_layer(brep.Shape.box(1.0, 1.0, 1.0), "body")
+        assert component.features().has_modeled("body")
+        assert component.documentation().contains("Features modeled")
+        let step = component.to_step()?
+        assert step.contains("Features modeled")
+    }
+}
+
+test "chord deviation matches the stated sag formula" {
+    let d = chord_deviation(10.0, 64)
+    let expected = 10.0 * (1.0 - std.f64.cos(std.f64.PI / 64.0))
+    assert std.f64.abs(d - expected) < 1.0e-12
+    assert chord_deviation(10.0, 128) < d
+}
+
+test "component connectors validate and rebase" {
+    let base = Component.new("conn", Metadata.new("CONN"))
+    let bore = common.MateConnector.new("bore")
+        .with_kind(common.MateKind.CylindricalBore)
+        .with_gender(common.MateGender.Female)
+        .with_diameter(5.0)
+        .with_placement(geom.Transform.from_translation(10.0, 0.0, 0.0))
+    match base.clone().with_connector(bore.clone()) {
+        .Ok(next) => {
+            assert next.connectors().len() == 1
+            match next.connector("bore") {
+                .Ok(_) => ()
+                .Err(_) => assert false
+            }
+            match next.clone().rebase_to_connector("bore") {
+                .Ok(_) => ()
+                .Err(_) => assert false
+            }
+            let moved = next.transform_with(geom.Transform.from_translation(5.0, 0.0, 0.0))
+            match moved.connector("bore") {
+                .Ok(c) => assert sc_close(c.placement.trans.x, 15.0)
+                .Err(_) => assert false
+            }
+        }
+        .Err(_) => assert false
+    }
+    let with_one = match base.clone().with_connector(bore.clone()) {
+        .Ok(c) => c
+        .Err(_) => base.clone()
+    }
+    match with_one.with_connector(bore) {
+        .Ok(_) => assert false
+        .Err(e) => assert e.message().contains("duplicate mate connector")
+    }
+    let bad = common.MateConnector.new("bad")
+        .with_kind(common.MateKind.CylindricalBore)
+        .with_gender(common.MateGender.Male)
+    match base.with_connector(bad) {
+        .Ok(_) => assert false
+        .Err(e) => assert e.message().contains("invalid mate connector")
+    }
+}

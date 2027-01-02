@@ -1,0 +1,10 @@
+#!/bin/sh
+# Validate every schemas/*.schema.json contract and its matching .example.json document.
+set -eu
+repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$repo"
+if ! ls schemas/*.schema.json >/dev/null 2>&1; then
+    echo "schema_test: no schemas/*.schema.json files found" >&2
+    exit 1
+fi
+exec blood run "$repo/tools/schema-test" -- schemas/*.schema.json

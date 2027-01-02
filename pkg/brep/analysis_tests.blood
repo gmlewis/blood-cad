@@ -1,0 +1,230 @@
+namespace brep
+
+fn an_close(a: f64, b: f64, tol: f64) -> bool { std.f64.abs(a - b) <= tol }
+
+fn an_top_face_pred(f: FaceInfo) -> bool { f.point.z > 5.0 }
+
+fn an_any_face_pred(f: FaceInfo) -> bool { f.area > 0.0 }
+
+test "cylinder volume and section match hand-computed values" {
+    provide { kernel.Solidcore } {
+        let cyl = Shape.cylinder(10.0, 20.0)
+        match cyl.analysis_volume() {
+            .Ok(v) => assert an_close(v, std.f64.PI * 25.0 * 20.0, 1.0e-3),
+            .Err(_) => assert false
+        }
+        match cyl.analysis_centroid() {
+            .Ok(c) => {
+                assert an_close(c.x, 0.0, 1.0e-6)
+                assert an_close(c.y, 0.0, 1.0e-6)
+                assert an_close(c.z, 0.0, 1.0e-6)
+            }
+            .Err(_) => assert false
+        }
+        match cyl.section_at_local(0.0) {
+            .Ok(s) => {
+                assert an_close(s.z_mm, 0.0, 1.0e-9)
+                assert an_close(s.area_mm2, std.f64.PI * 25.0, 1.0e-3)
+                assert an_close(s.perimeter_mm, 2.0 * std.f64.PI * 5.0, 1.0e-3)
+                assert an_close(s.outer_radius_mm, 5.0, 1.0e-6)
+                assert an_close(s.inner_radius_mm, 0.0, 1.0e-6)
+            }
+            .Err(_) => assert false
+        }
+        match cyl.section_at_local(100.0) {
+            .Ok(_) => assert false
+            .Err(AnalysisError.EmptySection) => ()
+            .Err(_) => assert false
+        }
+    }
+}
+
+test "cylinder section_loops area and point_at match the solid" {
+    provide { kernel.Solidcore } {
+        let cyl = Shape.cylinder(10.0, 20.0)
+        match cyl.section_loops(10.0) {
+            .Ok(s) => {
+                assert s.outer.len() > 8
+                let area = polygon_area_2d(s.outer)
+                assert area <= std.f64.PI * 25.0 + 1.0e-6
+                assert area > std.f64.PI * 4.995 * 4.995 - 0.05
+                let p = s.point_at(geom.Vec2 { x: 0.0, y: 5.0 })
+                assert an_close(p.z, 0.0, 1.0e-6)
+                assert an_close(p.y, 5.0, 1.0e-6)
+            }
+            .Err(_) => assert false
+        }
+        match cyl.section_loops(30.0) {
+            .Ok(_) => assert false
+            .Err(AnalysisError.EmptySection) => ()
+            .Err(_) => assert false
+        }
+    }
+}
+
+fn polygon_area_2d(pts: Vec<geom.Vec2>) -> f64 {
+    let sum = 0.0
+    let n = pts.len()
+    for i in 0..n {
+        let a = pts[i]
+        let b = pts[(i + 1) % n]
+        sum = sum + a.x * b.y - b.x * a.y
+    }
+    std.f64.abs(sum) * 0.5
+}
+
+test "cuboid exposes six planar faces" {
+    provide { kernel.Solidcore } {
+        let design = Design.new("box").add(Shape.box(20.0, 20.0, 20.0).with_name("box"))
+        let faces = design.planar_faces()
+        assert faces.length() == 6
+        for i in 0..faces.faces.len() {
+            let f = faces.faces[i].clone()
+            assert an_close(f.normal.length(), 1.0, 1.0e-9)
+            assert an_close(f.area, 400.0, 1.0e-6)
+            assert an_close(f.u.dot(f.normal), 0.0, 1.0e-9)
+            assert an_close(f.v.dot(f.normal), 0.0, 1.0e-9)
+            assert an_close(f.u.dot(f.v), 0.0, 1.0e-9)
+            assert an_close(f.u.length(), 1.0, 1.0e-9)
+            assert an_close(f.v.length(), 1.0, 1.0e-9)
+            let cross = f.u.cross(f.v)
+            assert an_close(cross.x, f.normal.x, 1.0e-9)
+            assert an_close(cross.y, f.normal.y, 1.0e-9)
+            assert an_close(cross.z, f.normal.z, 1.0e-9)
+        }
+        for dir in [
+            geom.Vec3 { x: 1.0, y: 0.0, z: 0.0 },
+            geom.Vec3 { x: -1.0, y: 0.0, z: 0.0 },
+            geom.Vec3 { x: 0.0, y: 1.0, z: 0.0 },
+            geom.Vec3 { x: 0.0, y: -1.0, z: 0.0 },
+            geom.Vec3 { x: 0.0, y: 0.0, z: 1.0 },
+            geom.Vec3 { x: 0.0, y: 0.0, z: -1.0 },
+        ] {
+            assert faces.aligned_with(dir).length() == 1
+        }
+    }
+}
+
+test "aligned_with selects the top face and sort_by_z orders faces" {
+    provide { kernel.Solidcore } {
+        let design = Design.new("box").add(Shape.box(20.0, 20.0, 20.0).with_name("box"))
+        let faces = design.planar_faces()
+        let top = faces.aligned_with(geom.Vec3.unit_z())
+        assert top.length() == 1
+        let f = top.faces[0].clone()
+        assert an_close(f.normal.z, 1.0, 1.0e-9)
+        assert an_close(f.point.z, 10.0, 1.0e-6)
+        assert an_close(f.area, 400.0, 1.0e-6)
+        assert faces.aligned_with(geom.Vec3 { x: 0.0, y: 0.0, z: 3.0 }).length() == 1
+        let high = faces.sort_by_z()
+        assert an_close(high.faces[0].point.z, -10.0, 1.0e-6)
+        assert an_close(high.faces[5].point.z, 10.0, 1.0e-6)
+        let low = faces.sort_by_z(false)
+        assert an_close(low.faces[0].point.z, 10.0, 1.0e-6)
+        assert an_close(low.faces[5].point.z, -10.0, 1.0e-6)
+        match faces.first_matching(an_top_face_pred) {
+            Option.Some(face) => assert an_close(face.point.z, 10.0, 1.0e-6)
+            Option.None => assert false
+        }
+        match faces.first_matching(an_any_face_pred) {
+            Option.Some(_) => ()
+            Option.None => assert false
+        }
+    }
+}
+
+test "a cylinder exposes its two planar caps" {
+    provide { kernel.Solidcore } {
+        let design = Design.new("cyl").add(Shape.cylinder(6.0, 10.0).with_name("cyl"))
+        let faces = design.planar_faces()
+        assert faces.length() == 2
+        for i in 0..faces.faces.len() {
+            let f = faces.faces[i].clone()
+            assert an_close(f.area, std.f64.PI * 9.0, 1.0e-6)
+            assert an_close(f.normal.x, 0.0, 1.0e-9)
+            assert an_close(f.normal.y, 0.0, 1.0e-9)
+        }
+        let sorted = faces.sort_by_z()
+        assert an_close(sorted.faces[0].point.z, -5.0, 1.0e-6)
+        assert an_close(sorted.faces[1].point.z, 5.0, 1.0e-6)
+        let top_center = sorted.faces[1].center()
+        assert an_close(top_center.x, 0.0, 1.0e-9)
+        assert an_close(top_center.y, 0.0, 1.0e-9)
+        assert an_close(top_center.z, 5.0, 1.0e-9)
+    }
+}
+
+test "surface inventory counts plane and cylinder faces" {
+    provide { kernel.Solidcore } {
+        let box_inv = Shape.box(10.0, 10.0, 10.0).surface_inventory()
+        assert box_inv.plane == 6
+        assert box_inv.cylinder == 0
+        assert box_inv.total() == 6
+        let cyl_inv = Shape.cylinder(10.0, 20.0).surface_inventory()
+        assert cyl_inv.plane == 2
+        assert cyl_inv.cylinder == 1
+        assert cyl_inv.total() == 3
+    }
+}
+
+test "shape bounding box, mesh, and world-z sections" {
+    provide { kernel.Solidcore } {
+        let box = Shape.box(20.0, 10.0, 4.0)
+        let (x0, x1, y0, y1, z0, z1) = box.bounding_box()
+        assert an_close(x0, -10.0, 1.0e-6) && an_close(x1, 10.0, 1.0e-6)
+        assert an_close(y0, -5.0, 1.0e-6) && an_close(y1, 5.0, 1.0e-6)
+        assert an_close(z0, -2.0, 1.0e-6) && an_close(z1, 2.0, 1.0e-6)
+        match box.analysis_mesh() {
+            .Ok(mesh) => {
+                assert mesh.0.len() > 0
+                assert mesh.1.len() > 0
+            }
+            .Err(_) => assert false
+        }
+        let rot_z = geom.Mat3.rotation_z_deg(90.0)
+        match box.section_at_world_z(rot_z, geom.Vec3 { x: 0.0, y: 0.0, z: 1.0 }, 1.0) {
+            .Ok(s) => assert an_close(s.area_mm2, 200.0, 1.0e-3),
+            .Err(_) => assert false
+        }
+        match box.section_at_world_z(
+            geom.Mat3.rotation_x_deg(90.0), geom.Vec3.zero(), 0.0,
+        ) {
+            .Ok(_) => assert false
+            .Err(AnalysisError.UnsupportedTransform { .. }) => ()
+            .Err(_) => assert false
+        }
+    }
+}
+
+test "profile on face and cut_on_face build kernel booleans" {
+    provide { kernel.Solidcore } {
+        let base = Shape.box(40.0, 30.0, 10.0).with_name("block")
+        let faces = Design.new("block").add(base.clone()).planar_faces()
+        let top = faces.aligned_with(geom.Vec3.unit_z()).faces[0].clone()
+        let center2d = top.local_xy(top.center())
+        let profile = sketch.Profile2D.circle(8.0)
+        let boss = profile_on_face(
+            profile, top, 5.0, false, 0.0, center2d, "boss",
+            geom.Rgb.orange(),
+        )
+        assert an_close(boss.placement.trans.z, 5.0, 1.0e-6)
+        let design = Design.new("boss").add(base.clone()).add(boss)
+        let v = design.total_volume_mm3()?
+        assert an_close(v, 40.0 * 30.0 * 10.0 + std.f64.PI * 16.0 * 5.0, 1.0)
+        let cut = cut_on_face(
+            base.clone(), profile, top, 10.0, "hole", 0.5,
+            center2d, geom.Rgb.gray(),
+        )
+        let cut_design = Design.new("hole").add(cut)
+        let expected = 40.0 * 30.0 * 10.0 - std.f64.PI * 16.0 * 10.0
+        let cv = cut_design.total_volume_mm3()?
+        let blind = cut_on_face(
+            base.clone(), profile, top, 6.0, "blind", 0.5,
+            center2d, geom.Rgb.gray(),
+        )
+        let blind_design = Design.new("blind").add(blind)
+        let bv = blind_design.total_volume_mm3()?
+        assert an_close(bv, 40.0 * 30.0 * 10.0 - std.f64.PI * 16.0 * 6.0, 1.0)
+        assert an_close(cv, expected, 1.0)
+    }
+}

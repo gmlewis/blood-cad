@@ -1,0 +1,64 @@
+namespace step_common
+
+/// Metadata identifies a component instance and records where its dimensions came from.
+pub struct Metadata {
+    pub designation: str
+    pub standard: str
+    pub family: str
+    pub size: str
+    pub length_mm: Option<f64>
+    pub material: Option<str>
+    pub source: str
+}
+
+/// Build a metadata record. Empty fields are allowed.
+pub fn Metadata.new(
+    move designation: str, move standard: str = "", move family: str = "", move size: str = "",
+    length_mm: Option<f64> = Option.None, move material: Option<str> = Option.None,
+    move source: str = "",
+) -> Metadata {
+    Metadata {
+        designation
+        standard
+        family
+        size
+        length_mm
+        material
+        source
+    }
+}
+
+/// Return a copy with a material label.
+pub fn Metadata.with_material(move m: Metadata, move material: str) -> Metadata {
+    Metadata { material: Option.Some(material), ..m }
+}
+
+/// One-line description used in component names and documentation.
+pub fn Metadata.summary(m: Metadata) -> str {
+    if m.designation != "" {
+        m.designation.clone()
+    } else if m.family != "" && m.size != "" {
+        "${m.family} ${m.size}"
+    } else if m.family != "" {
+        m.family.clone()
+    } else {
+        m.standard.clone()
+    }
+}
+
+/// Multi-line provenance block for a STEP file header.
+pub fn Metadata.documentation(m: Metadata) -> str {
+    let s = "Component:  ${m.designation}\nStandard:   ${m.standard}\nFamily:     ${m.family}\nSize:       ${m.size}\n"
+    match m.length_mm {
+        Option.Some(l) => s.push("Length:     ${geom.fmt_num(l)} mm\n")
+        Option.None => ()
+    }
+    match m.material {
+        Option.Some(mat) => s.push("Material:   ${mat}\n")
+        Option.None => ()
+    }
+    if m.source != "" {
+        s.push("Data source: ${m.source}\n")
+    }
+    s
+}

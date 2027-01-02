@@ -1,0 +1,64 @@
+namespace schema_test
+
+fn example_path_for(schema_path: str, stem: str) -> str {
+    let last = schema_path.split("/")
+    let dir = if last.len() > 1 {
+        let prefix = ""
+        let i = 1u64
+        while i < last.len() {
+            prefix.push(last[i - 1])
+            prefix.push("/")
+            i = i + 1
+        }
+        prefix
+    } else {
+        ""
+    }
+    "${dir}${stem}.example.json"
+}
+
+/// Validate `schemas/*.schema.json` contracts and examples: `schema-test <schema> [<schema>...]`.
+pub fn main() -> u8 needs { std.sys.Host } {
+    let args = std.os.args()
+    let failures: Vec<str> = []
+    let schema_count = 0u64
+    for i in 0..args.len() {
+        let schema_path = args[i].clone()
+        if schema_path.starts_with("-") {
+            if schema_path == "--help" || schema_path == "-h" {
+                std.sys.Stdio.write_out(
+                    "usage: schema-test <schema.schema.json> [...]\n",
+                ) ?? ()
+                return 0
+            }
+            std.sys.Stdio.eprintln("error: unknown option '${schema_path}'")
+            return 2
+        }
+        schema_count = schema_count + 1
+        let parts = schema_path.split("/")
+        let file = if parts.len() > 0 { parts[parts.len() - 1].clone() } else { schema_path.clone() }
+        let stem = if file.len() > 12 { file[0..file.len() - 12].clone() } else { file.clone() }
+        let example_path = example_path_for(schema_path, stem)
+        let problems = check_schema_paths(schema_path, example_path)
+        for j in 0..problems.len() {
+            failures.push(problems[j].clone())
+        }
+    }
+    if schema_count == 0 {
+        failures.push("schema_test: no schemas/*.schema.json files found")
+    }
+    if failures.len() == 0 {
+        std.sys.Stdio.write_out(
+            "OK: ${schema_count} schema contract(s) validated\n",
+        ) ?? ()
+        0
+    } else {
+        for i in 0..failures.len() {
+            std.sys.Stdio.write_out("FAIL: ${failures[i]}\n") ?? ()
+        }
+        std.sys.Stdio.eprintln(
+            "schema_test: ${failures.len()} problem(s)",
+        )
+        1
+    }
+}

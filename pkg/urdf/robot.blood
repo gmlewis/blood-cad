@@ -206,36 +206,55 @@ pub fn Robot.attach_fixed(
     out.add_joint(Joint.fixed(joint_name, parent, child_name).with_origin(origin))
 }
 
-/// Add `child` link and connect it to `parent` with a revolute joint (`limit`, `origin`,
-/// `axis`).
-pub fn Robot.attach_revolute(
-    move r: Robot, move parent: str, move joint_name: str, move child: Link, limit: JointLimit,
-    origin: Origin, axis: geom.Vec3,
+/// Append `<joint_name>_trans` (`Transmission.simple` driving `<joint_name>_motor`) when
+/// `reduction` is positive.
+pub fn Robot.with_optional_transmission(
+    move r: Robot, move joint_name: str, reduction: f64,
 ) -> Robot {
-    let child_name = child.name.clone()
-    let out = r.add_link(child)
-    out.add_joint(Joint.revolute(joint_name, parent, child_name, limit).with_origin(origin).with_axis(axis))
+    if reduction > 0.0 {
+        let trans_name = "${joint_name}_trans"
+        let motor_name = "${joint_name}_motor"
+        r.add_transmission(Transmission.simple(trans_name, joint_name, motor_name, reduction))
+    } else {
+        r
+    }
 }
 
-/// Add `child` link and connect it to `parent` with a continuous joint (`origin`, `axis`).
-pub fn Robot.attach_continuous(
-    move r: Robot, move parent: str, move joint_name: str, move child: Link, origin: Origin,
-    axis: geom.Vec3,
+/// Add `child` link and connect it to `parent` with a revolute joint (`limit`, `origin`,
+/// `axis`); a positive `reduction` also adds a `Transmission.simple` named
+/// `<joint_name>_trans` driving `<joint_name>_motor`.
+pub fn Robot.attach_revolute(
+    move r: Robot, move parent: str, move joint_name: str, move child: Link, limit: JointLimit,
+    origin: Origin, axis: geom.Vec3, reduction: f64 = 0.0,
 ) -> Robot {
     let child_name = child.name.clone()
     let out = r.add_link(child)
-    out.add_joint(Joint.continuous(joint_name, parent, child_name).with_origin(origin).with_axis(axis))
+    out.add_joint(Joint.revolute(joint_name.clone(), parent, child_name, limit).with_origin(origin).with_axis(axis))
+        .with_optional_transmission(joint_name, reduction)
+}
+
+/// Add `child` link and connect it to `parent` with a continuous joint (`origin`, `axis`);
+/// a positive `reduction` also adds a `Transmission.simple`.
+pub fn Robot.attach_continuous(
+    move r: Robot, move parent: str, move joint_name: str, move child: Link, origin: Origin,
+    axis: geom.Vec3, reduction: f64 = 0.0,
+) -> Robot {
+    let child_name = child.name.clone()
+    let out = r.add_link(child)
+    out.add_joint(Joint.continuous(joint_name.clone(), parent, child_name).with_origin(origin).with_axis(axis))
+        .with_optional_transmission(joint_name, reduction)
 }
 
 /// Add `child` link and connect it to `parent` with a prismatic joint (`limit`, `origin`,
-/// `axis`).
+/// `axis`); a positive `reduction` also adds a `Transmission.simple`.
 pub fn Robot.attach_prismatic(
     move r: Robot, move parent: str, move joint_name: str, move child: Link, limit: JointLimit,
-    origin: Origin, axis: geom.Vec3,
+    origin: Origin, axis: geom.Vec3, reduction: f64 = 0.0,
 ) -> Robot {
     let child_name = child.name.clone()
     let out = r.add_link(child)
-    out.add_joint(Joint.prismatic(joint_name, parent, child_name, limit).with_origin(origin).with_axis(axis))
+    out.add_joint(Joint.prismatic(joint_name.clone(), parent, child_name, limit).with_origin(origin).with_axis(axis))
+        .with_optional_transmission(joint_name, reduction)
 }
 
 /// The unique link that is not the child of any joint, or `None` when there are zero or

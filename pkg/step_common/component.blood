@@ -1,0 +1,387 @@
+namespace step_common
+
+/// One solid body of a component in the component's local frame (mm/degrees).
+pub struct ComponentLayer {
+    pub shape: brep.Shape
+    pub name: str
+    pub color: geom.Rgb
+    pub placement: geom.Transform
+}
+
+/// A named, metadata-bearing collection of placed solid layers in a local millimeter frame.
+/// Components are immutable values: `translate`, `rotate_x`, and friends return a new
+/// component.
+pub struct Component {
+    pub name: str
+    pub metadata: Metadata
+    pub layers: Vec<ComponentLayer>
+    pub description: str
+    pub features: FeatureRecord
+    pub connectors: Vec<common.MateConnector>
+    pub motions: Map<str, motion.MotionClip>
+}
+
+/// Empty component with a name and metadata.
+pub fn Component.new(
+    move name: str, move metadata: Metadata, move description: str = "",
+    features: Option<FeatureRecord> = Option.None,
+) -> Component {
+    let record = match features {
+        Option.Some(f) => f.clone()
+        Option.None => FeatureRecord.empty()
+    }
+    Component {
+        name
+        metadata
+        layers: []
+        description
+        features: record
+        connectors: []
+        motions: Map.new<str, motion.MotionClip>()
+    }
+}
+
+/// Append one solid body; layers are evaluated in the order they were added.
+pub fn Component.add_layer(
+    move c: Component, move shape: brep.Shape, move name: str = "",
+    color: geom.Rgb = geom.Rgb.orange(), placement: geom.Transform = geom.Transform.identity(),
+) -> Component {
+    let layer_name = if name == "" {
+        "${c.name}/layer-${c.layers.len()}"
+    } else {
+        "${c.name}/${name}"
+    }
+    let layers = c.layers
+    layers.push(ComponentLayer { shape, name: layer_name, color, placement })
+    Component { layers, ..c }
+}
+
+/// Append every layer in `layers`.
+pub fn Component.add_layers(move c: Component, move layers: Vec<ComponentLayer>) -> Component {
+    let out = c.layers
+    for layer in move layers {
+        out.push(layer)
+    }
+    Component { layers: out, ..c }
+}
+
+pub fn Component.name(c: Component) -> str { c.name.clone() }
+
+pub fn Component.metadata(c: Component) -> Metadata { c.metadata.clone() }
+
+pub fn Component.description(c: Component) -> str { c.description.clone() }
+
+pub fn Component.features(c: Component) -> FeatureRecord { c.features.clone() }
+
+pub fn Component.with_features(move c: Component, move features: FeatureRecord) -> Component {
+    Component { features, ..c }
+}
+
+/// Copy of the component layers in local coordinates.
+pub fn Component.layers(c: Component) -> Vec<ComponentLayer> {
+    let out: Vec<ComponentLayer> = []
+    for i in 0..c.layers.len() {
+        out.push(c.layers[i].clone())
+    }
+    out
+}
+
+/// Register a named mate connector; rejects invalid connectors and duplicate names.
+pub fn Component.with_connector(
+    move c: Component, move connector: common.MateConnector,
+) -> Result<Component, common.MateError> {
+    match connector.validate() {
+        .Ok(_) => ()
+        .Err(e) => return .Err(e)
+    }
+    for i in 0..c.connectors.len() {
+        if c.connectors[i].name == connector.name {
+            return .Err(common.MateError.DuplicateConnector { name: connector.name.clone() })
+        }
+    }
+    let connectors = c.connectors
+    connectors.push(connector)
+    .Ok(Component { connectors, ..c })
+}
+
+/// Register several connectors, rejecting the first invalid or duplicate name.
+pub fn Component.with_connectors(
+    move c: Component, move connectors: Vec<common.MateConnector>,
+) -> Result<Component, common.MateError> {
+    let out = c
+    for connector in move connectors {
+        match out.with_connector(connector) {
+            .Ok(next) => out = next
+            .Err(e) => return .Err(e)
+        }
+    }
+    .Ok(out)
+}
+
+/// Register a connector the caller has already validated.
+pub fn Component.with_connector_unchecked(
+    move c: Component, move connector: common.MateConnector,
+) -> Component {
+    match c.with_connector(move connector) {
+        .Ok(next) => next
+        .Err(e) => {
+            assert false
+            c
+        }
+    }
+}
+
+/// Copy of the component's mate connectors.
+pub fn Component.connectors(c: Component) -> Vec<common.MateConnector> {
+    let out: Vec<common.MateConnector> = []
+    for i in 0..c.connectors.len() {
+        out.push(c.connectors[i].clone())
+    }
+    out
+}
+
+/// Look up a connector by name.
+pub fn Component.connector(c: Component, name: str) -> Result<common.MateConnector, common.MateError> {
+    for connector in c.connectors {
+        if connector.name == name {
+            return .Ok(connector.clone())
+        }
+    }
+    .Err(common.MateError.UnknownConnector { name: name.clone() })
+}
+
+/// Connector transformed by `parent`, for snapping against an already placed component.
+pub fn Component.connector_placed(
+    c: Component, name: str, parent: geom.Transform,
+) -> Result<common.MateConnector, common.MateError> {
+    match c.connector(name) {
+        .Ok(connector) => .Ok(connector.transformed(parent))
+        .Err(e) => .Err(e)
+    }
+}
+
+fn layer_rebased(move layer: ComponentLayer, inv: geom.Transform) -> ComponentLayer {
+    ComponentLayer { placement: inv.compose(layer.placement), ..layer }
+}
+
+/// Apply the inverse of a named connector's placement to every layer and connector,
+/// making that connector frame the component origin.
+pub fn Component.rebase_to_connector(
+    move c: Component, name: str,
+) -> Result<Component, common.MateError> {
+    let connector = match c.connector(name) {
+        .Ok(conn) => conn
+        .Err(e) => return .Err(e)
+    }
+    let inv = connector.placement.inverse()
+    let layers: Vec<ComponentLayer> = []
+    for i in 0..c.layers.len() {
+        layers.push(layer_rebased(c.layers[i].clone(), inv))
+    }
+    let connectors: Vec<common.MateConnector> = []
+    for i in 0..c.connectors.len() {
+        connectors.push(c.connectors[i].clone().transformed(inv))
+    }
+    .Ok(Component { layers, connectors, ..c })
+}
+
+/// Attach one kinematic `MotionClip`, replacing any existing clip with the same name.
+pub fn Component.with_motion(move c: Component, move clip: motion.MotionClip) -> Component {
+    let motions = c.motions.clone()
+    motions.insert(clip.name(), clip)
+    Component { motions, ..c }
+}
+
+/// Attach every `MotionClip` in `clips`, replacing matching names.
+pub fn Component.with_motions(move c: Component, move clips: Vec<motion.MotionClip>) -> Component {
+    let motions = c.motions.clone()
+    for clip in move clips {
+        motions.insert(clip.name(), clip)
+    }
+    Component { motions, ..c }
+}
+
+/// Shallow copy of the attached motion clips keyed by canonical name.
+pub fn Component.motions(c: Component) -> Map<str, motion.MotionClip> {
+    let out = Map.new<str, motion.MotionClip>()
+    let keys = c.motions.keys_view()
+    for i in 0..keys.len() {
+        let name = keys[i].clone()
+        match c.motions.get_cloned(name.clone()) {
+            Option.Some(clip) => out.insert(name, clip)
+            Option.None => ()
+        }
+    }
+    out
+}
+
+/// Serialize all attached motion clips to `gmlewis/step/motions@1` JSON.
+pub fn Component.motions_json(c: Component) -> str {
+    let clips: Vec<motion.MotionClip> = []
+    let keys = c.motions.keys_view()
+    for i in 0..keys.len() {
+        let name = keys[i].clone()
+        match c.motions.get_cloned(name) {
+            Option.Some(clip) => clips.push(clip)
+            Option.None => ()
+        }
+    }
+    motion.motions_to_json(c.name, clips)
+}
+
+pub fn Component.with_name(move c: Component, move name: str) -> Component {
+    Component { name, ..c }
+}
+
+pub fn Component.with_metadata(move c: Component, move metadata: Metadata) -> Component {
+    Component { metadata, ..c }
+}
+
+pub fn Component.with_description(move c: Component, move description: str) -> Component {
+    Component { description, ..c }
+}
+
+/// Move the whole component by `(x, y, z)` millimeters in its parent frame.
+pub fn Component.translate(move c: Component, x: f64 = 0.0, y: f64 = 0.0, z: f64 = 0.0) -> Component {
+    c.transform_with(geom.Transform.from_translation(x, y, z))
+}
+
+/// Rotate the component about its local +X axis by `angle` degrees.
+pub fn Component.rotate_x(move c: Component, angle: f64) -> Component {
+    c.transform_with(geom.Transform.from_rotation_x_deg(angle))
+}
+
+/// Rotate the component about its local +Y axis by `angle` degrees.
+pub fn Component.rotate_y(move c: Component, angle: f64) -> Component {
+    c.transform_with(geom.Transform.from_rotation_y_deg(angle))
+}
+
+/// Rotate the component about its local +Z axis by `angle` degrees.
+pub fn Component.rotate_z(move c: Component, angle: f64) -> Component {
+    c.transform_with(geom.Transform.from_rotation_z_deg(angle))
+}
+
+/// Prepend `outer` to every layer placement and connector frame.
+pub fn Component.transform_with(move c: Component, outer: geom.Transform) -> Component {
+    let layers: Vec<ComponentLayer> = []
+    for i in 0..c.layers.len() {
+        let layer = c.layers[i].clone()
+        layers.push(ComponentLayer { placement: outer.compose(layer.placement), ..layer })
+    }
+    let connectors: Vec<common.MateConnector> = []
+    for i in 0..c.connectors.len() {
+        connectors.push(c.connectors[i].clone().transformed(outer))
+    }
+    Component { layers, connectors, ..c }
+}
+
+fn placed_layer_node(move layer: ComponentLayer, parent: geom.Transform) -> brep.SceneNode {
+    let combined = parent.compose(layer.placement)
+    layer.shape.with_name(layer.name).with_color(layer.color).with_placement(combined)
+}
+
+/// Materialize the component in its own local frame.
+pub fn Component.nodes(c: Component) -> Vec<brep.SceneNode> {
+    c.nodes_under(geom.Transform.identity())
+}
+
+/// Materialize the component with `parent` applied to every layer.
+pub fn Component.nodes_under(c: Component, parent: geom.Transform) -> Vec<brep.SceneNode> {
+    let out: Vec<brep.SceneNode> = []
+    for i in 0..c.layers.len() {
+        out.push(placed_layer_node(c.layers[i].clone(), parent))
+    }
+    out
+}
+
+/// World-axis-aligned bounds of the materialized component in its local frame as
+/// `(x_min, x_max, y_min, y_max, z_min, z_max)`; returns zeros if the kernel refuses.
+pub fn Component.bounding_box(
+    c: Component,
+) -> (f64, f64, f64, f64, f64, f64) needs { kernel.Solidcore } {
+    let nodes = c.nodes()
+    if nodes.len() == 0 {
+        return (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    }
+    let x0 = 1.0e300
+    let x1 = -1.0e300
+    let y0 = 1.0e300
+    let y1 = -1.0e300
+    let z0 = 1.0e300
+    let z1 = -1.0e300
+    for i in 0..nodes.len() {
+        let node = nodes[i].clone()
+        let b: Option<(f64, f64, f64, f64, f64, f64)> = try {
+            let (a0, a1, b0, b1, c0, c1) = node.bounding_box()?
+            Option.Some((a0, a1, b0, b1, c0, c1))
+        } catch {
+            kernel.Error { .. } => Option.None
+        }
+        match b {
+            Option.Some(bounds) => {
+                if bounds.0 < x0 { x0 = bounds.0 }
+                if bounds.1 > x1 { x1 = bounds.1 }
+                if bounds.2 < y0 { y0 = bounds.2 }
+                if bounds.3 > y1 { y1 = bounds.3 }
+                if bounds.4 < z0 { z0 = bounds.4 }
+                if bounds.5 > z1 { z1 = bounds.5 }
+            }
+            Option.None => ()
+        }
+    }
+    (x0, x1, y0, y1, z0, z1)
+}
+
+/// Bounding-box extent `(dx, dy, dz)`.
+pub fn Component.size(c: Component) -> geom.Vec3 needs { kernel.Solidcore } {
+    let (x0, x1, y0, y1, z0, z1) = c.bounding_box()
+    geom.Vec3 { x: x1 - x0, y: y1 - y0, z: z1 - z0 }
+}
+
+/// Metadata plus any family description and feature record, suitable for a STEP header.
+pub fn Component.documentation(c: Component) -> str {
+    let s = c.metadata.documentation()
+    if c.description != "" {
+        s.push("Notes:      ${c.description}\n")
+    }
+    s.push(c.features.documentation())
+    s
+}
+
+/// Materialize the component as a `brep.Design`.
+pub fn Component.to_design(
+    c: Component, name: Option<str> = Option.None, documentation: Option<str> = Option.None,
+) -> brep.Design {
+    let design_name = match name {
+        Option.Some(n) => n.clone()
+        Option.None => c.name.clone()
+    }
+    let extra_doc = match documentation {
+        Option.Some(d) => d.clone()
+        Option.None => ""
+    }
+    let doc = if extra_doc == "" {
+        c.documentation()
+    } else {
+        "${extra_doc}\n${c.documentation()}"
+    }
+    brep.Design.new(design_name)
+        .with_description(doc)
+        .add_all(c.nodes())
+}
+
+/// Render the component as flat STEP text. Pass `checked = true` to refuse designs with
+/// error diagnostics.
+pub fn Component.to_step(
+    c: Component, checked: bool = false,
+) -> str needs { kernel.Solidcore } fails { kernel.Error } {
+    let design = c.to_design()
+    if checked && design.has_errors() {
+        let message = match design.first_error() {
+            Option.Some(diag) => diag.message.clone()
+            Option.None => "design has errors"
+        }
+        fail kernel.Error.new(message)
+    }
+    design.to_step_text()?
+}

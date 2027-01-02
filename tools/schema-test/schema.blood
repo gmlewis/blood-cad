@@ -1,0 +1,517 @@
+namespace schema_test
+
+fn sv_matches_type(value: JsonValue, wanted: str) -> bool {
+    match wanted {
+        "object" => value is JsonValue.Object { .. }
+        "array" => value is JsonValue.Array { .. }
+        "string" => value is JsonValue.String { .. }
+        "number" => value is JsonValue.Number { .. }
+        "integer" => match value {
+            JsonValue.Number { value: n } => n == std.f64.floor(n) && std.f64.is_finite(n)
+            _ => false
+        }
+        "boolean" => value is JsonValue.Bool { .. }
+        "null" => value is JsonValue.Null
+        _ => false
+    }
+}
+
+fn sv_as_string(value: JsonValue) -> Option<str> {
+    match value {
+        JsonValue.String { value: s } => Option.Some(s.clone())
+        _ => Option.None
+    }
+}
+
+fn sv_as_array(value: JsonValue) -> Option<Vec<JsonValue>> {
+    match value {
+        JsonValue.Array { items } => Option.Some(items.clone())
+        _ => Option.None
+    }
+}
+
+fn sv_as_object(value: JsonValue) -> Option<Vec<(str, JsonValue)>> {
+    match value {
+        JsonValue.Object { entries } => Option.Some(entries.clone())
+        _ => Option.None
+    }
+}
+
+fn sv_append(out: Vec<str>, items: Vec<str>) -> Vec<str> {
+    let result = out.clone()
+    for i in 0..items.len() {
+        result.push(items[i].clone())
+    }
+    result
+}
+
+/// Validate one JSON value against one schema node, collecting human-readable problems.
+pub fn validate_value(value: JsonValue, schema: JsonValue, path: str) -> Vec<str> {
+    let problems: Vec<str> = []
+    let smap = match sv_as_object(schema) {
+        Option.Some(entries) => entries
+        Option.None => {
+            problems.push("${path}: schema node is not an object")
+            return problems
+        }
+    }
+    let schema_obj = JsonValue.Object { entries: smap.clone() }
+    match obj_get(schema_obj, "oneOf") {
+        Option.Some(one_of) => match sv_as_array(one_of) {
+            Option.Some(branches) => {
+                let matches: u64 = 0
+                for i in 0..branches.len() {
+                    let probe = validate_value(value, branches[i].clone(), path)
+                    if probe.is_empty() {
+                        matches = matches + 1u64
+                    }
+                }
+                if matches != 1u64 {
+                    problems.push(
+                        "${path}: expected exactly one matching variant of ${branches.len().to_f64()}, got ${json_type_name(value)} ${json_stringify(value)}",
+                    )
+                    return problems
+                }
+            }
+            Option.None => ()
+        }
+        Option.None => ()
+    }
+    match obj_get(schema_obj, "const") {
+        Option.Some(expected) => {
+            if !json_equal(value, expected) {
+                problems.push(
+                    "${path}: expected the constant ${json_stringify(expected)}, got ${json_stringify(value)}",
+                )
+            }
+        }
+        Option.None => ()
+    }
+    match obj_get(schema_obj, "type") {
+        Option.Some(type_value) => match sv_as_string(type_value) {
+            Option.Some(wanted) => {
+                if !sv_matches_type(value, wanted) {
+                    problems.push(
+                        "${path}: expected type ${wanted}, got ${json_type_name(value)} (${json_stringify(value)})",
+                    )
+                    return problems
+                }
+            }
+            Option.None => match sv_as_array(type_value) {
+                Option.Some(wanted_list) => {
+                    let ok = false
+                    for i in 0..wanted_list.len() {
+                        match sv_as_string(wanted_list[i].clone()) {
+                            Option.Some(wanted) =>
+                                if sv_matches_type(value, wanted) {
+                                    ok = true
+                                }
+                            Option.None => ()
+                        }
+                    }
+                    if !ok {
+                        problems.push(
+                            "${path}: expected one of the listed types, got ${json_type_name(value)}",
+                        )
+                        return problems
+                    }
+                }
+                Option.None => ()
+            }
+        }
+        Option.None => ()
+    }
+    match value {
+        JsonValue.Object { entries } => {
+            match obj_get(schema_obj, "required") {
+                Option.Some(required) => match sv_as_array(required) {
+                    Option.Some(reqs) => {
+                        for i in 0..reqs.len() {
+                            match sv_as_string(reqs[i].clone()) {
+                                Option.Some(key) => {
+                                    if obj_get(value, key).is_none() {
+                                        problems.push("${path}: missing required key '${key}'")
+                                    }
+                                }
+                                Option.None => ()
+                            }
+                        }
+                    }
+                    Option.None => ()
+                }
+                Option.None => ()
+            }
+            let props: Option<Vec<(str, JsonValue)>> = match obj_get(schema_obj, "properties") {
+                Option.Some(properties) => sv_as_object(properties)
+                Option.None => Option.None
+            }
+            let additional = obj_get(schema_obj, "additionalProperties")
+            for i in 0..entries.len() {
+                let key = entries[i].0.clone()
+                let item = entries[i].1.clone()
+                let prop_schema: Option<JsonValue> = match props {
+                    Option.Some(property_entries) =>
+                        obj_get(JsonValue.Object { entries: property_entries.clone() }, key)
+                    Option.None => Option.None
+                }
+                match prop_schema {
+                    Option.Some(ps) => {
+                        problems = sv_append(
+                            problems, validate_value(item, ps, "${path}.${key}"),
+                        )
+                    }
+                    Option.None => match additional {
+                        Option.Some(extra) => match extra {
+                            JsonValue.Bool { value: false } =>
+                                problems.push("${path}: unexpected key '${key}'")
+                            JsonValue.Object { .. } => {
+                                problems = sv_append(
+                                    problems,
+                                    validate_value(item, extra, "${path}.${key}"),
+                                )
+                            }
+                            _ => ()
+                        }
+                        Option.None => ()
+                    }
+                }
+            }
+        }
+        JsonValue.Array { items } => {
+            match obj_get(schema_obj, "minItems") {
+                Option.Some(JsonValue.Number { value: min_items }) => {
+                    if items.len().to_f64() < min_items {
+                        problems.push(
+                            "${path}: expected at least ${geom.fmt_num(min_items)} items, got ${items.len().to_f64()}",
+                        )
+                    }
+                }
+                _ => ()
+            }
+            match obj_get(schema_obj, "maxItems") {
+                Option.Some(JsonValue.Number { value: max_items }) => {
+                    if items.len().to_f64() > max_items {
+                        problems.push(
+                            "${path}: expected at most ${geom.fmt_num(max_items)} items, got ${items.len().to_f64()}",
+                        )
+                    }
+                }
+                _ => ()
+            }
+            match obj_get(schema_obj, "items") {
+                Option.Some(item_schema) => {
+                    for i in 0..items.len() {
+                        problems = sv_append(
+                            problems,
+                            validate_value(items[i].clone(), item_schema, "${path}[${i}]"),
+                        )
+                    }
+                }
+                Option.None => ()
+            }
+        }
+        JsonValue.Number { value: n } => {
+            match obj_get(schema_obj, "minimum") {
+                Option.Some(JsonValue.Number { value: minimum }) => {
+                    if n < minimum {
+                        problems.push(
+                            "${path}: ${geom.fmt_num(n)} is below the minimum ${geom.fmt_num(minimum)}",
+                        )
+                    }
+                }
+                _ => ()
+            }
+        }
+        _ => ()
+    }
+    match obj_get(schema_obj, "enum") {
+        Option.Some(values) => match sv_as_array(values) {
+            Option.Some(allowed) => {
+                let found = false
+                for i in 0..allowed.len() {
+                    if json_equal(value, allowed[i].clone()) {
+                        found = true
+                    }
+                }
+                if !found {
+                    problems.push(
+                        "${path}: ${json_stringify(value)} is not one of the allowed values",
+                    )
+                }
+            }
+            Option.None => ()
+        }
+        Option.None => ()
+    }
+    problems
+}
+
+fn has_problem(problems: Vec<str>, needle: str) -> bool {
+    for i in 0..problems.len() {
+        if problems[i].contains(needle) {
+            return true
+        }
+    }
+    false
+}
+
+/// Check one schema and its matching example document. Returns failure messages.
+pub fn check_schema(stem: str, schema_text: str, example_text: str) -> Vec<str> {
+    let failures: Vec<str> = []
+    let schema = match parse_json(schema_text.clone()) {
+        .Ok(v) => v
+        .Err(e) => {
+            failures.push("${stem}: invalid schema JSON: ${e.message}")
+            return failures
+        }
+    }
+    match sv_as_object(schema) {
+        Option.Some(_) => ()
+        Option.None => {
+            failures.push("${stem}: schema is not an object")
+            return failures
+        }
+    }
+    match obj_get(schema, "$$schema") {
+        Option.Some(v) => match sv_as_string(v) {
+            Option.Some(actual) => {
+                if actual != "https://json-schema.org/draft/2020-12/schema" {
+                    failures.push("${stem}: $$schema must be https://json-schema.org/draft/2020-12/schema, got ${actual}")
+                }
+            }
+            Option.None => failures.push("${stem}: $$schema must be a string")
+        }
+        Option.None => failures.push("${stem}: missing $$schema")
+    }
+    match obj_get(schema, "$$id") {
+        Option.Some(v) => match sv_as_string(v) {
+            Option.Some(id) => if !id.starts_with("https://") {
+                failures.push("${stem}: $$id must start with https://")
+            }
+            Option.None => failures.push("${stem}: $$id must be a string")
+        }
+        Option.None => failures.push("${stem}: missing $$id")
+    }
+    match obj_get(schema, "title") {
+        Option.Some(JsonValue.String { value: title }) => if title == "" {
+            failures.push("${stem}: title must not be empty")
+        }
+        _ => failures.push("${stem}: missing title")
+    }
+    match obj_get(schema, "description") {
+        Option.Some(JsonValue.String { value: description }) => if description == "" {
+            failures.push("${stem}: description must not be empty")
+        }
+        _ => failures.push("${stem}: missing description")
+    }
+    let required_keys: Vec<JsonValue> = match obj_get(schema, "required") {
+        Option.Some(v) => match sv_as_array(v) {
+            Option.Some(items) => items
+            Option.None => {
+                failures.push("${stem}: required must be an array")
+                []
+            }
+        }
+        Option.None => {
+            failures.push("${stem}: missing required")
+            []
+        }
+    }
+    if required_keys.len() == 0 {
+        failures.push("${stem}: required must not be empty")
+    } else {
+        match sv_as_string(required_keys[0].clone()) {
+            Option.Some(first) => if first != "schema" {
+                failures.push("${stem}: required[0] must be 'schema'")
+            }
+            Option.None => failures.push("${stem}: required[0] must be a string")
+        }
+    }
+    let properties_opt = obj_get(schema, "properties")
+    let properties_entries: Vec<(str, JsonValue)> = match properties_opt.clone() {
+        Option.Some(v) => match sv_as_object(v) {
+            Option.Some(entries) => entries
+            Option.None => {
+                failures.push("${stem}: properties must be an object")
+                []
+            }
+        }
+        Option.None => {
+            failures.push("${stem}: missing properties")
+            []
+        }
+    }
+    let properties_obj = JsonValue.Object { entries: properties_entries.clone() }
+    for i in 0..required_keys.len() {
+        match sv_as_string(required_keys[i].clone()) {
+            Option.Some(req_key) => {
+                if obj_get(properties_obj, req_key).is_none() {
+                    failures.push("${stem}: required key '${req_key}' has no property schema")
+                }
+            }
+            Option.None => failures.push("${stem}: required entries must be strings")
+        }
+    }
+    let schema_tag = match obj_get(properties_obj, "schema") {
+        Option.Some(schema_property) => match sv_as_object(schema_property) {
+            Option.Some(property_entries) => {
+                let pobj = JsonValue.Object { entries: property_entries }
+                match obj_get(pobj, "const") {
+                    Option.Some(const_value) => match sv_as_string(const_value) {
+                        Option.Some(tag) => tag
+                        Option.None => {
+                            failures.push("${stem}: schema.const must be a string")
+                            ""
+                        }
+                    }
+                    Option.None => {
+                        failures.push("${stem}: schema property must have const")
+                        ""
+                    }
+                }
+            }
+            Option.None => {
+                failures.push("${stem}: schema property must be an object")
+                ""
+            }
+        }
+        Option.None => {
+            failures.push("${stem}: properties has no schema entry")
+            ""
+        }
+    }
+    if schema_tag != "" && !schema_tag.starts_with("gmlewis/cad/") &&
+        !schema_tag.starts_with("gmlewis/step/") {
+        failures.push(
+            "${stem}: schema tag '${schema_tag}' must start with gmlewis/cad/ or gmlewis/step/",
+        )
+    }
+    let example = match parse_json(example_text.clone()) {
+        .Ok(v) => v
+        .Err(e) => {
+            failures.push("${stem}: invalid example JSON: ${e.message}")
+            return failures
+        }
+    }
+    let problems = validate_value(example, schema, stem)
+    for i in 0..problems.len() {
+        failures.push("${stem}: example: ${problems[i]}")
+    }
+    let example_keys = obj_keys(example)
+    if example_keys.len() == 0 {
+        failures.push("${stem}: example is not an object")
+    } else {
+        if example_keys[0] != "schema" {
+            failures.push("${stem}: example first key must be 'schema'")
+        }
+        match obj_get(example, "schema") {
+            Option.Some(schema_value) => match sv_as_string(schema_value) {
+                Option.Some(tag) => if tag != schema_tag {
+                    failures.push("${stem}: example schema '${tag}' does not match '${schema_tag}'")
+                }
+                Option.None => failures.push("${stem}: example schema must be a string")
+            }
+            Option.None => failures.push("${stem}: example missing schema key")
+        }
+        for i in 0..example_keys.len() {
+            if obj_get(properties_obj, example_keys[i].clone()).is_none() {
+                failures.push("${stem}: unexpected example key '${example_keys[i]}'")
+            }
+        }
+    }
+    if required_keys.len() > 0 {
+        match sv_as_string(required_keys[0].clone()) {
+            Option.Some(first) => {
+                let broken = obj_without(example, first)
+                let broken_problems = validate_value(broken, schema, stem)
+                if broken_problems.len() == 0 {
+                    failures.push("${stem}: validator did not reject a missing '${first}'")
+                }
+            }
+            Option.None => ()
+        }
+    }
+    let wrong_const = obj_set(example, "schema", JsonValue.String { value: "wrong" })
+    let const_problems = validate_value(wrong_const, schema, stem)
+    if const_problems.len() == 0 {
+        failures.push("${stem}: validator did not reject a wrong schema tag")
+    }
+    let string_prop: Option<str> = Option.None
+    for i in 0..properties_entries.len() {
+        let key = properties_entries[i].0.clone()
+        if string_prop.is_none() && key != "schema" {
+            match sv_as_object(properties_entries[i].1.clone()) {
+                Option.Some(prop_entries) => {
+                    let pobj = JsonValue.Object { entries: prop_entries }
+                    match obj_get(pobj, "type") {
+                        Option.Some(JsonValue.String { value: "string" }) => {
+                            match obj_get(example, key) {
+                                Option.Some(JsonValue.String { .. }) =>
+                                    string_prop = Option.Some(key)
+                                _ => ()
+                            }
+                        }
+                        _ => ()
+                    }
+                }
+                Option.None => ()
+            }
+        }
+    }
+    match string_prop {
+        Option.Some(key) => {
+            let broken = obj_set(example, key, JsonValue.Number { value: 123.0 })
+            let broken_problems = validate_value(broken, schema, stem)
+            if broken_problems.len() == 0 {
+                failures.push("${stem}: validator did not reject a wrong type for '${key}'")
+            }
+        }
+        Option.None => ()
+    }
+    match obj_get(schema, "additionalProperties") {
+        Option.Some(JsonValue.Bool { value: false }) => {
+            let broken = obj_set(
+                example, "unexpected", JsonValue.Bool { value: true },
+            )
+            let broken_problems = validate_value(broken, schema, stem)
+            if !has_problem(broken_problems, "unexpected key 'unexpected'") {
+                failures.push("${stem}: validator did not reject an unexpected key")
+            }
+        }
+        _ => ()
+    }
+    failures
+}
+
+fn read_text_opt(path: str) -> Option<str> needs { std.sys.Fs } {
+    try {
+        Option.Some(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => Option.None
+    }
+}
+
+/// Validate a schema/example pair read from the given file paths.
+pub fn check_schema_paths(
+    schema_path: str, example_path: str,
+) -> Vec<str> needs { std.sys.Fs } {
+    let errors: Vec<str> = []
+    let schema_read = match read_text_opt(schema_path) {
+        Option.Some(t) => t
+        Option.None => {
+            errors.push("${schema_path}: cannot read schema")
+            return errors
+        }
+    }
+    let example_read = match read_text_opt(example_path) {
+        Option.Some(t) => t
+        Option.None => {
+            errors.push("${example_path}: missing example document")
+            return errors
+        }
+    }
+    let parts = schema_path.split("/")
+    let file = if parts.len() > 0 { parts[parts.len() - 1].clone() } else { schema_path.clone() }
+    let stem = if file.len() > 12 { file[0..file.len() - 12].clone() } else { file.clone() }
+    check_schema(stem, schema_read, example_read)
+}

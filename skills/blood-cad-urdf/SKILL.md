@@ -54,8 +54,12 @@ let robot = urdf.Robot.new("demo")
 - **Diagnostics**: `robot.diagnostics() -> Vec<Diagnostic>`, `robot.has_errors()`.
   Structural problems are `Error`; mass/inertia problems are `Warning`. `Diagnostic.severity(d)`,
   `Diagnostic.message(d)`, `Diagnostic.msg(d)`.
-- **XML**: `robot.to_urdf_xml()` / `to_string()`.
-- **MJCF**: `robot.to_mjcf_string(include_floor)`.
+- **XML**: `robot.to_urdf_xml()` / `to_string()`; checked export `to_urdf_file_checked()`
+  (fails `UrdfError` on the first error diagnostic).
+- **MJCF**: `robot.to_mjcf_string()` (legacy defaults) and
+  `robot.to_mjcf_with_options(MjcfOptions.default().with_include_floor(false)...)`;
+  `Robot.attach_revolute/continuous/prismatic` accept an optional trailing `reduction` that
+  adds a `Transmission.simple` named `<joint_name>_trans`.
 
 ## `cad.Component` assemblies
 

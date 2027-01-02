@@ -283,14 +283,44 @@ test "shared mate snap axis follows shaft-into-bore and plane-face conventions" 
     assert std.f64.abs(offset_axis.z - 1.0) < 1.0e-9
 }
 
+test "to_robot package name selects mesh visuals and VisualMode" {
+    let comp = cu_two_link_arm()
+    let primitives = comp.to_robot_with_mode(VisualMode.Primitives)
+    match primitives.get_link("base") {
+        Option.Some(link) => match link.visuals[0].geometry {
+            urdf.Geometry.Mesh { .. } => assert false
+            _ => ()
+        }
+        Option.None => assert false
+    }
+    let meshed = comp.to_robot_with_mode(VisualMode.MeshPackage { package: "testbot" })
+    match meshed.get_link("base") {
+        Option.Some(link) => match link.visuals[0].geometry {
+            urdf.Geometry.Mesh { filename, .. } =>
+                assert filename == "package://testbot/meshes/base.gltf"
+            _ => assert false
+        }
+        Option.None => assert false
+    }
+    let aliased = comp.to_robot(Option.Some("testbot"))
+    match aliased.get_link("arm") {
+        Option.Some(link) => match link.visuals[0].geometry {
+            urdf.Geometry.Mesh { filename, .. } =>
+                assert filename == "package://testbot/meshes/arm.gltf"
+            _ => assert false
+        }
+        Option.None => assert false
+    }
+}
+
 test "from_scene_node tessellation inertia matches analytic box and cylinder" {
     provide { kernel.Solidcore } {
         let density = geom.Density.aluminum_6061()
-        let box = BodyPart.from_scene_node("box", brep.Shape.box(40.0, 30.0, 20.0).with_name("box"), density)?
+        let box = BodyPart.from_scene_node(brep.Shape.box(40.0, 30.0, 20.0).with_name("box"), density)
         let analytic = BodyPart.box_mm("box", 40.0, 30.0, 20.0)
         assert std.f64.abs(box.inertial.mass - analytic.inertial.mass) / analytic.inertial.mass < 1.0e-3
         assert std.f64.abs(box.inertial.inertia.ixx - analytic.inertial.inertia.ixx) / analytic.inertial.inertia.ixx < 1.0e-2
-        let cyl = BodyPart.from_scene_node("cyl", brep.Shape.cylinder(20.0, 10.0).with_name("cyl"), density)?
+        let cyl = BodyPart.from_scene_node(brep.Shape.cylinder(20.0, 10.0).with_name("cyl"), density)
         let ref_cyl = BodyPart.cylinder_mm("cyl", 20.0, 10.0)
         assert std.f64.abs(cyl.inertial.mass - ref_cyl.inertial.mass) / ref_cyl.inertial.mass < 1.0e-3
     }

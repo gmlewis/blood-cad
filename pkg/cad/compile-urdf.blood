@@ -1,5 +1,22 @@
 namespace cad
 
+/// How a compiled link's visuals are represented.
+@derive(Show, Eq)
+pub enum VisualMode {
+    /// One primitive visual per body, matching its analytical collision.
+    Primitives
+    /// One mesh visual per link, referencing `package://<package>/meshes/<link>.gltf`.
+    MeshPackage { package: str }
+}
+
+/// Build the robot with the requested visual representation.
+pub fn Component.to_robot_with_mode(c: Component, mode: VisualMode) -> urdf.Robot {
+    match mode {
+        VisualMode.Primitives => c.to_robot()
+        VisualMode.MeshPackage { package } => c.to_robot_with_meshes(package)
+    }
+}
+
 /// Replaces the component's own collision primitives with one exact rolling cylinder (axis
 /// local Z, oriented by the millimeter/degree pose). Use for wheels and tires so simulators
 /// get a true cylinder instead of a bounding box; attached child bodies keep their own

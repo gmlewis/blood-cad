@@ -1,0 +1,84 @@
+namespace sketch
+
+fn sp_close(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 1.0e-6 }
+
+test "bolt_circle honors the start angle" {
+    let pts = bolt_circle(4, 10.0, 45.0)
+    assert sp_close(pts[0].x, 7.0710678118654755)
+    assert sp_close(pts[0].y, 7.0710678118654755)
+    assert sp_close(std.f64.sqrt(pts[0].x * pts[0].x + pts[0].y * pts[0].y), 10.0)
+}
+
+test "centered_circle matches circle" {
+    let a = Profile2D.centered_circle(10.0).outer.polyline(8)
+    let b = Profile2D.circle(10.0).outer.polyline(8)
+    assert a.len() == b.len()
+    for i in 0..a.len() {
+        assert sp_close(a[i].x, b[i].x)
+        assert sp_close(a[i].y, b[i].y)
+        assert sp_close(std.f64.sqrt(a[i].x * a[i].x + a[i].y * a[i].y), 5.0)
+    }
+}
+
+test "with_holes_at and with_bolt_circle add one loop per location" {
+    let locs = bolt_circle(6, 15.0)
+    let plate = Profile2D.centered_circle(40.0)
+        .with_bolt_circle(0.0, 0.0, 6, 15.0, 3.0, 0.0)
+    assert plate.holes.len() == 6
+    for i in 0..plate.holes.len() {
+        let pts = plate.holes[i].polyline(12)
+        let sx = 0.0
+        let sy = 0.0
+        for p in pts {
+            sx += p.x
+            sy += p.y
+        }
+        let d = pts.len().to_f64()
+        assert sp_close(sx / d, locs[i].x)
+        assert sp_close(sy / d, locs[i].y)
+    }
+    let locs2: Vec<geom.Vec2> = [geom.Vec2 { x: 0.0, y: 0.0 }, geom.Vec2 { x: 10.0, y: 0.0 }]
+    let two = Profile2D.new(Loop2.centered_rect(40.0, 40.0)).with_holes_at(locs2, 4.0, Fit.Nominal)
+    assert two.holes.len() == 2
+}
+
+test "with_grid_of_holes adds cols*rows loops" {
+    let plate = Profile2D.new(Loop2.rect(100.0, 60.0))
+        .with_grid_of_holes(3, 2, 20.0, 15.0, 4.0, geom.Vec2.zero(), Fit.Nominal)
+    assert plate.holes.len() == 6
+}
+
+test "PointPattern2D ring, rect, grid, line, and combinators" {
+    let r = PointPattern2D.ring(4, 20.0, 0.0, 0.0, 0.0)
+    assert r.length() == 4
+    assert sp_close(r.points[0].x, 10.0)
+    assert sp_close(r.points[0].y, 0.0)
+    assert sp_close(r.points[1].x, 0.0)
+    assert sp_close(r.points[1].y, 10.0)
+    let rc = PointPattern2D.rect(32.0, 32.0, 0.0, 0.0)
+    assert rc.length() == 4
+    assert sp_close(rc.points[0].x, 16.0)
+    assert sp_close(rc.points[0].y, -16.0)
+    let g = PointPattern2D.grid(3, 2, 10.0, 8.0, 0.0, 0.0)
+    assert g.length() == 6
+    assert sp_close(g.points[0].x, -10.0)
+    assert sp_close(g.points[0].y, -4.0)
+    let ln = PointPattern2D.line(3, 15.0, 0.0, 0.0, 0.0)
+    assert ln.length() == 3
+    assert sp_close(ln.points[0].x, -15.0)
+    assert sp_close(ln.points[1].x, 0.0)
+    assert sp_close(ln.points[2].x, 15.0)
+    let shifted = r.translate(5.0, -3.0)
+    assert sp_close(shifted.points[0].x, 15.0)
+    assert sp_close(shifted.points[0].y, -3.0)
+    assert r.combine(rc).length() == 8
+}
+
+test "extruded profile normalizes outer and hole winding" {
+    let cw_outer = Loop2.centered_rect(20.0, 20.0).reversed()
+    let ccw_hole = Loop2.circle(geom.Vec2.zero(), 3.0)
+    let profile = Profile2D.new(cw_outer).add_hole(ccw_hole).normalized()
+    assert profile.outer.signed_area() > 0.0
+    assert profile.holes[0].signed_area() < 0.0
+    assert sp_close(profile.area(), 400.0 - std.f64.PI * 9.0)
+}

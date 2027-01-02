@@ -1,0 +1,83 @@
+namespace schema_test
+
+fn st_parse(move text: str) -> JsonValue {
+    match parse_json(text) {
+        .Ok(v) => v
+        .Err(e) => {
+            dbg(e.message)
+            JsonValue.Null
+        }
+    }
+}
+
+test "parse_json parses objects arrays strings numbers booleans and null" {
+    let v = st_parse("{\"a\": [1, 2.5, -3e2], \"b\": \"x\\n\\u00e9\", \"c\": true, \"d\": null}")
+    assert json_type_name(v) == "object"
+    let keys = obj_keys(v)
+    assert keys.len() == 4
+    assert keys[0] == "a"
+    match obj_get(v, "b") {
+        Option.Some(JsonValue.String { value }) => assert value == "x\né"
+        _ => assert false
+    }
+    match obj_get(v, "d") {
+        Option.Some(JsonValue.Null) => ()
+        _ => assert false
+    }
+    match parse_json("{bad") {
+        .Ok(_) => assert false
+        .Err(_) => ()
+    }
+}
+
+fn st_schema_min() -> str {
+    "{\"$$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"$$id\":\"https://github.com/gmlewis/cad/schemas/t.schema.json\",\"title\":\"t\",\"description\":\"d\",\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"schema\",\"name\"],\"properties\":{\"schema\":{\"type\":\"string\",\"const\":\"gmlewis/cad/t@1\"},\"name\":{\"type\":\"string\"},\"kind\":{\"enum\":[\"a\",\"b\"]}}}"
+}
+
+test "validate_value accepts valid instances and rejects violations" {
+    let schema = st_parse(st_schema_min())
+    let good = st_parse("{\"schema\":\"gmlewis/cad/t@1\",\"name\":\"x\",\"kind\":\"a\"}")
+    assert validate_value(good, schema, "t").len() == 0
+    let missing = st_parse("{\"schema\":\"gmlewis/cad/t@1\"}")
+    let missing_problems = validate_value(missing, schema, "t")
+    assert has_problem(missing_problems, "missing required key 'name'")
+    let wrong_type = st_parse("{\"schema\":\"gmlewis/cad/t@1\",\"name\":123}")
+    let type_problems = validate_value(wrong_type, schema, "t")
+    assert has_problem(type_problems, "expected type string")
+    let extra = st_parse("{\"schema\":\"gmlewis/cad/t@1\",\"name\":\"x\",\"extra\":1}")
+    let extra_problems = validate_value(extra, schema, "t")
+    assert has_problem(extra_problems, "unexpected key 'extra'")
+    let bad_const = st_parse("{\"schema\":\"wrong\",\"name\":\"x\"}")
+    let const_problems = validate_value(bad_const, schema, "t")
+    assert has_problem(const_problems, "expected the constant")
+    let bad_enum = st_parse("{\"schema\":\"gmlewis/cad/t@1\",\"name\":\"x\",\"kind\":\"c\"}")
+    let enum_problems = validate_value(bad_enum, schema, "t")
+    assert has_problem(enum_problems, "not one of the allowed values")
+}
+
+test "check_schema validates metadata and example contract" {
+    let example = "{\"schema\":\"gmlewis/cad/t@1\",\"name\":\"x\"}"
+    assert check_schema("t", st_schema_min(), example).len() == 0
+    let bad_first = "{\"name\":\"x\",\"schema\":\"gmlewis/cad/t@1\"}"
+    let problems = check_schema("t", st_schema_min(), bad_first)
+    assert has_problem(problems, "first key must be 'schema'")
+    let bad_schema = "{\"$$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"$$id\":\"http://x\",\"title\":\"t\",\"description\":\"d\",\"required\":[\"name\"],\"properties\":{\"name\":{\"type\":\"string\"}}}"
+    let schema_problems = check_schema("t", bad_schema, example)
+    assert has_problem(schema_problems, "required[0] must be 'schema'")
+    assert has_problem(schema_problems, "$$id must start with https://")
+}
+
+test "repository schemas validate" {
+    provide { std.sys.Host } {
+        let schemas: Vec<str> = [
+            "schemas/dimensions", "schemas/inspect", "schemas/mesh-provenance",
+            "schemas/motions", "schemas/provenance", "schemas/rl-policy", "schemas/rl-task",
+        ]
+        for stem in schemas {
+            let schema_path = "${stem}.schema.json"
+            let example_path = "${stem}.example.json"
+            let problems = check_schema_paths(schema_path, example_path)
+            assert problems.len() == 0
+        }
+    }
+}

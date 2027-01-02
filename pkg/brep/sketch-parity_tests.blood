@@ -1,0 +1,35 @@
+namespace brep
+
+fn spt_close(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 1.0e-6 }
+
+test "sketch2d translate and rotate move the profile" {
+    provide { kernel.Solidcore } {
+        let moved = sketch.Sketch2D.rect(20.0, 10.0).translate(10.0, 5.0)
+        let box = sketch_extrude_on(moved.clone(), geom.Plane.XY, 1.0, false).bounds()?
+        assert spt_close(box.min.x, 0.0)
+        assert spt_close(box.max.x, 20.0)
+        assert spt_close(box.min.y, 0.0)
+        assert spt_close(box.max.y, 10.0)
+        let rotated = moved.rotate_deg(90.0)
+        let rbox = sketch_extrude_on(rotated, geom.Plane.XY, 1.0, false).bounds()?
+        assert spt_close(rbox.min.x, -10.0)
+        assert spt_close(rbox.max.x, 0.0)
+        assert spt_close(rbox.min.y, 0.0)
+        assert spt_close(rbox.max.y, 20.0)
+    }
+}
+
+test "extruded plate with a fitted hole has an inner cap bound" {
+    provide { kernel.Solidcore } {
+        let plate = sketch.Loop2.centered_rect(40.0, 20.0)
+        let hole = sketch.Profile2D.hole_with_fit(10.0, sketch.Fit.Free)
+        let profile = sketch.Profile2D.new(plate).add_hole(hole).normalized()
+        let shape = Shape.extruded(profile, geom.Plane.XY, 5.0)
+        let volume = shape.analysis_volume()?
+        let expected = (40.0 * 20.0 - std.f64.PI * 5.25 * 5.25) * 5.0
+        assert std.f64.abs(volume - expected) < 0.05
+        let design = Design.new("fitted-plate").add(shape.with_name("plate"))
+        let step = design.to_step_text()?
+        assert step.contains("CLOSED_SHELL")
+    }
+}

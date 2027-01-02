@@ -1,0 +1,370 @@
+namespace cad
+
+// Bridge between the S17 `step_common.Component` model and CAD bodies/components, ported
+// from `gmlewis/cad/step-bridge.mbt`. Placements are `geom.Transform` (mm/degrees) and
+// layers hold kernel `brep.Shape` geometry.
+
+fn bridge_layer_leaf_name(name: str) -> str {
+    let parts = name.split("/")
+    if parts.len() > 0 {
+        parts[parts.len() - 1].clone()
+    } else {
+        name.clone()
+    }
+}
+
+fn bridge_join_comma(items: Vec<str>) -> str {
+    let s = ""
+    for i in 0..items.len() {
+        if i > 0 {
+            s.push(",")
+        }
+        s.push(items[i])
+    }
+    s
+}
+
+fn bridge_vec_contains(items: Vec<str>, target: str) -> bool {
+    for i in 0..items.len() {
+        if items[i] == target {
+            return true
+        }
+    }
+    false
+}
+
+/// Mesh-tight bounding box `(x0, x1, y0, y1, z0, z1)` in the node's placed frame.
+fn bridge_tight_placed_bounds(
+    placed: brep.SceneNode,
+) -> (f64, f64, f64, f64, f64, f64) needs { kernel.Solidcore } {
+    let mesh_opt: Option<brep.Mesh> = try {
+        Option.Some(placed.tessellate(0.2)?)
+    } catch {
+        kernel.Error { .. } => Option.None
+    }
+    match mesh_opt {
+        Option.Some(mesh) => {
+            let vc = mesh.vertex_count()
+            if vc > 0 {
+                let v0 = mesh.vertex(0)
+                let x0 = v0.x
+                let x1 = v0.x
+                let y0 = v0.y
+                let y1 = v0.y
+                let z0 = v0.z
+                let z1 = v0.z
+                for i in 0..vc {
+                    let v = mesh.vertex(i)
+                    if v.x < x0 { x0 = v.x }
+                    if v.x > x1 { x1 = v.x }
+                    if v.y < y0 { y0 = v.y }
+                    if v.y > y1 { y1 = v.y }
+                    if v.z < z0 { z0 = v.z }
+                    if v.z > z1 { z1 = v.z }
+                }
+                return (x0, x1, y0, y1, z0, z1)
+            }
+        }
+        Option.None => ()
+    }
+    let bb: Option<(f64, f64, f64, f64, f64, f64)> = try {
+        let (a0, a1, b0, b1, c0, c1) = placed.bounding_box()?
+        Option.Some((a0, a1, b0, b1, c0, c1))
+    } catch {
+        kernel.Error { .. } => Option.None
+    }
+    match bb {
+        Option.Some(bounds) => bounds
+        Option.None => (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    }
+}
+
+/// Physical inertial for a placed node from its kernel tessellation, falling back to the
+/// bounding box when the kernel refuses the shape.
+fn bridge_node_inertial(
+    placed: brep.SceneNode, density: geom.Density,
+) -> urdf.Inertial needs { kernel.Solidcore } {
+    let analytic: Option<urdf.Inertial> = match placed.shape.clone() {
+        brep.Shape.Box { size } => Option.Some(
+            urdf.Inertial.from_box_density(size.x / 1000.0, size.y / 1000.0, size.z / 1000.0, density)
+                .transformed_by_mm(placed.placement),
+        )
+        brep.Shape.Cylinder { diameter, height } => Option.Some(
+            urdf.Inertial.from_cylinder_density(diameter / 2000.0, height / 1000.0, density)
+                .transformed_by_mm(placed.placement),
+        )
+        brep.Shape.Sphere { diameter } => Option.Some(
+            urdf.Inertial.from_sphere_density(diameter / 2000.0, density)
+                .transformed_by_mm(placed.placement),
+        )
+        brep.Shape.Cone { base_diameter, top_diameter, height } => Option.Some(
+            urdf.Inertial.from_cone_frustum_density(
+                base_diameter / 2000.0, top_diameter / 2000.0, height / 1000.0, density,
+            ).transformed_by_mm(placed.placement),
+        )
+        _ => Option.None
+    }
+    match analytic {
+        Option.Some(inertial) => return inertial
+        Option.None => ()
+    }
+    let mesh_opt: Option<brep.Mesh> = try {
+        Option.Some(placed.tessellate(0.2)?)
+    } catch {
+        kernel.Error { .. } => Option.None
+    }
+    match mesh_opt {
+        Option.Some(mesh) => {
+            let tris: Vec<(geom.Vec3, geom.Vec3, geom.Vec3)> = []
+            let tc = mesh.triangle_count()
+            for k in 0..tc {
+                let a = mesh.vertex(mesh.indices[k * 3].to_u64())
+                let b = mesh.vertex(mesh.indices[k * 3 + 1].to_u64())
+                let c = mesh.vertex(mesh.indices[k * 3 + 2].to_u64())
+                tris.push((a, b, c))
+            }
+            if tris.len() > 0 {
+                let inertial = urdf.Inertial.from_triangles_mm_density(tris, density)
+                if inertial.mass > 1.0e-9 && inertial.inertia.ixx >= 0.0 &&
+                    inertial.inertia.iyy >= 0.0 && inertial.inertia.izz >= 0.0 {
+                    return inertial
+                }
+            }
+        }
+        Option.None => ()
+    }
+    let (x0, x1, y0, y1, z0, z1) = bridge_tight_placed_bounds(placed)
+    let sx = if x1 - x0 > 1.0e-3 { x1 - x0 } else { 1.0 }
+    let sy = if y1 - y0 > 1.0e-3 { y1 - y0 } else { 1.0 }
+    let sz = if z1 - z0 > 1.0e-3 { z1 - z0 } else { 1.0 }
+    let origin = urdf.Origin.at_mm((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5)
+    urdf.Inertial.from_box_density_at(sx / 1000.0, sy / 1000.0, sz / 1000.0, density, origin)
+}
+
+fn bridge_body_part_from_placed_node(
+    move placed: brep.SceneNode, density: geom.Density, part: Option<PartMeta>,
+) -> BodyPart needs { kernel.Solidcore } {
+    let (x0, x1, y0, y1, z0, z1) = bridge_tight_placed_bounds(placed)
+    let sx = if x1 - x0 > 1.0e-3 { x1 - x0 } else { 1.0 }
+    let sy = if y1 - y0 > 1.0e-3 { y1 - y0 } else { 1.0 }
+    let sz = if z1 - z0 > 1.0e-3 { z1 - z0 } else { 1.0 }
+    let origin = urdf.Origin.at_mm((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5)
+    let inertial = bridge_node_inertial(placed, density)
+    let collision = urdf.Collision.new(urdf.Geometry.box_mm(sx, sy, sz))
+        .with_name(placed.name.clone())
+        .with_origin(origin)
+    let body = BodyPart.custom(
+        placed.name.clone(), move placed, inertial, [collision], density,
+    )
+    match part {
+        Option.Some(p) => body.with_part(p.clone())
+        Option.None => body
+    }
+}
+
+/// Build one `BodyPart` from an already placed scene node, computing tight bounds, a box
+/// collision primitive, and mass properties from the kernel-tessellated solid.
+pub fn BodyPart.from_scene_node(
+    move node: brep.SceneNode, density: geom.Density = geom.Density.steel_mild(),
+    part: Option<PartMeta> = Option.None,
+) -> BodyPart needs { kernel.Solidcore } {
+    bridge_body_part_from_placed_node(node, density, part)
+}
+
+fn bridge_placed_layer_node(
+    move layer: step_common.ComponentLayer,
+) -> brep.SceneNode {
+    let e = layer.placement.to_euler_deg()
+    let combined = geom.Transform.from_euler_deg(e.x, e.y, e.z)
+        .with_translation(layer.placement.trans.x, layer.placement.trans.y, layer.placement.trans.z)
+    layer.shape.with_name(layer.name).with_color(layer.color).with_placement(combined)
+}
+
+/// Convert one STEP component into CAD bodies. Each layer becomes a `BodyPart` placed by the
+/// millimeter/degree offset. The first body receives `part`; multi-layer components share a
+/// `part_group` so they count once in the bill of materials.
+pub fn BodyPart.from_step_component(
+    step_comp: step_common.Component, density: geom.Density = geom.Density.steel_mild(),
+    part: Option<PartMeta> = Option.None, x_mm: f64 = 0.0, y_mm: f64 = 0.0, z_mm: f64 = 0.0,
+    rx_deg: f64 = 0.0, ry_deg: f64 = 0.0, rz_deg: f64 = 0.0,
+) -> Vec<BodyPart> needs { kernel.Solidcore } {
+    let xform = geom.Transform.from_euler_deg(rx_deg, ry_deg, rz_deg)
+        .with_translation(x_mm, y_mm, z_mm)
+    let nodes = step_comp.nodes()
+    let group: Option<str> = if nodes.len() > 1 { Option.Some(step_comp.name()) } else { Option.None }
+    let bodies: Vec<BodyPart> = []
+    if nodes.len() > 0 {
+        let placed0 = nodes[0].clone().transform(xform)
+        let body0 = bridge_body_part_from_placed_node(placed0, density, part)
+        match group {
+            Option.Some(g) => bodies.push(body0.with_part_group(g.clone()))
+            Option.None => bodies.push(body0)
+        }
+        for i in 1..nodes.len() {
+            let placed = nodes[i].clone().transform(xform)
+            let body = bridge_body_part_from_placed_node(placed, density, Option.None)
+            match group {
+                Option.Some(g) => bodies.push(body.with_part_group(g.clone()))
+                Option.None => bodies.push(body)
+            }
+        }
+    }
+    bodies
+}
+
+fn bridge_add_step_connectors(
+    move comp: Component, step_comp: step_common.Component, connector_prefix: str,
+    only_prefix: Option<str>,
+) -> Component {
+    let out = comp
+    let connectors = step_comp.connectors()
+    for i in 0..connectors.len() {
+        let connector = connectors[i].clone()
+        let keep = match only_prefix {
+            Option.Some(prefix) => {
+                let dashed = "${prefix}-"
+                connector.name == prefix || connector.name.starts_with(dashed)
+            }
+            Option.None => true
+        }
+        if !keep {
+            continue
+        }
+        let name = "${connector_prefix}${connector.name}"
+        if out.mates.contains(name.clone()) {
+            continue
+        }
+        out = out.add_mate(common.MateConnector { name, ..connector })
+    }
+    out
+}
+
+/// Convert a STEP component into a CAD `Component`, inheriting description, metadata as design
+/// parameters, modeled features, and mate connectors.
+pub fn Component.from_step_component(
+    move name: str, step_comp: step_common.Component,
+    density: geom.Density = geom.Density.steel_mild(), part: Option<PartMeta> = Option.None,
+    connector_prefix: str = "", include_connectors: bool = true, x_mm: f64 = 0.0,
+    y_mm: f64 = 0.0, z_mm: f64 = 0.0, rx_deg: f64 = 0.0, ry_deg: f64 = 0.0, rz_deg: f64 = 0.0,
+) -> Component needs { kernel.Solidcore } {
+    let meta = step_comp.metadata()
+    let features = step_comp.features()
+    let comp = Component.new(name)
+        .with_description(step_comp.description())
+        .with_param("designation", meta.designation)
+        .with_param("standard", meta.standard)
+        .with_param("family", meta.family)
+        .with_param("size", meta.size)
+        .with_param("features_modeled", bridge_join_comma(features.modeled))
+    let comp = comp.add_bodies(
+        BodyPart.from_step_component(
+            step_comp, density, Option.None, x_mm, y_mm, z_mm, rx_deg, ry_deg, rz_deg,
+        ),
+    )
+    let comp = if include_connectors {
+        bridge_add_step_connectors(comp, step_comp, connector_prefix, Option.None)
+    } else {
+        comp
+    }
+    match part {
+        Option.Some(p) => comp.with_part(p.clone())
+        Option.None => comp
+    }
+}
+
+/// Names of a multi-layer STEP component's layers, in model order.
+pub fn step_component_layer_names(step_comp: step_common.Component) -> Vec<str> {
+    let out: Vec<str> = []
+    let layers = step_comp.layers()
+    for i in 0..layers.len() {
+        out.push(layers[i].name.clone())
+    }
+    out
+}
+
+fn component_from_step_layers_matching(
+    move name: str, step_comp: step_common.Component, wanted: Vec<str>, move layer_label: str,
+    connector_prefix_filter: Option<str>, density: geom.Density, part: Option<PartMeta>,
+    connector_prefix: str, include_connectors: bool, apply_placement: bool, x_mm: f64,
+    y_mm: f64, z_mm: f64, rx_deg: f64, ry_deg: f64, rz_deg: f64,
+) -> Component needs { kernel.Solidcore } {
+    let xform = geom.Transform.from_euler_deg(rx_deg, ry_deg, rz_deg)
+        .with_translation(x_mm, y_mm, z_mm)
+    let comp = Component.new(name).with_description(step_comp.description())
+    let layers = step_comp.layers()
+    let selected: Vec<u64> = []
+    for i in 0..layers.len() {
+        let layer_name = layers[i].name.clone()
+        let leaf = bridge_layer_leaf_name(layer_name)
+        if bridge_vec_contains(wanted, layer_name) || bridge_vec_contains(wanted, leaf) {
+            selected.push(i)
+        }
+    }
+    if selected.len() > 0 {
+        let layer0 = layers[selected[0]].clone()
+        let source0 = if apply_placement {
+            bridge_placed_layer_node(layer0)
+        } else {
+            layer0.shape.with_name(layer0.name).with_color(layer0.color)
+        }
+        comp = comp.add_body(
+            bridge_body_part_from_placed_node(source0.transform(xform), density, part),
+        )
+        for k in 1..selected.len() {
+            let layer = layers[selected[k]].clone()
+            let source = if apply_placement {
+                bridge_placed_layer_node(layer.clone())
+            } else {
+                layer.shape.with_name(layer.name).with_color(layer.color)
+            }
+            comp = comp.add_body(
+                bridge_body_part_from_placed_node(source.transform(xform), density, Option.None),
+            )
+        }
+    }
+    let meta = step_comp.metadata()
+    let comp = comp
+        .with_param("designation", meta.designation)
+        .with_param("layer", layer_label)
+    let comp = if include_connectors {
+        bridge_add_step_connectors(comp, step_comp, connector_prefix, connector_prefix_filter)
+    } else {
+        comp
+    }
+    match part {
+        Option.Some(p) => comp.with_part(p.clone())
+        Option.None => comp
+    }
+}
+
+/// Convert one named layer (full name or leaf) of a multi-layer STEP component into a CAD
+/// `Component`; semantic mate connectors whose names begin with the layer name are propagated.
+pub fn Component.from_step_layer(
+    move name: str, step_comp: step_common.Component, move layer_name: str,
+    density: geom.Density = geom.Density.steel_mild(), part: Option<PartMeta> = Option.None,
+    connector_prefix: str = "", include_connectors: bool = true, apply_placement: bool = true,
+    x_mm: f64 = 0.0, y_mm: f64 = 0.0, z_mm: f64 = 0.0, rx_deg: f64 = 0.0, ry_deg: f64 = 0.0,
+    rz_deg: f64 = 0.0,
+) -> Component needs { kernel.Solidcore } {
+    let wanted: Vec<str> = [layer_name.clone()]
+    component_from_step_layers_matching(
+        name, step_comp, wanted, layer_name.clone(), Option.Some(layer_name), density, part,
+        connector_prefix, include_connectors, apply_placement, x_mm, y_mm, z_mm, rx_deg, ry_deg,
+        rz_deg,
+    )
+}
+
+/// Convert a selected subset of named layers into one rigid CAD `Component`.
+pub fn Component.from_step_layers(
+    move name: str, step_comp: step_common.Component, layer_names: Vec<str>, label: str = "",
+    density: geom.Density = geom.Density.steel_mild(), part: Option<PartMeta> = Option.None,
+    connector_prefix: str = "", include_connectors: bool = false, apply_placement: bool = true,
+    x_mm: f64 = 0.0, y_mm: f64 = 0.0, z_mm: f64 = 0.0, rx_deg: f64 = 0.0, ry_deg: f64 = 0.0,
+    rz_deg: f64 = 0.0,
+) -> Component needs { kernel.Solidcore } {
+    let layer_label = if label == "" { bridge_join_comma(layer_names) } else { label.clone() }
+    component_from_step_layers_matching(
+        name, step_comp, layer_names, layer_label, Option.None, density, part, connector_prefix,
+        include_connectors, apply_placement, x_mm, y_mm, z_mm, rx_deg, ry_deg, rz_deg,
+    )
+}

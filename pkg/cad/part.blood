@@ -747,11 +747,3 @@ pub fn BodyPart.round_plate_with_holes_mm(
     let collision = urdf.Collision.new(urdf.Geometry.cylinder_mm(outer_diam_mm * 0.5, thickness_mm)).with_name(name.clone())
     arc_profile_plate(name, out, thickness_mm, density, collision)
 }
-
-/// Alias of `BodyPart.from_node`: builds a body from a scene node, estimating inertia from the
-/// kernel-tessellated solid.
-pub fn BodyPart.from_scene_node(
-    move name: str, move node: brep.SceneNode, density: geom.Density,
-) -> BodyPart needs { kernel.Solidcore } fails { kernel.Error } {
-    BodyPart.from_node(name, node, density)?
-}

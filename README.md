@@ -202,19 +202,21 @@ pkg/mechanisms/          Ackermann steering, four-bar/five-bar solvers, sweeps, 
 pkg/cad/                 Component, BodyPart, PartMeta, mates, JointSpec, compile, BOM, analysis
 pkg/components/          involute gears, cycloidal disks, 6 gearbox topologies, motors, stages
 pkg/view/                SVG renderer (iso/front/top/right, four-view sheet)
+pkg/step_common/         S17 shared component model (Metadata, FeatureRecord, Component, ComponentLayer)
 pkg/cli/                 cadcli: run_component / run_design command-line runner
 tools/gearbox_studio/    native GPUI gearbox designer + CLI + Blood code generator
 tools/actuator_studio/   native GPUI motorized actuator designer + CLI + Blood code generator
 tools/validate-urdf/     structural URDF validator CLI (`xml_syntax`, `links`, `joints`, `topology`)
 tools/validate-step/     STEP validator CLI (envelope, reals, references, topology, orientation, planarity, OCCT/gmsh)
 tools/step-stats/        parse-only STEP structure introspection (entity/surface counts, point bbox)
+tools/schema-test/       JSON Schema contract + example validator (schemas/*.schema.json)
 package.lock             pins the public gmlewis/blood-gpui GPUI dependency
 examples/                bracket, flange, planetary, robot_arm, tree-repair + run-example.sh
 designs/                 generated Blood design packages and --view artifacts (git-ignored)
 templates/starter/      starter design package (copy via scripts/new-example.sh)
 schemas/                 JSON Schemas + examples (inspect, mesh-provenance, ...)
 skills/                  agent skills: blood-cad, modeling, visualizing, debugging, iterating, urdf
-scripts/                 build-kernel.sh, build-gpui.sh, test-all.sh (fast gate), test-full.sh (CI-only full suite)
+scripts/                 build-kernel.sh, build-gpui.sh, schema-test, test-all.sh (fast gate), test-full.sh (CI-only full suite)
 ```
 
 ## API tour
@@ -398,7 +400,8 @@ template): the output package calls `components` builders and `cadcli.run_compon
 ## Testing
 
 ```sh
-./scripts/test-all.sh     # fast gate: blood check + blood lint + core unit tests (geom, sketch, urdf, view, brep, cad, cli)
+./scripts/test-all.sh     # fast gate: blood check + blood lint + core unit tests (geom, sketch, step_common, urdf, view, brep, cad, cli, tools)
+./scripts/schema-test     # validate schemas/*.schema.json contracts and examples
 ./scripts/test-full.sh    # full suite (CI-only): builds missing kernel/GPUI shims, all tests, CLI contract, examples, studios + GUI binaries, generated designs
 blood test pkg/geom pkg/sketch pkg/urdf pkg/brep pkg/cad pkg/components pkg/view pkg/cli
 blood test pkg/components  # long gear/gearbox/actuator tests (run in scripts/test-full.sh)

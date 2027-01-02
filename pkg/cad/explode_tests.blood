@@ -157,8 +157,9 @@ test "exploded view applies role colors but keeps explicit colors" {
 
 test "trace lines are opt-in and add assembly guides" {
     let comp = ex_explodable(ExplodeSpec.along_mate(20.0, 1))
-    let plain = comp.to_exploded_design(1.0)
-    let traced = comp.to_exploded_design_full(1.0, true, Option.None)
+    let plain = comp.to_exploded_design()
+    let traced = comp.to_exploded_design(1.0, true, Option.None)
+    assert comp.to_exploded_design_full(1.0, true, Option.None).nodes.len() == traced.nodes.len()
     assert plain.nodes.len() == 3
     assert traced.nodes.len() > plain.nodes.len()
     let trace_count = 0u64
