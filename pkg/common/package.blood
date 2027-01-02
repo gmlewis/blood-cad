@@ -1,5 +1,7 @@
 /// `common`: shared mate connector types and placement rules used by `urdf` and `cad`
-/// (millimeters/degrees internally, with meter/radian conversion helpers).
+/// (millimeters/degrees internally, with meter/radian conversion helpers), plus the
+/// `SpecError` validation helpers (`require_positive`, `require_non_negative`,
+/// `require_in_range`, `near`, `length_mm`).
 Package {
     name: "common"
     version: "0.1.0"

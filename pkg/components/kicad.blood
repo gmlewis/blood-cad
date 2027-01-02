@@ -1,0 +1,334 @@
+namespace components
+
+// KiCad position-file import: parse a KiCad `.pos` CSV and build a PCB envelope with mounting
+// holes, connector placements, ports, and mounting hardware. This imports the placement layer
+// (board outline, mounting holes, connectors), not the full STEP B-Rep. The board body is an
+// extruded rectangle with the mounting holes; connector bodies are not modeled.
+
+/// One footprint from a KiCad position file. Positions are in KiCad board coordinates
+/// (millimeters, Y down).
+pub struct KiCadFootprint {
+    pub reference: str
+    pub value: str
+    pub footprint: str
+    pub x_mm: f64
+    pub y_mm: f64
+    pub rotation_deg: f64
+    pub side: str
+}
+
+/// Builds a footprint placement record with the given KiCad position-file values.
+pub fn KiCadFootprint.new(
+    reference: str = "", value: str = "", footprint: str = "", x_mm: f64 = 0.0,
+    y_mm: f64 = 0.0, rotation_deg: f64 = 0.0, side: str = "",
+) -> KiCadFootprint {
+    KiCadFootprint {
+        reference: reference.clone()
+        value: value.clone()
+        footprint: footprint.clone()
+        x_mm
+        y_mm
+        rotation_deg
+        side: side.clone()
+    }
+}
+
+/// Parses a signed decimal number, returning `None` for an empty or invalid field.
+fn parse_kicad_number(text: str) -> Option<f64> {
+    let t = text.replace("\"", "").trim()
+    let n = t.len()
+    if n == 0 {
+        return Option.None
+    }
+    let zero: u32 = '0'
+    let nine: u32 = '9'
+    let minus: u32 = '-'
+    let plus: u32 = '+'
+    let dot: u32 = '.'
+    let i: u64 = 0
+    let sign: f64 = 1.0
+    let first = t.byte(0).to_u32()
+    if first == minus {
+        sign = -1.0
+        i = 1
+    } else if first == plus {
+        i = 1
+    }
+    let value: f64 = 0.0
+    let digits: u64 = 0
+    while i < n {
+        let c = t.byte(i).to_u32()
+        if c >= zero && c <= nine {
+            value = value * 10.0 + (c - zero).to_f64()
+            digits += 1
+            i += 1
+        } else {
+            break
+        }
+    }
+    if i < n && t.byte(i).to_u32() == dot {
+        i += 1
+        let scale = 0.1
+        while i < n {
+            let c = t.byte(i).to_u32()
+            if c >= zero && c <= nine {
+                value = value + (c - zero).to_f64() * scale
+                scale = scale / 10.0
+                digits += 1
+                i += 1
+            } else {
+                break
+            }
+        }
+    }
+    if digits == 0 {
+        return Option.None
+    }
+    Option.Some(sign * value)
+}
+
+fn kicad_fields(line: str) -> Vec<str> {
+    let fields: Vec<str> = []
+    for field in line.split(",") {
+        fields.push(field.replace("\"", "").trim().clone())
+    }
+    fields
+}
+
+/// Parses a KiCad position-file CSV (`Ref,Val,Package,PosX,PosY,Rot,Side`). Malformed lines
+/// and the header are skipped, so a partially edited file still yields the placements it
+/// contains.
+pub fn parse_kicad_pos(text: str) -> Vec<KiCadFootprint> {
+    let out: Vec<KiCadFootprint> = []
+    for raw_line in text.split("\n") {
+        let line = raw_line.trim()
+        if line.len() == 0 {
+            continue
+        }
+        let fields = kicad_fields(line)
+        if fields.len() < 7 {
+            continue
+        }
+        if fields[0] == "Ref" || fields[0] == "Component" {
+            continue
+        }
+        match parse_kicad_number(fields[3]) {
+            Option.Some(x) => match parse_kicad_number(fields[4]) {
+                Option.Some(y) => match parse_kicad_number(fields[5]) {
+                    Option.Some(rotation) => out.push(KiCadFootprint {
+                        reference: fields[0].clone()
+                        value: fields[1].clone()
+                        footprint: fields[2].clone()
+                        x_mm: x
+                        y_mm: y
+                        rotation_deg: rotation
+                        side: fields[6].clone()
+                    }),
+                    Option.None => ()
+                },
+                Option.None => ()
+            },
+            Option.None => ()
+        }
+    }
+    out
+}
+
+fn kicad_port_name(value: str, reference: str) -> str {
+    let raw = if value == "" { reference.clone() } else { value.clone() }
+    raw.replace(" ", "_")
+}
+
+fn kicad_port_kind(value: str) -> cad.PortKind {
+    if value.contains("power") {
+        cad.PortKind.Power
+    } else if value.contains("can") || value.contains("uart") || value.contains("spi") ||
+        value.contains("i2c") {
+        cad.PortKind.Bus
+    } else if value.contains("motor") || value.contains("step") || value.contains("dir") ||
+        value.contains("pwm") || value.contains("servo") {
+        cad.PortKind.Signal
+    } else if value.contains("limit") || value.contains("sensor") || value.contains("imu") ||
+        value.contains("camera") {
+        cad.PortKind.Sensor
+    } else {
+        cad.PortKind.Mechanical
+    }
+}
+
+fn is_mounting_hole(footprint: KiCadFootprint, match_text: str) -> bool {
+    footprint.footprint.contains(match_text) || footprint.value.contains(match_text)
+}
+
+fn kicad_has_name(names: Vec<str>, target: str) -> bool {
+    for name in names {
+        if name == target {
+            return true
+        }
+    }
+    false
+}
+
+/// Builds a PCB envelope from KiCad placements. `origin_x_mm`/`origin_y_mm` locate the board
+/// center in the KiCad file; `flip_y` mirrors KiCad's Y-down coordinates. When the board
+/// dimensions are omitted, they are derived from the placement extents plus `board_margin_mm`.
+pub fn pcb_from_kicad(
+    name: str = "controller_pcb",
+    footprints: Vec<KiCadFootprint> = [],
+    board_len_mm: f64 = 0.0,
+    board_w_mm: f64 = 0.0,
+    thickness_mm: f64 = 1.6,
+    origin_x_mm: f64 = 0.0,
+    origin_y_mm: f64 = 0.0,
+    flip_y: bool = true,
+    mounting_hole_match: str = "MountingHole",
+    mounting_hole_diam_mm: f64 = 2.7,
+    board_margin_mm: f64 = 5.0,
+    max_component_height_mm: f64 = 12.0,
+) -> cad.Component {
+    let placed: Vec<(KiCadFootprint, f64, f64)> = []
+    for footprint in footprints {
+        let x = footprint.x_mm - origin_x_mm
+        let y = if flip_y {
+            -(footprint.y_mm - origin_y_mm)
+        } else {
+            footprint.y_mm - origin_y_mm
+        }
+        placed.push((footprint.clone(), x, y))
+    }
+    let min_x = 0.0
+    let max_x = 0.0
+    let min_y = 0.0
+    let max_y = 0.0
+    if placed.len() > 0 {
+        min_x = placed[0].1
+        max_x = placed[0].1
+        min_y = placed[0].2
+        max_y = placed[0].2
+        for entry in placed {
+            if entry.1 < min_x {
+                min_x = entry.1
+            }
+            if entry.1 > max_x {
+                max_x = entry.1
+            }
+            if entry.2 < min_y {
+                min_y = entry.2
+            }
+            if entry.2 > max_y {
+                max_y = entry.2
+            }
+        }
+    }
+    let auto_size = board_len_mm <= 0.0 || board_w_mm <= 0.0
+    let center_x = if auto_size { (min_x + max_x) / 2.0 } else { 0.0 }
+    let center_y = if auto_size { (min_y + max_y) / 2.0 } else { 0.0 }
+    let length_mm = if board_len_mm > 0.0 {
+        board_len_mm
+    } else {
+        max_x - min_x + 2.0 * board_margin_mm
+    }
+    let width_mm = if board_w_mm > 0.0 {
+        board_w_mm
+    } else {
+        max_y - min_y + 2.0 * board_margin_mm
+    }
+    let hole_positions: Vec<(f64, f64)> = []
+    let placements: Vec<cad.PcbPlacement> = []
+    for entry in placed {
+        let footprint = entry.0
+        let x = entry.1 - center_x
+        let y = entry.2 - center_y
+        if is_mounting_hole(footprint, mounting_hole_match) {
+            hole_positions.push((x, y))
+        } else {
+            let rotation = if flip_y { -footprint.rotation_deg } else { footprint.rotation_deg }
+            placements.push(
+                cad.PcbPlacement.new(footprint.reference.clone())
+                    .with_value(footprint.value.clone())
+                    .with_footprint(footprint.footprint.clone())
+                    .at_mm(x, y, rotation)
+                    .with_side(footprint.side.clone()),
+            )
+        }
+    }
+    let connectors: Vec<str> = []
+    let seen_ports: Vec<str> = []
+    for placement in placements {
+        let port_name = kicad_port_name(placement.value, placement.reference)
+        if !kicad_has_name(seen_ports, port_name) {
+            seen_ports.push(port_name.clone())
+            connectors.push(port_name)
+        }
+    }
+    let spec = cad.PcbSpec.new("KICAD-${geom.fmt_num(length_mm)}x${geom.fmt_num(width_mm)}")
+        .with_outline_mm(length_mm, width_mm)
+        .with_thickness_mm(thickness_mm)
+        .with_mounting_holes(hole_positions.len().to_i64(), mounting_hole_diam_mm)
+        .with_max_component_height_mm(max_component_height_mm)
+        .with_connectors(connectors.clone())
+        .with_placements(placements.clone())
+    let unit_cost_usd = 18.0
+    let part = fabricated_part(
+        "PCB-KICAD-${geom.fmt_num(length_mm)}x${geom.fmt_num(width_mm)}",
+        "KiCad-imported PCB ${geom.fmt_num(length_mm)} x ${geom.fmt_num(width_mm)}",
+        "FR-4", "assembly", unit_cost_usd,
+    )
+    let profile = sketch.Profile2D.new(sketch.Loop2.centered_rect(length_mm, width_mm))
+    for hole in hole_positions {
+        profile = profile.with_hole_circle(hole.0, hole.1, mounting_hole_diam_mm)
+    }
+    let outer_pts = profile.outer.polyline(32)
+    let hole_pts: Vec<Vec<geom.Vec2>> = []
+    for h in profile.holes.clone() {
+        hole_pts.push(h.polyline(32))
+    }
+    let board_body = cad.BodyPart.extruded_profile_mm(
+        "${name}_board", outer_pts, thickness_mm, hole_pts,
+    )
+        .with_density(geom.Density.pla())
+        .with_color(geom.Rgb.green())
+        .at(0.0, 0.0, thickness_mm / 2.0)
+    let comp = cad.Component.new(name.clone())
+        .with_description("KiCad-imported PCB")
+        .with_param("board_len_mm", geom.fmt_num(length_mm))
+        .with_param("board_w_mm", geom.fmt_num(width_mm))
+        .with_param("thickness_mm", geom.fmt_num(thickness_mm))
+        .add_body(board_body)
+        .add_mate_mm_deg("mount", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+        .with_part(part)
+        .with_pcb(spec)
+    for i in 0..hole_positions.len() {
+        comp = comp.add_mate_mm_deg(
+            "bolt_${i}", hole_positions[i].0, hole_positions[i].1, 0.0, 0.0, 0.0, 0.0,
+            geom.Vec3.unit_z(),
+        )
+    }
+    let added_ports: Vec<str> = []
+    for placement in placements {
+        let port_name = kicad_port_name(placement.value, placement.reference)
+        if !kicad_has_name(added_ports, port_name) {
+            added_ports.push(port_name.clone())
+            comp = comp.add_port(
+                cad.Port.new(port_name, kicad_port_kind(placement.value))
+                    .with_spec("${placement.value} (${placement.footprint})"),
+            )
+        }
+    }
+    if hole_positions.len() > 0 {
+        let screw = purchased_part(
+            "SHCS-M2.5x6", "Socket head cap screw M2.5 x 6", "steel", 0.25,
+        )
+        comp = comp.add_fastener(
+            cad.Fastener.new("pcb_screws", cad.FastenerKind.Screw)
+                .with_thread("M2.5")
+                .with_length_mm(6.0)
+                .with_engagement_mm(3.0)
+                .with_quantity(hole_positions.len())
+                .with_torque_nm(0.4)
+                .with_references(["${name}_board"])
+                .with_part(screw),
+        )
+    }
+    comp
+}

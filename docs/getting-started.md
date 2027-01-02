@@ -71,8 +71,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
 Scaffold a new package from `templates/starter` with `./scripts/new-example.sh`. See
 [`skills/blood-cad-modeling/SKILL.md`](../skills/blood-cad-modeling/SKILL.md) and
 [`skills/blood-cad-urdf/SKILL.md`](../skills/blood-cad-urdf/SKILL.md) for the fluent API
-reference, and [`docs/boundaries.md`](boundaries.md) for intentional differences from the
-MoonBit sibling libraries.
+reference, and [`docs/boundaries.md`](boundaries.md) for behavioural notes and limitations.
 
 ## 4. Gearbox and actuator studios
 
@@ -85,7 +84,7 @@ blood run gearbox_studio.main            # native GPUI window when built
 blood run actuator_studio.main -- --gui
 ```
 
-Both studios can emit a standalone Blood package instead of MoonBit code:
+Both studios can emit a standalone Blood design package:
 
 ```sh
 blood run gearbox_studio.main -- --kind harmonic --export-blood designs/my_harmonic
@@ -100,8 +99,10 @@ blood run my_harmonic.main -- --step /tmp/my_harmonic.step --info
 | `pkg/sketch` | loops, profiles, `Sketch2D`, patterns, fits and hole patterns |
 | `pkg/brep` | fluent solids, evaluation, booleans, STEP/STL/glTF, analysis and sections |
 | `pkg/step` | STEP Part-21 parser/repository, imported STEP queries and edits |
-| `pkg/step_common` | S17 component layers and metadata over kernel solids |
-| `pkg/common` | shared mate connectors, snapping and validation |
+| `pkg/step_common` | component layers and metadata over kernel solids |
+| `pkg/common` | shared mate connectors, snapping, `SpecError` and dimension validation |
+| `pkg/standards` | ISO/DIN metric thread sizes and fastener dimension tables |
+| `pkg/sensors` | sensor components (SparkFun BMI270 Qwiic breakout) |
 | `pkg/urdf` | robot model, inertia, kinematics, diagnostics, URDF XML and MJCF |
 | `pkg/motion` | motion clips, samples, rig helpers and `motions@1` JSON |
 | `pkg/collision` | placed-part overlap analysis |

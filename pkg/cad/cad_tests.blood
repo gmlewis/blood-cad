@@ -62,7 +62,7 @@ test "component compile builds links, joints and URDF" {
     assert bom.unassigned == 1
     assert std.f64.abs(bom.total_cost_usd - 2.5) < 1.0e-9
     let json = comp.inspect_json()
-    assert json.contains("\"schema\": \"gmlewis/cad/inspect@1\"")
+    assert json.contains("\"schema\": \"blood-cad/inspect@1\"")
     assert json.contains("\"joints\"")
     assert comp.total_mass_kg() > 0.0
     let design = comp.to_design()
@@ -224,7 +224,7 @@ test "missing mate is reported as a warning" {
     assert model.warnings[0].contains("missing parent mate 'does_not_exist'")
 }
 
-test "inspect json declares gmlewis/cad/inspect@1 schema first with required keys" {
+test "inspect json declares blood-cad/inspect@1 schema first with required keys" {
     let base = Component.new("base")
         .add_body(BodyPart.box_mm("plate", 40.0, 30.0, 6.0))
         .add_mate_mm_deg("hinge", 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
@@ -233,7 +233,7 @@ test "inspect json declares gmlewis/cad/inspect@1 schema first with required key
         .add_mate_mm_deg("pivot", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
     let comp = base.attach("shoulder", "hinge", arm, "pivot", JointSpec.revolute_deg(-90.0, 90.0, 5.0, 2.0))
     let json = comp.inspect_json()
-    assert json.starts_with("{\n  \"schema\": \"gmlewis/cad/inspect@1\"")
+    assert json.starts_with("{\n  \"schema\": \"blood-cad/inspect@1\"")
     let keys = ["schema", "analysis", "name", "total_mass_kg", "com_m", "inertia_kgm2",
         "world_bbox_mm", "links", "joints", "torque_margins", "printable_parts",
         "interference_summary", "bom", "views", "view_files"]
@@ -284,7 +284,7 @@ test "inspect torque margins mark passive joints ok with zero safety" {
     assert !json.contains("\"safety_factor\": 0,")
 }
 
-test "bom csv matches sibling quoted format and aggregates" {
+test "bom csv matches the quoted format and aggregates" {
     let comp = Component.new("root")
         .add_body(BodyPart.box_mm("plate", 20.0, 20.0, 4.0)
             .with_part(PartMeta.new("PLATE-1")

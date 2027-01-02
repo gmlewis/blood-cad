@@ -111,7 +111,7 @@ test "fea json escapes strings and preserves all cases" {
     assert parsed.contains("\"part_number\":\"P\\\"1\"")
     let cases: Vec<FeaLoadCase> = [case, FeaLoadCase.new("second", "P2")]
     let bundle = fea_load_cases_to_json(cases)
-    assert bundle.contains("\"schema\":\"gmlewis/cad/fea-load-cases@1\"")
+    assert bundle.contains("\"schema\":\"blood-cad/fea-load-cases@1\"")
     assert bundle.contains("\"load_cases\":[")
     assert bundle.contains("\"name\":\"second\"")
 }
@@ -145,7 +145,7 @@ test "build package emits fea load cases only when present" {
                 found = file.content.clone()
             }
         }
-        assert found.contains("\"schema\":\"gmlewis/cad/fea-load-cases@1\"")
+        assert found.contains("\"schema\":\"blood-cad/fea-load-cases@1\"")
         assert found.contains("\"name\":\"torque\"")
         assert found.contains("\"part_number\":\"ACT-HOUSING\"")
     }

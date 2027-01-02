@@ -143,7 +143,7 @@ fn dir_prefix(path: str) -> str {
     s
 }
 
-/// Sibling path derived from the resolved STEP path, else `<default_name><tail>`.
+/// Companion path derived from the resolved STEP path, else `<default_name><tail>`.
 pub fn derived_path(step_path: str, default_name: str, tail: str) -> str {
     if step_path != "" {
         "${dir_prefix(step_path)}${path_stem(step_path)}${tail}"
@@ -653,21 +653,21 @@ pub fn parse_cli_args(args: Vec<str>, default_name: str, is_design: bool) -> Par
             view_path = "_build/solidcraft-view/${name}.step"
         }
     }
-    let sibling_base = if step_path != "" { step_path.clone() } else if view_requested { view_path.clone() } else { "" }
+    let derived_base = if step_path != "" { step_path.clone() } else if view_requested { view_path.clone() } else { "" }
     if stl_requested && stl_path == "" {
-        stl_path = derived_path(sibling_base, name, ".stl")
+        stl_path = derived_path(derived_base, name, ".stl")
     }
     if threemf_requested && threemf_path == "" {
-        threemf_path = derived_path(sibling_base, name, ".3mf")
+        threemf_path = derived_path(derived_base, name, ".3mf")
     }
     if svg_requested && svg_path == "" {
-        svg_path = derived_path(sibling_base, name, ".svg")
+        svg_path = derived_path(derived_base, name, ".svg")
     }
     if sheet_requested && sheet_path == "" {
-        sheet_path = derived_path(sibling_base, name, "-sheet.svg")
+        sheet_path = derived_path(derived_base, name, "-sheet.svg")
     }
     if png_requested && png_path == "" {
-        png_path = derived_path(sibling_base, name, ".png")
+        png_path = derived_path(derived_base, name, ".png")
     }
     let other_output = step_path != "" || assembly_step_path != "" || assembly_instanced_path != "" ||
         exploded_path != "" || bake_path != "" || stl_requested || threemf_requested ||

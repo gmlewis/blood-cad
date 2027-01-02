@@ -1,0 +1,14 @@
+/// `standards`: metric thread sizes and ISO/DIN fastener dimension tables (`MetricSize`,
+/// `ThreadSpec`, ISO 4762, ISO 4014/4017, ISO 4032/4035, ISO 7089/709x, ISO 10642, ISO 7380,
+/// ISO 2338, DIN 125/127/440/471/472/557/913/916/7349/976 and DIN 93). Pure compute.
+Package {
+    name: "standards"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "geom" }
+        Dep { name: "common" }
+        Dep { name: "step" }
+        Dep { name: "step_common", allow_ffi: true }
+    ]
+    caps: []
+}

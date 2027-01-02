@@ -18,7 +18,7 @@ pub struct Mat3 {
 /// angles in degrees at the builder boundary).
 ///
 /// Rotations always compose as `Rz * Ry * Rx` (apply X first, then Y, then Z), then the
-/// translation — matching the URDF `rpy` convention and the sibling MoonBit libraries.
+/// translation — matching the URDF `rpy` convention.
 @derive(Copy, Show)
 pub struct Transform {
     pub rot: Mat3

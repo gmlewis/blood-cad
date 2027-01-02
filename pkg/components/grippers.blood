@@ -1,0 +1,95 @@
+namespace components
+
+// Reusable end-effectors: a compact 1-DOF parallel-jaw gripper with a solid base, an integral
+// fixed finger, and a moving finger on a prismatic joint.
+
+/// Builds a parallel-jaw gripper.
+///
+/// The base is a solid block with a fixed finger on one side and a sliding finger on the
+/// other. The moving finger is a child link on a prismatic joint; drive it with the
+/// `"<name>_jaw"` joint position (meters).
+///
+/// Layout (local frame): `mount` is on the rear face at `Z = 0`, normal `+Z`; the fingers
+/// extend along `+Z`; the jaws open/close along `X`. At joint position `0` the opening is
+/// `opening_mm`; travel closes it to `opening_mm - travel_mm`.
+///
+/// Mates: `"mount"` (rear, `+Z`), `"jaw_slide"` (base front, axis `+X`).
+pub fn parallel_gripper(
+    name: str = "parallel_gripper",
+    opening_mm: f64 = 30.0,
+    travel_mm: f64 = 28.0,
+    finger_len_mm: f64 = 45.0,
+    finger_width_mm: f64 = 45.0,
+    finger_thick_mm: f64 = 8.0,
+    base_thick_mm: f64 = 12.0,
+    finger_overlap_mm: f64 = 4.0,
+    effort_n: f64 = 20.0,
+    velocity_mps: f64 = 0.05,
+    density: geom.Density = geom.Density.aluminum_6061(),
+    color: geom.Rgb = geom.Rgb.gray(),
+) -> cad.Component {
+    let half_open = opening_mm / 2.0
+    let mm_per_m = 1000.0
+    let base_w = opening_mm + 2.0 * finger_thick_mm
+    let jaw_name = "${name}_jaw"
+    let base = cad.Component.new(name.clone())
+        .with_description("Parallel-jaw gripper")
+        .with_param("opening_mm", geom.fmt_num(opening_mm))
+        .with_param("travel_mm", geom.fmt_num(travel_mm))
+        .with_param("finger_len_mm", geom.fmt_num(finger_len_mm))
+        .with_param("finger_width_mm", geom.fmt_num(finger_width_mm))
+        .with_param("finger_thick_mm", geom.fmt_num(finger_thick_mm))
+        .with_param("base_thick_mm", geom.fmt_num(base_thick_mm))
+        .with_param("finger_overlap_mm", geom.fmt_num(finger_overlap_mm))
+        .add_body(
+            cad.BodyPart.box_mm("${name}_base", base_w, finger_width_mm, base_thick_mm)
+                .with_density(density)
+                .with_color(color)
+                .at(0.0, 0.0, base_thick_mm / 2.0),
+        )
+        .add_body(
+            cad.BodyPart.box_mm(
+                "${name}_fixed_finger", finger_thick_mm, finger_width_mm,
+                finger_len_mm + finger_overlap_mm,
+            )
+                .with_density(density)
+                .with_color(color)
+                .at(
+                    half_open + finger_thick_mm / 2.0, 0.0,
+                    base_thick_mm + finger_len_mm / 2.0 - finger_overlap_mm / 2.0,
+                ),
+        )
+        .add_mate_mm_deg("mount", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+        .add_mate_mm_deg(
+            "jaw_slide", 0.0, 0.0, base_thick_mm, 0.0, 0.0, 0.0, geom.Vec3.unit_x(),
+        )
+        .with_part(
+            fabricated_part(
+                "GRIPPER-BASE-${geom.fmt_num(opening_mm)}", "Parallel gripper base",
+                "PETG", "3D print", 6.0,
+            ),
+        )
+    let jaw = cad.Component.new(jaw_name.clone())
+        .with_description("Moving gripper jaw")
+        .add_body(
+            cad.BodyPart.box_mm(
+                "${jaw_name}_finger", finger_thick_mm, finger_width_mm, finger_len_mm,
+            )
+                .with_density(density)
+                .with_color(color)
+                .at(-(half_open + finger_thick_mm / 2.0), 0.0, finger_len_mm / 2.0),
+        )
+        .add_mate_mm_deg("mount", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+        .with_part(
+            fabricated_part(
+                "GRIPPER-JAW-${geom.fmt_num(opening_mm)}", "Parallel gripper moving jaw",
+                "PETG", "3D print", 3.0,
+            ),
+        )
+    base.attach(
+        jaw_name, "jaw_slide", jaw, "mount",
+        cad.JointSpec.prismatic(
+            urdf.JointLimit.new(Option.Some(0.0), Option.Some(travel_mm / mm_per_m), effort_n, velocity_mps),
+        ),
+    )
+}

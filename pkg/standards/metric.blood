@@ -1,0 +1,297 @@
+namespace standards
+
+/// ISO metric coarse-thread nominal diameters carried by the dimension tables.
+@derive(Copy, Show, Eq)
+pub enum MetricSize {
+    M2
+    M2_5
+    M3
+    M4
+    M5
+    M6
+    M8
+    M10
+    M12
+    M16
+    M20
+}
+
+/// Every supported size in ascending order.
+pub fn MetricSize.all() -> Vec<MetricSize> {
+    [
+        MetricSize.M2, MetricSize.M2_5, MetricSize.M3, MetricSize.M4, MetricSize.M5,
+        MetricSize.M6, MetricSize.M8, MetricSize.M10, MetricSize.M12, MetricSize.M16,
+        MetricSize.M20,
+    ]
+}
+
+/// Standard token, e.g. "M4".
+pub fn MetricSize.designation(s: MetricSize) -> str {
+    match s {
+        MetricSize.M2 => "M2"
+        MetricSize.M2_5 => "M2.5"
+        MetricSize.M3 => "M3"
+        MetricSize.M4 => "M4"
+        MetricSize.M5 => "M5"
+        MetricSize.M6 => "M6"
+        MetricSize.M8 => "M8"
+        MetricSize.M10 => "M10"
+        MetricSize.M12 => "M12"
+        MetricSize.M16 => "M16"
+        MetricSize.M20 => "M20"
+    }
+}
+
+/// Nominal major diameter.
+pub fn MetricSize.nominal_diameter_mm(s: MetricSize) -> f64 {
+    match s {
+        MetricSize.M2 => 2.0
+        MetricSize.M2_5 => 2.5
+        MetricSize.M3 => 3.0
+        MetricSize.M4 => 4.0
+        MetricSize.M5 => 5.0
+        MetricSize.M6 => 6.0
+        MetricSize.M8 => 8.0
+        MetricSize.M10 => 10.0
+        MetricSize.M12 => 12.0
+        MetricSize.M16 => 16.0
+        MetricSize.M20 => 20.0
+    }
+}
+
+/// ISO metric coarse pitch (ISO 261).
+pub fn MetricSize.coarse_pitch_mm(s: MetricSize) -> f64 {
+    match s {
+        MetricSize.M2 => 0.40
+        MetricSize.M2_5 => 0.45
+        MetricSize.M3 => 0.50
+        MetricSize.M4 => 0.70
+        MetricSize.M5 => 0.80
+        MetricSize.M6 => 1.00
+        MetricSize.M8 => 1.25
+        MetricSize.M10 => 1.50
+        MetricSize.M12 => 1.75
+        MetricSize.M16 => 2.00
+        MetricSize.M20 => 2.50
+    }
+}
+
+/// One common fine pitch (ISO 261) for the size (first choice in the fine series).
+pub fn MetricSize.fine_pitch_mm(s: MetricSize) -> f64 {
+    match s {
+        MetricSize.M2 => 0.25
+        MetricSize.M2_5 => 0.35
+        MetricSize.M3 => 0.35
+        MetricSize.M4 => 0.50
+        MetricSize.M5 => 0.50
+        MetricSize.M6 => 0.75
+        MetricSize.M8 => 1.00
+        MetricSize.M10 => 1.25
+        MetricSize.M12 => 1.25
+        MetricSize.M16 => 1.50
+        MetricSize.M20 => 1.50
+    }
+}
+
+/// Maps a nominal diameter in millimeters to a size.
+pub fn MetricSize.from_diameter(d: f64) -> Option<MetricSize> {
+    for size in MetricSize.all() {
+        if common.near(size.nominal_diameter_mm(), d, step.TOL_1E6) {
+            return Option.Some(size)
+        }
+    }
+    Option.None
+}
+
+/// Parses designations such as "M4" or "m4".
+pub fn MetricSize.parse(text: str) -> Option<MetricSize> {
+    let raw = text.trim()
+    if raw.len() == 0 {
+        return Option.None
+    }
+    let token = if raw.starts_with("M") || raw.starts_with("m") {
+        raw[1..].clone()
+    } else {
+        raw.clone()
+    }
+    if token == "2" {
+        Option.Some(MetricSize.M2)
+    } else if token == "2.5" {
+        Option.Some(MetricSize.M2_5)
+    } else if token == "3" {
+        Option.Some(MetricSize.M3)
+    } else if token == "4" {
+        Option.Some(MetricSize.M4)
+    } else if token == "5" {
+        Option.Some(MetricSize.M5)
+    } else if token == "6" {
+        Option.Some(MetricSize.M6)
+    } else if token == "8" {
+        Option.Some(MetricSize.M8)
+    } else if token == "10" {
+        Option.Some(MetricSize.M10)
+    } else if token == "12" {
+        Option.Some(MetricSize.M12)
+    } else if token == "16" {
+        Option.Some(MetricSize.M16)
+    } else if token == "20" {
+        Option.Some(MetricSize.M20)
+    } else {
+        Option.None
+    }
+}
+
+/// Distinguishes a right-hand thread from a left-hand thread.
+@derive(Copy, Show, Eq)
+pub enum ThreadHand {
+    Right
+    Left
+}
+
+/// Pitch series a thread belongs to.
+@derive(Copy, Show, Eq)
+pub enum ThreadSeries {
+    Coarse
+    Fine
+    Custom
+}
+
+/// ISO metric thread dimensions used by every threaded component. Derived diameters use the
+/// ISO 68-1 basic profile.
+@derive(Copy)
+pub struct ThreadSpec {
+    pub size: MetricSize
+    pub nominal_diameter_mm: f64
+    pub pitch_mm: f64
+    pub hand: ThreadHand
+    pub series: ThreadSeries
+}
+
+/// Coarse-thread specification for `size`.
+pub fn ThreadSpec.coarse(size: MetricSize) -> ThreadSpec {
+    ThreadSpec {
+        size
+        nominal_diameter_mm: size.nominal_diameter_mm()
+        pitch_mm: size.coarse_pitch_mm()
+        hand: ThreadHand.Right
+        series: ThreadSeries.Coarse
+    }
+}
+
+/// First-choice fine thread for `size`.
+pub fn ThreadSpec.fine(size: MetricSize) -> ThreadSpec {
+    ThreadSpec {
+        size
+        nominal_diameter_mm: size.nominal_diameter_mm()
+        pitch_mm: size.fine_pitch_mm()
+        hand: ThreadHand.Right
+        series: ThreadSeries.Fine
+    }
+}
+
+/// Validates an explicit pitch for a nominal size.
+pub fn ThreadSpec.custom(
+    size: MetricSize, pitch_mm: f64, hand: ThreadHand = ThreadHand.Right,
+) -> Result<ThreadSpec, common.SpecError> {
+    let d = size.nominal_diameter_mm()
+    match common.require_positive("thread pitch", pitch_mm) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { .. } => if pitch_mm >= d {
+            Result.Err {
+                error: common.SpecError.InvalidParameter(
+                    "thread pitch (${geom.fmt_num(pitch_mm)}) must be smaller than the nominal diameter (${geom.fmt_num(d)})",
+                ),
+            }
+        } else {
+            Result.Ok {
+                value: ThreadSpec {
+                    size
+                    nominal_diameter_mm: d
+                    pitch_mm
+                    hand
+                    series: ThreadSeries.Custom
+                },
+            }
+        }
+    }
+}
+
+/// Returns a copy with the requested hand.
+pub fn ThreadSpec.with_hand(s: ThreadSpec, hand: ThreadHand) -> ThreadSpec {
+    ThreadSpec { hand, ..s }
+}
+
+/// ISO 68-1 fundamental triangle height `H = sqrt(3)/2 * P`.
+pub fn ThreadSpec.height_h_mm(s: ThreadSpec) -> f64 {
+    0.8660254037844386 * s.pitch_mm
+}
+
+/// Basic pitch diameter `d2 = D2 = d - (3/4)H`.
+pub fn ThreadSpec.pitch_diameter_mm(s: ThreadSpec) -> f64 {
+    s.nominal_diameter_mm - 0.75 * s.height_h_mm()
+}
+
+/// Basic external minor diameter `d3 = d - (17/12)H`, exactly `d - 2 * h3`.
+pub fn ThreadSpec.external_minor_diameter_mm(s: ThreadSpec) -> f64 {
+    s.nominal_diameter_mm - 17.0 / 12.0 * s.height_h_mm()
+}
+
+/// Basic internal minor diameter `D1 = D - (5/4)H`, exactly `d - 2 * H1`.
+pub fn ThreadSpec.internal_minor_diameter_mm(s: ThreadSpec) -> f64 {
+    s.nominal_diameter_mm - 1.25 * s.height_h_mm()
+}
+
+/// Basic external thread depth `h3 = (17/24)H = 0.613435P`.
+pub fn ThreadSpec.external_thread_depth_mm(s: ThreadSpec) -> f64 {
+    17.0 / 24.0 * s.height_h_mm()
+}
+
+/// Basic internal thread depth `H1 = (5/8)H = 0.541266P`.
+pub fn ThreadSpec.internal_thread_depth_mm(s: ThreadSpec) -> f64 {
+    5.0 / 8.0 * s.height_h_mm()
+}
+
+/// Basic crest flat width `P/8` (axial width of the external ridge at the major diameter).
+pub fn ThreadSpec.crest_flat_mm(s: ThreadSpec) -> f64 {
+    s.pitch_mm / 8.0
+}
+
+/// Basic external-thread groove root flat `P/6`.
+pub fn ThreadSpec.root_flat_mm(s: ThreadSpec) -> f64 {
+    s.pitch_mm / 6.0
+}
+
+/// Axial width of the external thread ridge at the major diameter, `P/8`.
+pub fn ThreadSpec.external_thread_crest_width_mm(s: ThreadSpec) -> f64 {
+    s.pitch_mm / 8.0
+}
+
+/// Axial width of the external thread ridge at the basic minor diameter, `5P/6`.
+pub fn ThreadSpec.external_thread_root_width_mm(s: ThreadSpec) -> f64 {
+    5.0 * s.pitch_mm / 6.0
+}
+
+/// Axial width of the internal thread ridge at the basic minor diameter, `P/4`.
+pub fn ThreadSpec.internal_thread_crest_width_mm(s: ThreadSpec) -> f64 {
+    s.pitch_mm / 4.0
+}
+
+/// Axial width of the internal thread ridge at the major diameter, `7P/8`.
+pub fn ThreadSpec.internal_thread_root_width_mm(s: ThreadSpec) -> f64 {
+    7.0 * s.pitch_mm / 8.0
+}
+
+/// Helix lead angle at the pitch diameter: `atan(P / (pi * d2))`.
+pub fn ThreadSpec.lead_angle_deg(s: ThreadSpec) -> f64 {
+    std.f64.atan(s.pitch_mm / (std.f64.PI * s.pitch_diameter_mm())) * 180.0 / std.f64.PI
+}
+
+/// Compact thread designation, e.g. "M4x0.7-6g" for external or "M4x0.7-6H" for internal.
+pub fn ThreadSpec.designation(s: ThreadSpec, external: bool = true) -> str {
+    let tolerance = if external { "6g" } else { "6H" }
+    let hand = match s.hand {
+        ThreadHand.Right => ""
+        ThreadHand.Left => "-LH"
+    }
+    "${s.size.designation()}x${geom.fmt_num(s.pitch_mm)}-${tolerance}${hand}"
+}

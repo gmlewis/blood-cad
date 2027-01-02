@@ -1,5 +1,5 @@
 {
-  "schema": "gmlewis/step/motions@1",
+  "schema": "blood-cad/motions@1",
   "component": "planetary_gearbox",
   "motions": [
     {

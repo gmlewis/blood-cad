@@ -1,0 +1,65 @@
+namespace standards
+
+/// DIN 125 A plain-washer dimensions: inner diameter `d1`, outer diameter `d2`, and reference
+/// thickness `h`. For the modeled sizes DIN 125 A is dimensionally identical to ISO 7089, so
+/// the verified ISO 7089 table is reused; the M8 reference thickness is the ISO 7089 h_max
+/// (1.8 mm).
+@derive(Copy)
+pub struct DIN125Size {
+    pub size: MetricSize
+    pub inner_diameter_mm: f64
+    pub outer_diameter_mm: f64
+    pub thickness_mm: f64
+}
+
+pub fn din125_size(size: MetricSize) -> Result<DIN125Size, common.SpecError> {
+    match iso7089_size(size) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { value: d } => {
+            let thickness_mm = match size {
+                MetricSize.M8 => 1.8
+                _ => d.thickness_mm
+            }
+            Result.Ok {
+                value: DIN125Size {
+                    size
+                    inner_diameter_mm: d.inner_diameter_mm
+                    outer_diameter_mm: d.outer_diameter_mm
+                    thickness_mm
+                },
+            }
+        }
+    }
+}
+
+/// Validated DIN 125 A plain-washer specification.
+@derive(Copy)
+pub struct DIN125Spec {
+    pub size_dims: DIN125Size
+}
+
+pub fn din125_spec(size: MetricSize) -> Result<DIN125Spec, common.SpecError> {
+    match din125_size(size) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { value: dims } => Result.Ok { value: DIN125Spec { size_dims: dims } }
+    }
+}
+
+pub fn DIN125Spec.size(s: DIN125Spec) -> MetricSize { s.size_dims.size }
+
+pub fn DIN125Spec.designation(s: DIN125Spec) -> str {
+    "DIN 125 A - ${s.size_dims.size.designation()}"
+}
+
+pub fn DIN125Spec.standard() -> str { "DIN 125 A" }
+
+pub fn DIN125Spec.source() -> str {
+    "DIN 125 A-series plain washer; dimensions equivalent to ISO 7089 for the modeled sizes, with the M8 reference thickness at the ISO 7089 h_max (1.8 mm)"
+}
+
+pub fn DIN125Spec.metadata(s: DIN125Spec) -> step_common.Metadata {
+    step_common.Metadata.new(
+        s.designation(), DIN125Spec.standard(), "plain washer, normal series (DIN 125 A)",
+        s.size_dims.size.designation(), Option.None, Option.None, DIN125Spec.source(),
+    )
+}

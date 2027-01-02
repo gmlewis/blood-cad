@@ -11,7 +11,7 @@ command-line runner.
 blood run cad_starter.main -- --step /tmp/starter.step
 blood run cad_starter.main --                     # STEP to stdout
 blood run cad_starter.main -- -o /tmp/starter.3mf
-blood run cad_starter.main -- --inspect-json      # gmlewis/cad/inspect@1
+blood run cad_starter.main -- --inspect-json      # blood-cad/inspect@1
 blood run cad_starter.main -- --help
 ```
 

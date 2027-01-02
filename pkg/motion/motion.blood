@@ -691,10 +691,10 @@ priv struct TrackAcc {
     rotations: Vec<Quat>
 }
 
-/// Serializes clips for `component_name` into deterministic `gmlewis/step/motions@1` JSON.
+/// Serializes clips for `component_name` into deterministic `blood-cad/motions@1` JSON.
 pub fn motions_to_json(component_name: str, clips: Vec<MotionClip>) -> str {
     let s = "{\n"
-    s.push("  \"schema\": \"gmlewis/step/motions@1\",\n")
+    s.push("  \"schema\": \"blood-cad/motions@1\",\n")
     s.push("  \"component\": ${json_str(component_name)},\n")
     s.push("  \"motions\": [")
     if clips.len() > 0 { s.push("\n") }

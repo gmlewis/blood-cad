@@ -1,0 +1,17 @@
+/// `sensors`: sensor component packages. The SparkFun Qwiic 6DoF IMU Breakout - BMI270
+/// (`SEN-22397` 1"x1" and `SEN-22398` Qwiic Micro) is built from exact kernel B-rep layers
+/// with mounting holes, BMI270 LGA-14 package, Qwiic JST-SH connectors, and contact-plane
+/// mate connectors.
+Package {
+    name: "sensors"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "geom" }
+        Dep { name: "sketch" }
+        Dep { name: "common" }
+        Dep { name: "brep", allow_ffi: true }
+        Dep { name: "step_common", allow_ffi: true }
+        Dep { name: "kernel", allow_ffi: true }
+    ]
+    caps: []
+}

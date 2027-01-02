@@ -1,9 +1,8 @@
 namespace urdf
 
-// Sibling `urdf` transform helpers adapted to `geom.Vec3` / `geom.Mat3` / `geom.Transform`.
+// URDF transform helpers over `geom.Vec3` / `geom.Mat3` / `geom.Transform`.
 // Angles are radians (the URDF/SI boundary); convert with `geom.Angle` or `geom.deg_to_rad`
-// at the CAD boundary. `geom.Mat3.apply` is `Mat3.mul_vec`, `Matrix3x3.identity` is
-// `Mat3.identity`, and `geom.Transform` carries the same `rot`/`trans` fields.
+// at the CAD boundary. `geom.Transform` carries `rot`/`trans` fields.
 
 /// Sum of two vectors.
 pub fn v3_add(a: geom.Vec3, b: geom.Vec3) -> geom.Vec3 { a.add(b) }

@@ -1,0 +1,29 @@
+namespace components
+
+// Part-metadata helpers shared by the component builders.
+
+/// A purchased, off-the-shelf item.
+fn purchased_part(
+    part_number: str, description: str, material: str, unit_cost_usd: f64,
+    supplier_url: str = "", supplier: str = "generic",
+) -> cad.PartMeta {
+    cad.PartMeta.new(part_number.clone())
+        .with_description(description.clone())
+        .with_supplier(supplier.clone(), supplier_url.clone())
+        .with_material(material.clone())
+        .with_process("purchased")
+        .with_cost_usd(unit_cost_usd)
+}
+
+/// An in-house fabricated item.
+fn fabricated_part(
+    part_number: str, description: str, material: str, process: str, unit_cost_usd: f64,
+    supplier_url: str = "",
+) -> cad.PartMeta {
+    cad.PartMeta.new(part_number.clone())
+        .with_description(description.clone())
+        .with_supplier("in-house", supplier_url.clone())
+        .with_material(material.clone())
+        .with_process(process.clone())
+        .with_cost_usd(unit_cost_usd)
+}

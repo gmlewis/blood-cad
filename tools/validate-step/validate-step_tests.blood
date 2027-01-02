@@ -78,7 +78,7 @@ fn test_planar_face(z4: str) -> str {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Ported sibling main_wbtest.mbt cases
+// White-box validation cases
 
 test "valid reals" {
     let text = test_wrap("#1=CARTESIAN_POINT('',(1.0E-9,2.,3.0));")
@@ -226,7 +226,7 @@ test "parse_refs_list collects every id" {
     assert refs[2] == 333
 }
 
-test "validate json pretty matches sibling layout" {
+test "validate json pretty matches the documented layout" {
     let checks: Vec<Check> = []
     checks.push(check_make("name", true, "detail", false))
     let r = ValidationResult { path: "a.step", checks: checks }

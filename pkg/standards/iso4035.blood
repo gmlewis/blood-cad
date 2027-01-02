@@ -1,0 +1,79 @@
+namespace standards
+
+/// ISO 4035 thin hexagon nut dimensions: width across flats `s` and nut height `m`.
+@derive(Copy)
+pub struct ISO4035Size {
+    pub size: MetricSize
+    pub thread: ThreadSpec
+    pub width_across_flats_mm: f64
+    pub height_mm: f64
+}
+
+/// ISO 4035 dimensions for one metric size.
+pub fn iso4035_size(size: MetricSize) -> Result<ISO4035Size, common.SpecError> {
+    let (s, m): (f64, f64) = match size {
+        MetricSize.M2 => (4.0, 1.2)
+        MetricSize.M2_5 => (5.0, 1.6)
+        MetricSize.M3 => (5.5, 1.8)
+        MetricSize.M4 => (7.0, 2.2)
+        MetricSize.M5 => (8.0, 2.7)
+        MetricSize.M6 => (10.0, 3.2)
+        MetricSize.M8 => (13.0, 4.0)
+        MetricSize.M10 => (16.0, 5.0)
+        MetricSize.M12 => (18.0, 6.0)
+        MetricSize.M16 => (24.0, 8.0)
+        MetricSize.M20 => (30.0, 10.0)
+    }
+    Result.Ok {
+        value: ISO4035Size {
+            size
+            thread: ThreadSpec.coarse(size)
+            width_across_flats_mm: s
+            height_mm: m
+        },
+    }
+}
+
+/// Validated thin-nut specification. `clearance_mm` is a radial clearance added to the
+/// modeled thread envelope; use 0 for nominal geometry.
+@derive(Copy)
+pub struct ISO4035Spec {
+    pub size_dims: ISO4035Size
+    pub clearance_mm: f64
+}
+
+/// Validates a metric size for ISO 4035 thin nuts.
+pub fn iso4035_spec(
+    size: MetricSize, clearance_mm: f64 = 0.0,
+) -> Result<ISO4035Spec, common.SpecError> {
+    match iso4035_size(size) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { value: dims } => match common.require_non_negative("thin nut clearance", clearance_mm) {
+            Result.Err { error } => Result.Err { error }
+            Result.Ok { .. } => Result.Ok {
+                value: ISO4035Spec { size_dims: dims, clearance_mm },
+            }
+        }
+    }
+}
+
+pub fn ISO4035Spec.thread(s: ISO4035Spec) -> ThreadSpec { s.size_dims.thread }
+
+pub fn ISO4035Spec.size(s: ISO4035Spec) -> MetricSize { s.size_dims.size }
+
+pub fn ISO4035Spec.designation(s: ISO4035Spec) -> str {
+    "ISO 4035 - ${s.size_dims.size.designation()}"
+}
+
+pub fn ISO4035Spec.standard() -> str { "ISO 4035:2012" }
+
+pub fn ISO4035Spec.source() -> str {
+    "ISO 4035:2012 thin hexagon nut table; nominal s and m values"
+}
+
+pub fn ISO4035Spec.metadata(s: ISO4035Spec) -> step_common.Metadata {
+    step_common.Metadata.new(
+        s.designation(), ISO4035Spec.standard(), "thin hexagon nut",
+        s.size_dims.size.designation(), Option.None, Option.None, ISO4035Spec.source(),
+    )
+}

@@ -294,7 +294,7 @@ pub fn cycloidal_disk_profile(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Herringbone / helical sweep helpers (matches the MoonBit component conventions)
+// Herringbone / helical sweep helpers
 
 /// Clamp a helix angle to 0..45 degrees.
 pub fn clamp_helix_deg(helix_deg: f64) -> f64 {

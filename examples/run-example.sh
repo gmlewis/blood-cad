@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run a blood-cad example with sibling-style passthrough flags.
+# Run a blood-cad example with passthrough flags.
 # Usage: ./examples/run-example.sh <example> [options]   (options may precede the example)
 #        ./examples/run-example.sh --list | --help
 # Blood itself requires `--` before program flags; this wrapper inserts it for you.
@@ -35,7 +35,7 @@ Program options are forwarded to the example:
   --step <path>        Write STEP (also provides the stem for derived paths)
   --bake/--eval <path> Write flat evaluated STEP
   --stl [<path>]       Write binary STL (alias -stl)
-  --3mf [<path>]       Write 3MF (alias -3mf; default: sibling of STEP, else <example>.3mf)
+  --3mf [<path>]       Write 3MF (alias -3mf; default: derived from the STEP path, else <example>.3mf)
   --png [<path>]       Render PNG via solidcraft-cli (alias -png)
   --gltf <path>        Write glTF 2.0
   --bpy <path>         Write Blender Python script

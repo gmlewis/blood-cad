@@ -254,7 +254,7 @@ fn build_model_xml(m: brep.Mesh, model_name: str, command: str, chord_mm: f64) -
     sb.push("<model unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"${MODEL_NS}\">\n")
     sb.push("  <metadata name=\"Title\">${geom.xml_escape(model_name)}</metadata>\n")
     let version = cad.get_version()
-    sb.push("  <metadata name=\"Application\">gmlewis/cad ${geom.xml_escape(version)} / step-to-3mf (blood-cad native)</metadata>\n")
+    sb.push("  <metadata name=\"Application\">blood-cad ${geom.xml_escape(version)} / step-to-3mf</metadata>\n")
     sb.push("  <metadata name=\"Blood:Version\">${geom.xml_escape(version)}</metadata>\n")
     if command != "" {
         sb.push("  <metadata name=\"Description\">${geom.xml_escape(command)}</metadata>\n")
@@ -380,7 +380,7 @@ fn build_zip(entries: Vec<ZipSrc>) -> Vec<u8> {
     out
 }
 
-/// Write a 3MF archive for a tessellated mesh with sibling metadata and provenance files.
+/// Write a 3MF archive for a tessellated mesh with accompanying metadata and provenance files.
 pub fn write_threemf_mesh(
     m: brep.Mesh, path: str, model_name: str, command: str, chord_mm: f64,
 ) -> Vec<u8> {
@@ -388,7 +388,7 @@ pub fn write_threemf_mesh(
     let content_types = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Types xmlns=\"${TYPES_NS}\">\n  <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\n  <Default Extension=\"model\" ContentType=\"application/vnd.ms-package.3dmanufacturing-3dmodel+xml\"/>\n  <Default Extension=\"json\" ContentType=\"application/json\"/>\n</Types>\n"
     let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Relationships xmlns=\"${RELS_NS}\">\n  <Relationship Target=\"/3D/3dmodel.model\" Id=\"rel0\" Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel\"/>\n</Relationships>\n"
     let version = cad.get_version()
-    let provenance = "{\n  \"schema\": \"gmlewis/cad/mesh-provenance@1\",\n  \"schema_version\": 1,\n  \"source_step\": \"\",\n  \"version\": ${geom.json_escape(version)},\n  \"command\": ${geom.json_escape(command)},\n  \"mesh_export\": {\n    \"tool\": \"blood-cad native\",\n    \"quality\": \"deflection=${geom.fmt_num(chord_mm)}mm\",\n    \"lay_on_print_faces\": false\n  }\n}\n"
+    let provenance = "{\n  \"schema\": \"blood-cad/mesh-provenance@1\",\n  \"schema_version\": 1,\n  \"source_step\": \"\",\n  \"version\": ${geom.json_escape(version)},\n  \"command\": ${geom.json_escape(command)},\n  \"mesh_export\": {\n    \"tool\": \"blood-cad native\",\n    \"quality\": \"deflection=${geom.fmt_num(chord_mm)}mm\",\n    \"lay_on_print_faces\": false\n  }\n}\n"
     let _ = path
     let entries: Vec<ZipSrc> = [
         ZipSrc { name: "[Content_Types].xml", data: std.bytes.of_str(content_types) },

@@ -348,8 +348,8 @@ pub fn recommend_default(goal: f64) -> Vec<StageRecommendation> {
     recommend_stages(goal, default_stage_specs(), 0.10)
 }
 
-/// Sibling-shaped recommendation entry point: search `bases` for reductions within `within`
-/// of `goal_ratio`, keeping at most `max_per_kind` candidates per topology.
+/// Search `bases` for reductions within `within` of `goal_ratio`, keeping at most
+/// `max_per_kind` candidates per topology.
 pub fn recommend_motorized_stages(
     goal_ratio: f64, bases: Vec<StageSpec>, max_per_kind: u64, within: f64, motor_shaft_radius: f64,
 ) -> Vec<StageRecommendation> {

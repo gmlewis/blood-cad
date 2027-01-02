@@ -13,8 +13,7 @@ by a native B-rep kernel bridge to [SolidCore](https://github.com/tangency-labs/
 - **Exact B-rep geometry** through SolidCore: analytic primitives, planar/arc profile extrusion,
   revolution, multi-section lofting, booleans, fillets, chamfers, shells, STEP AP242 export/import
   with multi-product assembly structure, tessellation.
-- **Fluent, intent-tree API** modeled on the sibling MoonBit libraries (`gmlewis/step`,
-  `gmlewis/urdf`, `gmlewis/cad`): `brep.Shape` (raw solids), `sketch.Sketch2D` (2D profiles),
+- **Fluent, intent-tree API**: `brep.Shape` (raw solids), `sketch.Sketch2D` (2D profiles),
   `cad.Component` / `cad.BodyPart` (assemblies, mates, joints, BOM), `urdf.Robot` (robotics).
 - **Parametric components:** involute spur, helical and herringbone gears, internal ring gears,
   cycloidal disks, six coaxial gearbox topologies (full planetary, stepped, Wolfrom, cycloidal,
@@ -22,7 +21,7 @@ by a native B-rep kernel bridge to [SolidCore](https://github.com/tangency-labs/
   builder, two-piece snap cartridges, goal-ratio search.
 - **CLI + GUI studios:** `gearbox_studio` and `actuator_studio` configure a design, export
   STEP/STL/SVG/PNG directly (exploded STEP, gearbox STEP and snap cartridges for actuators),
-  and generate a runnable Blood package instead of MoonBit code.
+  and generate a runnable Blood design package.
 - **Visualization without a viewer UI:** built-in SVG renderer (`pkg/view`), STL output, and
   `solidcraft-cli snapshot` for GPU PNG previews.
 - **Agent skills** in [`skills/`](skills/) for writing, visualizing, debugging and iterating
@@ -112,8 +111,8 @@ Shared flags (`cadcli.run_component` and `cadcli.run_design`):
 | `-o, --out <path>` | output by extension: `.step .stl .3mf .png .gltf .py .svg`; components also accept `.json .urdf .csv` |
 | `--step <path>` | flat STEP (ISO 10303-21) written to `<path>` (`-` prints to stdout); refuses foreign extensions |
 | `--bake <path>` / `--eval <path>` | flat evaluated STEP (alias pair) |
-| `--stl [<path>]` | binary STL (`84 + 50*n` bytes; alias `-stl`; default: sibling of STEP, else `<name>.stl`) |
-| `--3mf [<path>]` | native 3MF archive with shell-separated objects, `<metadata>` and `Metadata/provenance.json` (`gmlewis/cad/mesh-provenance@1`; alias `-3mf`) |
+| `--stl [<path>]` | binary STL (`84 + 50*n` bytes; alias `-stl`; default: derived from the STEP path, else `<name>.stl`) |
+| `--3mf [<path>]` | native 3MF archive with shell-separated objects, `<metadata>` and `Metadata/provenance.json` (`blood-cad/mesh-provenance@1`; alias `-3mf`) |
 | `--svg [<path>]` / `--sheet [<path>]` | built-in SVG preview / four-view sheet (`--svg-sheet` alias) |
 | `--png [<path>]` | PNG via `solidcraft-cli`; `--png-view <name>` and `--size <px>` control the view (alias `-png`) |
 | `--view [<path>]` | write STEP (default `_build/solidcraft-view/<name>.step`) and open it in SolidCraft |
@@ -125,7 +124,7 @@ Shared flags (`cadcli.run_component` and `cadcli.run_design`):
 | `--assembly-detail <level>` | cap the detail level of design/assembly/exploded STEP exports; bodies tagged above the cap are omitted, printable parts are unaffected |
 | `--threads <mode>` | thread representation override: `none`, `cosmetic`, or `helical` |
 | `--chord <mm>` / `--deflection <mm>` | tessellation chord tolerance (default 0.01) |
-| `--json-errors` | emit errors as one `gmlewis/cad/error@1` JSON line on stderr (`code` is `unknown_flag`, `invalid_value`, `usage_error`, `no_rl_task`, `design_check_failed`, `bad_output_path`, `blend_export_failed`, or `cli_error`) |
+| `--json-errors` | emit errors as one `blood-cad/error@1` JSON line on stderr (`code` is `unknown_flag`, `invalid_value`, `usage_error`, `no_rl_task`, `design_check_failed`, `bad_output_path`, `blend_export_failed`, or `cli_error`) |
 | `--info` | bounds and volume (raw designs) or summary + inspection JSON (components) |
 | `--verbose`, `--release`, `--no-connectors`, `--` | compatibility flags and option terminator |
 | `--help` | usage text |
@@ -144,9 +143,9 @@ Component-only flags (`cadcli.run_component`):
 | `--urdf <path>`, `-u <path>` | URDF XML |
 | `--bom <path\|->` | quoted bill-of-materials CSV (`-` prints to stdout) |
 | `--plan <path\|->` | ordered assembly plan (`-` prints to stdout) |
-| `--inspect-json`, `--analyze`, `--mass` | structured/printed reports (`gmlewis/cad/inspect@1`) |
-| `--rl-task <path>` | write the RL observation/action/reward contract (`gmlewis/cad/rl-task@1`) to `<path>`; exits 1 with code `no_rl_task` when no task is attached |
-| `--motions <path\|->` | write `motions.json` animation clips (`gmlewis/step/motions@1`) to `<path>` (`-` prints to stdout) |
+| `--inspect-json`, `--analyze`, `--mass` | structured/printed reports (`blood-cad/inspect@1`) |
+| `--rl-task <path>` | write the RL observation/action/reward contract (`blood-cad/rl-task@1`) to `<path>`; exits 1 with code `no_rl_task` when no task is attached |
+| `--motions <path\|->` | write `motions.json` animation clips (`blood-cad/motions@1`) to `<path>` (`-` prints to stdout) |
 | `--list-motions` | print attached motion clips (`name (label, duration) [flags]` plus description), or `No motions defined.` |
 | `--collisions` | analyze placed parts for unintended overlaps: prints `collision:`/`indeterminate:` lines and a `collision analysis: N collision(s), ...` summary on stderr; suppresses default STEP |
 | `--check` | assembly, fastener, port/fit, electronics, control, harness, wiring, and print-bed warnings on stderr (exits 0) |
@@ -179,7 +178,7 @@ and `bundle/`); `-b`/`--bundle` writes the ROS 2 URDF bundle alone. Both are com
 SolidCore kernel for STEP/glTF content.
 `--print-parts` orients each fabricated part onto the print bed (`AutoFlatLargestFace` by
 default, or the part meta orientation), writes `<PART>.step` with the print-settings line in its
-STEP header, and emits `print-list.csv` plus `provenance.json` (`gmlewis/cad/provenance`).
+STEP header, and emits `print-list.csv` plus `provenance.json` (`blood-cad/provenance`).
 
 Generated studio packages are written under `designs/` (a workspace member pattern) and run as
 `blood run <package_name>.main -- <flags>`.
@@ -194,7 +193,9 @@ pkg/geom/                Vec2/Vec3/Mat3/Transform/Plane/Aabb/Rgb/units/fmt
 pkg/sketch/              Seg2/Loop2/Profile2D/Sketch2D/PointPattern2D/HolePattern/Fit
 pkg/collision/           OBB/AABB placed-shape interference classification (SAT)
 pkg/motion/              MotionClip / MotionSample / MotionPartTransform / Quat / motions@1 JSON
-pkg/common/              shared MateConnector / MateKind / MateGender / MatePair and placement rules
+pkg/common/              shared MateConnector / MateKind / MateGender / MatePair and SpecError validation rules
+pkg/standards/           ISO/DIN metric thread sizes and fastener dimension tables
+pkg/sensors/             sensor component packages (SparkFun BMI270 Qwiic breakout)
 pkg/brep/                fluent brep.Shape / SceneNode / Design, kernel evaluation, STEP/STL
 pkg/urdf/                Robot/Link/Joint/Inertial/FK/diagnostics/XML parser+writer/MJCF options/ROS 2 bundle
 pkg/step/                  lossless STEP Part-21 parser/repository, ImportedStep query/edit API, text helpers
@@ -202,7 +203,7 @@ pkg/mechanisms/          Ackermann steering, four-bar/five-bar solvers, sweeps, 
 pkg/cad/                 Component, BodyPart, PartMeta, mates, JointSpec, compile, BOM, analysis
 pkg/components/          involute gears, cycloidal disks, 6 gearbox topologies, motors, stages
 pkg/view/                SVG renderer (iso/front/top/right, four-view sheet)
-pkg/step_common/         S17 shared component model (Metadata, FeatureRecord, Component, ComponentLayer)
+pkg/step_common/         shared component model (Metadata, FeatureRecord, Component, ComponentLayer)
 pkg/jsondoc/             ordered JSON value, parser and serializer for artifact contracts
 pkg/cli/                 cadcli: run_component / run_design command-line runner
 tools/gearbox_studio/    native GPUI gearbox designer + CLI + Blood code generator
@@ -435,8 +436,6 @@ assembly and goal-ratio search.
 - [Blood](https://github.com/anomalyco/blood) — the compiler and standard library.
 - [SolidCore / SolidCraft](https://github.com/tangency-labs/solidcore) — the B-rep kernel and
   the SolidCraft CAD app whose `solidcraft-cli`/MCP tools provide PNG snapshots and measurements.
-- The sibling MoonBit libraries whose API shapes this repository adapts: `gmlewis/step`
-  (STEP/parametric parts), `gmlewis/urdf` (robotics model), `gmlewis/cad` (intent-tree components).
 
 ## License
 

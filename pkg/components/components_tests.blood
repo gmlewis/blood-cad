@@ -46,7 +46,7 @@ test "gearbox ratio formulas match defaults" {
     assert std.f64.abs(flat_harmonic_ratio(f) - 30.0) < 1.0e-12
 }
 
-test "cycloidal defaults match sibling parameters" {
+test "cycloidal defaults match documented parameters" {
     let p = CycloidalParams.new()
     assert std.f64.abs(p.output_pin_circle_radius_mm - 24.0) < 1.0e-12
     assert std.f64.abs(p.output_pin_radius_mm - 3.0) < 1.0e-12
@@ -71,7 +71,7 @@ test "cycloidal defaults match sibling parameters" {
     assert std.f64.abs(cycloidal_input_bore_radius(z) - er * 0.45) < 1.0e-12
 }
 
-test "gearbox parameter defaults and fluent setters match sibling" {
+test "gearbox parameter defaults and fluent setters" {
     let s = SteppedParams.new()
     assert s.num_elbows == 0
     assert std.f64.abs(s.tier1_length_mm - 8.0) < 1.0e-12
@@ -359,4 +359,82 @@ test "recommend_motorized_stages wraps the goal search and labels" {
     assert recommend_motorized_stages(1.0, default_stage_specs(), 5, 0.1, 2.0).is_empty()
     let capped = recommend_motorized_stages(85.0, default_stage_specs(), 1, 0.1, 2.0)
     assert capped.len() > 0
+}
+
+test "cable route builds jacket segments with a length-based part" {
+    let route = cable_route(
+        "harness", [(0.0, 0.0, 0.0), (100.0, 0.0, 0.0), (100.0, 50.0, 0.0)], 6.0,
+        ["power"],
+    )
+    assert route.total_mass_kg() > 0.0
+    assert route.cables.len() == 1
+    assert route.part is Option.Some(_)
+    assert !route.to_robot(Option.None).has_errors()
+}
+
+fn check_component(comp: cad.Component, mates: Vec<str>) {
+    let robot = comp.to_robot(Option.None)
+    if robot.has_errors() {
+        let msg = "diagnostics for ${comp.name}:"
+        for diagnostic in robot.diagnostics() {
+            msg.push("\n  ${diagnostic.message()}")
+        }
+        assert false
+    }
+    for mate in mates {
+        match comp.get_mate(mate) {
+            Option.None => assert false
+            Option.Some(_) => ()
+        }
+    }
+}
+
+test "parallel gripper compiles with a prismatic jaw" {
+    let comp = parallel_gripper()
+    check_component(comp, ["mount", "jaw_slide"])
+    assert comp.bodies.len() == 2
+    let robot = comp.to_robot(Option.None)
+    match robot.get_joint("parallel_gripper_jaw") {
+        Option.Some(joint) => {
+            assert joint.joint_type.to_urdf_str() == "prismatic"
+            match joint.limit {
+                Option.Some(limit) => {
+                    assert std.f64.abs((limit.lower ?? 0.0) - 0.0) < 1.0e-9
+                    assert std.f64.abs((limit.upper ?? 0.0) - 0.028) < 1.0e-9
+                }
+                Option.None => assert false
+            }
+        }
+        Option.None => assert false
+    }
+    let positions = Map.new<str, f64>()
+    positions.insert("parallel_gripper_jaw", 0.02)
+    let poses = robot.forward_kinematics(positions)
+    match poses.lookup("parallel_gripper_jaw") {
+        Option.Some(jaw) => assert std.f64.abs(jaw.trans.x - 0.02) < 1.0e-9
+        Option.None => assert false
+    }
+}
+
+test "parallel gripper base and jaw are printable" {
+    let comp = parallel_gripper()
+    let parts = comp.printable_parts()
+    assert parts.len() == 2
+}
+
+test "parse a KiCad position CSV" {
+    let csv = "Ref,Val,Package,PosX,PosY,Rot,Side\nC1,10u,C_0603,10.0,20.0,90.0,top\nJ1,Power,Conn_01x02,5.0,5.0,0.0,top\n"
+    let footprints = parse_kicad_pos(csv)
+    assert footprints.len() == 2
+    assert footprints[0].reference == "C1"
+}
+
+test "PCB from KiCad placements builds a board with ports" {
+    let footprints = parse_kicad_pos(
+        "Ref,Val,Package,PosX,PosY,Rot,Side\nH1,MountingHole,MountingHole,0.0,0.0,0.0,top\nH2,MountingHole,MountingHole,30.0,0.0,0.0,top\nH3,MountingHole,MountingHole,30.0,20.0,0.0,top\nH4,MountingHole,MountingHole,0.0,20.0,0.0,top\nJ1,Power,Conn_01x02,10.0,5.0,0.0,top\n",
+    )
+    let pcb = pcb_from_kicad("kicad_board", footprints)
+    assert pcb.pcb is Option.Some(_)
+    assert !pcb.to_robot(Option.None).has_errors()
+    assert pcb.ports.len() >= 1
 }

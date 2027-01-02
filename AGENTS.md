@@ -1,6 +1,6 @@
 # AGENTS.md — working in blood-cad
 
-Read `skills/blood-cad/SKILL.md` first; the sibling skills cover modeling, visualizing,
+Read `skills/blood-cad/SKILL.md` first; the related skills cover modeling, visualizing,
 debugging, iterating and URDF in detail.
 
 ## Commands
@@ -56,11 +56,13 @@ blood lint                                # gating: keep at 0 findings
 | `pkg/sketch` | `sketch` | segment loops, profiles, Sketch2D fluent kit, patterns, fit/hole patterns, 2D polygon/constraint helpers and fitted Profile2D hole helpers |
 | `pkg/kernel` | `kernel` | C ABI bindings (`kernel.Solidcore`) and error helpers |
 | `pkg/brep` | `brep` | fluent solid tree, evaluator, STEP/STL/glTF, mass/bounds/tessellation, kernel analysis/section/planar-face queries, `ExtrudedArcProfile` |
-| `pkg/common` | `common` | shared mate connector types/validation (`MateKind`, `MateGender`, `MateConnector`, `MatePair`, `MateError`) |
+| `pkg/common` | `common` | shared mate connector types/validation (`MateKind`, `MateGender`, `MateConnector`, `MatePair`, `MateError`) and `SpecError` dimension validators |
+| `pkg/standards` | `standards` | ISO/DIN metric thread sizes (`MetricSize`, `ThreadSpec`) and fastener dimension tables (ISO 4762/4014/4017/4032/4035/7089/709x/10642/7380/2338, DIN 125/127/440/471/472/557/913/916/7349/976/93) |
 | `pkg/urdf` | `urdf` | robot model, inertia, FK, diagnostics, URDF XML parser/writer, MJCF |
 | `pkg/step` | `step` | STEP Part-21 parser/repository, `ImportedStep` queries/edits, text helpers: quoting, conforming reals, tolerances, ids, raw entities |
 | `pkg/mechanisms` | `mechanisms` | Ackermann steering, four-bar and five-bar kinematics, sweeps, workspaces, belt/lead-screw helpers |
-| `pkg/step_common` | `step_common` | S17 component model (`Metadata`, `FeatureRecord`, `Component`, `ComponentLayer`) over kernel `brep.Shape` geometry |
+| `pkg/step_common` | `step_common` | shared component model (`Metadata`, `FeatureRecord`, `Component`, `ComponentLayer`) over kernel `brep.Shape` geometry |
+| `pkg/sensors` | `sensors` | sensor component packages (`Bmi270Params`, `bmi270_layout`, `sparkfun_bmi270`) |
 | `pkg/jsondoc` | `jsondoc` | ordered JSON value, parser and serializer for artifact contracts (`explode-offsets.json`, `explode-plan.json`) |
 | `pkg/cad` | `cad` | Component intent tree, mates, joints, compile, BOM, inspect, analysis |
 | `pkg/components` | `components` | gears, cycloidal disks, gearbox topologies, motors, actuators |

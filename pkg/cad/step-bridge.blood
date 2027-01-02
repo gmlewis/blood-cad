@@ -1,8 +1,7 @@
 namespace cad
 
-// Bridge between the S17 `step_common.Component` model and CAD bodies/components, ported
-// from `gmlewis/cad/step-bridge.mbt`. Placements are `geom.Transform` (mm/degrees) and
-// layers hold kernel `brep.Shape` geometry.
+// Bridge between the `step_common.Component` model and CAD bodies/components. Placements are
+// `geom.Transform` (mm/degrees) and layers hold kernel `brep.Shape` geometry.
 
 fn bridge_layer_leaf_name(name: str) -> str {
     let parts = name.split("/")

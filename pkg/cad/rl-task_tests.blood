@@ -54,7 +54,7 @@ test "rl task json exposes actuators, obs, action, rewards, and domain rand" {
     let positions = Map.new<str, f64>()
     positions.insert("arm_joint", 0.25)
     let json = rl_fixture().with_rl_task(rl_spec()).rl_task_json(positions)
-    assert json.contains("\"schema\":\"gmlewis/cad/rl-task@1\"")
+    assert json.contains("\"schema\":\"blood-cad/rl-task@1\"")
     assert json.contains("\"kind\":\"balance\"")
     assert json.contains("\"mjcf_path\":\"bundle/mjcf/base.xml\"")
     assert json.contains("\"control_dt_s\":0.01")
@@ -121,7 +121,7 @@ test "build package emits rl_task.json only when a task is attached" {
             }
         }
         assert found != ""
-        assert found.contains("\"schema\":\"gmlewis/cad/rl-task@1\"")
+        assert found.contains("\"schema\":\"blood-cad/rl-task@1\"")
         assert found.contains("\"kind\":\"balance\"")
         let plain_files = rl_fixture().build_package_files("demo", PrintBedSpec.default(), Map.new<str, f64>())?
         let named = for file in plain_files {
@@ -145,7 +145,7 @@ test "detail levels parse and rank" {
     assert DetailLevel.name(DetailLevel.FullyModeled) == "fully-modeled"
 }
 
-test "detail level aliases match sibling step-bridge parse" {
+test "detail level aliases match parse_detail_level" {
     assert parse_detail_level("simple") == Option.Some(DetailLevel.Simplified)
     assert parse_detail_level("detail") == Option.Some(DetailLevel.Detailed)
     assert parse_detail_level("fully_modeled") == Option.Some(DetailLevel.FullyModeled)

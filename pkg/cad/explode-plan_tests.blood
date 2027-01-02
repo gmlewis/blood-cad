@@ -17,7 +17,7 @@ fn ept_build(doc: jsondoc.JsonValue, example: str = "") -> jsondoc.JsonValue {
 }
 
 fn ept_offsets_doc(nodes_json: str, layout: str) -> jsondoc.JsonValue {
-    ept_parse("{\"schema\":\"gmlewis/cad/explode-offsets@1\",\"layout\":\"${layout}\",\"source\":\"declared\",\"nodes\":[${nodes_json}]}")
+    ept_parse("{\"schema\":\"blood-cad/explode-offsets@1\",\"layout\":\"${layout}\",\"source\":\"declared\",\"nodes\":[${nodes_json}]}")
 }
 
 fn ept_layers(plan: jsondoc.JsonValue) -> Vec<jsondoc.JsonValue> {
@@ -75,18 +75,18 @@ fn ept_names(layer: jsondoc.JsonValue) -> Vec<str> {
 }
 
 test "validate accepts a declared offsets document" {
-    let doc = ept_parse("{\"schema\":\"gmlewis/cad/explode-offsets@1\",\"layout\":\"freeform\",\"source\":\"declared\",\"nodes\":[{\"name\":\"base\",\"offset_mm\":[0.0,0.0,0.0]},{\"name\":\"wheel\",\"offset_mm\":[0.0,0.0,120.0],\"assembled_center_mm\":[0.0,0.0,30.0],\"color\":[0.1,0.2,0.3]}]}")
+    let doc = ept_parse("{\"schema\":\"blood-cad/explode-offsets@1\",\"layout\":\"freeform\",\"source\":\"declared\",\"nodes\":[{\"name\":\"base\",\"offset_mm\":[0.0,0.0,0.0]},{\"name\":\"wheel\",\"offset_mm\":[0.0,0.0,120.0],\"assembled_center_mm\":[0.0,0.0,30.0],\"color\":[0.1,0.2,0.3]}]}")
     assert validate_explode_offsets(doc).len() == 0
 }
 
 test "validate rejects malformed documents" {
     let cases: Vec<str> = [
         "{\"schema\":\"wrong\",\"nodes\":[]}",
-        "{\"schema\":\"gmlewis/cad/explode-offsets@1\",\"nodes\":[{\"name\":\"\",\"offset_mm\":[0,0,0]}]}",
-        "{\"schema\":\"gmlewis/cad/explode-offsets@1\",\"nodes\":[{\"name\":\"a\",\"offset_mm\":[0,0]}]}",
-        "{\"schema\":\"gmlewis/cad/explode-offsets@1\",\"nodes\":\"not a list\"}",
-        "{\"schema\":\"gmlewis/cad/explode-offsets@1\",\"nodes\":[{\"name\":\"a\",\"offset_mm\":[0,0,\"x\"]}]}",
-        "{\"schema\":\"gmlewis/cad/explode-offsets@1\",\"layout\":\"sideways\",\"nodes\":[]}"
+        "{\"schema\":\"blood-cad/explode-offsets@1\",\"nodes\":[{\"name\":\"\",\"offset_mm\":[0,0,0]}]}",
+        "{\"schema\":\"blood-cad/explode-offsets@1\",\"nodes\":[{\"name\":\"a\",\"offset_mm\":[0,0]}]}",
+        "{\"schema\":\"blood-cad/explode-offsets@1\",\"nodes\":\"not a list\"}",
+        "{\"schema\":\"blood-cad/explode-offsets@1\",\"nodes\":[{\"name\":\"a\",\"offset_mm\":[0,0,\"x\"]}]}",
+        "{\"schema\":\"blood-cad/explode-offsets@1\",\"layout\":\"sideways\",\"nodes\":[]}"
     ]
     for text in cases {
         let doc = ept_parse(text.clone())
@@ -108,7 +108,7 @@ test "build plan emits the canonical schema and layout" {
         "coaxial",
     )
     let plan = ept_build(doc, "demo")
-    assert ept_string(plan, "schema", "") == "gmlewis/cad/explode-plan@1"
+    assert ept_string(plan, "schema", "") == "blood-cad/explode-plan@1"
     assert ept_string(plan, "layout", "") == "coaxial"
     assert ept_string(plan, "source", "") == "declared"
     assert ept_string(plan, "example", "") == "demo"
@@ -129,7 +129,7 @@ test "bucket path groups identical offsets and sorts by final span" {
 }
 
 test "declared layers pass through verbatim and keep their order key" {
-    let doc = ept_parse("{\"schema\":\"gmlewis/cad/explode-offsets@1\",\"layout\":\"coaxial\",\"source\":\"stack\",\"nodes\":[{\"name\":\"a\",\"offset_mm\":[0,0,10]}],\"layers\":[{\"index\":0,\"side\":1,\"label\":\"bearing\",\"reason\":\"lift\",\"matched_names\":[\"a\"],\"assembled_span_mm\":[7,11],\"final_span_mm\":[15,19],\"offset_mm\":[0,0,8],\"declared_gap_mm\":10.0,\"host\":\"base\",\"slide_mm\":[0,0,0],\"color\":null}]}")
+    let doc = ept_parse("{\"schema\":\"blood-cad/explode-offsets@1\",\"layout\":\"coaxial\",\"source\":\"stack\",\"nodes\":[{\"name\":\"a\",\"offset_mm\":[0,0,10]}],\"layers\":[{\"index\":0,\"side\":1,\"label\":\"bearing\",\"reason\":\"lift\",\"matched_names\":[\"a\"],\"assembled_span_mm\":[7,11],\"final_span_mm\":[15,19],\"offset_mm\":[0,0,8],\"declared_gap_mm\":10.0,\"host\":\"base\",\"slide_mm\":[0,0,0],\"color\":null}]}")
     let plan = ept_build(doc, "demo")
     let layers = ept_layers(plan)
     assert layers.len() == 1
@@ -141,7 +141,7 @@ test "declared layers pass through verbatim and keep their order key" {
 }
 
 test "strip renders sorted layers with part counts and slide marker" {
-    let plan = ept_parse("{\"schema\":\"gmlewis/cad/explode-plan@1\",\"example\":\"demo\",\"axis\":\"z\",\"layout\":\"freeform\",\"source\":\"declared\",\"gap_mm\":0.0,\"layers\":[{\"index\":0,\"side\":1,\"label\":\"bottom plate\",\"reason\":\"base\",\"matched_names\":[\"p0\"],\"assembled_span_mm\":[-20,-15],\"final_span_mm\":[-30,-25],\"offset_mm\":[0,0,-10],\"declared_gap_mm\":10.0,\"host\":null,\"slide_mm\":[0,0,0],\"color\":null},{\"index\":1,\"side\":1,\"label\":\"bearing\",\"reason\":\"lift\",\"matched_names\":[\"p1\",\"p2\"],\"assembled_span_mm\":[7,11],\"final_span_mm\":[25,29],\"offset_mm\":[0,0,18],\"declared_gap_mm\":10.0,\"host\":\"base\",\"slide_mm\":[0,-135,0],\"color\":null}],\"unmatched\":[],\"empty_layers\":[],\"host_violations\":[],\"overlapped_layers\":[],\"out_of_order\":[],\"slide_undeclared\":[]}")
+    let plan = ept_parse("{\"schema\":\"blood-cad/explode-plan@1\",\"example\":\"demo\",\"axis\":\"z\",\"layout\":\"freeform\",\"source\":\"declared\",\"gap_mm\":0.0,\"layers\":[{\"index\":0,\"side\":1,\"label\":\"bottom plate\",\"reason\":\"base\",\"matched_names\":[\"p0\"],\"assembled_span_mm\":[-20,-15],\"final_span_mm\":[-30,-25],\"offset_mm\":[0,0,-10],\"declared_gap_mm\":10.0,\"host\":null,\"slide_mm\":[0,0,0],\"color\":null},{\"index\":1,\"side\":1,\"label\":\"bearing\",\"reason\":\"lift\",\"matched_names\":[\"p1\",\"p2\"],\"assembled_span_mm\":[7,11],\"final_span_mm\":[25,29],\"offset_mm\":[0,0,18],\"declared_gap_mm\":10.0,\"host\":\"base\",\"slide_mm\":[0,-135,0],\"color\":null}],\"unmatched\":[],\"empty_layers\":[],\"host_violations\":[],\"overlapped_layers\":[],\"out_of_order\":[],\"slide_undeclared\":[]}")
     let strip = explode_plan_strip(plan)
     assert strip.contains("explode strip: demo")
     assert strip.contains("bottom plate")

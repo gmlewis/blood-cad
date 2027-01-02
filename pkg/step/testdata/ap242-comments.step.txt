@@ -1,7 +1,7 @@
 ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION(('AP242 comments fixture'),'2;1'); /* comment; with semicolons; and keywords like ENDSEC; */
-FILE_NAME('ap242-comments.step','2025-12-13T00:00:00',('moonbit-step'),('gmlewis/step'),'moon','moonbit','none');
+FILE_NAME('ap242-comments.step','2025-12-13T00:00:00',('blood-cad'),('blood-cad'),'blood','blood-cad','none');
 FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));
 ENDSEC;
 DATA;

@@ -1,7 +1,6 @@
-/// `step_common`: S17 shared component model ported from `gmlewis/step/components/common`
-/// (`Metadata`, `FeatureRecord`, `ComponentLayer`, `Component`) using kernel `brep.Shape`
-/// geometry and `geom.Transform` placements. `Placement` and the detail/thread enums stay
-/// in `cad` / `geom` (documented in `docs/boundaries.md`).
+/// `step_common`: shared component model (`Metadata`, `FeatureRecord`, `ComponentLayer`,
+/// `Component`) using kernel `brep.Shape` geometry and `geom.Transform` placements. `Placement`
+/// and the detail/thread enums stay in `cad` / `geom` (documented in `docs/boundaries.md`).
 Package {
     name: "step_common"
     version: "0.1.0"

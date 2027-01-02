@@ -307,7 +307,7 @@ pub fn FeaLoadCase.to_json(c: FeaLoadCase) -> str {
 
 /// The complete `fea/load-cases.json` document: schema tag and ordered load cases.
 pub fn fea_load_cases_to_json(cases: Vec<FeaLoadCase>) -> str {
-    let s = "{\"schema\":\"gmlewis/cad/fea-load-cases@1\",\"load_cases\":["
+    let s = "{\"schema\":\"blood-cad/fea-load-cases@1\",\"load_cases\":["
     for i in 0..cases.len() {
         if i > 0 { s.push(",") }
         s.push(fea_load_case_json(cases[i].clone()))

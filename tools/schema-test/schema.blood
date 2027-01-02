@@ -380,10 +380,9 @@ pub fn check_schema(stem: str, schema_text: str, example_text: str) -> Vec<str> 
             ""
         }
     }
-    if schema_tag != "" && !schema_tag.starts_with("gmlewis/cad/") &&
-        !schema_tag.starts_with("gmlewis/step/") {
+    if schema_tag != "" && !schema_tag.starts_with("blood-cad/") {
         failures.push(
-            "${stem}: schema tag '${schema_tag}' must start with gmlewis/cad/ or gmlewis/step/",
+            "${stem}: schema tag '${schema_tag}' must start with blood-cad/",
         )
     }
     let example = match parse_json(example_text.clone()) {

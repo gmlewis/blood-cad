@@ -3,7 +3,7 @@ namespace urdf
 /// Symmetric inertia tensor in kg*m^2 stored as the six entries of the inertia matrix:
 /// diagonal moments `ixx`, `iyy`, `izz` and off-diagonal entries `ixy`, `ixz`, `iyz`.
 /// `to_matrix()` copies the six entries directly; `rotate`, `shift_by_offset`, diagnostics,
-/// URDF XML and MJCF all use this matrix-entry convention (matching gmlewis/urdf).
+/// URDF XML and MJCF all use this matrix-entry convention.
 @derive(Copy, Show)
 pub struct Inertia {
     pub ixx: f64
@@ -80,7 +80,7 @@ pub fn Inertia.from_matrix(m: geom.Mat3) -> Inertia {
 
 /// Parallel-axis shift of a tensor from the center of mass: diagonal entries gain
 /// `m * (dy^2 + dz^2)` etc. and off-diagonals change by `Ixy -= m dx dy`, `Ixz -= m dx dz`,
-/// `Iyz -= m dy dz` (gmlewis/urdf `Inertia::shift_by_offset` convention).
+/// `Iyz -= m dy dz`.
 pub fn Inertia.shift_by_offset(a: Inertia, mass: f64, dx: f64, dy: f64, dz: f64) -> Inertia {
     Inertia {
         ixx: a.ixx + mass * (dy * dy + dz * dz)

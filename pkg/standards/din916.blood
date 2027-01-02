@@ -1,0 +1,84 @@
+namespace standards
+
+/// DIN 916 hexagon socket set-screw (cup point) dimensions for one nominal size.
+@derive(Copy)
+pub struct DIN916Size {
+    pub size: MetricSize
+    pub thread: ThreadSpec
+    pub socket_across_flats_mm: f64
+    pub socket_depth_mm: f64
+    pub cup_diameter_mm: f64
+    pub min_length_mm: f64
+    pub max_length_mm: f64
+}
+
+/// DIN 916 dimensions for one size (M3 to M6).
+pub fn din916_size(size: MetricSize) -> Result<DIN916Size, common.SpecError> {
+    let (af, depth, cup, lo, hi): (f64, f64, f64, f64, f64) = match size {
+        MetricSize.M3 => (1.65, 1.9, 1.32, 2.0, 20.0)
+        MetricSize.M4 => (2.2, 2.5, 1.76, 3.0, 30.0)
+        MetricSize.M5 => (2.75, 3.1, 2.2, 3.0, 40.0)
+        MetricSize.M6 => (3.3, 3.7, 2.64, 4.0, 60.0)
+        _ => {
+            return Result.Err {
+                error: common.SpecError.InvalidSize(
+                    "DIN 916 does not carry size ${size.designation()}",
+                ),
+            }
+        }
+    }
+    Result.Ok {
+        value: DIN916Size {
+            size
+            thread: ThreadSpec.coarse(size)
+            socket_across_flats_mm: af
+            socket_depth_mm: depth
+            cup_diameter_mm: cup
+            min_length_mm: lo
+            max_length_mm: hi
+        },
+    }
+}
+
+/// Validated DIN 916 set-screw specification.
+@derive(Copy)
+pub struct DIN916Spec {
+    pub size_dims: DIN916Size
+    pub length_mm: f64
+}
+
+pub fn din916_spec(size: MetricSize, length_mm: f64) -> Result<DIN916Spec, common.SpecError> {
+    match din916_size(size) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { value: dims } => match common.require_in_range(
+            "DIN 916 length", length_mm, dims.min_length_mm, dims.max_length_mm,
+        ) {
+            Result.Err { error } => Result.Err { error }
+            Result.Ok { .. } => Result.Ok {
+                value: DIN916Spec { size_dims: dims, length_mm },
+            }
+        }
+    }
+}
+
+pub fn DIN916Spec.thread(s: DIN916Spec) -> ThreadSpec { s.size_dims.thread }
+
+pub fn DIN916Spec.size(s: DIN916Spec) -> MetricSize { s.size_dims.size }
+
+pub fn DIN916Spec.designation(s: DIN916Spec) -> str {
+    "DIN 916 - ${s.size_dims.size.designation()} x ${geom.fmt_num(s.length_mm)}"
+}
+
+pub fn DIN916Spec.standard() -> str { "DIN 916" }
+
+pub fn DIN916Spec.source() -> str {
+    "DIN 916 hexagon socket set screw, cup point; socket and cup dimensions measured from the reference family"
+}
+
+pub fn DIN916Spec.metadata(s: DIN916Spec) -> step_common.Metadata {
+    step_common.Metadata.new(
+        s.designation(), DIN916Spec.standard(), "hexagon socket set screw, cup point",
+        s.size_dims.size.designation(), Option.Some(s.length_mm), Option.None,
+        DIN916Spec.source(),
+    )
+}

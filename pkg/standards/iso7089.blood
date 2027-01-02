@@ -1,0 +1,75 @@
+namespace standards
+
+/// ISO 7089 plain washer dimensions for one nominal size: inner diameter `d1`, outer diameter
+/// `d2`, and thickness `h`.
+@derive(Copy)
+pub struct ISO7089Size {
+    pub size: MetricSize
+    pub inner_diameter_mm: f64
+    pub outer_diameter_mm: f64
+    pub thickness_mm: f64
+}
+
+/// Verified ISO 7089 normal-series dimensions.
+pub fn iso7089_size(size: MetricSize) -> Result<ISO7089Size, common.SpecError> {
+    let (d1, d2, h): (f64, f64, f64) = match size {
+        MetricSize.M2 => (2.2, 5.0, 0.3)
+        MetricSize.M2_5 => (2.7, 6.0, 0.5)
+        MetricSize.M3 => (3.2, 7.0, 0.5)
+        MetricSize.M4 => (4.3, 9.0, 0.8)
+        MetricSize.M5 => (5.3, 10.0, 1.0)
+        MetricSize.M6 => (6.4, 12.0, 1.6)
+        MetricSize.M8 => (8.4, 16.0, 1.6)
+        MetricSize.M10 => (10.5, 20.0, 2.0)
+        MetricSize.M12 => (13.0, 24.0, 2.5)
+        MetricSize.M16 => (17.0, 30.0, 3.0)
+        MetricSize.M20 => (21.0, 37.0, 3.0)
+    }
+    Result.Ok {
+        value: ISO7089Size {
+            size
+            inner_diameter_mm: d1
+            outer_diameter_mm: d2
+            thickness_mm: h
+        },
+    }
+}
+
+/// Validated plain washer specification.
+@derive(Copy)
+pub struct ISO7089Spec {
+    pub size_dims: ISO7089Size
+}
+
+/// Validates a metric size for ISO 7089 normal-series washers.
+pub fn iso7089_spec(size: MetricSize) -> Result<ISO7089Spec, common.SpecError> {
+    match iso7089_size(size) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { value: dims } => Result.Ok { value: ISO7089Spec { size_dims: dims } }
+    }
+}
+
+/// Nominal size.
+pub fn ISO7089Spec.size(s: ISO7089Spec) -> MetricSize { s.size_dims.size }
+
+/// Standard part designation.
+pub fn ISO7089Spec.designation(s: ISO7089Spec) -> str {
+    "ISO 7089 - ${s.size_dims.size.designation()}"
+}
+
+/// Exact standard and revision used.
+pub fn ISO7089Spec.standard() -> str { "ISO 7089:2000" }
+
+/// Dimensional provenance note.
+pub fn ISO7089Spec.source() -> str {
+    "ISO 7089:2000 plain washer, normal series, product grade A; nominal values"
+}
+
+/// Component metadata for this specification.
+pub fn ISO7089Spec.metadata(s: ISO7089Spec) -> step_common.Metadata {
+    step_common.Metadata.new(
+        s.designation(), ISO7089Spec.standard(), "plain washer, normal series",
+        s.size_dims.size.designation(), Option.None, Option.None,
+        ISO7089Spec.source(),
+    )
+}

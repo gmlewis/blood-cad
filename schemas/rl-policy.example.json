@@ -1,5 +1,5 @@
 {
-  "schema": "gmlewis/cad/rl-policy@1",
+  "schema": "blood-cad/rl-policy@1",
   "algo": "ars",
   "policy": "linear",
   "obs_dim": 2,

@@ -410,7 +410,7 @@ pub fn Component.rl_task_json(c: Component, joint_positions: Map<str, f64>) -> s
     actuators_json.push("]")
     let name = c.display_name()
     let s = "{"
-    s.push("\"schema\":\"gmlewis/cad/rl-task@1\",")
+    s.push("\"schema\":\"blood-cad/rl-task@1\",")
     s.push("\"name\":${geom.json_escape(name)},")
     s.push("\"kind\":${geom.json_escape(spec.kind.to_string())},")
     s.push("\"mjcf_path\":${geom.json_escape("bundle/mjcf/${name}.xml")},")

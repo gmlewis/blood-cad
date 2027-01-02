@@ -206,13 +206,13 @@ fn bbox_json(b: Option<(f64, f64, f64, f64, f64, f64)>) -> str {
     }
 }
 
-/// JSON document matching the sibling `step-stats --json` output.
+/// JSON document for the `step-stats --json` report.
 pub fn stats_json(path: str, stats: StepStats, file_bytes: u64) -> str {
     let solids = stats.manifold_solid_brep + stats.brep_with_voids
     "{\"path\": \"${jstr(path)}\", \"bytes\": ${file_bytes}, \"entities\": {\"ADVANCED_FACE\": ${stats.advanced_face}, \"CLOSED_SHELL\": ${stats.closed_shell}, \"OPEN_SHELL\": ${stats.open_shell}, \"MANIFOLD_SOLID_BREP\": ${stats.manifold_solid_brep}, \"BREP_WITH_VOIDS\": ${stats.brep_with_voids}, \"CARTESIAN_POINT\": ${stats.cartesian_point}, \"EDGE_CURVE\": ${stats.edge_curve}, \"VERTEX_POINT\": ${stats.vertex_point}, \"CIRCLE\": ${stats.circle}, \"LINE\": ${stats.line}}, \"surfaces\": {\"plane\": ${stats.plane}, \"cylinder\": ${stats.cylinder}, \"cone\": ${stats.cone}, \"sphere\": ${stats.sphere}, \"torus\": ${stats.torus}, \"bspline\": ${stats.bspline}, \"surface_of_revolution\": ${stats.surface_of_revolution}, \"surface_of_linear_extrusion\": ${stats.surface_of_linear_extrusion}}, \"solids\": ${solids}, \"shells\": ${stats.closed_shell}, \"bbox_from_points_mm\": ${bbox_json(stats.bbox)}, \"note\": \"bbox_from_points is not a trimmed-geometry bounding box\"}"
 }
 
-/// Human-readable report matching the sibling `step-stats` text output.
+/// Human-readable `step-stats` text report.
 pub fn stats_text(path: str, stats: StepStats) -> str {
     let solids = stats.manifold_solid_brep + stats.brep_with_voids
     let s = "path: ${path}\n"

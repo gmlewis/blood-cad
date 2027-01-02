@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/gmlewis/moonbit-cad/schemas/motions.schema.json",
-  "title": "gmlewis/step motions document",
+  "$id": "https://github.com/gmlewis/blood-cad/schemas/motions.schema.json",
+  "title": "blood-cad motions document",
   "description": "Pre-canned named motion clips written to `motions.json` for a component or assembly. Drives both the interactive glTF viewer (per-part rigid-body `tracks` composable with exploded views) and URDF/MuJoCo/RL simulators (`joint_tracks`). The `schema` key is always first so a consumer can version-check before reading anything else.",
   "type": "object",
   "additionalProperties": false,
@@ -13,7 +13,7 @@
   "properties": {
     "schema": {
       "type": "string",
-      "const": "gmlewis/step/motions@1",
+      "const": "blood-cad/motions@1",
       "description": "Versioned artifact tag; always the first key of the document."
     },
     "component": {

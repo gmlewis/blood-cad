@@ -1,8 +1,8 @@
 namespace brep
 
-// Exact line-plus-arc extruded profile ported from `gmlewis/step/cad/extruded-arc.mbt`.
-// Segments are `sketch.Seg2` lines and minor counter-clockwise/clockwise arcs; the profile
-// extrudes from z = 0 to `height_mm` through the kernel.
+// Exact line-plus-arc extruded profile. Segments are `sketch.Seg2` lines and minor
+// counter-clockwise/clockwise arcs; the profile extrudes from z = 0 to `height_mm` through the
+// kernel.
 
 const ArcLengthEps: f64 = 1.0e-7
 const ArcDegenerateEps: f64 = 1.0e-9

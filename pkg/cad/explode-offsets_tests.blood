@@ -8,7 +8,7 @@ test "ExplodeOffsets serializes the canonical contract" {
             .with_color(geom.Rgb.new(0.1, 0.2, 0.3)),
     ])
     let json = offs.to_json()?
-    assert json.contains("gmlewis/cad/explode-offsets@1")
+    assert json.contains("blood-cad/explode-offsets@1")
     assert json.contains("coaxial")
     assert json.contains("declared")
     assert json.contains("\"a\"")
@@ -40,7 +40,7 @@ test "validate reports empty node lists and non-finite offsets" {
 
 test "canonical offsets serialize to a stable document" {
     let offs = ExplodeOffsets.coaxial([ExplodeOffsetNode.new("a", (0.0, 0.0, 10.0))])
-    assert offs.to_json()? == "{\"schema\":\"gmlewis/cad/explode-offsets@1\",\"layout\":\"coaxial\",\"source\":\"declared\",\"nodes\":[{\"name\":\"a\",\"offset_mm\":[0,0,10],\"assembled_center_mm\":null,\"color\":null}],\"layers\":[]}"
+    assert offs.to_json()? == "{\"schema\":\"blood-cad/explode-offsets@1\",\"layout\":\"coaxial\",\"source\":\"declared\",\"nodes\":[{\"name\":\"a\",\"offset_mm\":[0,0,10],\"assembled_center_mm\":null,\"color\":null}],\"layers\":[]}"
 }
 
 test "optional node metadata takes plain values" {

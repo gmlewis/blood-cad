@@ -1,0 +1,75 @@
+namespace sensors
+
+fn unwrap_params(r: Result<Bmi270Params, common.SpecError>) -> Bmi270Params {
+    match r {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            Bmi270Params {
+                form_factor: Bmi270FormFactor.Qwiic1x1
+                pcb_thickness_mm: 1.6
+                mounting_hole_diam_mm: 3.3
+                include_qwiic_connectors: true
+                include_pth_holes: true
+            }
+        }
+    }
+}
+
+fn unwrap_component(
+    r: Result<step_common.Component, common.SpecError>,
+) -> step_common.Component {
+    match r {
+        Result.Ok { value } => value.clone()
+        Result.Err { error } => {
+            assert false
+            step_common.Component.new("broken", step_common.Metadata.new("BROKEN"))
+        }
+    }
+}
+
+fn connector_ok(c: step_common.Component, name: str) -> bool {
+    match c.connector(name) {
+        Result.Ok { .. } => true
+        Result.Err { .. } => false
+    }
+}
+
+test "SparkFun BMI270 Qwiic 1x1 layout and mate connectors match official .brd" {
+    let p = unwrap_params(Bmi270Params.qwiic_1x1())
+    let layout = bmi270_layout(p)
+    assert std.f64.abs(layout.width_mm - 25.4) < 1.0e-9
+    assert std.f64.abs(layout.height_mm - 25.4) < 1.0e-9
+    assert layout.mounting_holes_xy.len() == 4
+    assert std.f64.abs(layout.imu_center_xy.0) < 1.0e-9
+    assert std.f64.abs(layout.imu_center_xy.1) < 1.0e-9
+    let comp = unwrap_component(sparkfun_bmi270(p))
+    // PCB + BMI270 IC + 2 Qwiic connectors = 4 layers.
+    assert comp.layers().len() == 4
+    assert connector_ok(comp, "mount-bottom")
+    assert connector_ok(comp, "mount-top")
+    assert connector_ok(comp, "imu-origin")
+    assert connector_ok(comp, "hole-1")
+    assert connector_ok(comp, "hole-4")
+    assert connector_ok(comp, "qwiic-right")
+    assert connector_ok(comp, "qwiic-left")
+    provide { kernel.Solidcore } {
+        let step = comp.to_design().to_step_text()?
+        assert step.contains("ISO-10303-21;")
+        assert step.contains("CLOSED_SHELL(")
+    }
+}
+
+test "SparkFun BMI270 Qwiic Micro layout and mate connectors match official .brd" {
+    let p = unwrap_params(Bmi270Params.qwiic_micro())
+    let layout = bmi270_layout(p)
+    assert std.f64.abs(layout.width_mm - 7.62) < 1.0e-9
+    assert std.f64.abs(layout.height_mm - 19.05) < 1.0e-9
+    assert layout.mounting_holes_xy.len() == 1
+    let comp = unwrap_component(sparkfun_bmi270(p))
+    // PCB + BMI270 IC + 1 Qwiic connector = 3 layers.
+    assert comp.layers().len() == 3
+    assert connector_ok(comp, "hole-1")
+    assert connector_ok(comp, "qwiic-south")
+    assert connector_ok(comp, "imu-origin")
+}

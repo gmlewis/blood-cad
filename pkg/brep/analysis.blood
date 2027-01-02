@@ -1,8 +1,7 @@
 namespace brep
 
-// Kernel-backed geometry analysis ported from the sibling `cad` analysis, section, and
-// face-query APIs. Shapes are evaluated by the SolidCore kernel instead of the nominal
-// evaluator; volumes, centroids, sections, and faces are read from the evaluated B-rep.
+// Kernel-backed geometry analysis, section, and face queries. Shapes are evaluated by the
+// SolidCore kernel; volumes, centroids, sections, and faces are read from the evaluated B-rep.
 
 /// Why an analytic result is unavailable.
 @derive(Show, Eq)
@@ -592,7 +591,7 @@ pub fn gltf_safe_node(node: SceneNode) -> SceneNode {
     node.clone()
 }
 
-/// Compatibility helper for the sibling proxy pass; the design is already safe to export.
+/// Returns the design unchanged; every shape is already safe to export through the kernel.
 pub fn gltf_safe_design(d: Design) -> Design {
     d.clone()
 }

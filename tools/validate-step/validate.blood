@@ -63,7 +63,7 @@ fn json_escape(s: str) -> str {
     out
 }
 
-/// Pretty JSON for one file result, matching the sibling `validate-step --json` layout.
+/// Pretty JSON for one file result in the `validate-step --json` layout.
 pub fn ValidationResult.to_json_pretty(r: ValidationResult) -> str {
     let sb = ""
     sb.push("  {\n")
@@ -1742,7 +1742,7 @@ pub fn validate_step_file(
     ValidationResult { path: path.clone(), checks: checks }
 }
 
-/// Print one file result to stdout in the sibling text layout.
+/// Print one file result to stdout in the validate-step text layout.
 pub fn print_result(result: ValidationResult, quiet: bool) needs { std.sys.Stdio } {
     if quiet && result.is_ok() {
         std.sys.Stdio.write_out("${result.path}: OK\n") ?? ()

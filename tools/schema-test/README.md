@@ -1,6 +1,6 @@
 # `tools/schema-test`
 
-Blood replacement for the sibling `scripts/schema-test` contract checker. It parses JSON with a
+JSON Schema contract checker for the `schemas/` directory. It parses JSON with a
 small dependency-free reader (`json.blood`), validates schema metadata (`$schema`, `$id`, `title`,
 `description`, `required[0] == "schema"`, the `schema.const` tag prefix) and validates each
 `schemas/<stem>.example.json` against `schemas/<stem>.schema.json` with support for `oneOf`,

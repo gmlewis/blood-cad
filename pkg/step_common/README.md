@@ -1,6 +1,6 @@
 # `pkg/step_common`
 
-S17 shared component model ported from `gmlewis/step/components/common`:
+Shared component model:
 
 - `Metadata` — designation/standard/family/size/material/source provenance.
 - `FeatureRecord`, `Approximation`, `Omission`, `ApproximationKind` — modeled/approximated/omitted
@@ -10,7 +10,7 @@ S17 shared component model ported from `gmlewis/step/components/common`:
   (validated through `common.MateConnector.validate`), and `motion.MotionClip` attachments.
 - `Component.nodes`/`to_design`/`to_step` materialize layers as brep scene nodes and STEP text.
 
-The sibling `Placement` type is `geom.Transform` (millimeters/degrees); the sibling detail and
+Placements use `geom.Transform` (millimeters/degrees); the detail and
 thread enums live in `pkg/cad/part.blood`. The CAD bridge
 (`BodyPart.from_scene_node`, `BodyPart.from_step_component`, `Component.from_step_component`,
 `Component.from_step_layer(s)`, `step_component_layer_names`) lives in `pkg/cad/step-bridge.blood`

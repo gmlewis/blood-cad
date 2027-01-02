@@ -310,7 +310,7 @@ fn explode_json_string_array(items: Vec<str>) -> str {
 }
 
 pub fn ExplodeTreeDiagnostics.to_json(d: ExplodeTreeDiagnostics) -> str {
-    let s = "{\"schema\":\"gmlewis/cad/explode-diagnostics@1\",\"is_ok\":${d.is_ok()},\"message\":${geom.json_escape(d.message())},\"ineffective_specs\":"
+    let s = "{\"schema\":\"blood-cad/explode-diagnostics@1\",\"is_ok\":${d.is_ok()},\"message\":${geom.json_escape(d.message())},\"ineffective_specs\":"
     s.push(explode_json_string_array(d.ineffective_specs))
     s.push(",\"non_finite\":")
     s.push(explode_json_string_array(d.non_finite))

@@ -1,5 +1,5 @@
 {
-  "schema": "gmlewis/cad/rl-task@1",
+  "schema": "blood-cad/rl-task@1",
   "name": "base",
   "kind": "balance",
   "mjcf_path": "bundle/mjcf/base.xml",

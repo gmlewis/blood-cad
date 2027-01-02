@@ -15,4 +15,4 @@ fi
 
 blood check
 blood lint
-blood test pkg/geom pkg/sketch pkg/step pkg/collision pkg/motion pkg/common pkg/step_common pkg/jsondoc pkg/mechanisms pkg/urdf pkg/view pkg/brep pkg/cad pkg/cli pkg/kernel templates/starter tools/step-stats tools/validate-step tools/schema-test
+blood test pkg/geom pkg/sketch pkg/step pkg/collision pkg/motion pkg/common pkg/standards pkg/sensors pkg/step_common pkg/jsondoc pkg/mechanisms pkg/urdf pkg/view pkg/brep pkg/cad pkg/cli pkg/kernel templates/starter tools/step-stats tools/validate-step tools/schema-test

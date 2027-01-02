@@ -128,7 +128,7 @@ pub fn ExplodeOffsets.to_json(o: ExplodeOffsets) -> str fails { ExplodeError } {
         layer_items.push(placement_to_json(o.layers[i].clone()))
     }
     jsondoc.json_stringify(jsondoc.JsonValue.object([
-        ("schema", jsondoc.JsonValue.string("gmlewis/cad/explode-offsets@1"))
+        ("schema", jsondoc.JsonValue.string("blood-cad/explode-offsets@1"))
         ("layout", jsondoc.JsonValue.string(o.layout))
         ("source", jsondoc.JsonValue.string(o.source))
         ("nodes", jsondoc.JsonValue.array(node_items))

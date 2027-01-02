@@ -36,7 +36,7 @@ runs:
         ref: 00f81162359c15016d738917cbb87dfb9d779c95
         path: solidcraft
 
-    - name: Link SolidCraft sibling for the kernel crate
+    - name: Link SolidCraft checkout for the kernel crate
       if: steps.kernel-lib.outputs.cache-hit != 'true'
       shell: bash
       run: |

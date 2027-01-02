@@ -110,7 +110,7 @@ test "geometry mass and inertia warnings" {
     assert bad_inertia
 }
 
-fn urdf_parity_has(ds: Vec<Diagnostic>, name: str, kind: str) -> bool {
+fn urdf_diag_has(ds: Vec<Diagnostic>, name: str, kind: str) -> bool {
     for d in ds {
         match d {
             Diagnostic.NonPositiveMass { link, .. } => {
@@ -169,13 +169,13 @@ test "NaN and Inf values are caught in mass, inertia, geometry, and limits" {
             JointLimit.new(Option.Some(nan), Option.Some(1.0), inf, nan),
         ))
     let ds = robot.diagnostics()
-    assert urdf_parity_has(ds, "nan_mass", "mass")
-    assert urdf_parity_has(ds, "inf_mass", "mass")
-    assert urdf_parity_has(ds, "nan_inertia", "inertia")
-    assert urdf_parity_has(ds, "inf_inertia", "inertia")
-    assert urdf_parity_has(ds, "nan_box", "geom")
-    assert urdf_parity_has(ds, "inf_cyl", "geom")
-    assert urdf_parity_has(ds, "nan_sphere", "geom")
-    assert urdf_parity_has(ds, "nan_mesh_scale", "geom")
-    assert urdf_parity_has(ds, "nan_limit", "limit")
+    assert urdf_diag_has(ds, "nan_mass", "mass")
+    assert urdf_diag_has(ds, "inf_mass", "mass")
+    assert urdf_diag_has(ds, "nan_inertia", "inertia")
+    assert urdf_diag_has(ds, "inf_inertia", "inertia")
+    assert urdf_diag_has(ds, "nan_box", "geom")
+    assert urdf_diag_has(ds, "inf_cyl", "geom")
+    assert urdf_diag_has(ds, "nan_sphere", "geom")
+    assert urdf_diag_has(ds, "nan_mesh_scale", "geom")
+    assert urdf_diag_has(ds, "nan_limit", "limit")
 }

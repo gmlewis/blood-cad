@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/gmlewis/moonbit-cad/schemas/provenance.schema.json",
-  "title": "gmlewis/cad provenance document",
+  "$id": "https://github.com/gmlewis/blood-cad/schemas/provenance.schema.json",
+  "title": "blood-cad provenance document",
   "description": "Package provenance written to `provenance.json` next to exported printable STEP files by the example CLI. The `schema` key is always first so a consumer can version-check before reading anything else. It records the component name, exact command line, repository version, argv, elephant-foot chamfer, and component parameters used to generate the parts.",
   "type": "object",
   "additionalProperties": true,
@@ -17,7 +17,7 @@
   "properties": {
     "schema": {
       "type": "string",
-      "const": "gmlewis/cad/provenance@1",
+      "const": "blood-cad/provenance@1",
       "description": "Versioned artifact tag; always the first key of the document."
     },
     "component": {

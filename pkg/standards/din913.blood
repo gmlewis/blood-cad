@@ -1,0 +1,86 @@
+namespace standards
+
+/// DIN 913 hexagon socket set-screw (flat point) dimensions for one nominal size.
+@derive(Copy)
+pub struct DIN913Size {
+    pub size: MetricSize
+    pub thread: ThreadSpec
+    pub socket_across_flats_mm: f64
+    pub socket_across_flats_max_mm: f64
+    pub socket_depth_mm: f64
+    pub point_flat_diameter_mm: f64
+    pub point_angle_deg: f64
+    pub min_length_mm: f64
+    pub max_length_mm: f64
+}
+
+/// DIN 913 dimensions for one size.
+pub fn din913_size(size: MetricSize) -> Result<DIN913Size, common.SpecError> {
+    let (s, s_max, t, point_flat, angle, lo, hi): (f64, f64, f64, f64, f64, f64, f64) =
+        match size {
+        MetricSize.M3 => (1.5, 1.545, 2.0, 2.2, 90.0, 2.0, 20.0)
+        _ => {
+            return Result.Err {
+                error: common.SpecError.InvalidSize(
+                    "DIN 913 does not carry size ${size.designation()}",
+                ),
+            }
+        }
+    }
+    Result.Ok {
+        value: DIN913Size {
+            size
+            thread: ThreadSpec.coarse(size)
+            socket_across_flats_mm: s
+            socket_across_flats_max_mm: s_max
+            socket_depth_mm: t
+            point_flat_diameter_mm: point_flat
+            point_angle_deg: angle
+            min_length_mm: lo
+            max_length_mm: hi
+        },
+    }
+}
+
+/// Validated DIN 913 set-screw specification.
+@derive(Copy)
+pub struct DIN913Spec {
+    pub size_dims: DIN913Size
+    pub length_mm: f64
+}
+
+pub fn din913_spec(size: MetricSize, length_mm: f64) -> Result<DIN913Spec, common.SpecError> {
+    match din913_size(size) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { value: dims } => match common.require_in_range(
+            "DIN 913 length", length_mm, dims.min_length_mm, dims.max_length_mm,
+        ) {
+            Result.Err { error } => Result.Err { error }
+            Result.Ok { .. } => Result.Ok {
+                value: DIN913Spec { size_dims: dims, length_mm },
+            }
+        }
+    }
+}
+
+pub fn DIN913Spec.size(s: DIN913Spec) -> MetricSize { s.size_dims.size }
+
+pub fn DIN913Spec.thread(s: DIN913Spec) -> ThreadSpec { s.size_dims.thread }
+
+pub fn DIN913Spec.designation(s: DIN913Spec) -> str {
+    "DIN 913 - ${s.size_dims.size.designation()} x ${geom.fmt_num(s.length_mm)}"
+}
+
+pub fn DIN913Spec.standard() -> str { "DIN 913" }
+
+pub fn DIN913Spec.source() -> str {
+    "DIN 913 hexagon socket set screw with flat point; s and t from the DIN 913 table, point flat 2.2 from the downloaded reference (DIN d_p max 2.0)"
+}
+
+pub fn DIN913Spec.metadata(s: DIN913Spec) -> step_common.Metadata {
+    step_common.Metadata.new(
+        s.designation(), DIN913Spec.standard(), "hexagon socket set screw with flat point",
+        s.size_dims.size.designation(), Option.Some(s.length_mm), Option.None,
+        DIN913Spec.source(),
+    )
+}

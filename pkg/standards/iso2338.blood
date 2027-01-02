@@ -1,0 +1,49 @@
+namespace standards
+
+/// ISO 2338 dowel-pin dimensions: nominal diameter `d` and chamfer leg (reference 0.08 d).
+@derive(Copy)
+pub struct ISO2338Size {
+    pub size: MetricSize
+    pub diameter_mm: f64
+    pub chamfer_mm: f64
+    pub min_length_mm: f64
+    pub max_length_mm: f64
+}
+
+/// Verified ISO 2338 dowel-pin dimensions for one diameter.
+pub fn iso2338_size(size: MetricSize) -> Result<ISO2338Size, common.SpecError> {
+    let d = size.nominal_diameter_mm()
+    let (c, lo, hi): (f64, f64, f64) = match size {
+        MetricSize.M2 => (0.16, 4.0, 200.0)
+        MetricSize.M3 => (0.24, 4.0, 200.0)
+        MetricSize.M4 => (0.32, 4.0, 200.0)
+        MetricSize.M5 => (0.40, 4.0, 200.0)
+        MetricSize.M6 => (0.48, 4.0, 200.0)
+        MetricSize.M8 => (0.64, 4.0, 200.0)
+        MetricSize.M10 => (0.80, 4.0, 200.0)
+        MetricSize.M12 => (0.96, 4.0, 200.0)
+        _ => {
+            return Result.Err {
+                error: common.SpecError.InvalidSize(size.designation()),
+            }
+        }
+    }
+    Result.Ok {
+        value: ISO2338Size {
+            size
+            diameter_mm: d
+            chamfer_mm: c
+            min_length_mm: lo
+            max_length_mm: hi
+        },
+    }
+}
+
+/// Component metadata for one dowel pin.
+pub fn iso2338_metadata(dims: ISO2338Size, length_mm: f64) -> step_common.Metadata {
+    step_common.Metadata.new(
+        "ISO2338-${dims.size.designation()}x${geom.fmt_num(length_mm)}", "ISO 2338:1997",
+        "parallel pin, hardened", dims.size.designation(), Option.Some(length_mm), Option.None,
+        "ISO 2338:1997 parallel pin d, lengths; chamfer 0.08 d (reference family)",
+    )
+}

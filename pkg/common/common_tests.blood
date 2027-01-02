@@ -251,3 +251,87 @@ test "MatePair stores the mate pair record" {
     let plain = MatePair.new("a", "b", 0.0, 0.0, false)
     assert !plain.flip_axis
 }
+
+fn cm_ok(r: Result<(), SpecError>) -> bool {
+    match r {
+        Result.Ok { .. } => true
+        Result.Err { .. } => false
+    }
+}
+
+test "SpecError messages and validation helpers" {
+    let invalid_size = SpecError.InvalidSize("bad size")
+    assert invalid_size.message() == "bad size"
+    assert invalid_size.to_string() == "bad size"
+    assert SpecError.UnsupportedLength("too long").message() == "too long"
+    assert SpecError.InvalidDimension("not finite").message() == "not finite"
+    assert SpecError.InvalidParameter("out of range").message() == "out of range"
+    assert SpecError.InvalidSize("a") == SpecError.InvalidSize("a")
+    assert SpecError.InvalidSize("a") != SpecError.InvalidDimension("a")
+    assert is_finite(1.0)
+    assert !is_finite(std.f64.NAN)
+    assert !is_finite(std.f64.INFINITY)
+    assert cm_ok(require_positive("pitch", 1.5))
+    assert !cm_ok(require_positive("pitch", 0.0))
+    assert !cm_ok(require_positive("pitch", -1.0))
+    assert !cm_ok(require_positive("pitch", std.f64.NAN))
+    assert cm_ok(require_non_negative("clearance", 0.0))
+    assert !cm_ok(require_non_negative("clearance", -0.1))
+    assert !cm_ok(require_non_negative("clearance", std.f64.INFINITY))
+    assert cm_ok(require_in_range("length", 20.0, 6.0, 80.0))
+    assert cm_ok(require_in_range("length", 6.0, 6.0, 80.0))
+    assert !cm_ok(require_in_range("length", 5.9, 6.0, 80.0))
+    assert !cm_ok(require_in_range("length", 80.1, 6.0, 80.0))
+    assert !cm_ok(require_in_range("length", std.f64.NAN, 6.0, 80.0))
+    assert near(1.0, 1.0 + 1.0e-10)
+    assert !near(1.0, 1.0 + 1.0e-8)
+    assert near(1.0, 1.0 + 1.0e-8, 1.0e-7)
+    assert DEFAULT_GEAR_TOLERANCE_MM == 0.0020
+    match length_mm("length", geom.Length.mm(12.5)) {
+        Result.Ok { value } => assert near(value, 12.5)
+        Result.Err { .. } => assert false
+    }
+    match length_mm("length", geom.Length.mm(0.0)) {
+        Result.Ok { .. } => assert false
+        Result.Err { error } => assert error.message().contains("must be > 0")
+    }
+}
+
+test "MfgProcess parses names and flags FDM teardrop bores" {
+    assert MfgProcess.Fdm.to_string() == "fdm"
+    assert MfgProcess.Nominal.to_string() == "nominal"
+    assert MfgProcess.Sls.to_string() == "sls"
+    assert MfgProcess.Cnc.to_string() == "cnc"
+    match MfgProcess.parse("FDM") {
+        Option.Some(p) => assert p == MfgProcess.Fdm
+        Option.None => assert false
+    }
+    match MfgProcess.parse(" sls ") {
+        Option.Some(p) => assert p == MfgProcess.Sls
+        Option.None => assert false
+    }
+    match MfgProcess.parse("cnc") {
+        Option.Some(p) => assert p == MfgProcess.Cnc
+        Option.None => assert false
+    }
+    match MfgProcess.parse("exact") {
+        Option.Some(p) => assert p == MfgProcess.Nominal
+        Option.None => assert false
+    }
+    match MfgProcess.parse("none") {
+        Option.Some(p) => assert p == MfgProcess.Nominal
+        Option.None => assert false
+    }
+    match MfgProcess.parse("nominal") {
+        Option.Some(p) => assert p == MfgProcess.Nominal
+        Option.None => assert false
+    }
+    match MfgProcess.parse("bogus") {
+        Option.Some(_) => assert false
+        Option.None => ()
+    }
+    assert MfgProcess.Fdm.needs_fdm_teardrops()
+    assert !MfgProcess.Nominal.needs_fdm_teardrops()
+    assert !MfgProcess.Sls.needs_fdm_teardrops()
+    assert !MfgProcess.Cnc.needs_fdm_teardrops()
+}

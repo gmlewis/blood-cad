@@ -4,7 +4,7 @@ test "starter assembly has links, mate joint and positive mass" {
     provide { kernel.Solidcore } {
         let comp = plate_and_spacer("starter-plate")
         let inspect = comp.inspect_json()
-        assert inspect.contains("\"schema\": \"gmlewis/cad/inspect@1\"")
+        assert inspect.contains("\"schema\": \"blood-cad/inspect@1\"")
         assert inspect.contains("\"name\": \"starter-plate\"")
         assert inspect.contains("\"name\": \"spacer\"")
         assert inspect.contains("\"name\": \"spacer_seat\"")

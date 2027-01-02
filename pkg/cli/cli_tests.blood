@@ -23,7 +23,7 @@ test "design args: --3mf inline form parsed" {
     }
 }
 
-test "design args: bare --3mf derives sibling of --step regardless of order" {
+test "design args: bare --3mf derives from --step regardless of order" {
     let before: Vec<str> = ["--3mf", "--step", "/tmp/a.step"]
     match parse_cli_args(before, "demo", true) {
         ParseOutcome.Ok { plan } => assert plan.threemf_path == "/tmp/a.3mf"
@@ -36,7 +36,7 @@ test "design args: bare --3mf derives sibling of --step regardless of order" {
     }
 }
 
-test "design args: optional --stl --png --svg --sheet derive sibling paths" {
+test "design args: optional --stl --png --svg --sheet derive companion paths" {
     let args: Vec<str> = ["--step", "/tmp/x.step", "--stl", "--png", "--svg", "--sheet"]
     match parse_cli_args(args, "demo", true) {
         ParseOutcome.Ok { plan } => {
@@ -585,7 +585,7 @@ test "cli run: --rl-task exits 1 without an attached task and writes json with o
         .with_rl_task(cad.RlTaskSpec.new())
     assert run_component(with_task, "test", "desc", "tasked", ["--rl-task", "/tmp/blood-cad-rl-task.json"]) == 0
     let text = std.sys.Fs.read_text("/tmp/blood-cad-rl-task.json") ?? ""
-    assert text.contains("\"schema\":\"gmlewis/cad/rl-task@1\"")
+    assert text.contains("\"schema\":\"blood-cad/rl-task@1\"")
     assert text.contains("\"kind\":\"wheeled_locomotion\"")
     }
 }
@@ -651,7 +651,7 @@ test "cli run: --motions writes motions json and --list-motions exits 0" {
             .with_motion(clip)
         assert run_component(comp, "test", "desc", "mover", ["--motions", "/tmp/blood-cad-motions.json"]) == 0
         let text = std.sys.Fs.read_text("/tmp/blood-cad-motions.json") ?? ""
-        assert text.contains("\"schema\": \"gmlewis/step/motions@1\"")
+        assert text.contains("\"schema\": \"blood-cad/motions@1\"")
         assert text.contains("\"name\": \"sweep\"")
         assert run_component(comp, "test", "desc", "mover", ["--list-motions"]) == 0
         let bare = cad.Component.new("bare").add_body(cad.BodyPart.box_mm("box", 10.0, 10.0, 10.0))

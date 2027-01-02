@@ -215,7 +215,7 @@ pub fn Component.motions(c: Component) -> Map<str, motion.MotionClip> {
     out
 }
 
-/// Serialize all attached motion clips to `gmlewis/step/motions@1` JSON.
+/// Serialize all attached motion clips to `blood-cad/motions@1` JSON.
 pub fn Component.motions_json(c: Component) -> str {
     let clips: Vec<motion.MotionClip> = []
     let keys = c.motions.keys_view()

@@ -23,7 +23,7 @@ jobs:
     uses: ./.github/workflows/run-section.yml
     with:
       section: packages
-      needs_gpui: false
+      needs_gpui: true
 
   examples:
     uses: ./.github/workflows/run-section.yml

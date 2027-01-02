@@ -27,7 +27,7 @@ cd "$repo"
 
 needs_gpui=0
 case "$section" in
-    all|studio-b|actuator) needs_gpui=1 ;;
+    all|packages|studio-b|actuator) needs_gpui=1 ;;
 esac
 
 if [ ! -f pkg/kernel/vendor/lib/libbloodcad_kernel.a ]; then
@@ -47,7 +47,7 @@ run_packages() {
     echo "== packages"
     blood check
     blood lint
-    blood test pkg/geom pkg/sketch pkg/step pkg/collision pkg/motion pkg/common pkg/step_common pkg/jsondoc pkg/mechanisms pkg/urdf pkg/brep pkg/cad pkg/components pkg/view pkg/cli pkg/kernel templates/starter tools/step-stats tools/validate-step tools/schema-test tools/gearbox_studio tools/actuator_studio examples/bracket examples/flange examples/planetary examples/robot_arm examples/tree-repair
+    blood test pkg/geom pkg/sketch pkg/step pkg/collision pkg/motion pkg/common pkg/standards pkg/sensors pkg/step_common pkg/jsondoc pkg/mechanisms pkg/urdf pkg/brep pkg/cad pkg/components pkg/view pkg/cli pkg/kernel templates/starter tools/step-stats tools/validate-step tools/schema-test tools/gearbox_studio tools/actuator_studio examples/bracket examples/flange examples/planetary examples/robot_arm examples/tree-repair
 }
 
 run_examples() {
@@ -110,7 +110,7 @@ run_cli_a() {
     if blood run bracket.main -- --bogus --json-errors 2> "$tmp/err.json"; then
         echo "expected usage failure" >&2; exit 1
     fi
-    grep -q "gmlewis/cad/error@1" "$tmp/err.json"
+    grep -q "blood-cad/error@1" "$tmp/err.json"
     grep -q '"code":"unknown_flag"' "$tmp/err.json"
     if blood run bracket.main -- --bogus 2> /dev/null; then
         echo "expected usage failure" >&2; exit 1
@@ -171,6 +171,9 @@ run_cli_b() {
     blood run tools/validate-step -- --help | grep -q "validate_step"
     blood run tools/step-stats -- --self-test | grep -q "self-test: ok"
     ./scripts/schema-test | grep -q "OK: 7 schema contract(s) validated"
+    if ./scripts/validate_with_occt.sh 2> /dev/null; then
+        echo "expected validate_with_occt.sh usage failure" >&2; exit 1
+    fi
     blood run tools/step-stats -- "$tmp/bracket.step" --json | grep -q '"MANIFOLD_SOLID_BREP": [1-9]'
     blood run tools/step-stats -- "$tmp/bracket.step" | grep -q "bbox_from_points_mm:"
     if blood run flange.main -- --detail chunky 2> /dev/null; then
@@ -199,13 +202,13 @@ run_cli_b() {
     blood run flange.main -- --list-motions > "$tmp/list-motions.txt" 2>/dev/null
     grep -q "No motions defined." "$tmp/list-motions.txt"
     blood run flange.main -- --motions "$tmp/motions.json" > /dev/null 2>&1
-    grep -q "gmlewis/step/motions@1" "$tmp/motions.json"
+    grep -q "blood-cad/motions@1" "$tmp/motions.json"
     blood run flange.main -- --print-parts "$tmp/printable" > /dev/null 2>&1
     test -f "$tmp/printable/FLANGE-90.step"
     grep -q "ISO-10303-21" "$tmp/printable/FLANGE-90.step"
     grep -q '"part_number","description","quantity"' "$tmp/printable/print-list.csv"
     grep -q '"FLANGE-90"' "$tmp/printable/print-list.csv"
-    grep -q "gmlewis/cad/provenance@1" "$tmp/printable/provenance.json"
+    grep -q "blood-cad/provenance@1" "$tmp/printable/provenance.json"
     test ! -f "$tmp/printable/HUB-50.step" || true
     blood run flange.main -- --package "$tmp/pkg" > /dev/null 2>&1
     test -f "$tmp/pkg/START-HERE.md"

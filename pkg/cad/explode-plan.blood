@@ -1,7 +1,6 @@
 namespace cad
 
-// Canonical `explode-plan.json` builder and offsets validator ported from
-// `gmlewis/cad/explode-plan.mbt`.
+// Canonical `explode-plan.json` builder and offsets validator.
 
 fn ep_snap1(v: f64) -> f64 {
     let r = std.f64.round(v * 10.0) / 10.0
@@ -136,14 +135,14 @@ pub fn validate_explode_offsets(doc: jsondoc.JsonValue) -> Vec<str> {
     }
     match jsondoc.obj_get(doc, "schema") {
         Option.Some(v) => match jsondoc.as_string(v) {
-            Option.Some(s) => if s != "gmlewis/cad/explode-offsets@1" {
+            Option.Some(s) => if s != "blood-cad/explode-offsets@1" {
                 problems.push(
-                    "unexpected schema '${s}'; expected 'gmlewis/cad/explode-offsets@1'",
+                    "unexpected schema '${s}'; expected 'blood-cad/explode-offsets@1'",
                 )
             }
             Option.None => problems.push("schema must be a string")
         }
-        Option.None => problems.push("missing schema; expected 'gmlewis/cad/explode-offsets@1'")
+        Option.None => problems.push("missing schema; expected 'blood-cad/explode-offsets@1'")
     }
     match jsondoc.obj_get(doc, "layout") {
         Option.None => ()
@@ -385,7 +384,7 @@ fn ep_sorted_layers(layers: Vec<jsondoc.JsonValue>) -> Vec<jsondoc.JsonValue> {
     out
 }
 
-/// Build the canonical `gmlewis/cad/explode-plan@1` document from declared offsets.
+/// Build the canonical `blood-cad/explode-plan@1` document from declared offsets.
 pub fn build_explode_plan(
     doc: jsondoc.JsonValue, example: str = "",
 ) -> jsondoc.JsonValue fails { ExplodeError } {
@@ -415,7 +414,7 @@ pub fn build_explode_plan(
     let empty_names: Vec<str> = []
     let empty_items: Vec<jsondoc.JsonValue> = []
     ep_json_entries([
-        ("schema", jsondoc.JsonValue.string("gmlewis/cad/explode-plan@1"))
+        ("schema", jsondoc.JsonValue.string("blood-cad/explode-plan@1"))
         ("example", jsondoc.JsonValue.string(example))
         ("axis", jsondoc.JsonValue.string("z"))
         ("layout", jsondoc.JsonValue.string(layout))

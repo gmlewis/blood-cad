@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/gmlewis/moonbit-cad/schemas/rl-task.schema.json",
-  "title": "gmlewis/cad rl-task document",
+  "$id": "https://github.com/gmlewis/blood-cad/schemas/rl-task.schema.json",
+  "title": "blood-cad rl-task document",
   "description": "RL observation/action/reward contract written to `rl_task.json` in a build package when a component carries an `RlTaskSpec`. The `schema` key is always first so a consumer can version-check before reading anything else.",
   "type": "object",
   "additionalProperties": false,
@@ -30,7 +30,7 @@
   "properties": {
     "schema": {
       "type": "string",
-      "const": "gmlewis/cad/rl-task@1",
+      "const": "blood-cad/rl-task@1",
       "description": "Versioned artifact tag; always the first key of the document."
     },
     "name": { "type": "string", "description": "Display name of the component." },

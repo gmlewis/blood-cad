@@ -1,6 +1,6 @@
 namespace cad
 
-const connector_sidecar_header: str = "# gmlewis/step connector sidecar v1"
+const connector_sidecar_header: str = "# blood-cad connector sidecar v1"
 const connector_sidecar_columns: str = "# name\tox\toy\toz\tax\tay\taz\txx\txy\txz\tkind\tgender\tdiameter_mm\tdepth_mm"
 
 fn sidecar_num(v: f64) -> str {

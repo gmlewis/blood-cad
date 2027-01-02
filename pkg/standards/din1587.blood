@@ -1,0 +1,87 @@
+namespace standards
+
+/// DIN 1587 hexagon domed cap nut dimensions: width across flats `s`, width across corners
+/// `e`, cap diameter `dk`, overall height `h`, and hexagon body height `m`.
+@derive(Copy)
+pub struct DIN1587Size {
+    pub size: MetricSize
+    pub thread: ThreadSpec
+    pub width_across_flats_mm: f64
+    pub across_corners_mm: f64
+    pub dome_diameter_mm: f64
+    pub overall_height_mm: f64
+    pub body_height_mm: f64
+}
+
+/// Verified DIN 1587 dimensions for one metric size (starts at M4).
+pub fn din1587_size(size: MetricSize) -> Result<DIN1587Size, common.SpecError> {
+    let (s, e, dk, h, m): (f64, f64, f64, f64, f64) = match size {
+        MetricSize.M4 => (7.0, 7.66, 6.5, 8.0, 3.2)
+        MetricSize.M5 => (8.0, 8.79, 7.5, 10.0, 4.0)
+        MetricSize.M6 => (10.0, 11.05, 9.5, 12.0, 5.0)
+        MetricSize.M8 => (13.0, 14.38, 12.5, 15.0, 6.5)
+        MetricSize.M10 => (16.0, 17.77, 15.0, 18.0, 8.8)
+        MetricSize.M12 => (18.0, 20.03, 17.0, 22.0, 10.0)
+        MetricSize.M16 => (24.0, 26.75, 23.0, 28.0, 13.0)
+        MetricSize.M20 => (30.0, 33.53, 28.0, 34.0, 16.0)
+        _ => {
+            return Result.Err {
+                error: common.SpecError.InvalidSize(size.designation()),
+            }
+        }
+    }
+    Result.Ok {
+        value: DIN1587Size {
+            size
+            thread: ThreadSpec.coarse(size)
+            width_across_flats_mm: s
+            across_corners_mm: e
+            dome_diameter_mm: dk
+            overall_height_mm: h
+            body_height_mm: m
+        },
+    }
+}
+
+/// Validated DIN 1587 cap nut specification. `clearance_mm` is a radial clearance added to
+/// the modeled thread envelope; use 0 for nominal geometry.
+@derive(Copy)
+pub struct DIN1587Spec {
+    pub size_dims: DIN1587Size
+    pub clearance_mm: f64
+}
+
+pub fn din1587_spec(
+    size: MetricSize, clearance_mm: f64 = 0.0,
+) -> Result<DIN1587Spec, common.SpecError> {
+    match din1587_size(size) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { value: dims } => match common.require_non_negative("cap nut clearance", clearance_mm) {
+            Result.Err { error } => Result.Err { error }
+            Result.Ok { .. } => Result.Ok {
+                value: DIN1587Spec { size_dims: dims, clearance_mm },
+            }
+        }
+    }
+}
+
+pub fn DIN1587Spec.thread(s: DIN1587Spec) -> ThreadSpec { s.size_dims.thread }
+
+pub fn DIN1587Spec.size(s: DIN1587Spec) -> MetricSize { s.size_dims.size }
+
+pub fn DIN1587Spec.designation(s: DIN1587Spec) -> str {
+    "DIN 1587 - ${s.size_dims.size.designation()}"
+}
+
+pub fn DIN1587Spec.standard() -> str { "DIN 1587" }
+
+pub fn DIN1587Spec.source() -> str {
+    "DIN 1587 hexagon domed cap nut table (s, e, dk, h, m); nominal values"
+}
+
+pub fn DIN1587Spec.metadata(s: DIN1587Spec) -> step_common.Metadata {
+    step_common.Metadata.new(
+        s.designation(), DIN1587Spec.standard(), "hexagon domed cap nut",
+        s.size_dims.size.designation(), Option.None, Option.None, DIN1587Spec.source(),
+    )
+}

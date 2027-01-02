@@ -1,0 +1,96 @@
+namespace standards
+
+/// ISO 7380-1 button head hexagon socket screw dimensions for one nominal size.
+@derive(Copy)
+pub struct ISO7380Size {
+    pub size: MetricSize
+    pub thread: ThreadSpec
+    pub head_diameter_mm: f64
+    pub head_height_mm: f64
+    pub head_dome_radius_mm: f64
+    pub head_flat_diameter_mm: f64
+    pub socket_across_flats_mm: f64
+    pub socket_across_flats_max_mm: f64
+    pub socket_depth_mm: f64
+    pub min_length_mm: f64
+    pub max_length_mm: f64
+}
+
+/// Nominal dimensions for one metric size.
+pub fn iso7380_size(size: MetricSize) -> Result<ISO7380Size, common.SpecError> {
+    let (dk, k, r_f, d_l, s, s_max, t, lo, hi): (f64, f64, f64, f64, f64, f64, f64, f64, f64) =
+        match size {
+        MetricSize.M3 => (5.7, 1.65, 3.70, 2.6, 2.0, 2.08, 1.04, 5.0, 30.0)
+        MetricSize.M4 => (7.6, 2.20, 4.60, 3.8, 2.5, 2.58, 1.30, 6.0, 40.0)
+        MetricSize.M5 => (9.5, 2.75, 5.75, 5.0, 3.0, 3.08, 1.56, 8.0, 50.0)
+        MetricSize.M6 => (10.5, 3.30, 6.15, 6.0, 4.0, 4.095, 2.08, 10.0, 60.0)
+        MetricSize.M8 => (14.0, 4.40, 7.95, 7.7, 5.0, 5.14, 2.60, 12.0, 80.0)
+        MetricSize.M10 => (17.5, 5.50, 9.80, 10.0, 6.0, 6.14, 3.12, 16.0, 100.0)
+        _ => {
+            return Result.Err {
+                error: common.SpecError.InvalidSize(
+                    "ISO 7380 does not carry size ${size.designation()}",
+                ),
+            }
+        }
+    }
+    Result.Ok {
+        value: ISO7380Size {
+            size
+            thread: ThreadSpec.coarse(size)
+            head_diameter_mm: dk
+            head_height_mm: k
+            head_dome_radius_mm: r_f
+            head_flat_diameter_mm: d_l
+            socket_across_flats_mm: s
+            socket_across_flats_max_mm: s_max
+            socket_depth_mm: t
+            min_length_mm: lo
+            max_length_mm: hi
+        },
+    }
+}
+
+/// Validated button head screw specification.
+@derive(Copy)
+pub struct ISO7380Spec {
+    pub size_dims: ISO7380Size
+    pub length_mm: f64
+}
+
+/// Validates a size and length for ISO 7380-1.
+pub fn iso7380_spec(size: MetricSize, length_mm: f64) -> Result<ISO7380Spec, common.SpecError> {
+    match iso7380_size(size) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { value: dims } => match common.require_in_range(
+            "ISO 7380 length", length_mm, dims.min_length_mm, dims.max_length_mm,
+        ) {
+            Result.Err { error } => Result.Err { error }
+            Result.Ok { .. } => Result.Ok {
+                value: ISO7380Spec { size_dims: dims, length_mm },
+            }
+        }
+    }
+}
+
+pub fn ISO7380Spec.size(s: ISO7380Spec) -> MetricSize { s.size_dims.size }
+
+pub fn ISO7380Spec.thread(s: ISO7380Spec) -> ThreadSpec { s.size_dims.thread }
+
+pub fn ISO7380Spec.designation(s: ISO7380Spec) -> str {
+    "ISO 7380-1 - ${s.size_dims.size.designation()} x ${geom.fmt_num(s.length_mm)}"
+}
+
+pub fn ISO7380Spec.standard() -> str { "ISO 7380-1:2022" }
+
+pub fn ISO7380Spec.source() -> str {
+    "ISO 7380-1 button head table; nominal values transcribed from published summaries"
+}
+
+pub fn ISO7380Spec.metadata(s: ISO7380Spec) -> step_common.Metadata {
+    step_common.Metadata.new(
+        s.designation(), ISO7380Spec.standard(), "button head hexagon socket screw",
+        s.size_dims.size.designation(), Option.Some(s.length_mm), Option.None,
+        ISO7380Spec.source(),
+    )
+}

@@ -1,0 +1,76 @@
+namespace standards
+
+/// DIN 93 tab-washer dimensions: inner diameter `d1`, outside diameter `d2`, tab width `b`,
+/// tab length `l` (from the washer axis to the tab end), and thickness `s`.
+@derive(Copy)
+pub struct DIN93Size {
+    pub size: MetricSize
+    pub inner_diameter_mm: f64
+    pub outer_diameter_mm: f64
+    pub tab_width_mm: f64
+    pub tab_length_mm: f64
+    pub thickness_mm: f64
+}
+
+/// DIN 93 tab-washer dimensions for one size.
+pub fn din93_size(size: MetricSize) -> Result<DIN93Size, common.SpecError> {
+    let (d1, d2, b, l, s): (f64, f64, f64, f64, f64) = match size {
+        MetricSize.M4 => (4.3, 14.0, 5.0, 14.0, 0.38)
+        MetricSize.M5 => (5.3, 17.0, 6.0, 16.0, 0.5)
+        MetricSize.M6 => (6.4, 19.0, 7.0, 18.0, 0.5)
+        MetricSize.M8 => (8.4, 22.0, 8.0, 20.0, 0.75)
+        MetricSize.M10 => (10.5, 26.0, 16.0, 22.0, 0.75)
+        MetricSize.M12 => (13.0, 30.0, 12.0, 28.0, 1.0)
+        MetricSize.M16 => (17.0, 36.0, 15.0, 32.0, 1.0)
+        MetricSize.M20 => (21.0, 42.0, 18.0, 36.0, 1.0)
+        _ => {
+            return Result.Err {
+                error: common.SpecError.InvalidSize(
+                    "DIN 93 does not carry size ${size.designation()}",
+                ),
+            }
+        }
+    }
+    Result.Ok {
+        value: DIN93Size {
+            size
+            inner_diameter_mm: d1
+            outer_diameter_mm: d2
+            tab_width_mm: b
+            tab_length_mm: l
+            thickness_mm: s
+        },
+    }
+}
+
+/// Validated DIN 93 tab-washer specification.
+@derive(Copy)
+pub struct DIN93Spec {
+    pub size_dims: DIN93Size
+}
+
+pub fn din93_spec(size: MetricSize) -> Result<DIN93Spec, common.SpecError> {
+    match din93_size(size) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { value: dims } => Result.Ok { value: DIN93Spec { size_dims: dims } }
+    }
+}
+
+pub fn DIN93Spec.size(s: DIN93Spec) -> MetricSize { s.size_dims.size }
+
+pub fn DIN93Spec.designation(s: DIN93Spec) -> str {
+    "DIN 93 - ${s.size_dims.size.designation()}"
+}
+
+pub fn DIN93Spec.standard() -> str { "DIN 93" }
+
+pub fn DIN93Spec.source() -> str {
+    "DIN 93 tab washer with long tab; d1, d2, b, l, and s from the DIN 93 table; transition center at l/2 + 2 mm"
+}
+
+pub fn DIN93Spec.metadata(s: DIN93Spec) -> step_common.Metadata {
+    step_common.Metadata.new(
+        s.designation(), DIN93Spec.standard(), "tab washer with long tab",
+        s.size_dims.size.designation(), Option.None, Option.None, DIN93Spec.source(),
+    )
+}

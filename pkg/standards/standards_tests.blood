@@ -1,0 +1,637 @@
+namespace standards
+
+fn close(a: f64, b: f64) -> bool {
+    std.f64.abs(a - b) < 1.0e-9
+}
+
+fn size_is(r: Option<MetricSize>, want: MetricSize) -> bool {
+    match r {
+        Option.Some(s) => s == want
+        Option.None => false
+    }
+}
+
+fn size_none(r: Option<MetricSize>) -> bool {
+    match r {
+        Option.Some(_) => false
+        Option.None => true
+    }
+}
+
+fn custom_ok(size: MetricSize, pitch_mm: f64) -> bool {
+    match ThreadSpec.custom(size, pitch_mm) {
+        Result.Ok { .. } => true
+        Result.Err { .. } => false
+    }
+}
+
+fn iso4762_ok(size: MetricSize, length_mm: f64) -> bool {
+    match iso4762_spec(size, length_mm) {
+        Result.Ok { .. } => true
+        Result.Err { .. } => false
+    }
+}
+
+fn iso4032_ok(size: MetricSize, clearance_mm: f64) -> bool {
+    match iso4032_spec(size, clearance_mm) {
+        Result.Ok { .. } => true
+        Result.Err { .. } => false
+    }
+}
+
+fn iso4014_ok(size: MetricSize, length_mm: f64) -> bool {
+    match iso4014_spec(size, length_mm) {
+        Result.Ok { .. } => true
+        Result.Err { .. } => false
+    }
+}
+
+fn din976_ok(size: MetricSize, length_mm: f64) -> bool {
+    match din976_spec(size, length_mm) {
+        Result.Ok { .. } => true
+        Result.Err { .. } => false
+    }
+}
+
+fn din913_size_ok(size: MetricSize) -> bool {
+    match din913_size(size) {
+        Result.Ok { .. } => true
+        Result.Err { .. } => false
+    }
+}
+
+fn din916_size_ok(size: MetricSize) -> bool {
+    match din916_size(size) {
+        Result.Ok { .. } => true
+        Result.Err { .. } => false
+    }
+}
+
+fn din557_size_ok(size: MetricSize) -> bool {
+    match din557_size(size) {
+        Result.Ok { .. } => true
+        Result.Err { .. } => false
+    }
+}
+
+fn din1587_size_ok(size: MetricSize) -> bool {
+    match din1587_size(size) {
+        Result.Ok { .. } => true
+        Result.Err { .. } => false
+    }
+}
+
+test "ISO 4035 thin nut table" {
+    match iso4035_size(MetricSize.M2) {
+        Result.Ok { value: m2 } => {
+            assert close(m2.width_across_flats_mm, 4.0)
+            assert close(m2.height_mm, 1.2)
+        }
+        Result.Err { .. } => assert false
+    }
+    match iso4035_size(MetricSize.M8) {
+        Result.Ok { value: m8 } => assert close(m8.height_mm, 4.0)
+        Result.Err { .. } => assert false
+    }
+    match iso4035_spec(MetricSize.M5) {
+        Result.Ok { value: spec } => assert spec.designation() == "ISO 4035 - M5"
+        Result.Err { .. } => assert false
+    }
+}
+
+test "DIN 916 cup-point set screw table" {
+    match din916_size(MetricSize.M3) {
+        Result.Ok { value: m3 } => {
+            assert close(m3.socket_across_flats_mm, 1.65)
+            assert close(m3.socket_depth_mm, 1.9)
+            assert close(m3.cup_diameter_mm, 1.32)
+        }
+        Result.Err { .. } => assert false
+    }
+    assert !din916_size_ok(MetricSize.M2)
+    match din916_spec(MetricSize.M4, 10.0) {
+        Result.Ok { value: spec } => assert spec.designation() == "DIN 916 - M4 x 10"
+        Result.Err { .. } => assert false
+    }
+}
+
+test "DIN 557 square nut table" {
+    match din557_size(MetricSize.M5) {
+        Result.Ok { value: m5 } => {
+            assert close(m5.width_across_flats_mm, 8.0)
+            assert close(m5.across_corners_mm, 11.3)
+            assert close(m5.height_mm, 4.0)
+        }
+        Result.Err { .. } => assert false
+    }
+    // DIN 557 begins at M5.
+    assert !din557_size_ok(MetricSize.M4)
+    match din557_spec(MetricSize.M8) {
+        Result.Ok { value: spec } => assert spec.designation() == "DIN 557 - M8"
+        Result.Err { .. } => assert false
+    }
+}
+
+test "DIN 1587 cap nut table" {
+    match din1587_size(MetricSize.M4) {
+        Result.Ok { value: m4 } => {
+            assert close(m4.width_across_flats_mm, 7.0)
+            assert close(m4.across_corners_mm, 7.66)
+            assert close(m4.dome_diameter_mm, 6.5)
+            assert close(m4.overall_height_mm, 8.0)
+            assert close(m4.body_height_mm, 3.2)
+        }
+        Result.Err { .. } => assert false
+    }
+    // DIN 1587 starts at M4.
+    assert !din1587_size_ok(MetricSize.M2)
+    // The spec carries a nominal envelope with no clearance by default.
+    match din1587_spec(MetricSize.M8) {
+        Result.Ok { value: spec } => {
+            assert close(spec.clearance_mm, 0.0)
+            assert spec.designation() == "DIN 1587 - M8"
+        }
+        Result.Err { .. } => assert false
+    }
+}
+
+test "metric size table" {
+    assert MetricSize.all().len() == 11
+    assert MetricSize.M4.nominal_diameter_mm() == 4.0
+    assert MetricSize.M4.coarse_pitch_mm() == 0.7
+    assert MetricSize.M5.coarse_pitch_mm() == 0.8
+    assert MetricSize.M3.designation() == "M3"
+    assert size_is(MetricSize.from_diameter(5.0), MetricSize.M5)
+    assert size_none(MetricSize.from_diameter(5.1))
+    assert size_is(MetricSize.parse("M4"), MetricSize.M4)
+    assert size_is(MetricSize.parse("m3"), MetricSize.M3)
+    assert size_none(MetricSize.parse("M7"))
+}
+
+test "iso 68-1 derived thread diameters" {
+    let thread = ThreadSpec.coarse(MetricSize.M4)
+    let h = thread.height_h_mm()
+    assert close(h, 0.606217782649107)
+    assert close(thread.pitch_diameter_mm(), 4.0 - 0.75 * h)
+    assert close(thread.external_minor_diameter_mm(), 4.0 - 17.0 / 12.0 * h)
+    assert close(thread.internal_minor_diameter_mm(), 4.0 - 1.25 * h)
+    assert close(thread.external_thread_depth_mm(), 17.0 / 24.0 * h)
+    assert close(thread.internal_thread_depth_mm(), 5.0 / 8.0 * h)
+    assert thread.pitch_diameter_mm() < 4.0
+    assert thread.external_minor_diameter_mm() < thread.internal_minor_diameter_mm()
+    // The basic profile must be self-consistent: diameter = 2 * depth below the major
+    // diameter.
+    for size in MetricSize.all() {
+        let t = ThreadSpec.coarse(size)
+        let d = size.nominal_diameter_mm()
+        assert close(
+            t.external_minor_diameter_mm() + 2.0 * t.external_thread_depth_mm(), d,
+        )
+        assert close(
+            t.internal_minor_diameter_mm() + 2.0 * t.internal_thread_depth_mm(), d,
+        )
+    }
+}
+
+test "thread ridge profile is the ISO 68-1 60-degree basic profile" {
+    // The flank makes 30 degrees with the radial direction, so
+    // (root_width - crest_width) / 2 / depth = tan(30 degrees).
+    let tan30 = 0.5773502691896258
+    for size in MetricSize.all() {
+        let t = ThreadSpec.coarse(size)
+        let p = t.pitch_mm
+        assert close(t.external_thread_crest_width_mm(), p / 8.0)
+        assert close(t.external_thread_root_width_mm(), 5.0 * p / 6.0)
+        assert close(t.internal_thread_crest_width_mm(), p / 4.0)
+        assert close(t.internal_thread_root_width_mm(), 7.0 * p / 8.0)
+        let external_delta = (
+            t.external_thread_root_width_mm() - t.external_thread_crest_width_mm()
+        ) / 2.0
+        assert close(external_delta / t.external_thread_depth_mm(), tan30)
+        let internal_delta = (
+            t.internal_thread_root_width_mm() - t.internal_thread_crest_width_mm()
+        ) / 2.0
+        assert close(internal_delta / t.internal_thread_depth_mm(), tan30)
+    }
+}
+
+test "custom thread rejects an impossible pitch" {
+    assert custom_ok(MetricSize.M4, 0.5)
+    assert !custom_ok(MetricSize.M4, 0.0)
+    assert !custom_ok(MetricSize.M4, 4.0)
+}
+
+test "iso 4762 known dimensions for m3 m4 m5" {
+    match iso4762_size(MetricSize.M3) {
+        Result.Ok { value: m3 } => {
+            assert close(m3.head_diameter_mm, 5.5)
+            assert close(m3.head_height_mm, 3.0)
+            assert close(m3.socket_across_flats_mm, 2.5)
+            assert close(m3.socket_depth_mm, 1.3)
+        }
+        Result.Err { .. } => assert false
+    }
+    match iso4762_size(MetricSize.M4) {
+        Result.Ok { value: m4 } => {
+            assert close(m4.head_diameter_mm, 7.0)
+            assert close(m4.head_height_mm, 4.0)
+            assert close(m4.socket_across_flats_mm, 3.0)
+        }
+        Result.Err { .. } => assert false
+    }
+    match iso4762_size(MetricSize.M5) {
+        Result.Ok { value: m5 } => {
+            assert close(m5.head_diameter_mm, 8.5)
+            assert close(m5.head_height_mm, 5.0)
+            assert close(m5.socket_across_flats_mm, 4.0)
+        }
+        Result.Err { .. } => assert false
+    }
+}
+
+test "iso 4762 length and thread engagement" {
+    match iso4762_spec(MetricSize.M4, 10.0) {
+        Result.Ok { value: short } => {
+            assert short.fully_threaded
+            assert close(short.thread_length_mm, 10.0)
+        }
+        Result.Err { .. } => assert false
+    }
+    match iso4762_spec(MetricSize.M4, 20.0) {
+        Result.Ok { value: long } => {
+            assert !long.fully_threaded
+            assert close(long.thread_length_mm, 14.0)
+            assert long.designation() == "ISO 4762 - M4 x 20"
+        }
+        Result.Err { .. } => assert false
+    }
+}
+
+test "iso 4762 rejects unsupported lengths" {
+    assert !iso4762_ok(MetricSize.M4, 5.0)
+    assert !iso4762_ok(MetricSize.M4, 81.0)
+    assert !iso4762_ok(MetricSize.M4, 0.0)
+    assert iso4762_ok(MetricSize.M4, 20.0)
+}
+
+test "iso 4032 known dimensions" {
+    match iso4032_size(MetricSize.M3) {
+        Result.Ok { value: m3 } => {
+            assert close(m3.width_across_flats_mm, 5.5)
+            assert close(m3.height_mm, 2.4)
+        }
+        Result.Err { .. } => assert false
+    }
+    match iso4032_size(MetricSize.M4) {
+        Result.Ok { value: m4 } => {
+            assert close(m4.width_across_flats_mm, 7.0)
+            assert close(m4.height_mm, 3.2)
+        }
+        Result.Err { .. } => assert false
+    }
+    match iso4032_size(MetricSize.M5) {
+        Result.Ok { value: m5 } => {
+            assert close(m5.width_across_flats_mm, 8.0)
+            // ISO 4032:2023 M5 height (DIN 934 used 4.0).
+            assert close(m5.height_mm, 4.7)
+        }
+        Result.Err { .. } => assert false
+    }
+    match iso4032_spec(MetricSize.M4) {
+        Result.Ok { value: spec } => assert spec.designation() == "ISO 4032 - M4"
+        Result.Err { .. } => assert false
+    }
+}
+
+test "iso 4032 rejects negative clearance" {
+    assert !iso4032_ok(MetricSize.M4, -0.1)
+    assert iso4032_ok(MetricSize.M4, 0.2)
+}
+
+test "iso 7089 known washer dimensions" {
+    match iso7089_size(MetricSize.M3) {
+        Result.Ok { value: m3 } => {
+            assert close(m3.inner_diameter_mm, 3.2)
+            assert close(m3.outer_diameter_mm, 7.0)
+            assert close(m3.thickness_mm, 0.5)
+        }
+        Result.Err { .. } => assert false
+    }
+    match iso7089_size(MetricSize.M4) {
+        Result.Ok { value: m4 } => {
+            assert close(m4.inner_diameter_mm, 4.3)
+            assert close(m4.outer_diameter_mm, 9.0)
+            assert close(m4.thickness_mm, 0.8)
+        }
+        Result.Err { .. } => assert false
+    }
+    match iso7089_size(MetricSize.M5) {
+        Result.Ok { value: m5 } => {
+            assert close(m5.inner_diameter_mm, 5.3)
+            assert close(m5.outer_diameter_mm, 10.0)
+            assert close(m5.thickness_mm, 1.0)
+        }
+        Result.Err { .. } => assert false
+    }
+}
+
+test "din 125 a known washer dimensions" {
+    match din125_size(MetricSize.M3) {
+        Result.Ok { value: m3 } => {
+            assert close(m3.inner_diameter_mm, 3.2)
+            assert close(m3.outer_diameter_mm, 7.0)
+            assert close(m3.thickness_mm, 0.5)
+        }
+        Result.Err { .. } => assert false
+    }
+    match din125_spec(MetricSize.M3) {
+        Result.Ok { value: spec } => {
+            assert spec.designation() == "DIN 125 A - M3"
+            assert DIN125Spec.standard() == "DIN 125 A"
+            assert spec.metadata().standard == "DIN 125 A"
+            assert spec.metadata().family == "plain washer, normal series (DIN 125 A)"
+        }
+        Result.Err { .. } => assert false
+    }
+    // DIN 125 A / ISO 7089 M8: h nominal 1.6 mm, limits 1.4..1.8 mm. The reference
+    // thickness is the upper limit, matching the downloaded reference.
+    match din125_size(MetricSize.M8) {
+        Result.Ok { value: m8 } => {
+            assert close(m8.inner_diameter_mm, 8.4)
+            assert close(m8.outer_diameter_mm, 16.0)
+            assert close(m8.thickness_mm, 1.8)
+        }
+        Result.Err { .. } => assert false
+    }
+}
+
+test "din 127 b known spring washer dimensions" {
+    match din127_size(MetricSize.M4) {
+        Result.Ok { value: m4 } => {
+            assert close(m4.inner_diameter_mm, 4.1)
+            assert close(m4.outer_diameter_mm, 7.6)
+            assert close(m4.side_width_mm, 1.5)
+            assert close(m4.thickness_mm, 0.9)
+            assert close(m4.free_height_mm, 1.8)
+        }
+        Result.Err { .. } => assert false
+    }
+    match din127_spec(MetricSize.M4) {
+        Result.Ok { value: spec } => {
+            assert spec.designation() == "DIN 127 B - M4"
+            assert DIN127Spec.standard() == "DIN 127 B"
+            assert spec.metadata().family == "spring washer, form B"
+        }
+        Result.Err { .. } => assert false
+    }
+    // The downloaded M6 reference uses d1 = 6.1 mm (some tables print 6.4).
+    match din127_size(MetricSize.M6) {
+        Result.Ok { value: m6 } => {
+            assert close(m6.inner_diameter_mm, 6.1)
+            assert close(m6.outer_diameter_mm, 11.8)
+            assert close(m6.thickness_mm, 1.6)
+            assert close(m6.free_height_mm, 3.2)
+        }
+        Result.Err { .. } => assert false
+    }
+}
+
+test "din 440 v large washer dimensions" {
+    match din440_size(MetricSize.M5) {
+        Result.Ok { value: m5 } => {
+            assert close(m5.outer_diameter_mm, 18.0)
+            assert close(m5.square_side_mm, 5.5)
+            assert close(m5.thickness_mm, 2.0)
+        }
+        Result.Err { .. } => assert false
+    }
+    match din440_spec(MetricSize.M5) {
+        Result.Ok { value: spec } => {
+            assert spec.designation() == "DIN 440 V - M5"
+            assert DIN440Spec.standard() == "DIN 440 V"
+            assert spec.metadata().family == "large washer, square hole (timber construction)"
+        }
+        Result.Err { .. } => assert false
+    }
+    match din440_size(MetricSize.M8) {
+        Result.Ok { value: m8 } => {
+            assert close(m8.outer_diameter_mm, 28.0)
+            assert close(m8.square_side_mm, 9.0)
+            assert close(m8.thickness_mm, 3.0)
+        }
+        Result.Err { .. } => assert false
+    }
+}
+
+test "din 7349 thick washer dimensions" {
+    match din7349_size(MetricSize.M3) {
+        Result.Ok { value: m3 } => {
+            assert close(m3.inner_diameter_mm, 3.2)
+            assert close(m3.outer_diameter_mm, 9.0)
+            assert close(m3.thickness_mm, 1.0)
+        }
+        Result.Err { .. } => assert false
+    }
+    match din7349_spec(MetricSize.M3) {
+        Result.Ok { value: spec } => {
+            assert spec.designation() == "DIN 7349 - M3"
+            assert DIN7349Spec.standard() == "DIN 7349"
+            assert spec.metadata().family == "thick flat washer, heavy pattern"
+        }
+        Result.Err { .. } => assert false
+    }
+    match din7349_size(MetricSize.M8) {
+        Result.Ok { value: m8 } => {
+            assert close(m8.inner_diameter_mm, 8.4)
+            assert close(m8.outer_diameter_mm, 21.0)
+            assert close(m8.thickness_mm, 4.0)
+        }
+        Result.Err { .. } => assert false
+    }
+}
+
+test "din 913 set screw dimensions" {
+    match din913_size(MetricSize.M3) {
+        Result.Ok { value: m3 } => {
+            assert close(m3.socket_across_flats_mm, 1.5)
+            assert close(m3.socket_across_flats_max_mm, 1.545)
+            assert close(m3.socket_depth_mm, 2.0)
+            // The downloaded M3 reference uses a 2.2 mm flat; the DIN d_p max is 2.0.
+            assert close(m3.point_flat_diameter_mm, 2.2)
+            assert close(m3.point_angle_deg, 90.0)
+        }
+        Result.Err { .. } => assert false
+    }
+    match din913_spec(MetricSize.M3, 5.0) {
+        Result.Ok { value: spec } => {
+            assert spec.designation() == "DIN 913 - M3 x 5"
+            assert DIN913Spec.standard() == "DIN 913"
+            assert spec.metadata().family == "hexagon socket set screw with flat point"
+        }
+        Result.Err { .. } => assert false
+    }
+    assert !din913_size_ok(MetricSize.M4)
+}
+
+test "din 93 tab washer dimensions" {
+    match din93_size(MetricSize.M4) {
+        Result.Ok { value: m4 } => {
+            assert close(m4.inner_diameter_mm, 4.3)
+            assert close(m4.outer_diameter_mm, 14.0)
+            assert close(m4.tab_width_mm, 5.0)
+            assert close(m4.tab_length_mm, 14.0)
+            assert close(m4.thickness_mm, 0.38)
+        }
+        Result.Err { .. } => assert false
+    }
+    match din93_spec(MetricSize.M4) {
+        Result.Ok { value: spec } => {
+            assert spec.designation() == "DIN 93 - M4"
+            assert DIN93Spec.standard() == "DIN 93"
+            assert spec.metadata().family == "tab washer with long tab"
+        }
+        Result.Err { .. } => assert false
+    }
+    match din93_size(MetricSize.M8) {
+        Result.Ok { value: m8 } => {
+            assert close(m8.outer_diameter_mm, 22.0)
+            assert close(m8.tab_width_mm, 8.0)
+            assert close(m8.tab_length_mm, 20.0)
+        }
+        Result.Err { .. } => assert false
+    }
+}
+
+test "iso 4017 and iso 4014 hex head dimensions" {
+    match hex_head_size(MetricSize.M4) {
+        Result.Ok { value: h4 } => {
+            assert close(h4.width_across_flats_mm, 7.0)
+            assert close(h4.head_height_mm, 2.8)
+        }
+        Result.Err { .. } => assert false
+    }
+    match iso4017_spec(MetricSize.M4, 20.0) {
+        Result.Ok { value: full } => assert full.designation() == "ISO 4017 - M4 x 20"
+        Result.Err { .. } => assert false
+    }
+    match iso4014_spec(MetricSize.M8, 80.0) {
+        Result.Ok { value: partial } => {
+            assert !partial.fully_threaded
+            assert close(partial.thread_length_mm, 22.0)
+        }
+        Result.Err { .. } => assert false
+    }
+    assert !iso4014_ok(MetricSize.M4, 4.0)
+}
+
+test "din 976 threaded rod validation" {
+    match din976_spec(MetricSize.M8, 1000.0) {
+        Result.Ok { value: rod } => assert rod.designation() == "DIN 976-1 - M8 x 1000"
+        Result.Err { .. } => assert false
+    }
+    assert !din976_ok(MetricSize.M8, 5.0)
+    assert din976_ok(MetricSize.M8, 1000.0)
+}
+
+test "iso 709x series tables and metadata" {
+    match iso709x_size(IsoWasherSeries.Iso7091ClassC, MetricSize.M8) {
+        Result.Ok { value: w } => {
+            assert close(w.inner_diameter_mm, 9.0)
+            assert close(w.outer_diameter_mm, 16.0)
+            assert close(w.thickness_mm, 1.6)
+        }
+        Result.Err { .. } => assert false
+    }
+    match iso709x_size(IsoWasherSeries.Iso7092, MetricSize.M2) {
+        Result.Ok { .. } => assert false
+        Result.Err { .. } => ()
+    }
+    assert iso709x_standard(IsoWasherSeries.Iso7093) == "ISO 7093-1:2000"
+    assert iso709x_family(IsoWasherSeries.Iso7092) == "plain washer, small series"
+    assert iso709x_prefix(IsoWasherSeries.Iso7090) == "ISO7090"
+    match iso709x_size(IsoWasherSeries.Iso7093, MetricSize.M12) {
+        Result.Ok { value: w } => {
+            let meta = iso709x_metadata(w)
+            assert meta.designation == "ISO7093-M12"
+            assert meta.standard == "ISO 7093-1:2000"
+        }
+        Result.Err { .. } => assert false
+    }
+}
+
+test "iso 10642 and iso 7380 screw tables" {
+    match iso10642_size(MetricSize.M4) {
+        Result.Ok { value: m4 } => {
+            assert close(m4.head_diameter_mm, 8.0)
+            assert close(m4.head_height_mm, 2.30)
+            assert close(m4.socket_depth_mm, 1.65)
+            assert close(m4.head_angle_deg, 90.0)
+        }
+        Result.Err { .. } => assert false
+    }
+    match iso10642_spec(MetricSize.M4, 20.0) {
+        Result.Ok { value: spec } => assert spec.designation() == "ISO 10642 - M4 x 20"
+        Result.Err { .. } => assert false
+    }
+    match iso7380_size(MetricSize.M5) {
+        Result.Ok { value: m5 } => {
+            assert close(m5.head_diameter_mm, 9.5)
+            assert close(m5.head_height_mm, 2.75)
+            assert close(m5.socket_across_flats_max_mm, 3.08)
+        }
+        Result.Err { .. } => assert false
+    }
+    match iso7380_spec(MetricSize.M5, 16.0) {
+        Result.Ok { value: spec } => {
+            assert spec.designation() == "ISO 7380-1 - M5 x 16"
+            assert spec.metadata().length_mm == Option.Some(16.0)
+        }
+        Result.Err { .. } => assert false
+    }
+}
+
+test "iso 2338 dowel pin and din 471/472 retaining rings" {
+    match iso2338_size(MetricSize.M6) {
+        Result.Ok { value: d6 } => {
+            assert close(d6.diameter_mm, 6.0)
+            assert close(d6.chamfer_mm, 0.48)
+            let meta = iso2338_metadata(d6, 60.0)
+            assert meta.designation == "ISO2338-M6x60"
+        }
+        Result.Err { .. } => assert false
+    }
+    match din471_size(20.0) {
+        Result.Ok { value: r } => {
+            assert close(r.thickness_mm, 1.2)
+            assert close(r.free_inner_diameter_mm, 18.5)
+            assert r.designation() == "DIN 471 - A 20"
+        }
+        Result.Err { .. } => assert false
+    }
+    match din471_size(11.0) {
+        Result.Ok { .. } => assert false
+        Result.Err { .. } => ()
+    }
+    match din472_size(20.0) {
+        Result.Ok { value: r } => {
+            assert close(r.free_outer_diameter_mm, 21.5)
+            assert r.designation() == "DIN 472 - 20"
+        }
+        Result.Err { .. } => assert false
+    }
+    match din472_size(42.0) {
+        Result.Ok { .. } => assert false
+        Result.Err { .. } => ()
+    }
+    match din127_reference_corners(MetricSize.M4) {
+        Option.Some((start_cap, end_cap)) => {
+            assert start_cap.len() == 4
+            assert end_cap.len() == 4
+        }
+        Option.None => assert false
+    }
+    match din127_reference_corners(MetricSize.M2) {
+        Option.Some(_) => assert false
+        Option.None => ()
+    }
+}

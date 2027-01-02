@@ -14,8 +14,8 @@ pub fn help_text(prog: str, description: str, default_name: str) -> str {
     s.push("  --assembly-step <path> Alias of --assembly\n")
     s.push("  --assembly-instanced <path> Write instanced hierarchical assembly STEP to <path>\n")
     s.push("  --exploded <path>      Write exploded STEP (scale 1.0)\n")
-    s.push("  --stl [<path>]         Write binary STL (default: sibling of STEP or <name>.stl; alias: -stl)\n")
-    s.push("  --3mf [<path>]         Write 3MF (default: sibling of STEP or <name>.3mf; alias: -3mf)\n")
+    s.push("  --stl [<path>]         Write binary STL (default: derived from the STEP path or <name>.stl; alias: -stl)\n")
+    s.push("  --3mf [<path>]         Write 3MF (default: derived from the STEP path or <name>.3mf; alias: -3mf)\n")
     s.push("  --svg [<path>]         Write isometric SVG preview\n")
     s.push("  --sheet [<path>]       Write four-view SVG sheet (alias: --svg-sheet)\n")
     s.push("  --png [<path>]         Render four-view PNG via solidcraft-cli\n")
@@ -42,7 +42,7 @@ pub fn help_text(prog: str, description: str, default_name: str) -> str {
     s.push("  --audit                Print every body's world bounding box and mass\n")
     s.push("  --holes                Print the world position of every profile hole\n")
     s.push("  --collisions           Analyze placed parts for unintended overlaps\n")
-    s.push("  --rl-task <path>       Write the RL task JSON (gmlewis/cad/rl-task@1) to <path>\n")
+    s.push("  --rl-task <path>       Write the RL task JSON (blood-cad/rl-task@1) to <path>\n")
     s.push("  --motions <path|->     Write motions.json animation clips ('-' for stdout)\n")
     s.push("  --list-motions         Print available motion clips and descriptions\n")
     s.push("  --detail <level>       Geometry detail level: simplified, detailed, or fully-modeled (default simplified)\n")
@@ -56,7 +56,7 @@ pub fn help_text(prog: str, description: str, default_name: str) -> str {
     s.push("  --verbose              Accepted for compatibility\n")
     s.push("  --release              Accepted for compatibility\n")
     s.push("  --no-connectors        Accepted for compatibility\n")
-    s.push("  --json-errors          Emit errors as gmlewis/cad/error@1 JSON on stderr\n")
+    s.push("  --json-errors          Emit errors as blood-cad/error@1 JSON on stderr\n")
     s.push("  --                     Ignore remaining arguments\n")
     s.push("  -h, --help             Show this help\n")
     s.push("\nPass program options after `--`: blood run <entry> -- [options] ...\n")
@@ -74,8 +74,8 @@ pub fn design_help(prog: str, description: str, default_name: str) -> str {
     s.push("  --step <path>          Write STEP document to <path> ('-' for stdout)\n")
     s.push("  --bake <path>          Write evaluated STEP to <path>\n")
     s.push("  --eval <path>          Alias of --bake (write evaluated STEP to <path>)\n")
-    s.push("  --stl [<path>]         Write binary STL (default: sibling of STEP or <name>.stl; alias: -stl)\n")
-    s.push("  --3mf [<path>]         Write 3MF (default: sibling of STEP or <name>.3mf; alias: -3mf)\n")
+    s.push("  --stl [<path>]         Write binary STL (default: derived from the STEP path or <name>.stl; alias: -stl)\n")
+    s.push("  --3mf [<path>]         Write 3MF (default: derived from the STEP path or <name>.3mf; alias: -3mf)\n")
     s.push("  --svg [<path>]         Write isometric SVG preview\n")
     s.push("  --sheet [<path>]       Write four-view SVG sheet (alias: --svg-sheet)\n")
     s.push("  --png [<path>]         Render PNG via solidcraft-cli\n")
@@ -96,7 +96,7 @@ pub fn design_help(prog: str, description: str, default_name: str) -> str {
     s.push("  --verbose              Accepted for compatibility\n")
     s.push("  --release              Accepted for compatibility\n")
     s.push("  --no-connectors        Accepted for compatibility\n")
-    s.push("  --json-errors          Emit errors as gmlewis/cad/error@1 JSON on stderr\n")
+    s.push("  --json-errors          Emit errors as blood-cad/error@1 JSON on stderr\n")
     s.push("  --                     Ignore remaining arguments\n")
     s.push("  -h, --help             Show this help\n")
     s.push("\nPass program options after `--`: blood run <entry> -- [options] ...\n")
@@ -120,7 +120,7 @@ fn args_have(args: Vec<str>, flag: str) -> bool {
 fn emit_error_code(json_errors: bool, code: str, message: str) -> () needs { std.sys.Stdio } {
     if json_errors {
         let folded = message.replace("\n", " ").trim()
-        std.sys.Stdio.eprintln("{\"schema\":\"gmlewis/cad/error@1\",\"code\":${geom.json_escape(code)},\"message\":${geom.json_escape(folded)}}")
+        std.sys.Stdio.eprintln("{\"schema\":\"blood-cad/error@1\",\"code\":${geom.json_escape(code)},\"message\":${geom.json_escape(folded)}}")
     } else {
         std.sys.Stdio.eprintln("error: $message")
     }
@@ -412,7 +412,7 @@ fn write_component_bundle(
     }
 }
 
-/// Canonical `gmlewis/cad/provenance@1` document for a component invocation.
+/// Canonical `blood-cad/provenance@1` document for a component invocation.
 fn provenance_json(comp: cad.Component, args: Vec<str>, command: str) -> str {
     let argv_parts: Vec<str> = []
     for i in 0..args.len() {
@@ -435,7 +435,7 @@ fn provenance_json(comp: cad.Component, args: Vec<str>, command: str) -> str {
         }
     }
     params.push("}")
-    let s = "{\n  \"schema\": \"gmlewis/cad/provenance@1\",\n"
+    let s = "{\n  \"schema\": \"blood-cad/provenance@1\",\n"
     s.push("  \"component\": ${geom.json_escape(comp.display_name())},\n")
     s.push("  \"command\": ${geom.json_escape(command)},\n")
     s.push("  \"version\": ${geom.json_escape(cad.get_version())},\n")

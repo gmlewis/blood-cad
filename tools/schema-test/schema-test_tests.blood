@@ -31,34 +31,34 @@ test "parse_json parses objects arrays strings numbers booleans and null" {
 }
 
 fn st_schema_min() -> str {
-    "{\"$$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"$$id\":\"https://github.com/gmlewis/cad/schemas/t.schema.json\",\"title\":\"t\",\"description\":\"d\",\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"schema\",\"name\"],\"properties\":{\"schema\":{\"type\":\"string\",\"const\":\"gmlewis/cad/t@1\"},\"name\":{\"type\":\"string\"},\"kind\":{\"enum\":[\"a\",\"b\"]}}}"
+    "{\"$$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"$$id\":\"https://github.com/blood-cad/schemas/t.schema.json\",\"title\":\"t\",\"description\":\"d\",\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"schema\",\"name\"],\"properties\":{\"schema\":{\"type\":\"string\",\"const\":\"blood-cad/t@1\"},\"name\":{\"type\":\"string\"},\"kind\":{\"enum\":[\"a\",\"b\"]}}}"
 }
 
 test "validate_value accepts valid instances and rejects violations" {
     let schema = st_parse(st_schema_min())
-    let good = st_parse("{\"schema\":\"gmlewis/cad/t@1\",\"name\":\"x\",\"kind\":\"a\"}")
+    let good = st_parse("{\"schema\":\"blood-cad/t@1\",\"name\":\"x\",\"kind\":\"a\"}")
     assert validate_value(good, schema, "t").len() == 0
-    let missing = st_parse("{\"schema\":\"gmlewis/cad/t@1\"}")
+    let missing = st_parse("{\"schema\":\"blood-cad/t@1\"}")
     let missing_problems = validate_value(missing, schema, "t")
     assert has_problem(missing_problems, "missing required key 'name'")
-    let wrong_type = st_parse("{\"schema\":\"gmlewis/cad/t@1\",\"name\":123}")
+    let wrong_type = st_parse("{\"schema\":\"blood-cad/t@1\",\"name\":123}")
     let type_problems = validate_value(wrong_type, schema, "t")
     assert has_problem(type_problems, "expected type string")
-    let extra = st_parse("{\"schema\":\"gmlewis/cad/t@1\",\"name\":\"x\",\"extra\":1}")
+    let extra = st_parse("{\"schema\":\"blood-cad/t@1\",\"name\":\"x\",\"extra\":1}")
     let extra_problems = validate_value(extra, schema, "t")
     assert has_problem(extra_problems, "unexpected key 'extra'")
     let bad_const = st_parse("{\"schema\":\"wrong\",\"name\":\"x\"}")
     let const_problems = validate_value(bad_const, schema, "t")
     assert has_problem(const_problems, "expected the constant")
-    let bad_enum = st_parse("{\"schema\":\"gmlewis/cad/t@1\",\"name\":\"x\",\"kind\":\"c\"}")
+    let bad_enum = st_parse("{\"schema\":\"blood-cad/t@1\",\"name\":\"x\",\"kind\":\"c\"}")
     let enum_problems = validate_value(bad_enum, schema, "t")
     assert has_problem(enum_problems, "not one of the allowed values")
 }
 
 test "check_schema validates metadata and example contract" {
-    let example = "{\"schema\":\"gmlewis/cad/t@1\",\"name\":\"x\"}"
+    let example = "{\"schema\":\"blood-cad/t@1\",\"name\":\"x\"}"
     assert check_schema("t", st_schema_min(), example).len() == 0
-    let bad_first = "{\"name\":\"x\",\"schema\":\"gmlewis/cad/t@1\"}"
+    let bad_first = "{\"name\":\"x\",\"schema\":\"blood-cad/t@1\"}"
     let problems = check_schema("t", st_schema_min(), bad_first)
     assert has_problem(problems, "first key must be 'schema'")
     let bad_schema = "{\"$$schema\":\"https://json-schema.org/draft/2020-12/schema\",\"$$id\":\"http://x\",\"title\":\"t\",\"description\":\"d\",\"required\":[\"name\"],\"properties\":{\"name\":{\"type\":\"string\"}}}"
@@ -88,12 +88,12 @@ test "check_document_paths validates generated documents against a schema" {
             "schemas/inspect.schema.json", "schemas/inspect.example.json",
         ).len() == 0
         let bad = "/tmp/blood-cad-schema-test-bad.json"
-        std.sys.Fs.write(bad, std.bytes.of_str("{\"component\":\"x\",\"schema\":\"gmlewis/cad/provenance@1\"}"))?
+        std.sys.Fs.write(bad, std.bytes.of_str("{\"component\":\"x\",\"schema\":\"blood-cad/provenance@1\"}"))?
         let problems = check_document_paths("schemas/provenance.schema.json", bad)
         assert has_problem(problems, "first key must be 'schema'")
         assert has_problem(problems, "missing required key")
         let wrong_tag = "/tmp/blood-cad-schema-test-tag.json"
-        std.sys.Fs.write(wrong_tag, std.bytes.of_str("{\"schema\":\"gmlewis/cad/wrong@1\"}"))?
+        std.sys.Fs.write(wrong_tag, std.bytes.of_str("{\"schema\":\"blood-cad/wrong@1\"}"))?
         let tag_problems = check_document_paths("schemas/provenance.schema.json", wrong_tag)
         assert has_problem(tag_problems, "expected the constant")
         let missing = check_document_paths(

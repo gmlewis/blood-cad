@@ -1,0 +1,81 @@
+namespace standards
+
+/// DIN 557 square nut dimensions: width across flats `s`, width across corners `e`, and nut
+/// height `m`.
+@derive(Copy)
+pub struct DIN557Size {
+    pub size: MetricSize
+    pub thread: ThreadSpec
+    pub width_across_flats_mm: f64
+    pub across_corners_mm: f64
+    pub height_mm: f64
+}
+
+/// Verified DIN 557 dimensions for one metric size (the table begins at M5).
+pub fn din557_size(size: MetricSize) -> Result<DIN557Size, common.SpecError> {
+    let (s, e, m): (f64, f64, f64) = match size {
+        MetricSize.M5 => (8.0, 11.3, 4.0)
+        MetricSize.M6 => (10.0, 14.1, 5.0)
+        MetricSize.M8 => (13.0, 18.4, 6.5)
+        MetricSize.M10 => (16.0, 22.6, 8.0)
+        MetricSize.M12 => (18.0, 25.4, 10.0)
+        MetricSize.M16 => (24.0, 33.9, 13.0)
+        _ => {
+            return Result.Err {
+                error: common.SpecError.InvalidSize(size.designation()),
+            }
+        }
+    }
+    Result.Ok {
+        value: DIN557Size {
+            size
+            thread: ThreadSpec.coarse(size)
+            width_across_flats_mm: s
+            across_corners_mm: e
+            height_mm: m
+        },
+    }
+}
+
+/// Validated DIN 557 square nut specification. `clearance_mm` is a radial clearance added to
+/// the modeled thread envelope; use 0 for nominal geometry.
+@derive(Copy)
+pub struct DIN557Spec {
+    pub size_dims: DIN557Size
+    pub clearance_mm: f64
+}
+
+pub fn din557_spec(
+    size: MetricSize, clearance_mm: f64 = 0.0,
+) -> Result<DIN557Spec, common.SpecError> {
+    match din557_size(size) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { value: dims } => match common.require_non_negative("square nut clearance", clearance_mm) {
+            Result.Err { error } => Result.Err { error }
+            Result.Ok { .. } => Result.Ok {
+                value: DIN557Spec { size_dims: dims, clearance_mm },
+            }
+        }
+    }
+}
+
+pub fn DIN557Spec.thread(s: DIN557Spec) -> ThreadSpec { s.size_dims.thread }
+
+pub fn DIN557Spec.size(s: DIN557Spec) -> MetricSize { s.size_dims.size }
+
+pub fn DIN557Spec.designation(s: DIN557Spec) -> str {
+    "DIN 557 - ${s.size_dims.size.designation()}"
+}
+
+pub fn DIN557Spec.standard() -> str { "DIN 557" }
+
+pub fn DIN557Spec.source() -> str {
+    "DIN 557 square nut table (s, e, m); nominal values"
+}
+
+pub fn DIN557Spec.metadata(s: DIN557Spec) -> step_common.Metadata {
+    step_common.Metadata.new(
+        s.designation(), DIN557Spec.standard(), "square nut",
+        s.size_dims.size.designation(), Option.None, Option.None, DIN557Spec.source(),
+    )
+}

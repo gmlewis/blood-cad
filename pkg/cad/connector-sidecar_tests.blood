@@ -28,7 +28,7 @@ test "connector sidecar lists every connector origin and axis" {
         .add_mate(bore)
         .add_mate(face)
     let text = component.connector_sidecar()
-    assert text.starts_with("# gmlewis/step connector sidecar v1")
+    assert text.starts_with("# blood-cad connector sidecar v1")
     let rows = cs_rows(text)
     assert rows.len() == 2
     let bore_row = rows[0].clone()

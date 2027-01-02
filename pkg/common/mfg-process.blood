@@ -1,0 +1,54 @@
+namespace common
+
+/// Target manufacturing process for Design-for-Manufacturing (DFM) features such as
+/// 45-degree teardrop horizontal bores for support-free FDM printing.
+@derive(Copy, Show, Eq)
+pub enum MfgProcess {
+    /// Exact nominal CAD geometry (round horizontal bores, sharp corners).
+    Nominal
+    /// Fused Deposition Modeling (FDM) 3D printing: adds support-free DFM features such as
+    /// 45-degree tangent teardrop peaks on horizontal bores.
+    Fdm
+    /// Selective Laser Sintering / powder-bed metal or polymer printing: self-supporting
+    /// powder bed, so horizontal bores remain exact circles.
+    Sls
+    /// Subtractive CNC machining: exact circular bores.
+    Cnc
+}
+
+/// Lower-case process name suitable for CLI and documentation output.
+pub fn MfgProcess.to_string(p: MfgProcess) -> str {
+    match p {
+        MfgProcess.Nominal => "nominal"
+        MfgProcess.Fdm => "fdm"
+        MfgProcess.Sls => "sls"
+        MfgProcess.Cnc => "cnc"
+    }
+}
+
+/// Parses a CLI manufacturing process name (`fdm`, `sls`, `cnc`, `nominal`).
+pub fn MfgProcess.parse(raw: str) -> Option<MfgProcess> {
+    let low = std.text.ascii_lower_str(raw.trim())
+    if low == "fdm" {
+        Option.Some(MfgProcess.Fdm)
+    } else if low == "sls" {
+        Option.Some(MfgProcess.Sls)
+    } else if low == "cnc" {
+        Option.Some(MfgProcess.Cnc)
+    } else if low == "nominal" || low == "exact" || low == "none" {
+        Option.Some(MfgProcess.Nominal)
+    } else {
+        Option.None
+    }
+}
+
+/// True when horizontal bores should use 45-degree teardrop peaks so parts print cleanly
+/// without support material.
+pub fn MfgProcess.needs_fdm_teardrops(p: MfgProcess) -> bool {
+    match p {
+        MfgProcess.Fdm => true
+        MfgProcess.Nominal => false
+        MfgProcess.Sls => false
+        MfgProcess.Cnc => false
+    }
+}

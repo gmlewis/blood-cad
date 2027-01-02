@@ -7,7 +7,7 @@ description: Build robot and mechanism descriptions in Blood with pkg/urdf and p
 
 ## Two levels
 
-1. **`urdf` package** — direct robot model mirroring the MoonBit `gmlewis/urdf` API:
+1. **`urdf` package** — direct robot model:
    `Robot`, `Link`, `Joint`, `Inertial`, `Inertia`, `Visual`, `Collision`, `Geometry`,
    `Material`, `Origin`, `JointLimit`, `JointDynamics`, `JointMimic`, `Transmission`,
    `LoopConstraint`, diagnostics, XML, MJCF, kinematics.

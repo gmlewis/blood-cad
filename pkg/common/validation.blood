@@ -1,0 +1,93 @@
+namespace common
+
+/// Default print-in-place gear flank/clearance tolerance in millimeters.
+pub const DEFAULT_GEAR_TOLERANCE_MM: f64 = 0.0020
+
+/// Common validation failure type for component specifications. Constructors carry a
+/// human-readable message naming the rejected parameter.
+@derive(Show, Eq)
+pub enum SpecError {
+    InvalidSize(str)
+    UnsupportedLength(str)
+    InvalidDimension(str)
+    InvalidParameter(str)
+}
+
+/// Human-readable payload carried by the error.
+pub fn SpecError.message(e: SpecError) -> str {
+    match e {
+        SpecError.InvalidSize(m) => m.clone()
+        SpecError.UnsupportedLength(m) => m.clone()
+        SpecError.InvalidDimension(m) => m.clone()
+        SpecError.InvalidParameter(m) => m.clone()
+    }
+}
+
+pub fn SpecError.to_string(e: SpecError) -> str { e.message() }
+
+/// Rejects NaN and infinities so a component cannot be built from a value that would
+/// corrupt the STEP geometry.
+pub fn is_finite(v: f64) -> bool {
+    v == v && std.f64.abs(v) < 1.0e300
+}
+
+/// Validates a strictly positive, finite dimension.
+pub fn require_positive(name: str, v: f64) -> Result<(), SpecError> {
+    if !is_finite(v) {
+        return Result.Err {
+            error: SpecError.InvalidDimension("${name} must be finite, got ${geom.fmt_num(v)}"),
+        }
+    }
+    if v <= 0.0 {
+        return Result.Err {
+            error: SpecError.InvalidDimension("${name} must be > 0, got ${geom.fmt_num(v)}"),
+        }
+    }
+    Result.Ok { value: () }
+}
+
+/// Validates a finite dimension that may be zero.
+pub fn require_non_negative(name: str, v: f64) -> Result<(), SpecError> {
+    if !is_finite(v) {
+        return Result.Err {
+            error: SpecError.InvalidDimension("${name} must be finite, got ${geom.fmt_num(v)}"),
+        }
+    }
+    if v < 0.0 {
+        return Result.Err {
+            error: SpecError.InvalidDimension("${name} must be >= 0, got ${geom.fmt_num(v)}"),
+        }
+    }
+    Result.Ok { value: () }
+}
+
+/// Validates a finite value inside an inclusive range.
+pub fn require_in_range(name: str, v: f64, min: f64, max: f64) -> Result<(), SpecError> {
+    if !is_finite(v) {
+        return Result.Err {
+            error: SpecError.InvalidDimension("${name} must be finite, got ${geom.fmt_num(v)}"),
+        }
+    }
+    if v < min || v > max {
+        return Result.Err {
+            error: SpecError.InvalidParameter(
+                "${name} must be within [${geom.fmt_num(min)}, ${geom.fmt_num(max)}] mm, got ${geom.fmt_num(v)}",
+            ),
+        }
+    }
+    Result.Ok { value: () }
+}
+
+/// Compares two lengths with an absolute tolerance in millimeters.
+pub fn near(a: f64, b: f64, tol: f64 = 1.0e-9) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+/// Converts a Length to millimeters, rejecting non-positive or non-finite values.
+pub fn length_mm(name: str, v: geom.Length) -> Result<f64, SpecError> {
+    let mm = geom.Length.to_mm(v)
+    match require_positive(name, mm) {
+        Result.Ok { .. } => Result.Ok { value: mm }
+        Result.Err { error } => Result.Err { error }
+    }
+}

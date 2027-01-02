@@ -60,7 +60,7 @@ test "with_motion and with_motions preserve immutability and serialize json" {
     let _ = copy_map.remove("spin")
     assert both.motions().len() == 2
     let json_text = animated.motions_json()
-    assert json_text.contains("\"schema\": \"gmlewis/step/motions@1\"")
+    assert json_text.contains("\"schema\": \"blood-cad/motions@1\"")
     assert json_text.contains("\"component\": \"spinner\"")
     assert json_text.contains("\"name\": \"spin\"")
     assert json_text.contains("\"spinner_disk\"")

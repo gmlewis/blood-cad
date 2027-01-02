@@ -1,0 +1,184 @@
+namespace standards
+
+/// Shared ISO 4014 / ISO 4017 hexagon head dimensions: width across flats `s` and head
+/// height `k`.
+@derive(Copy)
+pub struct HexHeadSize {
+    pub size: MetricSize
+    pub thread: ThreadSpec
+    pub width_across_flats_mm: f64
+    pub head_height_mm: f64
+    pub head_height_reference_mm: f64
+    pub min_length_mm: f64
+    pub max_length_mm: f64
+}
+
+/// Verified hexagon head dimensions for one size.
+pub fn hex_head_size(size: MetricSize) -> Result<HexHeadSize, common.SpecError> {
+    let (s, k, k_ref, lo, hi): (f64, f64, f64, f64, f64) = match size {
+        MetricSize.M2 => (4.0, 1.4, 1.6, 4.0, 30.0)
+        MetricSize.M2_5 => (5.0, 1.6, 1.9, 4.0, 40.0)
+        MetricSize.M3 => (5.5, 2.0, 2.2, 5.0, 60.0)
+        MetricSize.M4 => (7.0, 2.8, 3.0, 6.0, 80.0)
+        MetricSize.M5 => (8.0, 3.5, 3.74, 8.0, 100.0)
+        MetricSize.M6 => (10.0, 4.0, 4.24, 10.0, 120.0)
+        MetricSize.M8 => (13.0, 5.3, 5.54, 12.0, 150.0)
+        MetricSize.M10 => (16.0, 6.4, 6.4, 20.0, 200.0)
+        MetricSize.M12 => (18.0, 7.5, 7.5, 25.0, 200.0)
+        MetricSize.M16 => (24.0, 10.0, 10.0, 30.0, 200.0)
+        MetricSize.M20 => (30.0, 12.5, 12.5, 40.0, 200.0)
+    }
+    Result.Ok {
+        value: HexHeadSize {
+            size
+            thread: ThreadSpec.coarse(size)
+            width_across_flats_mm: s
+            head_height_mm: k
+            head_height_reference_mm: k_ref
+            min_length_mm: lo
+            max_length_mm: hi
+        },
+    }
+}
+
+/// ISO 4014 nominal thread length `b` for a shank length, using the standard length ranges.
+pub fn bolt_thread_length(diameter: f64, length_mm: f64) -> f64 {
+    if length_mm <= 125.0 {
+        2.0 * diameter + 6.0
+    } else if length_mm <= 200.0 {
+        2.0 * diameter + 12.0
+    } else {
+        2.0 * diameter + 25.0
+    }
+}
+
+/// Validated fully threaded hexagon head screw.
+@derive(Copy)
+pub struct ISO4017Spec {
+    pub size_dims: HexHeadSize
+    pub length_mm: f64
+}
+
+/// Validates a size and length for ISO 4017.
+pub fn iso4017_spec(size: MetricSize, length_mm: f64) -> Result<ISO4017Spec, common.SpecError> {
+    match hex_head_size(size) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { value: dims } => match common.require_in_range(
+            "ISO 4017 length", length_mm, dims.min_length_mm, dims.max_length_mm,
+        ) {
+            Result.Err { error } => Result.Err { error }
+            Result.Ok { .. } => Result.Ok {
+                value: ISO4017Spec { size_dims: dims, length_mm },
+            }
+        }
+    }
+}
+
+pub fn ISO4017Spec.thread(s: ISO4017Spec) -> ThreadSpec { s.size_dims.thread }
+
+pub fn ISO4017Spec.designation(s: ISO4017Spec) -> str {
+    "ISO 4017 - ${s.size_dims.size.designation()} x ${geom.fmt_num(s.length_mm)}"
+}
+
+pub fn ISO4017Spec.standard() -> str { "ISO 4017:2022" }
+
+pub fn ISO4017Spec.source() -> str {
+    "ISO 4017:2022 hexagon head screw, product grades A and B; nominal values"
+}
+
+pub fn ISO4017Spec.metadata(s: ISO4017Spec) -> step_common.Metadata {
+    step_common.Metadata.new(
+        s.designation(), ISO4017Spec.standard(), "hexagon head screw, fully threaded",
+        s.size_dims.size.designation(), Option.Some(s.length_mm), Option.None,
+        ISO4017Spec.source(),
+    )
+}
+
+/// Validated partially threaded hexagon head bolt.
+@derive(Copy)
+pub struct ISO4014Spec {
+    pub size_dims: HexHeadSize
+    pub length_mm: f64
+    pub thread_length_mm: f64
+    pub fully_threaded: bool
+}
+
+/// Validates a size and length for ISO 4014.
+pub fn iso4014_spec(size: MetricSize, length_mm: f64) -> Result<ISO4014Spec, common.SpecError> {
+    match hex_head_size(size) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { value: dims } => match common.require_in_range(
+            "ISO 4014 length", length_mm, dims.min_length_mm, dims.max_length_mm,
+        ) {
+            Result.Err { error } => Result.Err { error }
+            Result.Ok { .. } => {
+                let b = bolt_thread_length(dims.thread.nominal_diameter_mm, length_mm)
+                let fully_threaded = length_mm <= b
+                let thread_length = if fully_threaded { length_mm } else { b }
+                Result.Ok {
+                    value: ISO4014Spec {
+                        size_dims: dims
+                        length_mm
+                        thread_length_mm: thread_length
+                        fully_threaded
+                    },
+                }
+            }
+        }
+    }
+}
+
+pub fn ISO4014Spec.thread(s: ISO4014Spec) -> ThreadSpec { s.size_dims.thread }
+
+pub fn ISO4014Spec.designation(s: ISO4014Spec) -> str {
+    "ISO 4014 - ${s.size_dims.size.designation()} x ${geom.fmt_num(s.length_mm)}"
+}
+
+pub fn ISO4014Spec.standard() -> str { "ISO 4014:2022" }
+
+pub fn ISO4014Spec.source() -> str {
+    "ISO 4014:2022 hexagon head bolt, product grades A and B; nominal values"
+}
+
+pub fn ISO4014Spec.metadata(s: ISO4014Spec) -> step_common.Metadata {
+    step_common.Metadata.new(
+        s.designation(), ISO4014Spec.standard(), "hexagon head bolt, partially threaded",
+        s.size_dims.size.designation(), Option.Some(s.length_mm), Option.None,
+        ISO4014Spec.source(),
+    )
+}
+
+/// Validated DIN 976-1 threaded rod specification.
+@derive(Copy)
+pub struct DIN976Spec {
+    pub thread: ThreadSpec
+    pub length_mm: f64
+}
+
+/// Validates a size and length for a DIN 976-1 threaded rod.
+pub fn din976_spec(size: MetricSize, length_mm: f64) -> Result<DIN976Spec, common.SpecError> {
+    match common.require_in_range("DIN 976 length", length_mm, 10.0, 3000.0) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { .. } => Result.Ok {
+            value: DIN976Spec { thread: ThreadSpec.coarse(size), length_mm },
+        }
+    }
+}
+
+pub fn DIN976Spec.designation(s: DIN976Spec) -> str {
+    "DIN 976-1 - ${s.thread.size.designation()} x ${geom.fmt_num(s.length_mm)}"
+}
+
+pub fn DIN976Spec.standard() -> str { "DIN 976-1:2016" }
+
+pub fn DIN976Spec.source() -> str {
+    "DIN 976-1:2016 metric threaded rod with ISO metric coarse thread; nominal values"
+}
+
+pub fn DIN976Spec.metadata(s: DIN976Spec) -> step_common.Metadata {
+    step_common.Metadata.new(
+        s.designation(), DIN976Spec.standard(), "threaded rod",
+        s.thread.size.designation(), Option.Some(s.length_mm), Option.None,
+        DIN976Spec.source(),
+    )
+}

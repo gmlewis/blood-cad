@@ -1,0 +1,100 @@
+namespace standards
+
+/// ISO 10642 countersunk head hexagon socket screw dimensions for one nominal size.
+@derive(Copy)
+pub struct ISO10642Size {
+    pub size: MetricSize
+    pub thread: ThreadSpec
+    pub head_diameter_mm: f64
+    pub head_diameter_min_mm: f64
+    pub head_diameter_max_mm: f64
+    pub head_height_mm: f64
+    pub head_edge_radius_mm: f64
+    pub head_angle_deg: f64
+    pub socket_across_flats_mm: f64
+    pub socket_across_flats_max_mm: f64
+    pub socket_depth_mm: f64
+    pub min_length_mm: f64
+    pub max_length_mm: f64
+}
+
+/// Nominal dimensions for one metric size (M3 to M10).
+pub fn iso10642_size(size: MetricSize) -> Result<ISO10642Size, common.SpecError> {
+    let (dk, dk_min, dk_max, k, r_edge, s, s_max, t, lo, hi): (f64, f64, f64, f64, f64, f64, f64, f64, f64, f64) =
+        match size {
+        MetricSize.M3 => (6.0, 5.54, 6.72, 1.70, 0.1275, 2.0, 2.08, 1.20, 5.0, 30.0)
+        MetricSize.M4 => (8.0, 7.53, 8.96, 2.30, 0.20, 2.5, 2.58, 1.65, 6.0, 40.0)
+        MetricSize.M5 => (10.0, 9.43, 11.20, 2.80, 0.21, 3.0, 3.08, 2.00, 8.0, 50.0)
+        MetricSize.M6 => (12.0, 11.34, 13.44, 3.30, 0.25, 4.0, 4.095, 2.50, 10.0, 60.0)
+        MetricSize.M8 => (16.0, 15.24, 17.92, 4.40, 0.40, 5.0, 5.14, 3.20, 12.0, 80.0)
+        MetricSize.M10 => (20.0, 19.22, 22.40, 5.50, 0.40, 6.0, 6.14, 3.90, 20.0, 100.0)
+        _ => {
+            return Result.Err {
+                error: common.SpecError.InvalidSize(
+                    "ISO 10642 does not carry size ${size.designation()}",
+                ),
+            }
+        }
+    }
+    Result.Ok {
+        value: ISO10642Size {
+            size
+            thread: ThreadSpec.coarse(size)
+            head_diameter_mm: dk
+            head_diameter_min_mm: dk_min
+            head_diameter_max_mm: dk_max
+            head_height_mm: k
+            head_edge_radius_mm: r_edge
+            head_angle_deg: 90.0
+            socket_across_flats_mm: s
+            socket_across_flats_max_mm: s_max
+            socket_depth_mm: t
+            min_length_mm: lo
+            max_length_mm: hi
+        },
+    }
+}
+
+/// Validated countersunk head screw specification.
+@derive(Copy)
+pub struct ISO10642Spec {
+    pub size_dims: ISO10642Size
+    pub length_mm: f64
+}
+
+/// Validates a size and length for ISO 10642.
+pub fn iso10642_spec(size: MetricSize, length_mm: f64) -> Result<ISO10642Spec, common.SpecError> {
+    match iso10642_size(size) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { value: dims } => match common.require_in_range(
+            "ISO 10642 length", length_mm, dims.min_length_mm, dims.max_length_mm,
+        ) {
+            Result.Err { error } => Result.Err { error }
+            Result.Ok { .. } => Result.Ok {
+                value: ISO10642Spec { size_dims: dims, length_mm },
+            }
+        }
+    }
+}
+
+pub fn ISO10642Spec.size(s: ISO10642Spec) -> MetricSize { s.size_dims.size }
+
+pub fn ISO10642Spec.thread(s: ISO10642Spec) -> ThreadSpec { s.size_dims.thread }
+
+pub fn ISO10642Spec.designation(s: ISO10642Spec) -> str {
+    "ISO 10642 - ${s.size_dims.size.designation()} x ${geom.fmt_num(s.length_mm)}"
+}
+
+pub fn ISO10642Spec.standard() -> str { "ISO 10642:2026" }
+
+pub fn ISO10642Spec.source() -> str {
+    "ISO 10642:2026 (edition 4); dimensional table unchanged from 2019. Reference sharp dk within the ISO range, ISO head edge radius, socket at s_max, depth within t_min..t_max."
+}
+
+pub fn ISO10642Spec.metadata(s: ISO10642Spec) -> step_common.Metadata {
+    step_common.Metadata.new(
+        s.designation(), ISO10642Spec.standard(),
+        "countersunk head hexagon socket screw", s.size_dims.size.designation(),
+        Option.Some(s.length_mm), Option.None, ISO10642Spec.source(),
+    )
+}

@@ -36,8 +36,7 @@ pub struct ExportError {
 }
 
 /// Structural diagnostics for a design. Booleans, fillets, chamfers, shells and imported STEP
-/// solids are evaluated by the SolidCore kernel, so the sibling's nominal-boolean diagnostics
-/// do not apply; an empty design is the only structural error.
+/// solids are evaluated by the SolidCore kernel; an empty design is the only structural error.
 pub fn Design.diagnostics(d: Design) -> Vec<DesignDiagnostic> {
     let out: Vec<DesignDiagnostic> = []
     if d.nodes.len() == 0 {
@@ -98,9 +97,9 @@ pub fn Design.to_step_file_checked_result(
     }
 }
 
-/// glTF export that fails with `ExportError` on a diagnostic error or kernel refusal. Unlike
-/// the sibling's nominal exporter, the kernel tessellates fillets, chamfers and imported STEP
-/// solids directly, so those shapes are exported rather than proxied or rejected.
+/// glTF export that fails with `ExportError` on a diagnostic error or kernel refusal. The
+/// kernel tessellates fillets, chamfers and imported STEP solids directly, so those shapes are
+/// exported rather than proxied or rejected.
 pub fn Design.to_gltf_checked(
     d: Design, name: str, chord_mm: f64,
 ) -> str needs { kernel.Solidcore } fails { ExportError } {
@@ -116,8 +115,7 @@ pub fn Design.to_gltf_checked(
 }
 
 /// Evaluated STEP export. The kernel evaluates every solid (booleans, fillets, chamfers,
-/// shells, imported STEP), so this is the same export as `to_step_text`; it exists for sibling
-/// API parity.
+/// shells, imported STEP), so this is the same export as `to_step_text`.
 pub fn Design.to_step_evaluated(d: Design) -> str needs { kernel.Solidcore } fails { kernel.Error } {
     d.to_step_text()?
 }

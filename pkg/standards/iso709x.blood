@@ -1,0 +1,140 @@
+namespace standards
+
+/// ISO 709x plain-washer series. ISO 7091 is the class C normal series (DIN 126), ISO 7092
+/// the small series (DIN 433), ISO 7093 the large series (DIN 9021), and ISO 7090 the
+/// chamfered normal series.
+@derive(Copy, Show, Eq)
+pub enum IsoWasherSeries {
+    Iso7090
+    Iso7091ClassC
+    Iso7092
+    Iso7093
+}
+
+/// One plain-washer size: inner diameter `d1`, outer diameter `d2`, and thickness `h`.
+@derive(Copy)
+pub struct ISO709xSize {
+    pub series: IsoWasherSeries
+    pub size: MetricSize
+    pub inner_diameter_mm: f64
+    pub outer_diameter_mm: f64
+    pub thickness_mm: f64
+}
+
+/// Verified dimensions for one series and size.
+pub fn iso709x_size(
+    series: IsoWasherSeries, size: MetricSize,
+) -> Result<ISO709xSize, common.SpecError> {
+    let (d1, d2, h): (f64, f64, f64) = match series {
+        IsoWasherSeries.Iso7090 => match size {
+            MetricSize.M2 => (2.2, 5.0, 0.3)
+            MetricSize.M2_5 => (2.7, 6.0, 0.5)
+            MetricSize.M3 => (3.2, 7.0, 0.5)
+            MetricSize.M4 => (4.3, 9.0, 0.8)
+            MetricSize.M5 => (5.3, 10.0, 1.0)
+            MetricSize.M6 => (6.4, 12.0, 1.6)
+            MetricSize.M8 => (8.4, 16.0, 1.6)
+            MetricSize.M10 => (10.5, 20.0, 2.0)
+            MetricSize.M12 => (13.0, 24.0, 2.5)
+            MetricSize.M16 => (17.0, 30.0, 3.0)
+            MetricSize.M20 => (21.0, 37.0, 3.0)
+        }
+        IsoWasherSeries.Iso7091ClassC => match size {
+            MetricSize.M2 => (2.4, 5.0, 0.3)
+            MetricSize.M2_5 => (2.9, 6.0, 0.5)
+            MetricSize.M3 => (3.4, 7.0, 0.5)
+            MetricSize.M4 => (4.5, 9.0, 0.8)
+            MetricSize.M5 => (5.5, 10.0, 1.0)
+            MetricSize.M6 => (6.6, 12.0, 1.6)
+            MetricSize.M8 => (9.0, 16.0, 1.6)
+            MetricSize.M10 => (11.0, 20.0, 2.0)
+            MetricSize.M12 => (13.5, 24.0, 2.5)
+            MetricSize.M16 => (17.5, 30.0, 3.0)
+            MetricSize.M20 => (22.0, 37.0, 3.0)
+        }
+        IsoWasherSeries.Iso7092 => match size {
+            MetricSize.M2_5 => (2.7, 5.0, 0.5)
+            MetricSize.M3 => (3.2, 6.0, 0.5)
+            MetricSize.M4 => (4.3, 8.0, 0.5)
+            MetricSize.M5 => (5.3, 9.0, 1.0)
+            MetricSize.M6 => (6.4, 11.0, 1.6)
+            MetricSize.M8 => (8.4, 15.0, 1.6)
+            MetricSize.M10 => (10.5, 18.0, 2.0)
+            MetricSize.M12 => (13.0, 20.0, 2.5)
+            MetricSize.M16 => (17.0, 28.0, 2.5)
+            MetricSize.M20 => (21.0, 34.0, 3.0)
+            _ => {
+                return Result.Err {
+                    error: common.SpecError.InvalidSize(size.designation()),
+                }
+            }
+        }
+        IsoWasherSeries.Iso7093 => match size {
+            MetricSize.M2 => (2.2, 6.0, 0.8)
+            MetricSize.M2_5 => (2.7, 8.0, 0.8)
+            MetricSize.M3 => (3.2, 9.0, 0.8)
+            MetricSize.M4 => (4.3, 12.0, 1.0)
+            MetricSize.M5 => (5.3, 15.0, 1.2)
+            MetricSize.M6 => (6.4, 18.0, 1.6)
+            MetricSize.M8 => (8.4, 24.0, 2.0)
+            MetricSize.M10 => (10.5, 30.0, 2.5)
+            MetricSize.M12 => (13.0, 37.0, 3.0)
+            MetricSize.M16 => (17.0, 50.0, 3.0)
+            MetricSize.M20 => (21.0, 60.0, 4.0)
+        }
+    }
+    if d1 >= d2 || h <= 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidSize(size.designation()),
+        }
+    }
+    Result.Ok {
+        value: ISO709xSize {
+            series
+            size
+            inner_diameter_mm: d1
+            outer_diameter_mm: d2
+            thickness_mm: h
+        },
+    }
+}
+
+/// Standard designation for a series.
+pub fn iso709x_standard(series: IsoWasherSeries) -> str {
+    match series {
+        IsoWasherSeries.Iso7090 => "ISO 7090:2000"
+        IsoWasherSeries.Iso7091ClassC => "ISO 7091:2000"
+        IsoWasherSeries.Iso7092 => "ISO 7092:2000"
+        IsoWasherSeries.Iso7093 => "ISO 7093-1:2000"
+    }
+}
+
+/// Human-readable series name.
+pub fn iso709x_family(series: IsoWasherSeries) -> str {
+    match series {
+        IsoWasherSeries.Iso7090 => "plain washer, chamfered, normal series"
+        IsoWasherSeries.Iso7091ClassC => "plain washer, class C, normal series"
+        IsoWasherSeries.Iso7092 => "plain washer, small series"
+        IsoWasherSeries.Iso7093 => "plain washer, large series"
+    }
+}
+
+/// Component-name stem.
+pub fn iso709x_prefix(series: IsoWasherSeries) -> str {
+    match series {
+        IsoWasherSeries.Iso7090 => "ISO7090"
+        IsoWasherSeries.Iso7091ClassC => "ISO7091"
+        IsoWasherSeries.Iso7092 => "ISO7092"
+        IsoWasherSeries.Iso7093 => "ISO7093"
+    }
+}
+
+/// Component metadata for one washer.
+pub fn iso709x_metadata(dims: ISO709xSize) -> step_common.Metadata {
+    let label = iso709x_standard(dims.series)
+    step_common.Metadata.new(
+        "${iso709x_prefix(dims.series)}-${dims.size.designation()}", label.clone(),
+        iso709x_family(dims.series), dims.size.designation(), Option.None, Option.None,
+        "${label} plain washer dimensions (d1, d2, h)",
+    )
+}

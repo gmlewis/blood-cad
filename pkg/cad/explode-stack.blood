@@ -1,8 +1,8 @@
 namespace cad
 
-// Declarative coaxial `ExplodeStack` builder for collision-free exploded views,
-// ported from `gmlewis/cad/explode-stack.mbt`. Layers are matched against design
-// node names; offsets space each layer by its real assembled bounding box.
+// Declarative coaxial `ExplodeStack` builder for collision-free exploded views.
+// Layers are matched against design node names; offsets space each layer by its real
+// assembled bounding box.
 // Methods that query bounding boxes require `kernel.Solidcore`, and the strict
 // methods (`offsets`, `apply`, `to_offsets`) fail with `ExplodeError` on
 // unclassified nodes, empty layers, host violations or overlapping spans.
@@ -901,7 +901,7 @@ fn es_json_strings(v: Vec<str>) -> jsondoc.JsonValue {
     jsondoc.JsonValue.array(items)
 }
 
-/// JSON object for one `LayerPlacement`, matching the sibling plan contract.
+/// JSON object for one `LayerPlacement` in the explode-plan document.
 pub fn placement_to_json(p: LayerPlacement) -> jsondoc.JsonValue {
     let host = match p.host {
         Option.Some(h) => jsondoc.JsonValue.string(h)
@@ -980,7 +980,7 @@ pub fn ExplodeStack.plan_json(
         ]))
     }
     jsondoc.json_stringify(jsondoc.JsonValue.object([
-        ("schema", jsondoc.JsonValue.string("gmlewis/cad/explode-plan@1"))
+        ("schema", jsondoc.JsonValue.string("blood-cad/explode-plan@1"))
         ("example", jsondoc.JsonValue.string(example))
         ("axis", jsondoc.JsonValue.string("z"))
         ("layout", jsondoc.JsonValue.string("coaxial"))

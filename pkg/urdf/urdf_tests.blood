@@ -1048,7 +1048,7 @@ test "cone frustum inertia matches cylinder limit and solid cone" {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Sibling parity: XML serialization and diagnostics messages
+// XML serialization and diagnostics messages
 
 test "serializes a complete robot deterministically" {
     let orange = geom.Rgba.new(1.0, 0.6, 0.0, 1.0)
@@ -1149,7 +1149,7 @@ test "serializes transmissions and extra nodes" {
     assert xml.contains("<mu1>0.8</mu1>")
 }
 
-test "diagnostics messages match sibling wording and details" {
+test "diagnostics messages include wording and details" {
     let empty = Robot.new("r").diagnostics()
     assert empty.len() == 1
     assert empty[0].message() == "robot \"r\" has no links"
@@ -1470,9 +1470,8 @@ test "mjcf demo fixture export carries model structure" {
 }
 
 test "mjcf is well formed and keeps the robot valid" {
-    // The sibling runs Python ElementTree, `scripts/validate-urdf` and (when installed) MuJoCo.
-    // The Blood equivalent parses the exported MJCF as XML, validates the URDF round-trip and
-    // reports no structural diagnostics; MuJoCo loading is an optional external check.
+    // Parse the exported MJCF as XML, validate the URDF round-trip and report no structural
+    // diagnostics; `scripts/validate-urdf` and MuJoCo loading are optional external checks.
     let robot = mjcf_demo_robot_fixture()
     let xml = robot.to_mjcf_with_options(MjcfOptions.default().with_mesh_dir("../meshes"))
     let root = parse_xml_node(xml)?

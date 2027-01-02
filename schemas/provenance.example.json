@@ -1,15 +1,15 @@
 {
-  "schema": "gmlewis/cad/provenance@1",
+  "schema": "blood-cad/provenance@1",
   "component": "demo_gearbox",
-  "command": "moon run examples/02-planetary-actuator -- --package build/02",
+  "command": "blood run actuator_studio.main -- --step /tmp/part.step",
   "version": "0.2.69",
   "argv": [
-    "moon",
+    "blood",
     "run",
-    "examples/02-planetary-actuator",
+    "actuator_studio.main",
     "--",
-    "--package",
-    "build/02"
+    "--step",
+    "/tmp/part.step"
   ],
   "elephant_foot_chamfer_mm": 0.2,
   "parameters": {

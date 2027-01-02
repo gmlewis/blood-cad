@@ -1,12 +1,9 @@
 namespace cad
 
-// Ported `ExplodeStack` / `ExplodeLayer` tests from `gmlewis/cad`
-// (`explode-stack_test.mbt`, `explode-stack_wbtest.mbt`, `explode-layer_wbtest.mbt`,
-// `explode-stack-bench_test.mbt` and the `to_offsets` offsets-test case).
-// `brep.Shape` primitives are origin-centered, so a sibling `Cylinder(d, h)`
-// placed at `translate(z)` corresponds to a Blood cylinder whose placement
-// translation is `z + h / 2`. Predicates therefore test the placement center
-// z rather than the sibling's base z (`tz`).
+// `ExplodeStack` / `ExplodeLayer` tests.
+// `brep.Shape` primitives are origin-centered, so a cylinder of height `h` whose base sits at
+// `z` has its placement translation at `z + h / 2`. Predicates therefore test the placement
+// center z.
 
 fn es_t_cyl(d: f64, h: f64, move name: str, z_base: f64) -> brep.SceneNode {
     brep.Shape.cylinder(d, h).with_name(name).translate(0.0, 0.0, z_base + h / 2.0)
@@ -510,7 +507,7 @@ test "plan JSON records the declared layer placement" {
         let stack = ExplodeStack.z_axis("base", 10.0)
             .group(ExplodeLayer.new("bearing", ["bearing"]))
             .group(ExplodeLayer.new("screw", ["screw"]))
-        let expected = "{\"schema\":\"gmlewis/cad/explode-plan@1\",\"example\":\"snapshot\",\"axis\":\"z\",\"layout\":\"coaxial\",\"source\":\"stack\",\"gap_mm\":10,\"anchor_names\":[\"base\"],\"anchor_assembled_span_mm\":[0,5],\"layers\":[{\"index\":0,\"side\":1,\"label\":\"bearing\",\"reason\":\"\",\"matched_names\":[\"bearing\"],\"assembled_span_mm\":[7,11],\"final_span_mm\":[15,19],\"offset_mm\":[0,0,8],\"declared_gap_mm\":10,\"host\":null,\"slide_mm\":[0,0,0],\"color\":null},{\"index\":1,\"side\":1,\"label\":\"screw\",\"reason\":\"\",\"matched_names\":[\"screw\"],\"assembled_span_mm\":[14,17],\"final_span_mm\":[29,32],\"offset_mm\":[0,0,15],\"declared_gap_mm\":10,\"host\":null,\"slide_mm\":[0,0,0],\"color\":null}],\"unmatched\":[\"orphan\"],\"empty_layers\":[],\"host_violations\":[],\"overlapped_layers\":[],\"out_of_order\":[],\"slide_undeclared\":[],\"prefix_collisions\":[]}"
+        let expected = "{\"schema\":\"blood-cad/explode-plan@1\",\"example\":\"snapshot\",\"axis\":\"z\",\"layout\":\"coaxial\",\"source\":\"stack\",\"gap_mm\":10,\"anchor_names\":[\"base\"],\"anchor_assembled_span_mm\":[0,5],\"layers\":[{\"index\":0,\"side\":1,\"label\":\"bearing\",\"reason\":\"\",\"matched_names\":[\"bearing\"],\"assembled_span_mm\":[7,11],\"final_span_mm\":[15,19],\"offset_mm\":[0,0,8],\"declared_gap_mm\":10,\"host\":null,\"slide_mm\":[0,0,0],\"color\":null},{\"index\":1,\"side\":1,\"label\":\"screw\",\"reason\":\"\",\"matched_names\":[\"screw\"],\"assembled_span_mm\":[14,17],\"final_span_mm\":[29,32],\"offset_mm\":[0,0,15],\"declared_gap_mm\":10,\"host\":null,\"slide_mm\":[0,0,0],\"color\":null}],\"unmatched\":[\"orphan\"],\"empty_layers\":[],\"host_violations\":[],\"overlapped_layers\":[],\"out_of_order\":[],\"slide_undeclared\":[],\"prefix_collisions\":[]}"
         assert stack.plan_json(design, "snapshot")? == expected
     }
 }

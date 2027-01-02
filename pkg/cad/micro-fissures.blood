@@ -1,7 +1,7 @@
 namespace cad
 
-// Unified internal micro-fissure reinforcement channels and blind-cutter layout ported from
-// `gmlewis/step/cad/micro-fissures.mbt`. Default channels are Ø0.5 mm.
+// Unified internal micro-fissure reinforcement channels and blind-cutter layout. Default
+// channels are Ø0.5 mm.
 
 /// Default internal micro-fissure channel diameter in mm.
 pub const MICRO_FISSURE_DIAMETER_MM: f64 = 0.5

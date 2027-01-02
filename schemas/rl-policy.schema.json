@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/gmlewis/moonbit-cad/schemas/rl-policy.schema.json",
-  "title": "gmlewis/cad rl-policy document",
+  "$id": "https://github.com/gmlewis/blood-cad/schemas/rl-policy.schema.json",
+  "title": "blood-cad rl-policy document",
   "description": "Trained RL policy written to `policy.json` by `scripts/train_rl.py`. The `schema` key identifies the contract; linear policies carry `W`/`b`, MLP policies carry `hidden`/`W1`/`b1`/`W2`/`b2`.",
   "type": "object",
   "additionalProperties": true,
@@ -18,7 +18,7 @@
   "properties": {
     "schema": {
       "type": "string",
-      "const": "gmlewis/cad/rl-policy@1"
+      "const": "blood-cad/rl-policy@1"
     },
     "algo": { "type": "string" },
     "policy": { "type": "string", "enum": ["linear", "mlp"] },

@@ -1,0 +1,326 @@
+namespace sensors
+
+// Parametric SparkFun 6DoF IMU Breakout - BMI270 (Qwiic) (`SEN-22397` 1"x1" and `SEN-22398`
+// Qwiic Micro) derived from SparkFun's official Eagle `.brd` layouts
+// (`sparkfun/SparkFun_Qwiic_6DoF_BMI270`). Exact kernel B-rep PCB with mounting holes,
+// BMI270 LGA-14 package, right-angle 4-pin Qwiic JST-SH connectors, and contact-plane mate
+// connectors for every mounting hole, PCB face, Qwiic port, and IMU frame.
+
+/// Board form factor for the SparkFun Qwiic 6DoF IMU Breakout - BMI270.
+@derive(Copy, Show, Eq)
+pub enum Bmi270FormFactor {
+    /// Standard 1" x 1" Qwiic breakout (`SEN-22397`, 25.4 x 25.4 mm, 4 mounting holes, 2 Qwiic ports).
+    Qwiic1x1
+    /// Qwiic Micro breakout (`SEN-22398`, 7.62 x 19.05 mm, 1 mounting hole, 1 Qwiic port).
+    QwiicMicro
+}
+
+/// Parameters for the SparkFun BMI270 breakout board.
+@derive(Copy)
+pub struct Bmi270Params {
+    pub form_factor: Bmi270FormFactor
+    pub pcb_thickness_mm: f64
+    pub mounting_hole_diam_mm: f64
+    pub include_qwiic_connectors: bool
+    pub include_pth_holes: bool
+}
+
+/// Standard SparkFun Qwiic 1" x 1" BMI270 breakout (`SEN-22397`) parameters.
+pub fn Bmi270Params.qwiic_1x1(
+    pcb_thickness_mm: f64 = 1.6,
+    mounting_hole_diam_mm: f64 = 3.3,
+    include_qwiic_connectors: bool = true,
+    include_pth_holes: bool = true,
+) -> Result<Bmi270Params, common.SpecError> {
+    if pcb_thickness_mm <= 0.2 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("pcb_thickness_mm must be > 0.2 mm"),
+        }
+    }
+    if mounting_hole_diam_mm <= 0.5 || mounting_hole_diam_mm >= 5.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "mounting_hole_diam_mm must be in (0.5, 5.0)",
+            ),
+        }
+    }
+    Result.Ok {
+        value: Bmi270Params {
+            form_factor: Bmi270FormFactor.Qwiic1x1
+            pcb_thickness_mm
+            mounting_hole_diam_mm
+            include_qwiic_connectors
+            include_pth_holes
+        },
+    }
+}
+
+/// SparkFun Qwiic Micro BMI270 breakout (`SEN-22398`) parameters.
+pub fn Bmi270Params.qwiic_micro(
+    pcb_thickness_mm: f64 = 1.6,
+    mounting_hole_diam_mm: f64 = 3.3,
+    include_qwiic_connectors: bool = true,
+) -> Result<Bmi270Params, common.SpecError> {
+    if pcb_thickness_mm <= 0.2 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("pcb_thickness_mm must be > 0.2 mm"),
+        }
+    }
+    if mounting_hole_diam_mm <= 0.5 || mounting_hole_diam_mm >= 5.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "mounting_hole_diam_mm must be in (0.5, 5.0)",
+            ),
+        }
+    }
+    Result.Ok {
+        value: Bmi270Params {
+            form_factor: Bmi270FormFactor.QwiicMicro
+            pcb_thickness_mm
+            mounting_hole_diam_mm
+            include_qwiic_connectors
+            include_pth_holes: false
+        },
+    }
+}
+
+/// Computed mechanical layout of the SparkFun BMI270 breakout in board-centered coordinates
+/// (`z = 0` is the bottom of the PCB, `+Z` is the component side).
+pub struct Bmi270Layout {
+    pub width_mm: f64
+    pub height_mm: f64
+    pub pcb_thickness_mm: f64
+    pub total_height_mm: f64
+    pub mounting_holes_xy: Vec<(f64, f64)>
+    pub imu_center_xy: (f64, f64)
+}
+
+fn bmi_layout_points(pts: Vec<geom.Vec2>) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    for p in pts {
+        out.push((p.x, p.y))
+    }
+    out
+}
+
+/// Computes the exact mechanical layout from `Bmi270Params`.
+pub fn bmi270_layout(params: Bmi270Params) -> Bmi270Layout {
+    let qwiic_h = if params.include_qwiic_connectors { 2.95 } else { 0.8 }
+    match params.form_factor {
+        Bmi270FormFactor.Qwiic1x1 => Bmi270Layout {
+            width_mm: 25.4
+            height_mm: 25.4
+            pcb_thickness_mm: params.pcb_thickness_mm
+            total_height_mm: params.pcb_thickness_mm + qwiic_h
+            mounting_holes_xy: bmi_layout_points(
+                sketch.PointPattern2D.rect(20.32, 20.32, 0.0, 0.0).points,
+            )
+            imu_center_xy: (0.0, 0.0)
+        }
+        Bmi270FormFactor.QwiicMicro => Bmi270Layout {
+            width_mm: 7.62
+            height_mm: 19.05
+            pcb_thickness_mm: params.pcb_thickness_mm
+            total_height_mm: params.pcb_thickness_mm + qwiic_h
+            mounting_holes_xy: [(0.0, 6.985)]
+            imu_center_xy: (0.0, 0.635)
+        }
+    }
+}
+
+fn bmi_connector(
+    name: str, x: f64, y: f64, z: f64, ax: f64, ay: f64, az: f64,
+) -> common.MateConnector {
+    common.MateConnector.new(name.clone())
+        .with_placement(geom.Transform.from_translation(x, y, z))
+        .with_axis(geom.Vec3 { x: ax, y: ay, z: az })
+}
+
+/// Builds the SparkFun 6DoF IMU Breakout - BMI270 (Qwiic) as a reusable
+/// `step_common.Component` with exact kernel PCB, BMI270 IC, Qwiic JST-SH connectors, and
+/// contact-plane mate connectors.
+pub fn sparkfun_bmi270(
+    params: Bmi270Params,
+) -> Result<step_common.Component, common.SpecError> {
+    let layout = bmi270_layout(params)
+    let sparkfun_red = geom.Rgb.new(0.76, 0.11, 0.13)
+    let ic_charcoal = geom.Rgb.new(0.14, 0.14, 0.16)
+    let jst_ivory = geom.Rgb.new(0.94, 0.93, 0.89)
+    let corner_r = match params.form_factor {
+        Bmi270FormFactor.Qwiic1x1 => 1.5
+        Bmi270FormFactor.QwiicMicro => 1.0
+    }
+    let pcb_profile = sketch.Profile2D.new(
+        sketch.Loop2.rounded_rect(layout.width_mm, layout.height_mm, corner_r),
+    )
+    for hole in layout.mounting_holes_xy {
+        pcb_profile = pcb_profile.with_hole_circle(
+            hole.0, hole.1, params.mounting_hole_diam_mm,
+        )
+    }
+    let is_1x1 = match params.form_factor {
+        Bmi270FormFactor.Qwiic1x1 => true
+        Bmi270FormFactor.QwiicMicro => false
+    }
+    if params.include_pth_holes && is_1x1 {
+        // Two 1x6 0.1" (2.54 mm) PTH header rows at y = +-11.43 mm.
+        let top_hdr = sketch.PointPattern2D.line(6, 2.54, 0.0, 0.0, 11.43)
+        let bot_hdr = sketch.PointPattern2D.line(6, 2.54, 0.0, 0.0, -11.43)
+        for p in top_hdr.points {
+            pcb_profile = pcb_profile.with_hole_circle(p.x, p.y, 1.0)
+        }
+        for p in bot_hdr.points {
+            pcb_profile = pcb_profile.with_hole_circle(p.x, p.y, 1.0)
+        }
+    }
+    let sku_and_name = match params.form_factor {
+        Bmi270FormFactor.Qwiic1x1 => ("SEN-22397", "sparkfun-bmi270-qwiic-1x1")
+        Bmi270FormFactor.QwiicMicro => ("SEN-22398", "sparkfun-bmi270-qwiic-micro")
+    }
+    let sku = sku_and_name.0
+    let variant_name = sku_and_name.1
+    let features = step_common.FeatureRecord.new(
+        [
+            "fr4-pcb-with-analytic-mounting-holes", "bmi270-lga14-package",
+            "qwiic-jst-sh-4pin-connectors",
+        ], [], [
+            step_common.Omission.new(
+                "smd-passives-and-silkscreen",
+                "0603 passives and copper traces are omitted for clean mechanical envelope",
+            ),
+        ],
+    )
+    let size_text = "${geom.fmt_fixed(layout.width_mm, 1)} x ${geom.fmt_fixed(layout.height_mm, 1)} x ${geom.fmt_fixed(layout.total_height_mm, 1)} mm"
+    let metadata = step_common.Metadata.new(
+        "SparkFun 6DoF IMU Breakout - BMI270 (Qwiic) (${sku})", "SparkFun Qwiic",
+        "6-DoF IMU sensor breakout", size_text, Option.Some(layout.height_mm), Option.None,
+        "Derived from official SparkFun Eagle .brd files (sparkfun/SparkFun_Qwiic_6DoF_BMI270).",
+    )
+    let pcb_shape = brep.Shape.extruded(pcb_profile, geom.Plane.XY, params.pcb_thickness_mm)
+    let comp = step_common.Component.new(
+        variant_name, metadata,
+        "SparkFun 6DoF IMU Breakout - BMI270 (Qwiic) mechanical envelope with exact mounting holes, Qwiic JST-SH headers, and BMI270 sensor datum.",
+        Option.Some(features),
+    )
+        .add_layer(pcb_shape, "pcb", sparkfun_red)
+
+    // Bosch BMI270 LGA-14 package: 2.5 x 3.0 x 0.8 mm centered at imu_center_xy.
+    let (ix, iy) = layout.imu_center_xy
+    let ic_shape = brep.Shape.box(2.5, 3.0, 0.8)
+    let comp = comp.add_layer(
+        ic_shape, "bmi270-ic", ic_charcoal,
+        geom.Transform.from_translation(ix, iy, params.pcb_thickness_mm + 0.4),
+    )
+
+    // Right-angle 4-pin Qwiic JST-SH connectors (SM04B-SRSS-TB: 6.0 x 4.25 x 2.95 mm).
+    let comp = if params.include_qwiic_connectors {
+        match params.form_factor {
+            Bmi270FormFactor.Qwiic1x1 => {
+                let jst_lr = brep.Shape.box(4.25, 6.0, 2.95)
+                comp
+                    .add_layer(
+                        jst_lr.clone(), "qwiic-right", jst_ivory,
+                        geom.Transform.from_translation(
+                            7.62, 0.0, params.pcb_thickness_mm + 1.475,
+                        ),
+                    )
+                    .add_layer(
+                        jst_lr, "qwiic-left", jst_ivory,
+                        geom.Transform.from_translation(
+                            -7.62, 0.0, params.pcb_thickness_mm + 1.475,
+                        ),
+                    )
+            }
+            Bmi270FormFactor.QwiicMicro => comp.add_layer(
+                brep.Shape.box(6.0, 4.25, 2.95), "qwiic-south", jst_ivory,
+                geom.Transform.from_translation(
+                    0.0, -4.445, params.pcb_thickness_mm + 1.475,
+                ),
+            )
+        }
+    } else {
+        comp
+    }
+
+    // Contact-plane mate connectors.
+    let comp = comp
+        .with_connector_unchecked(
+            bmi_connector("mount-bottom", 0.0, 0.0, 0.0, 0.0, 0.0, -1.0)
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(layout.width_mm)
+                .with_description("Bottom face of PCB seating on standoffs"),
+        )
+        .with_connector_unchecked(
+            bmi_connector("mount-top", 0.0, 0.0, params.pcb_thickness_mm, 0.0, 0.0, 1.0)
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(layout.width_mm)
+                .with_description("Top component face of PCB"),
+        )
+        .with_connector_unchecked(
+            bmi_connector(
+                "imu-origin", ix, iy, params.pcb_thickness_mm + 0.8, 0.0, 0.0, 1.0,
+            )
+                .with_kind(common.MateKind.Datum)
+                .with_description("Bosch BMI270 silicon IMU coordinate origin"),
+        )
+
+    for i in 0..layout.mounting_holes_xy.len() {
+        let (hx, hy) = layout.mounting_holes_xy[i]
+        comp = comp.with_connector_unchecked(
+            bmi_connector("hole-${i + 1}", hx, hy, 0.0, 0.0, 0.0, 1.0)
+                .with_kind(common.MateKind.CylindricalBore)
+                .with_gender(common.MateGender.Female)
+                .with_diameter(params.mounting_hole_diam_mm)
+                .with_depth(params.pcb_thickness_mm)
+                .with_description("M3 / 4-40 mounting hole #${i + 1}"),
+        )
+    }
+
+    let comp = if params.include_pth_holes && is_1x1 {
+        let updated = comp
+        for row in 0..2 {
+            let cy = if row == 0 { 11.43 } else { -11.43 }
+            for i in 0..6 {
+                let px = -6.35 + 2.54 * i.to_f64()
+                updated = updated.with_connector_unchecked(
+                    bmi_connector("pth-${row}-${i + 1}", px, cy, 0.0, 0.0, 0.0, 1.0)
+                        .with_kind(common.MateKind.CylindricalBore)
+                        .with_gender(common.MateGender.Female)
+                        .with_diameter(1.0)
+                        .with_depth(params.pcb_thickness_mm)
+                        .with_description(
+                            "1x6 0.1-inch PTH header hole ${i + 1}, row ${row}",
+                        ),
+                )
+            }
+        }
+        updated
+    } else {
+        comp
+    }
+
+    let comp = if params.include_qwiic_connectors {
+        let qz = params.pcb_thickness_mm + 1.475
+        match params.form_factor {
+            Bmi270FormFactor.Qwiic1x1 => comp
+                .with_connector_unchecked(
+                    bmi_connector("qwiic-right", 9.745, 0.0, qz, 1.0, 0.0, 0.0)
+                        .with_kind(common.MateKind.PlaneFace)
+                        .with_description("Right 4-pin Qwiic JST-SH cable entry"),
+                )
+                .with_connector_unchecked(
+                    bmi_connector("qwiic-left", -9.745, 0.0, qz, -1.0, 0.0, 0.0)
+                        .with_kind(common.MateKind.PlaneFace)
+                        .with_description("Left 4-pin Qwiic JST-SH cable entry"),
+                )
+            Bmi270FormFactor.QwiicMicro => comp.with_connector_unchecked(
+                bmi_connector("qwiic-south", 0.0, -6.57, qz, 0.0, -1.0, 0.0)
+                    .with_kind(common.MateKind.PlaneFace)
+                    .with_description("South 4-pin Qwiic JST-SH cable entry"),
+            )
+        }
+    } else {
+        comp
+    }
+    Result.Ok { value: comp }
+}

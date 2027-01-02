@@ -745,11 +745,11 @@ test "parse accepts .U. STEP logical flags on B-spline entities" {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Ported from sibling tests/simple-box_test.mbt
+// Simple-box fixture parsing
 
 test "can_parse_simple_box_from_file" {
     provide { std.sys.Host } {
-        let text = std.sys.Fs.read_text("pkg/step/testdata/moonbit-simple-box.step.txt")?
+        let text = std.sys.Fs.read_text("pkg/step/testdata/simple-box.step.txt")?
         let repo = parse_repository_from_string(text)?
         assert repo.len() > 0
         let data_section = repo.to_step_data_section()

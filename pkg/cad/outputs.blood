@@ -497,7 +497,7 @@ fn torque_margins_of(model: CompiledModel) -> Vec<TorqueMargin> {
     out
 }
 
-/// Deterministic JSON inspection summary (`gmlewis/cad/inspect@1`).
+/// Deterministic JSON inspection summary (`blood-cad/inspect@1`).
 pub fn Component.inspect_json(c: Component) -> str {
     let model = c.compile()
     let comb = model.combined_inertial()
@@ -520,7 +520,7 @@ pub fn Component.inspect_json(c: Component) -> str {
         }
     }
     let s = "{\n"
-    s.push("  \"schema\": \"gmlewis/cad/inspect@1\",\n")
+    s.push("  \"schema\": \"blood-cad/inspect@1\",\n")
     s.push("  \"analysis\": {\"inertia_from_bounding_box\": ${mut_used}, \"statics\": \"gravity_only\", \"gltf_proxies\": false},\n")
     s.push("  \"name\": ${geom.json_escape(c.display_name())},\n")
     s.push("  \"total_mass_kg\": ${geom.fmt_num(comb.mass)},\n")

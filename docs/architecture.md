@@ -73,6 +73,20 @@ including herringbone lofted gears and full cycloidal/harmonic mechanisms), two-
 cartridges (`cartridge.blood`), motor presets (`motors.blood`), `StageSpec` + recommendation
 search (`stages.blood`), and the motorized actuator assembler (`actuator.blood`).
 
+### `standards` — ISO/DIN fastener tables
+Metric thread sizes (`MetricSize`, `ThreadHand`, `ThreadSeries`, `ThreadSpec` with ISO 68-1
+derived diameters, widths and lead angle), bolt thread-length rules, and validated
+dimension-table lookups for ISO 4762/4014/4017/4032/4035/7089/7090..7093/10642/7380/2338 and
+DIN 125/127/440/471/472/557/913/916/7349/976/93. Each spec returns `common.SpecError`
+failures, a designation, the exact standard/source strings, and `step_common.Metadata`.
+
+### `sensors` — sensor component packages
+`Bmi270FormFactor`, `Bmi270Params` (`qwiic_1x1`, `qwiic_micro`), `bmi270_layout` and
+`sparkfun_bmi270` build the SparkFun Qwiic 6DoF IMU Breakout - BMI270 (`SEN-22397`/`SEN-22398`)
+as a `step_common.Component` with a kernel-extruded rounded-rectangle PCB (mounting and PTH
+holes), BMI270 LGA-14 package and Qwiic JST-SH connectors, plus contact-plane and bore mate
+connectors.
+
 ### `collision` — interference classification
 Placed oriented bounding boxes (`Obb`, `Aabb`), `TolerancePolicy`, `ContactPolicy`, and a
 15-axis separating-axis `classify_obb_pair` with per-instance-pair `CollisionReport`
@@ -105,16 +119,16 @@ Orthographic projection with configurable yaw/pitch, back-face culling, painter'
 Lambert shading on `brep.Mesh`; single view, four-view sheet, or file writers.
 
 ### `cli` — command-line runner
-`options.blood` parses flags into an `OutputPlan` (optional-value flags with derived sibling
-defaults, `=` inline values, repeatable `-o` routing, conflict checks, `--detail`/`--assembly-detail`/`--threads`/`--rl-task`/`--collisions`/`--blend`, `--json-errors` with stable error codes).
+`options.blood` parses flags into an `OutputPlan` (optional-value flags with derived companion
+paths, `=` inline values, repeatable `-o` routing, conflict checks, `--detail`/`--assembly-detail`/`--threads`/`--rl-task`/`--collisions`/`--blend`, `--json-errors` with stable error codes).
 `run_component` and `run_design` print reports, write STEP/STL/3MF/glTF/Blender-Python/SVG output
 natively from the kernel mesh (`threemf.blood` writes shell-separated 3MF XML plus provenance
 into a deflated ZIP), optionally invoke `solidcraft-cli snapshot` for PNG, and return exit codes
 (0 ok/help, 1 failure/conflict, 2 usage). With no output flags STEP goes to stdout; file outputs
 report `wrote <path>: N bytes` on stderr.
 
-The kernel emits STEP `FILE_SCHEMA` AP242 (`AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF`),
-while the MoonBit sibling emits AP214 `AUTOMOTIVE_DESIGN`; tests assert the kernel's actual schema.
+The kernel emits STEP `FILE_SCHEMA` AP242 (`AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF`);
+tests assert the kernel's actual schema.
 
 ### `tools/*` — studios
 `gearbox_studio` and `actuator_studio` provide native GPUI desktop windows (`gui.blood`,

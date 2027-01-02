@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/gmlewis/moonbit-cad/schemas/inspect.schema.json",
-  "title": "gmlewis/cad inspect document",
+  "$id": "https://github.com/gmlewis/blood-cad/schemas/inspect.schema.json",
+  "title": "blood-cad inspect document",
   "description": "Machine summary of an assembled Component, printed by `--inspect-json` and written to `inspect.json` in a build package. The `schema` key is always first so a consumer can version-check before reading anything else. New keys may appear; treat unknown keys as additive.",
   "type": "object",
   "additionalProperties": true,
@@ -25,7 +25,7 @@
   "properties": {
     "schema": {
       "type": "string",
-      "const": "gmlewis/cad/inspect@1",
+      "const": "blood-cad/inspect@1",
       "description": "Versioned artifact tag; always the first key of the document."
     },
     "analysis": {

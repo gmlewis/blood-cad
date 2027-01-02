@@ -23,7 +23,7 @@ Related skills (same folder as this file):
 | --- | --- |
 | Workspace root | this repository (`blood run ...` from here) |
 | Kernel bridge (Rust) | `kernel/` → `pkg/kernel/vendor/lib/libbloodcad_kernel.a` (build: `./scripts/build-kernel.sh`) |
-| Blood packages | `pkg/geom`, `pkg/sketch`, `pkg/kernel`, `pkg/brep`, `pkg/urdf`, `pkg/cad`, `pkg/components`, `pkg/view`, `pkg/cli` |
+| Blood packages | `pkg/geom`, `pkg/sketch`, `pkg/kernel`, `pkg/brep`, `pkg/urdf`, `pkg/cad`, `pkg/components`, `pkg/standards`, `pkg/sensors`, `pkg/view`, `pkg/cli` |
 | CLIs | `tools/gearbox_studio`, `tools/actuator_studio`, `tools/validate-urdf`, `tools/step-stats` |
 | Examples | `examples/bracket`, `examples/flange`, `examples/planetary`, `examples/robot_arm`, `examples/tree-repair` |
 | SolidCraft (optional) | `solidcraft-cli` on `PATH` for GPU PNG snapshots; MCP `solidcraft` tools when available |
@@ -149,7 +149,7 @@ pub fn main() -> u8 needs { std.sys.Host, gpui.Shim } {
 }
 ```
 
-MoonBit gpui uses closure handlers; Blood GPUI nodes take data messages (`Msg` enum) delivered to
+Blood GPUI nodes take data messages (`Msg` enum) delivered to
 `update(mut state, event, msg)`. Inputs use `gpui.input_with(value, placeholder,
 gpui.InputOptions { on_change: .Some(Msg...) })` and `event.value`. Build the GPUI shim once with
 `./scripts/build-gpui.sh`; it fetches/builds the public dependency into

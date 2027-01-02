@@ -1,7 +1,7 @@
 namespace step
 
 fn core_fid_wrap(data: str) -> str {
-    "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('fidelity'),'2;1');\nFILE_NAME('fidelity.step','2025-01-01T00:00:00',('gmlewis/step'),('gmlewis/step'),'moon','moonbit','none');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n${data}\nENDSEC;\nEND-ISO-10303-21;\n"
+    "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('fidelity'),'2;1');\nFILE_NAME('fidelity.step','2025-01-01T00:00:00',('blood-cad'),('blood-cad'),'blood','blood-cad','none');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;\n${data}\nENDSEC;\nEND-ISO-10303-21;\n"
 }
 
 fn core_emit(input: str) -> str {

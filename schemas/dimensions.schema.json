@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/gmlewis/moonbit-cad/schemas/dimensions.schema.json",
-  "title": "gmlewis/cad dimensions document",
+  "$id": "https://github.com/gmlewis/blood-cad/schemas/dimensions.schema.json",
+  "title": "blood-cad dimensions document",
   "description": "Nominal overall extents and top-view circular hole callouts measured from STEP files by `scripts/make-drawings`, written to `dimensions.json` beside the drawing sheets. The `schema` key is always first so a consumer can version-check before reading anything else. Dimensions are nominal measurements of the exported solid, including any modeled print-in-place clearances baked into the geometry; those clearances are listed under `parameters` as design/process values. Geometric dimensioning and tolerancing (GD&T) remains the job of the CAD engine, not this document.",
   "type": "object",
   "additionalProperties": false,
@@ -9,7 +9,7 @@
   "properties": {
     "schema": {
       "type": "string",
-      "const": "gmlewis/cad/dimensions@1",
+      "const": "blood-cad/dimensions@1",
       "description": "Versioned artifact tag; always the first key of the document."
     },
     "units": {
