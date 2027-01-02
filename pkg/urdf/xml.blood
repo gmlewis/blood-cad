@@ -17,7 +17,19 @@ fn attr(name: str, value: str) -> str {
     s
 }
 
-fn fmt_vec3(v: geom.Vec3) -> str {
+/// Format a double the way URDF/MJCF attributes do (integral values lose `.0`, tiny magnitudes
+/// become `0`).
+pub fn fmt_num(v: f64) -> str {
+    geom.fmt_num(v)
+}
+
+/// Escape XML character data and attributes.
+pub fn xml_escape(text: str) -> str {
+    geom.xml_escape(text)
+}
+
+/// Format a vector as space-separated URDF numbers (`x y z`).
+pub fn fmt_vec3(v: geom.Vec3) -> str {
     let s = geom.fmt_num(v.x)
     s.push(" ")
     s.push(geom.fmt_num(v.y))
@@ -26,7 +38,8 @@ fn fmt_vec3(v: geom.Vec3) -> str {
     s
 }
 
-fn fmt_rgba(c: geom.Rgba) -> str {
+/// Format an RGBA color as space-separated URDF numbers (`r g b a`).
+pub fn fmt_rgba(c: geom.Rgba) -> str {
     let s = geom.fmt_num(c.r)
     s.push(" ")
     s.push(geom.fmt_num(c.g))

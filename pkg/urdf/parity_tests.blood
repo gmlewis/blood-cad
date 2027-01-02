@@ -1,0 +1,181 @@
+namespace urdf
+
+fn pt_close(a: f64, b: f64) -> bool {
+    std.f64.abs(a - b) < 1.0e-12
+}
+
+test "number formatting" {
+    assert fmt_num(1.0) == "1"
+    assert fmt_num(-0.0) == "0"
+    assert fmt_num(1.0e-13) == "0"
+    assert fmt_num(0.5) == "0.5"
+    assert fmt_num(2.0000000001) == "2"
+    assert fmt_num(-3.25) == "-3.25"
+}
+
+test "vector and color formatting" {
+    assert fmt_vec3(geom.Vec3 { x: 1.0, y: 2.5, z: -0.0 }) == "1 2.5 0"
+    assert fmt_rgba(geom.Rgba.new(1.0, 0.5, 0.0, 1.0)) == "1 0.5 0 1"
+}
+
+test "xml escaping" {
+    assert xml_escape("a&b<c>\"d\"'e'") == "a&amp;b&lt;c&gt;&quot;d&quot;&apos;e&apos;"
+}
+
+test "rgba presets and defaults" {
+    let c = geom.Rgba.new(0.1, 0.2, 0.3, 1.0)
+    assert pt_close(c.a, 1.0)
+    assert pt_close(geom.Rgba.orange().r, 1.0)
+    assert pt_close(geom.Rgba.orange().g, 0.6)
+    assert pt_close(geom.Rgba.blue().b, 1.0)
+    assert pt_close(geom.Rgba.green().g, 0.8)
+    assert pt_close(geom.Rgba.silver().r, 0.75)
+    assert pt_close(geom.Rgba.yellow().b, 0.0)
+}
+
+test "density variants compute mass from volume" {
+    let rho = geom.Density.kg_per_m3(1000.0)
+    let b = Inertial.from_box_density(2.0, 4.0, 6.0, rho)
+    assert pt_close(b.mass, 48.0 * 1000.0)
+    let c = Inertial.from_cylinder_density(0.5, 2.0, rho)
+    assert pt_close(c.mass, std.f64.PI * 0.25 * 2.0 * 1000.0)
+    let t = Inertial.from_tube_density(0.25, 0.5, 2.0, rho)
+    assert pt_close(t.mass, std.f64.PI * (0.25 - 0.0625) * 2.0 * 1000.0)
+    let s = Inertial.from_sphere_density(0.5, rho)
+    assert pt_close(s.mass, 4.0 / 3.0 * std.f64.PI * 0.125 * 1000.0)
+}
+
+test "robotics material density presets are positive and ordered" {
+    let presets: Vec<(str, geom.Density)> = [
+        ("pla", geom.Density.pla()),
+        ("petg", geom.Density.petg()),
+        ("abs", geom.Density.abs()),
+        ("tpu", geom.Density.tpu()),
+        ("cf_nylon", geom.Density.cf_nylon()),
+        ("rubber", geom.Density.rubber()),
+        ("lipo_battery", geom.Density.lipo_battery()),
+        ("fr4_pcb", geom.Density.fr4_pcb()),
+        ("delrin", geom.Density.delrin()),
+        ("aluminum", geom.Density.aluminum_6061()),
+        ("steel", geom.Density.steel()),
+        ("brass", geom.Density.brass()),
+    ]
+    for entry in presets {
+        assert entry.1.to_kg_per_m3() > 0.0
+    }
+    assert pt_close(geom.Density.steel().to_kg_per_m3(), 7850.0)
+    assert pt_close(
+        geom.Density.steel().to_kg_per_m3(),
+        geom.Density.steel_mild().to_kg_per_m3(),
+    )
+    assert pt_close(geom.Density.cf_nylon().to_kg_per_m3(), 1250.0)
+}
+
+test "geometry mass and inertia warnings" {
+    let robot = Robot.new("r")
+        .add_link(Link.new("bad_geom").add_visual(Visual.new(Geometry.box(0.0, 1.0, 1.0))))
+        .add_link(Link.new("bad_mass").with_inertial(
+            Inertial.new(0.0, Inertia.diagonal(1.0, 1.0, 1.0)),
+        ))
+        .add_link(Link.new("bad_inertia").with_inertial(
+            Inertial.new(1.0, Inertia.diagonal(1.0, 1.0, 3.0)),
+        ))
+    let ds = robot.diagnostics()
+    let bad_geom = for d in ds.clone() {
+        match d {
+            Diagnostic.InvalidGeometry { link, .. } => if link == "bad_geom" { break true }
+            _ => ()
+        }
+    } else {
+        false
+    }
+    assert bad_geom
+    let bad_mass = for d in ds.clone() {
+        match d {
+            Diagnostic.NonPositiveMass { link, .. } => if link == "bad_mass" { break true }
+            _ => ()
+        }
+    } else {
+        false
+    }
+    assert bad_mass
+    let bad_inertia = for d in ds.clone() {
+        match d {
+            Diagnostic.NonPhysicalInertia { link, .. } => if link == "bad_inertia" { break true }
+            _ => ()
+        }
+    } else {
+        false
+    }
+    assert bad_inertia
+}
+
+fn urdf_parity_has(ds: Vec<Diagnostic>, name: str, kind: str) -> bool {
+    for d in ds {
+        match d {
+            Diagnostic.NonPositiveMass { link, .. } => {
+                if kind == "mass" && link == name {
+                    break true
+                }
+            }
+            Diagnostic.NonPhysicalInertia { link, .. } => {
+                if kind == "inertia" && link == name {
+                    break true
+                }
+            }
+            Diagnostic.InvalidGeometry { link, .. } => {
+                if kind == "geom" && link == name {
+                    break true
+                }
+            }
+            Diagnostic.InvalidJointLimit { joint, .. } => {
+                if kind == "limit" && joint == name {
+                    break true
+                }
+            }
+            _ => ()
+        }
+    } else {
+        false
+    }
+}
+
+test "NaN and Inf values are caught in mass, inertia, geometry, and limits" {
+    let nan = 0.0 / 0.0
+    let inf = 1.0 / 0.0
+    let robot = Robot.new("r")
+        .add_link(Link.new("nan_mass").with_inertial(
+            Inertial.new(nan, Inertia.diagonal(1.0, 1.0, 1.0)),
+        ))
+        .add_link(Link.new("inf_mass").with_inertial(
+            Inertial.new(inf, Inertia.diagonal(1.0, 1.0, 1.0)),
+        ))
+        .add_link(Link.new("nan_inertia").with_inertial(
+            Inertial.new(1.0, Inertia.diagonal(nan, 1.0, 1.0)),
+        ))
+        .add_link(Link.new("inf_inertia").with_inertial(
+            Inertial.new(1.0, Inertia.new(1.0, 1.0, 1.0, inf, 0.0, 0.0)),
+        ))
+        .add_link(Link.new("nan_box").add_visual(Visual.new(Geometry.box(nan, 1.0, 1.0))))
+        .add_link(Link.new("inf_cyl").add_visual(Visual.new(Geometry.cylinder(inf, 1.0))))
+        .add_link(Link.new("nan_sphere").add_visual(Visual.new(Geometry.sphere(nan))))
+        .add_link(Link.new("nan_mesh_scale").add_visual(Visual.new(
+            Geometry.mesh("a.stl", geom.Vec3 { x: nan, y: 1.0, z: 1.0 }),
+        )))
+        .add_joint(Joint.revolute(
+            "nan_limit",
+            "nan_mass",
+            "inf_mass",
+            JointLimit.new(Option.Some(nan), Option.Some(1.0), inf, nan),
+        ))
+    let ds = robot.diagnostics()
+    assert urdf_parity_has(ds.clone(), "nan_mass", "mass")
+    assert urdf_parity_has(ds.clone(), "inf_mass", "mass")
+    assert urdf_parity_has(ds.clone(), "nan_inertia", "inertia")
+    assert urdf_parity_has(ds.clone(), "inf_inertia", "inertia")
+    assert urdf_parity_has(ds.clone(), "nan_box", "geom")
+    assert urdf_parity_has(ds.clone(), "inf_cyl", "geom")
+    assert urdf_parity_has(ds.clone(), "nan_sphere", "geom")
+    assert urdf_parity_has(ds.clone(), "nan_mesh_scale", "geom")
+    assert urdf_parity_has(ds.clone(), "nan_limit", "limit")
+}
