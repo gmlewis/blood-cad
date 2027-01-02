@@ -4,7 +4,7 @@
   bridge. Do not add Python.
 - Run `blood check`, `blood lint` (must stay at 0 findings), `./scripts/test-all.sh`, and for
   changes that touch kernels, gears, studios, examples or generated designs run
-  `./scripts/test-full.sh`.
+  `./scripts/test-full.sh` (or `./scripts/test-full.sh <section>` to run one CI section).
 - Never run bare `go build`; never commit generated `.step`, `.stl`, `.3mf`, `.svg`, `.png`,
   `designs/*`, `kernel/target`, or `pkg/kernel/vendor/lib/*.a` artifacts.
 - Build the kernel bridge with `./scripts/build-kernel.sh` (uses `SOLIDCORE_ROOT` or

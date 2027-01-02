@@ -1,0 +1,123 @@
+name: setup-kernel
+description: >-
+  Restores the prebuilt SolidCore kernel static library on Linux and builds it only on a
+  cache miss. SolidCraft is pinned to the commit the kernel Cargo cache was built against,
+  and checked-out path-dependency mtimes are normalized so Cargo reuses the restored
+  artifacts instead of rebuilding SolidCore.
+inputs:
+  save_cache:
+    description: Save rebuilt kernel caches (set for one job only to avoid duplicate uploads).
+    required: false
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: Compute kernel cache keys
+      id: key
+      shell: bash
+      run: |
+        kernel_hash=$({ sha256sum kernel/Cargo.toml kernel/Cargo.lock scripts/build-kernel.sh; find kernel/src -type f -print0 | sort -z | xargs -0 sha256sum; } | sha256sum | cut -d' ' -f1)
+        target_hash=$(cat kernel/Cargo.toml kernel/Cargo.lock | sha256sum | cut -d' ' -f1)
+        echo "kernel_hash=$kernel_hash" >> "$GITHUB_OUTPUT"
+        echo "target_hash=$target_hash" >> "$GITHUB_OUTPUT"
+
+    - name: Restore kernel library
+      id: kernel-lib
+      uses: actions/cache/restore@v6
+      with:
+        path: pkg/kernel/vendor/lib/libbloodcad_kernel.a
+        key: Linux-kernel-lib-v2-00f81162359c15016d738917cbb87dfb9d779c95-${{ steps.key.outputs.kernel_hash }}
+
+    - name: Checkout SolidCraft (SolidCore kernel crates)
+      if: steps.kernel-lib.outputs.cache-hit != 'true'
+      uses: actions/checkout@v7
+      with:
+        repository: tangency-labs/solidcraft
+        ref: 00f81162359c15016d738917cbb87dfb9d779c95
+        path: solidcraft
+
+    - name: Link SolidCraft sibling for the kernel crate
+      if: steps.kernel-lib.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        link_dir="$(cd ../../ && pwd)/storytold"
+        mkdir -p "$link_dir"
+        ln -sfn "$GITHUB_WORKSPACE/solidcraft" "$link_dir/solidcraft"
+
+    - name: Set up Rust toolchain
+      if: steps.kernel-lib.outputs.cache-hit != 'true'
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        toolchain: "1.100.1"
+
+    - name: Restore Cargo registry cache
+      id: cargo-registry
+      if: steps.kernel-lib.outputs.cache-hit != 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+        key: Linux-cargo-registry-v1-${{ steps.key.outputs.target_hash }}
+
+    - name: Restore kernel Cargo target cache
+      id: kernel-target
+      if: steps.kernel-lib.outputs.cache-hit != 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: kernel/target
+        key: Linux-kernel-target-v2-00f81162359c15016d738917cbb87dfb9d779c95-${{ steps.key.outputs.target_hash }}
+        restore-keys: |
+          Linux-kernel-target-v2-00f81162359c15016d738917cbb87dfb9d779c95-
+          Linux-kernel-cargo-
+
+    - name: Keep kernel Cargo target cache warm
+      if: inputs.save_cache == 'true' && steps.kernel-lib.outputs.cache-hit == 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: kernel/target
+        key: Linux-kernel-target-v2-00f81162359c15016d738917cbb87dfb9d779c95-${{ steps.key.outputs.target_hash }}
+        restore-keys: |
+          Linux-kernel-target-v2-00f81162359c15016d738917cbb87dfb9d779c95-
+          Linux-kernel-cargo-
+
+    - name: Normalize SolidCraft source mtimes
+      if: steps.kernel-lib.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        # Checked-out path dependencies would otherwise look newer than the restored Cargo
+        # artifacts and force a full SolidCore rebuild. The pinned commit makes old mtimes safe.
+        git -C solidcraft ls-files -z -- solidcore | (cd solidcraft && xargs -0 -r touch -t 200001010000)
+
+    - name: Build SolidCore kernel bridge
+      if: steps.kernel-lib.outputs.cache-hit != 'true'
+      shell: bash
+      run: ./scripts/build-kernel.sh
+
+    - name: Save Cargo registry cache
+      if: success() && inputs.save_cache == 'true' && steps.kernel-lib.outputs.cache-hit != 'true' && steps.cargo-registry.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+        key: Linux-cargo-registry-v1-${{ steps.key.outputs.target_hash }}
+
+    - name: Save kernel library
+      if: success() && inputs.save_cache == 'true' && steps.kernel-lib.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: pkg/kernel/vendor/lib/libbloodcad_kernel.a
+        key: Linux-kernel-lib-v2-00f81162359c15016d738917cbb87dfb9d779c95-${{ steps.key.outputs.kernel_hash }}
+
+    - name: Ensure native link tools
+      shell: bash
+      run: |
+        missing=""
+        for tool in clang pkg-config; do
+          command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
+        done
+        if [ -n "$missing" ]; then
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends $missing
+        fi

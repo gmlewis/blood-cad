@@ -9,7 +9,7 @@
 | `validate-urdf` | Validate a URDF file (`xml_syntax`, `links`, `joints`, `topology`, optional meshes). Wraps `tools/validate-urdf`. |
 | `schema-test` | Validate every `schemas/*.schema.json` contract and its matching `.example.json` (required metadata, schema tag prefix, example conformance, negative checks). Wraps `tools/schema-test`. |
 | `test-all.sh` | Fast gate: `blood check`, `blood lint`, and core package tests. |
-| `test-full.sh` | Full gate: all package tests, examples, studios, generated designs, CLI contract, and optional SolidCraft snapshot. |
+| `test-full.sh [section]` | Full gate, optionally one named section so CI jobs can run in parallel: `packages`, `examples`, `cli-a`, `cli-b`, `gearbox-a`, `studio-b`, `actuator`, `snapshot` (no argument runs all). |
 
 No Python scripts are used in this repository. Optional external tools (`solidcraft-cli`,
 Blender CLI, `occt-draw`/`DRAWEXE`, `gmsh`) are checked at runtime and reported as errors

@@ -1,0 +1,63 @@
+name: test section
+
+on:
+  workflow_call:
+    inputs:
+      section:
+        description: Section of scripts/test-full.sh to run.
+        required: true
+        type: string
+      needs_gpui:
+        description: Restore/build the GPUI shim and GUI link libraries.
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout blood-cad
+        uses: actions/checkout@v7
+
+      - name: Set up kernel library
+        uses: ./.github/actions/setup-kernel
+        with:
+          save_cache: ${{ inputs.section == 'packages' && 'true' || 'false' }}
+
+      - name: Set up latest Blood compiler
+        id: blood
+        uses: ./.github/actions/setup-blood
+
+      - name: Restore Blood build cache
+        id: blood-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/blood
+          key: blood-cache-linux-x86_64-${{ steps.blood.outputs.version }}-${{ hashFiles('pkg/**/*.blood', 'tools/**/*.blood', 'examples/**/*.blood', 'templates/**/*.blood', 'package.lock', 'workspace.blood') }}
+          restore-keys: |
+            blood-cache-linux-x86_64-${{ steps.blood.outputs.version }}-
+
+      - name: Set up GPUI shim
+        if: inputs.needs_gpui
+        uses: ./.github/actions/setup-gpui
+        with:
+          save_cache: ${{ inputs.section == 'studio-b' && 'true' || 'false' }}
+
+      - name: Run tests (${{ inputs.section }})
+        run: ./scripts/test-full.sh ${{ inputs.section }}
+
+      - name: Prune Blood build cache
+        if: always()
+        run: blood cache prune --max-gb 2 || true
+
+      - name: Save Blood build cache
+        if: always() && inputs.section == 'packages' && steps.blood-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/blood
+          key: blood-cache-linux-x86_64-${{ steps.blood.outputs.version }}-${{ hashFiles('pkg/**/*.blood', 'tools/**/*.blood', 'examples/**/*.blood', 'templates/**/*.blood', 'package.lock', 'workspace.blood') }}

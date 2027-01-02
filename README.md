@@ -403,6 +403,7 @@ template): the output package calls `components` builders and `cadcli.run_compon
 ./scripts/test-all.sh     # fast gate: blood check + blood lint + core unit tests (geom, sketch, step_common, urdf, view, brep, cad, cli, tools)
 ./scripts/schema-test     # validate schemas/*.schema.json contracts and examples
 ./scripts/test-full.sh    # full suite (CI-only): builds missing kernel/GPUI shims, all tests, CLI contract, examples, studios + GUI binaries, generated designs
+./scripts/test-full.sh cli-a   # run one section (CI runs sections as parallel Linux jobs)
 blood test pkg/geom pkg/sketch pkg/urdf pkg/brep pkg/cad pkg/components pkg/view pkg/cli
 blood test pkg/components  # long gear/gearbox/actuator tests (run in scripts/test-full.sh)
 blood check pkg/brep      # or any package

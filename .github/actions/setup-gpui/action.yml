@@ -1,0 +1,73 @@
+name: setup-gpui
+description: >-
+  Installs the Linux GUI link libraries and restores the prebuilt GPUI shim static library,
+  building the shim only on a cache miss.
+inputs:
+  save_cache:
+    description: Save rebuilt GPUI shim caches (set for one job only).
+    required: false
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: Compute GPUI shim cache key
+      id: key
+      shell: bash
+      run: |
+        hash=$(cat package.lock scripts/build-gpui.sh | sha256sum | cut -d' ' -f1)
+        echo "hash=$hash" >> "$GITHUB_OUTPUT"
+
+    - name: Install clang and GUI link libraries
+      shell: bash
+      run: |
+        missing=""
+        command -v clang >/dev/null 2>&1 || missing="$missing clang"
+        for pkg in pkg-config binutils libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+          libvulkan-dev libfontconfig-dev libfreetype-dev libxcb1-dev; do
+          if ! dpkg -s "$pkg" >/dev/null 2>&1; then
+            missing="$missing $pkg"
+          fi
+        done
+        if [ -n "$missing" ]; then
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends $missing
+        fi
+        clang --version
+
+    - name: Restore GPUI shim library
+      id: gpui-lib
+      uses: actions/cache/restore@v6
+      with:
+        path: pkg/kernel/vendor/lib/libgpui_shim.a
+        key: Linux-gpui-lib-v1-${{ steps.key.outputs.hash }}
+
+    - name: Restore GPUI shim Cargo target cache
+      id: gpui-target
+      if: steps.gpui-lib.outputs.cache-hit != 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          kernel/target/gpui-shim
+        key: Linux-gpui-target-v1-${{ steps.key.outputs.hash }}
+        restore-keys: |
+          Linux-gpui-shim-
+
+    - name: Build GPUI shim
+      if: steps.gpui-lib.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        # Cached package sources extracted now would look newer than restored Cargo output.
+        cache_dir=$(blood pkg info gpui 2>/dev/null | sed -n 's/^[[:space:]]*cached:[[:space:]]*//p' | head -n 1)
+        if [ -n "$cache_dir" ] && [ -d "$cache_dir/native/gpui_shim" ]; then
+          find "$cache_dir/native/gpui_shim" -type f -exec touch -t 200001010000 {} +
+        fi
+        ./scripts/build-gpui.sh
+
+    - name: Save GPUI shim library
+      if: success() && inputs.save_cache == 'true' && steps.gpui-lib.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: pkg/kernel/vendor/lib/libgpui_shim.a
+        key: Linux-gpui-lib-v1-${{ steps.key.outputs.hash }}

@@ -16,93 +16,47 @@ concurrency:
 permissions:
   contents: read
 
-# Linux-only by design: no OS matrix. The fast regression gate runs first; the longer
-# package, example, studio and generated-design tests run only here on Linux CI.
+# Linux-only by design: no OS matrix. Sections of scripts/test-full.sh run as parallel jobs;
+# the kernel and GPUI static libraries are restored from caches keyed on their inputs.
 jobs:
-  test:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - name: Checkout blood-cad
-        uses: actions/checkout@v7
+  tests:
+    uses: ./.github/workflows/run-section.yml
+    with:
+      section: packages
+      needs_gpui: false
 
-      - name: Checkout SolidCraft (SolidCore kernel crates)
-        uses: actions/checkout@v7
-        with:
-          repository: tangency-labs/solidcraft
-          ref: main
-          path: solidcraft
+  examples:
+    uses: ./.github/workflows/run-section.yml
+    with:
+      section: examples
+      needs_gpui: false
 
-      - name: Link SolidCraft sibling for the kernel crate
-        run: |
-          link_dir="$(cd ../../ && pwd)/storytold"
-          mkdir -p "$link_dir"
-          ln -sfn "$GITHUB_WORKSPACE/solidcraft" "$link_dir/solidcraft"
+  cli-a:
+    uses: ./.github/workflows/run-section.yml
+    with:
+      section: cli-a
+      needs_gpui: false
 
-      - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: "1.100.1"
+  cli-b:
+    uses: ./.github/workflows/run-section.yml
+    with:
+      section: cli-b
+      needs_gpui: false
 
-      - name: Cache kernel Cargo build
-        uses: actions/cache@v6
-        with:
-          path: kernel/target
-          key: ${{ runner.os }}-kernel-cargo-${{ hashFiles('kernel/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-kernel-cargo-
+  gearbox-a:
+    uses: ./.github/workflows/run-section.yml
+    with:
+      section: gearbox-a
+      needs_gpui: false
 
-      - name: Cache GPUI shim Cargo build
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            kernel/target/gpui-shim
-          key: ${{ runner.os }}-gpui-shim-${{ hashFiles('package.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-gpui-shim-
+  studio-b:
+    uses: ./.github/workflows/run-section.yml
+    with:
+      section: studio-b
+      needs_gpui: true
 
-      - name: Install clang and GUI link libraries
-        run: |
-          missing=""
-          command -v clang >/dev/null 2>&1 || missing="$missing clang"
-          for pkg in pkg-config binutils libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
-            libvulkan-dev libfontconfig-dev libfreetype-dev libxcb1-dev; do
-            if ! dpkg -s "$pkg" >/dev/null 2>&1; then
-              missing="$missing $pkg"
-            fi
-          done
-          if [ -n "$missing" ]; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends $missing
-          fi
-          clang --version
-
-      - name: Set up latest Blood compiler
-        id: blood
-        uses: ./.github/actions/setup-blood
-
-      - name: Cache Blood build cache
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/blood
-          key: blood-cache-linux-x86_64-${{ steps.blood.outputs.version }}-${{ github.sha }}
-          restore-keys: |
-            blood-cache-linux-x86_64-${{ steps.blood.outputs.version }}-
-
-      - name: Build SolidCore kernel bridge
-        run: ./scripts/build-kernel.sh
-
-      - name: Build GPUI shim
-        run: ./scripts/build-gpui.sh
-
-      - name: Fast regression gate
-        run: time ./scripts/test-all.sh
-
-      - name: Full test suite
-        run: ./scripts/test-full.sh
-
-      - name: Prune Blood build cache
-        if: always()
-        run: blood cache prune --max-gb 2 || true
+  actuator:
+    uses: ./.github/workflows/run-section.yml
+    with:
+      section: actuator
+      needs_gpui: true
