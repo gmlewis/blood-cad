@@ -376,7 +376,8 @@ pub fn BodyPart.box_mm(move name: str, sx_mm: f64, sy_mm: f64, sz_mm: f64) -> Bo
     let density = geom.Density.aluminum_6061()
     let body = brep.Shape.box(sx_mm, sy_mm, sz_mm).with_name(name.clone())
     let inertial = urdf.Inertial.from_box_density(sx_mm / 1000.0, sy_mm / 1000.0, sz_mm / 1000.0, density)
-    BodyPart { name, body, density, inertial, part: .None, part_group: .None, collisions: [], print_cutters: [] }
+    let collision = urdf.Collision.new(urdf.Geometry.box_mm(sx_mm, sy_mm, sz_mm)).with_name(name.clone())
+    BodyPart { name, body, density, inertial, part: .None, part_group: .None, collisions: [collision], print_cutters: [] }
 }
 
 /// Cylinder along Z with `diameter_mm` and `length_mm`, centered on the part frame.
@@ -384,7 +385,9 @@ pub fn BodyPart.cylinder_mm(move name: str, diameter_mm: f64, length_mm: f64) ->
     let density = geom.Density.aluminum_6061()
     let body = brep.Shape.cylinder(diameter_mm, length_mm).with_name(name.clone())
     let inertial = urdf.Inertial.from_cylinder_density(diameter_mm * 0.0005, length_mm / 1000.0, density)
-    BodyPart { name, body, density, inertial, part: .None, part_group: .None, collisions: [], print_cutters: [] }
+    let collision = urdf.Collision.new(urdf.Geometry.cylinder_mm(diameter_mm * 0.5, length_mm))
+        .with_name(name.clone())
+    BodyPart { name, body, density, inertial, part: .None, part_group: .None, collisions: [collision], print_cutters: [] }
 }
 
 /// Hollow tube along Z (`outer_diam_mm`, `inner_diam_mm`, `length_mm`), centered on the frame,
@@ -557,38 +560,60 @@ fn sketch_bounds_xy(s: sketch.Sketch2D) -> (f64, f64, f64, f64) {
     (x0, y0, x1, y1)
 }
 
+fn sketch_bounds_plane(
+    s: sketch.Sketch2D, plane: geom.Plane, thickness_mm: f64, centered: bool,
+) -> (f64, f64, f64, f64, f64, f64) {
+    let (sx0, sy0, sx1, sy1) = s.outer.bounds(32)
+    let h = thickness_mm
+    let lo = if centered { -h * 0.5 } else { 0.0 }
+    let hi = lo + h
+    match plane {
+        geom.Plane.XY => (sx0, sx1, sy0, sy1, lo, hi)
+        geom.Plane.XZ => (sx0, sx1, -hi, -lo, sy0, sy1)
+        geom.Plane.YZ => (lo, hi, sx0, sx1, sy0, sy1)
+    }
+}
+
+fn extruded_sketch_body(
+    move name: str, move s: sketch.Sketch2D, plane: geom.Plane, thickness_mm: f64,
+    centered: bool,
+) -> BodyPart {
+    let density = geom.Density.aluminum_6061()
+    let area = s.area()
+    let (x0, x1, y0, y1, z0, z1) = sketch_bounds_plane(s, plane, thickness_mm, centered)
+    let shape = if centered {
+        brep.Shape.extruded_sketch_centered(s, plane, thickness_mm)
+    } else {
+        brep.Shape.extruded_sketch(s, plane, thickness_mm)
+    }
+    let body = shape.with_name(name.clone())
+    let sx = std.f64.max(x1 - x0, 1.0e-9)
+    let sy = std.f64.max(y1 - y0, 1.0e-9)
+    let sz = std.f64.max(z1 - z0, 1.0e-9)
+    let mass = area * thickness_mm * 1.0e-9 * density.kg_per_m3
+    let center = urdf.Origin.from_mm_deg((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5, 0.0, 0.0, 0.0)
+    let inertial = urdf.Inertial.from_box_at(sx / 1000.0, sy / 1000.0, sz / 1000.0, mass, center)
+    let collision = urdf.Collision.new(urdf.Geometry.box_mm(sx, sy, sz))
+        .with_name(name.clone())
+        .with_origin(center)
+    BodyPart {
+        name, body, density, inertial, part: .None, part_group: .None,
+        collisions: [collision], print_cutters: []
+    }
+}
+
 /// Extrude a sketch on `plane` from level 0 to `thickness_mm` along the plane normal.
 pub fn BodyPart.extruded_sketch_mm(
     move name: str, move s: sketch.Sketch2D, plane: geom.Plane, thickness_mm: f64,
 ) -> BodyPart {
-    let density = geom.Density.aluminum_6061()
-    let (x0, y0, x1, y1) = sketch_bounds_xy(s)
-    let shape = brep.Shape.extruded_sketch(s, plane, thickness_mm)
-    let body = shape.with_name(name.clone())
-    let inertial = urdf.Inertial.from_box_density(
-        std.f64.max(x1 - x0, 1.0) / 1000.0,
-        std.f64.max(y1 - y0, 1.0) / 1000.0,
-        thickness_mm / 1000.0,
-        density,
-    )
-    BodyPart { name, body, density, inertial, part: .None, part_group: .None, collisions: [], print_cutters: [] }
+    extruded_sketch_body(name, s, plane, thickness_mm, false)
 }
 
 /// Extrude a sketch centered on `plane` (`-thickness/2` to `+thickness/2`).
 pub fn BodyPart.extruded_sketch_centered_mm(
     move name: str, move s: sketch.Sketch2D, plane: geom.Plane, thickness_mm: f64,
 ) -> BodyPart {
-    let density = geom.Density.aluminum_6061()
-    let (x0, y0, x1, y1) = sketch_bounds_xy(s)
-    let shape = brep.Shape.extruded_sketch_centered(s, plane, thickness_mm)
-    let body = shape.with_name(name.clone())
-    let inertial = urdf.Inertial.from_box_density(
-        std.f64.max(x1 - x0, 1.0) / 1000.0,
-        std.f64.max(y1 - y0, 1.0) / 1000.0,
-        thickness_mm / 1000.0,
-        density,
-    )
-    BodyPart { name, body, density, inertial, part: .None, part_group: .None, collisions: [], print_cutters: [] }
+    extruded_sketch_body(name, s, plane, thickness_mm, true)
 }
 
 /// Rectangular plate with optional corner radius, centered on the origin (XY plane).

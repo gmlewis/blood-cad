@@ -22,6 +22,20 @@ test "design with a revolved profile exports gltf" {
     }
 }
 
+test "multi-hole extruded arc plate exports true holed smooth gltf" {
+    provide { kernel.Solidcore } {
+        let plate = BodyPart.rect_plate_with_holes_mm(
+            "plate", 80.0, 50.0, 8.0, 6.0, 12.0, Vec.new(), [(4, 30.0, 5.4)],
+            geom.Density.aluminum_6061(),
+        )
+        let comp = Component.new("plate").add_body(plate)
+        let gltf = comp.to_gltf("plate", 0.2)?
+        assert gltf.contains("\"2.0\"")
+        assert gltf.contains("\"POSITION\"")
+        assert gltf.len() > 4000
+    }
+}
+
 test "gltf_safe_node keeps analytic solids and proxies only non-native shapes" {
     provide { kernel.Solidcore } {
         let tube_profile = sketch.Profile2D.new(sketch.Loop2.circle(geom.Vec2.zero(), 50.0))

@@ -2,6 +2,34 @@ namespace brep
 
 fn spt_close(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 1.0e-6 }
 
+test "sketch2d extrudes on xy xz and yz planes" {
+    provide { kernel.Solidcore } {
+        let sk = sketch.Sketch2D.rect(100.0, 40.0)
+        let xy = sketch_extrude_on(sk.clone(), geom.Plane.XY, 10.0, false).bounding_box()?
+        assert spt_close(xy.0, -50.0) && spt_close(xy.1, 50.0)
+        assert spt_close(xy.2, -20.0) && spt_close(xy.3, 20.0)
+        assert spt_close(xy.4, 0.0) && spt_close(xy.5, 10.0)
+        let xz = sketch_extrude_on(sk.clone(), geom.Plane.XZ, 10.0, false).bounding_box()?
+        assert spt_close(xz.0, -50.0) && spt_close(xz.1, 50.0)
+        assert spt_close(xz.2, -10.0) && spt_close(xz.3, 0.0)
+        assert spt_close(xz.4, -20.0) && spt_close(xz.5, 20.0)
+        // Plane.YZ has sketch u = +Y, v = +Z and normal +X.
+        let yz = sketch_extrude_on(sk.clone(), geom.Plane.YZ, 10.0, false).bounding_box()?
+        assert spt_close(yz.0, 0.0) && spt_close(yz.1, 10.0)
+        assert spt_close(yz.2, -50.0) && spt_close(yz.3, 50.0)
+        assert spt_close(yz.4, -20.0) && spt_close(yz.5, 20.0)
+        let centered = sketch_extrude_on(sk.clone(), geom.Plane.XY, 10.0, true).bounding_box()?
+        assert spt_close(centered.4, -5.0) && spt_close(centered.5, 5.0)
+        let centered_xz = sketch_extrude_on(sk.clone(), geom.Plane.XZ, 10.0, true).bounding_box()?
+        assert spt_close(centered_xz.2, -5.0) && spt_close(centered_xz.3, 5.0)
+        assert spt_close(centered_xz.4, -20.0) && spt_close(centered_xz.5, 20.0)
+        let centered_yz = sketch_extrude_on(sk, geom.Plane.YZ, 10.0, true).bounding_box()?
+        assert spt_close(centered_yz.0, -5.0) && spt_close(centered_yz.1, 5.0)
+        assert spt_close(centered_yz.2, -50.0) && spt_close(centered_yz.3, 50.0)
+        assert spt_close(centered_yz.4, -20.0) && spt_close(centered_yz.5, 20.0)
+    }
+}
+
 test "sketch2d translate and rotate move the profile" {
     provide { kernel.Solidcore } {
         let moved = sketch.Sketch2D.rect(20.0, 10.0).translate(10.0, 5.0)

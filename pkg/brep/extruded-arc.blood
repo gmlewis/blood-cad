@@ -331,6 +331,49 @@ pub fn ExtrudedArcProfile.to_profile(p: ExtrudedArcProfile) -> sketch.Profile2D 
     }.normalized()
 }
 
+/// Append one circular hole of diameter `diam_mm` at every point of `pattern`.
+pub fn ExtrudedArcProfile.with_pattern_holes(
+    p: ExtrudedArcProfile, pattern: sketch.PointPattern2D, diam_mm: f64,
+) -> ExtrudedArcProfile {
+    let out: Vec<Vec<sketch.Seg2>> = []
+    for h in p.holes {
+        out.push(h.clone())
+    }
+    for lp in pattern.to_arc_holes(diam_mm) {
+        let split_segs: Vec<sketch.Seg2> = []
+        for seg in lp.segs {
+            match seg {
+                sketch.Seg2.Arc { center, radius, start_deg, sweep_deg } => {
+                    if std.f64.abs(sweep_deg) >= 360.0 - 1.0e-6 {
+                        let quarter = sweep_deg / 4.0
+                        for k in 0..4 {
+                            split_segs.push(sketch.Seg2.Arc {
+                                center
+                                radius
+                                start_deg: start_deg + quarter * k.to_f64()
+                                sweep_deg: quarter
+                            })
+                        }
+                    } else {
+                        split_segs.push(seg)
+                    }
+                }
+                sketch.Seg2.Line { .. } => split_segs.push(seg)
+                sketch.Seg2.Cubic { .. } => split_segs.push(seg)
+            }
+        }
+        let loop2 = sketch.Loop2.new(split_segs)
+        let ccw = if loop2.signed_area() < 0.0 { loop2.reversed() } else { loop2 }
+        out.push(ccw.segs.clone())
+    }
+    ExtrudedArcProfile {
+        segments: p.segments.clone()
+        height_mm: p.height_mm
+        round_bore: p.round_bore
+        holes: out
+    }
+}
+
 /// Wrap the profile as a kernel extrusion shape from z = 0 to `height_mm`.
 pub fn ExtrudedArcProfile.as_shape(p: ExtrudedArcProfile) -> Shape {
     Shape.extruded(p.to_profile(), geom.Plane.XY, p.height_mm)

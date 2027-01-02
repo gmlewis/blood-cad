@@ -1,3 +1,4 @@
 Workspace {
     members: ["pkg/**", "tools/*", "examples/*", "templates/*", "designs/*"]
+    toolchain: "0.0.30"
 }

@@ -1,0 +1,162 @@
+namespace cad
+
+fn cm_close(a: f64, b: f64, tol: f64) -> bool { std.f64.abs(a - b) <= tol }
+
+test "component bodies, mates, and total mass" {
+    let base = Component.new("base").with_description("test base")
+        .add_body(BodyPart.box_mm("plate", 40.0, 40.0, 6.0))
+        .add_body(BodyPart.cylinder_mm("boss", 12.0, 20.0).at(0.0, 0.0, 13.0))
+        .add_mate_mm_deg("top", 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    assert base.name == "base"
+    assert base.description == "test base"
+    assert base.bodies.len() == 2
+    assert base.get_mate("top").is_some()
+    assert base.get_mate("origin").is_some()
+    assert base.get_mate("missing").is_none()
+    let arm = Component.new("arm")
+        .add_body(BodyPart.cylinder_mm("shaft", 8.0, 40.0))
+    let limit = urdf.JointLimit.new(Option.Some(-1.0), Option.Some(1.0), 1.5, 3.0)
+    let expected = base.bodies[0].inertial.mass +
+        base.bodies[1].inertial.mass +
+        arm.bodies[0].inertial.mass
+    let comp = base.attach(
+        "elbow", "top", arm, "origin", JointSpec.revolute(limit).with_reduction(2.0),
+    )
+    assert comp.attachments.len() == 1
+    let got = comp.total_mass_kg()
+    assert cm_close(got, expected, 1.0e-12)
+    assert got > 0.0
+}
+
+test "component parameters are recorded" {
+    let comp = Component.new("part")
+        .with_param("module", "3.0")
+        .with_param("teeth", "12")
+    assert comp.parameters.lookup("module") == Option.Some("3.0")
+    assert comp.parameters.lookup("teeth") == Option.Some("12")
+}
+
+test "joint spec constructors" {
+    let merge = JointSpec.merge_rigid().with_offset(2.0, 0.0)
+    match merge.kind {
+        ConnectionKind.MergeRigid => assert true
+        _ => assert false
+    }
+    assert merge.offset_mm == 2.0
+    match JointSpec.fixed().kind {
+        ConnectionKind.Fixed => assert true
+        _ => assert false
+    }
+    let limit = urdf.JointLimit.limit(1.0, 1.0)
+    match JointSpec.revolute(limit).kind {
+        ConnectionKind.Revolute { .. } => assert true
+        _ => assert false
+    }
+    match JointSpec.continuous().kind {
+        ConnectionKind.Continuous { limit } => assert limit.is_none()
+        _ => assert false
+    }
+    match JointSpec.continuous_limit(1.0, 1.0).kind {
+        ConnectionKind.Continuous { limit } => assert limit.is_some()
+        _ => assert false
+    }
+    match JointSpec.prismatic(limit).kind {
+        ConnectionKind.Prismatic { .. } => assert true
+        _ => assert false
+    }
+}
+
+test "body from sketch extrudes on a plane" {
+    provide { kernel.Solidcore } {
+        let body = BodyPart.extruded_sketch_mm(
+            "sketch_body", sketch.Sketch2D.rect(20.0, 10.0), geom.Plane.XY, 4.0,
+        )
+        let (x0, x1, y0, y1, z0, z1) = body.body.bounding_box()?
+        assert cm_close(x0, -10.0, 1.0e-9)
+        assert cm_close(x1, 10.0, 1.0e-9)
+        assert cm_close(y0, -5.0, 1.0e-9)
+        assert cm_close(y1, 5.0, 1.0e-9)
+        assert cm_close(z0, 0.0, 1.0e-9)
+        assert cm_close(z1, 4.0, 1.0e-9)
+        assert body.inertial.mass > 0.0
+        assert body.collisions.len() == 1
+    }
+}
+
+test "box body matches its inertial and collision" {
+    provide { kernel.Solidcore } {
+        let body = BodyPart.box_mm("cube", 100.0, 100.0, 100.0)
+            .with_density(geom.Density.kg_per_m3(1000.0))
+        assert cm_close(body.inertial.mass, 1.0, 1.0e-9)
+        assert body.collisions.len() == 1
+        let (x0, x1, _, _, _, _) = body.body.bounding_box()?
+        assert cm_close(x0, -50.0, 1.0e-9)
+        assert cm_close(x1, 50.0, 1.0e-9)
+    }
+}
+
+test "extruded sketch centers collision and inertial on asymmetric profile" {
+    provide { kernel.Solidcore } {
+        let sk = sketch.Sketch2D.stadium_link(
+            geom.Vec2 { x: 0.0, y: 0.0 },
+            geom.Vec2 { x: -100.0, y: 0.0 },
+            10.0, 10.0,
+        )
+        let body = BodyPart.extruded_sketch_centered_mm(
+            "arm", sk, geom.Plane.XZ, 12.0,
+        )
+        let (x0, x1, y0, y1, z0, z1) = body.body.bounding_box()?
+        let cx = body.collisions[0].origin.xyz.x
+        let cy = body.collisions[0].origin.xyz.y
+        let cz = body.collisions[0].origin.xyz.z
+        assert cm_close(cx, (x0 + x1) / 2000.0, 1.0e-6)
+        assert cm_close(cy, (y0 + y1) / 2000.0, 1.0e-6)
+        assert cm_close(cz, (z0 + z1) / 2000.0, 1.0e-6)
+        let ixyz = body.inertial.origin.xyz
+        assert cm_close(ixyz.x, cx, 1.0e-9)
+        assert cm_close(ixyz.y, cy, 1.0e-9)
+        assert cm_close(ixyz.z, cz, 1.0e-9)
+    }
+}
+
+test "rect plate body emits exact analytic cylinders and net mass" {
+    let density = geom.Density.kg_per_m3(1000.0)
+    let plate = BodyPart.rect_plate_with_holes_mm(
+        "plate", 80.0, 50.0, 8.0, 6.0, 12.0, Vec.new(), [(4, 30.0, 5.4)], density,
+    )
+    provide { kernel.Solidcore } {
+        let (x0, x1, y0, y1, z0, z1) = plate.body.bounding_box()?
+        assert cm_close(x0, -40.0, 1.0e-6)
+        assert cm_close(x1, 40.0, 1.0e-6)
+        assert cm_close(y0, -25.0, 1.0e-6)
+        assert cm_close(y1, 25.0, 1.0e-6)
+        assert cm_close(z0, -4.0, 1.0e-9)
+        assert cm_close(z1, 4.0, 1.0e-9)
+    }
+    let rr_area = 80.0 * 50.0 - (4.0 - std.f64.PI) * 36.0
+    let net_area = rr_area - std.f64.PI * 36.0 - 4.0 * std.f64.PI * 2.7 * 2.7
+    assert cm_close(plate.inertial.mass, net_area * 8.0 * 1.0e-9 * 1000.0, 1.0e-6)
+    assert plate.collisions.len() == 1
+}
+
+test "round plate body keeps exact circles and net mass" {
+    let density = geom.Density.kg_per_m3(1000.0)
+    let plate = BodyPart.round_plate_with_holes_mm(
+        "round", 40.0, 6.0, 10.0, Vec.new(), [(6, 28.0, 4.5)], density,
+    )
+    let net_area = std.f64.PI * 400.0 - std.f64.PI * 25.0 -
+        6.0 * std.f64.PI * 2.25 * 2.25
+    assert cm_close(plate.inertial.mass, net_area * 6.0 * 1.0e-9 * 1000.0, 1.0e-6)
+    assert plate.collisions.len() == 1
+}
+
+test "rect plate accepts explicit hole tuples" {
+    let density = geom.Density.kg_per_m3(1000.0)
+    let holes: Vec<(f64, f64, f64)> = [(20.0, 10.0, 4.0), (-20.0, -10.0, 4.0)]
+    let plate = BodyPart.rect_plate_with_holes_mm(
+        "bracket", 60.0, 40.0, 5.0, 0.0, 0.0, holes, Vec.new(), density,
+    )
+    let net_area = 60.0 * 40.0 - 2.0 * std.f64.PI * 2.0 * 2.0
+    assert cm_close(plate.inertial.mass, net_area * 5.0 * 1.0e-9 * 1000.0, 1.0e-6)
+    assert plate.collisions.len() == 1
+}

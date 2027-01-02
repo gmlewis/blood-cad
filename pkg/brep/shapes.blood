@@ -1,0 +1,2601 @@
+namespace brep
+
+// Kernel-backed analytic shape constructors: toroidal bends, tapered extrusions, chamfered
+// prisms, slotted tubes, washers, and nuts. Every constructor validates its parameters and
+// builds a `brep.Shape` evaluated by the SolidCore kernel.
+
+const ShapesEps: f64 = 1.0e-9
+const ShapesLenEps: f64 = 1.0e-9
+
+fn shapes_zero_box() -> Shape {
+    Shape.Box { size: geom.Vec3 { x: 0.0, y: 0.0, z: 0.0 } }
+}
+
+fn shapes_regular_polygon_pts(sides: u64, radius: f64, rotation_deg: f64) -> Vec<geom.Vec2> {
+    let n = if sides < 3 { 3 } else { sides }
+    let pts: Vec<geom.Vec2> = []
+    for i in 0..n {
+        let a = rotation_deg + 360.0 * i.to_f64() / n.to_f64()
+        pts.push(geom.Vec2.polar(radius, a))
+    }
+    pts
+}
+
+fn shapes_convex_ccw(pts: Vec<geom.Vec2>) -> bool {
+    let n = pts.len()
+    if n < 3 {
+        return false
+    }
+    for i in 0..n {
+        let a = pts[i]
+        let b = pts[(i + 1) % n]
+        let c = pts[(i + 2) % n]
+        let cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x)
+        if cross < -ShapesLenEps {
+            return false
+        }
+    }
+    true
+}
+
+fn shapes_inset(profile: Vec<geom.Vec2>, c: f64) -> Option<Vec<geom.Vec2>> {
+    let n = profile.len()
+    if n < 3 {
+        return Option.None
+    }
+    if c <= 0.0 {
+        return Option.Some(profile.clone())
+    }
+    let ccw = sketch.force_ccw(profile)
+    let out: Vec<geom.Vec2> = []
+    for i in 0..n {
+        let prev = ccw[(i + n - 1) % n]
+        let cur = ccw[i]
+        let next = ccw[(i + 1) % n]
+        let u1 = prev.sub(cur).normalize()
+        let u2 = next.sub(cur).normalize()
+        let cos_theta = std.f64.clamp(u1.dot(u2), -1.0, 1.0)
+        let theta = std.f64.acos(cos_theta)
+        if theta <= ShapesLenEps || theta >= std.f64.PI - ShapesLenEps {
+            return Option.None
+        }
+        let half = theta / 2.0
+        let inset_dist = c / std.f64.sin(half)
+        let bis = u1.add(u2).normalize()
+        out.push(cur.add(bis.scale(inset_dist)))
+    }
+    if !shapes_convex_ccw(out) || sketch.polygon_area_2d(out) <= 0.0 {
+        return Option.None
+    }
+    if sketch.polygon_area_2d(out) >= sketch.polygon_area_2d(ccw) - ShapesLenEps {
+        return Option.None
+    }
+    for p in out {
+        if !sketch.is_point_in_polygon(p, ccw) {
+            return Option.None
+        }
+    }
+    Option.Some(out)
+}
+
+fn shapes_point_profile(points: Vec<geom.Vec2>) -> sketch.Profile2D {
+    sketch.Profile2D.new(sketch.Loop2.polygon(sketch.force_ccw(points)))
+}
+
+// ---------------------------------------------------------------------------------------------
+// ToroidalBend
+
+/// A circular solid rod or hollow pipe bent through a circular arc `angle_deg`
+/// (0 < angle_deg < 360) around +Z with its centerline starting at
+/// `(bend_radius_mm, 0, 0)` along +Y.
+@derive(Copy, Show)
+pub struct ToroidalBend {
+    pub bend_radius_mm: f64
+    pub outer_diameter_mm: f64
+    pub inner_diameter_mm: f64
+    pub angle_deg: f64
+}
+
+pub fn ToroidalBend.new(
+    bend_radius_mm: f64,
+    outer_diameter_mm: f64,
+    angle_deg: f64,
+    inner_diameter_mm: f64 = 0.0,
+) -> ToroidalBend {
+    ToroidalBend { bend_radius_mm, outer_diameter_mm, inner_diameter_mm, angle_deg }
+}
+
+/// True when the radii and sweep angle define a non-self-intersecting solid bend.
+pub fn ToroidalBend.validate(tb: ToroidalBend) -> bool {
+    let r_out = tb.outer_diameter_mm / 2.0
+    let r_in = tb.inner_diameter_mm / 2.0
+    r_out > ShapesEps && r_in >= 0.0 && r_in < r_out - ShapesEps &&
+        tb.bend_radius_mm > r_out + ShapesEps && tb.angle_deg > 1.0e-6 &&
+        tb.angle_deg < 360.0 - 1.0e-6
+}
+
+/// Exact Pappus-Guldinus volume in mm^3.
+pub fn ToroidalBend.volume(tb: ToroidalBend) -> f64 {
+    if !tb.validate() {
+        return 0.0
+    }
+    let r_out = tb.outer_diameter_mm / 2.0
+    let r_in = tb.inner_diameter_mm / 2.0
+    let area = std.f64.PI * (r_out * r_out - r_in * r_in)
+    area * tb.bend_radius_mm * geom.deg_to_rad(tb.angle_deg)
+}
+
+/// Exact centroid in the local frame.
+pub fn ToroidalBend.centroid(tb: ToroidalBend) -> geom.Vec3 {
+    if !tb.validate() {
+        return geom.Vec3.zero()
+    }
+    let r_out = tb.outer_diameter_mm / 2.0
+    let r_in = tb.inner_diameter_mm / 2.0
+    let r_bend = tb.bend_radius_mm
+    let alpha = geom.deg_to_rad(tb.angle_deg)
+    let rho_bar = r_bend + (r_out * r_out + r_in * r_in) / (4.0 * r_bend)
+    let half = alpha / 2.0
+    let r_centroid = rho_bar * std.f64.sin(half) / half
+    geom.Vec3 {
+        x: r_centroid * std.f64.cos(half)
+        y: r_centroid * std.f64.sin(half)
+        z: 0.0
+    }
+}
+
+/// Analytic local bounding box `(x0, x1, y0, y1, z0, z1)`; zero when invalid.
+pub fn ToroidalBend.bounding_box(
+    tb: ToroidalBend,
+) -> (f64, f64, f64, f64, f64, f64) {
+    if !tb.validate() {
+        return (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    }
+    let r_out = tb.outer_diameter_mm / 2.0
+    let r_bend = tb.bend_radius_mm
+    let alpha = geom.deg_to_rad(tb.angle_deg)
+    let x0 = 1.0e300
+    let x1 = -1.0e300
+    let y0 = 1.0e300
+    let y1 = -1.0e300
+    for iu in 0..=64 {
+        let u = alpha * iu.to_f64() / 64.0
+        let cu = std.f64.cos(u)
+        let su = std.f64.sin(u)
+        for iv in 0..24 {
+            let v = 2.0 * std.f64.PI * iv.to_f64() / 24.0
+            let rr = r_bend + r_out * std.f64.cos(v)
+            let x = rr * cu
+            let y = rr * su
+            if x < x0 { x0 = x }
+            if x > x1 { x1 = x }
+            if y < y0 { y0 = y }
+            if y > y1 { y1 = y }
+        }
+    }
+    (x0, x1, y0, y1, -r_out, r_out)
+}
+
+/// Kernel shape: a revolved annular (or solid) cross-section about +Z.
+pub fn ToroidalBend.as_shape(tb: ToroidalBend) -> Shape {
+    if !tb.validate() {
+        return shapes_zero_box()
+    }
+    let r_out = tb.outer_diameter_mm / 2.0
+    let r_in = tb.inner_diameter_mm / 2.0
+    let center = geom.Vec2 { x: tb.bend_radius_mm, y: 0.0 }
+    let outer = sketch.Loop2.circle(center, r_out)
+    let profile = if r_in > ShapesEps {
+        sketch.Profile2D.new(outer).add_hole(sketch.Loop2.circle(center, r_in))
+    } else {
+        sketch.Profile2D.new(outer)
+    }
+    Shape.revolved_z(profile.normalized(), tb.angle_deg)
+}
+
+// ---------------------------------------------------------------------------------------------
+// SlitTube
+
+/// A straight tube with a full-length parallel-sided slot through one side (an ISO 8752
+/// slotted spring pin). The slot is centered on +X with walls at `y = +/- slot_width/2`.
+@derive(Copy, Show)
+pub struct SlitTube {
+    pub outer_diameter_mm: f64
+    pub inner_diameter_mm: f64
+    pub length_mm: f64
+    pub slot_width_mm: f64
+}
+
+pub fn SlitTube.new(
+    outer_diameter_mm: f64,
+    inner_diameter_mm: f64,
+    length_mm: f64,
+    slot_width_mm: f64,
+) -> SlitTube {
+    SlitTube { outer_diameter_mm, inner_diameter_mm, length_mm, slot_width_mm }
+}
+
+pub fn SlitTube.validate(t: SlitTube) -> bool {
+    let ro = t.outer_diameter_mm / 2.0
+    let ri = t.inner_diameter_mm / 2.0
+    let half = t.slot_width_mm / 2.0
+    ro > 0.0 && ri > 0.0 && ri < ro && t.length_mm > 0.0 && half > 0.0 && half < ri
+}
+
+fn shapes_slit_f(rad: f64, half: f64) -> f64 {
+    0.5 * (half * std.f64.sqrt(rad * rad - half * half) +
+        rad * rad * std.f64.asin(half / rad))
+}
+
+fn shapes_slit_tube_area(outer_diameter_mm: f64, inner_diameter_mm: f64, slot_width_mm: f64) -> f64 {
+    let ro = outer_diameter_mm / 2.0
+    let ri = inner_diameter_mm / 2.0
+    let half = slot_width_mm / 2.0
+    2.0 * (shapes_slit_f(ro, half) - shapes_slit_f(ri, half))
+}
+
+pub fn SlitTube.volume(t: SlitTube) -> f64 {
+    if !t.validate() {
+        return 0.0
+    }
+    let ro = t.outer_diameter_mm / 2.0
+    let ri = t.inner_diameter_mm / 2.0
+    let removed = shapes_slit_tube_area(t.outer_diameter_mm, t.inner_diameter_mm, t.slot_width_mm)
+    (std.f64.PI * (ro * ro - ri * ri) - removed) * t.length_mm
+}
+
+pub fn SlitTube.centroid(t: SlitTube) -> geom.Vec3 {
+    if !t.validate() {
+        return geom.Vec3.zero()
+    }
+    let ro = t.outer_diameter_mm / 2.0
+    let ri = t.inner_diameter_mm / 2.0
+    let half = t.slot_width_mm / 2.0
+    let removed = shapes_slit_tube_area(t.outer_diameter_mm, t.inner_diameter_mm, t.slot_width_mm)
+    let area = std.f64.PI * (ro * ro - ri * ri) - removed
+    if area <= ShapesEps {
+        return geom.Vec3.zero()
+    }
+    geom.Vec3 {
+        x: -half * (ro * ro - ri * ri) / area
+        y: 0.0
+        z: t.length_mm / 2.0
+    }
+}
+
+/// Kernel shape: outer cylinder minus the inner bore and the parallel-sided slot on +X.
+pub fn SlitTube.as_shape(t: SlitTube) -> Shape {
+    if !t.validate() {
+        return shapes_zero_box()
+    }
+    let ro = t.outer_diameter_mm / 2.0
+    let len = t.length_mm
+    let margin = 1.0
+    let outer = Shape.cylinder(t.outer_diameter_mm, len)
+        .with_name("slit_tube")
+        .translate(0.0, 0.0, len / 2.0)
+    let inner = Shape.cylinder(t.inner_diameter_mm, len + 4.0 * margin)
+        .with_name("bore")
+        .translate(0.0, 0.0, len / 2.0)
+    let slot = Shape.box(ro + margin, t.slot_width_mm, len + 4.0 * margin)
+        .with_name("slot")
+        .translate((ro + margin) / 2.0, 0.0, len / 2.0)
+    difference(outer, [inner, slot], "slit_tube").shape
+}
+
+// ---------------------------------------------------------------------------------------------
+// SquareHoleWasher
+
+/// A plain circular washer with a centered square through hole.
+@derive(Copy, Show)
+pub struct SquareHoleWasher {
+    pub outer_diameter_mm: f64
+    pub square_side_mm: f64
+    pub thickness_mm: f64
+}
+
+pub fn SquareHoleWasher.new(
+    outer_diameter_mm: f64,
+    square_side_mm: f64,
+    thickness_mm: f64,
+) -> SquareHoleWasher {
+    SquareHoleWasher { outer_diameter_mm, square_side_mm, thickness_mm }
+}
+
+pub fn SquareHoleWasher.validate(w: SquareHoleWasher) -> bool {
+    let r = w.outer_diameter_mm / 2.0
+    let a = w.square_side_mm
+    r > 0.0 && a > 0.0 && w.thickness_mm > 0.0 && a * 0.5 * std.f64.sqrt(2.0) < r
+}
+
+pub fn SquareHoleWasher.volume(w: SquareHoleWasher) -> f64 {
+    if !w.validate() {
+        return 0.0
+    }
+    let r = w.outer_diameter_mm / 2.0
+    let a = w.square_side_mm
+    (std.f64.PI * r * r - a * a) * w.thickness_mm
+}
+
+pub fn SquareHoleWasher.as_shape(w: SquareHoleWasher) -> Shape {
+    if !w.validate() {
+        return shapes_zero_box()
+    }
+    let h = w.thickness_mm
+    let washer = Shape.cylinder(w.outer_diameter_mm, h).with_name("washer").translate(0.0, 0.0, h / 2.0)
+    let hole = Shape.box(w.square_side_mm, w.square_side_mm, h + 2.0)
+        .with_name("square_hole")
+        .translate(0.0, 0.0, h / 2.0)
+    washer.cut_with(hole).shape
+}
+
+// ---------------------------------------------------------------------------------------------
+// TabWasher
+
+/// A plain circular washer with a rectangular external tab blended into the washer with two
+/// concave fillet arcs.
+@derive(Copy, Show)
+pub struct TabWasher {
+    pub outer_diameter_mm: f64
+    pub bore_diameter_mm: f64
+    pub tab_width_mm: f64
+    pub tab_length_mm: f64
+    pub fillet_radius_mm: f64
+    pub thickness_mm: f64
+}
+
+pub fn TabWasher.new(
+    outer_diameter_mm: f64,
+    bore_diameter_mm: f64,
+    tab_width_mm: f64,
+    tab_length_mm: f64,
+    fillet_radius_mm: f64,
+    thickness_mm: f64,
+) -> TabWasher {
+    TabWasher {
+        outer_diameter_mm, bore_diameter_mm, tab_width_mm, tab_length_mm,
+        fillet_radius_mm, thickness_mm
+    }
+}
+
+pub fn TabWasher.validate(w: TabWasher) -> bool {
+    let r = w.outer_diameter_mm / 2.0
+    let rb = w.bore_diameter_mm / 2.0
+    let ww = w.tab_width_mm / 2.0
+    let l = w.tab_length_mm
+    let rf = w.fillet_radius_mm
+    if r <= 0.0 || rb <= 0.0 || rb >= r || ww <= 0.0 || l <= 0.0 ||
+        w.thickness_mm <= 0.0 || rf <= 0.0 || r <= ww {
+        return false
+    }
+    let dx = r + rf
+    let dy = ww + rf
+    if dx * dx <= dy * dy {
+        return false
+    }
+    let xroot = std.f64.sqrt(dx * dx - dy * dy)
+    xroot < l
+}
+
+fn shapes_deg_normalize(d: f64) -> f64 {
+    let x = d
+    while x < 0.0 {
+        x = x + 360.0
+    }
+    while x >= 360.0 {
+        x = x - 360.0
+    }
+    x
+}
+
+fn shapes_angle_deg(p: geom.Vec2) -> f64 {
+    geom.rad_to_deg(std.f64.atan2(p.y, p.x))
+}
+
+/// Outline loop of a tab washer in the XY plane, counter-clockwise.
+pub fn TabWasher.outline(w: TabWasher) -> sketch.Loop2 {
+    let r = w.outer_diameter_mm / 2.0
+    let ww = w.tab_width_mm / 2.0
+    let l = w.tab_length_mm
+    let rf = w.fillet_radius_mm
+    let dx = r + rf
+    let dy = ww + rf
+    let xroot = std.f64.sqrt(dx * dx - dy * dy)
+    let c_up = geom.Vec2 { x: -xroot, y: dy }
+    let c_lo = geom.Vec2 { x: -xroot, y: -dy }
+    let scale = r / dx
+    let out_up = c_up.scale(scale)
+    let out_lo = c_lo.scale(scale)
+    let tab_up = geom.Vec2 { x: -xroot, y: ww }
+    let tab_lo = geom.Vec2 { x: -xroot, y: -ww }
+    let end_up = geom.Vec2 { x: -l, y: ww }
+    let end_lo = geom.Vec2 { x: -l, y: -ww }
+    let a_out_lo = shapes_angle_deg(out_lo)
+    let a_out_up = shapes_angle_deg(out_up)
+    let outer_sweep = shapes_deg_normalize(a_out_up - a_out_lo)
+    let a_fil_up_from = shapes_angle_deg(out_up.sub(c_up))
+    let a_fil_up_to = shapes_angle_deg(tab_up.sub(c_up))
+    let fil_up_sweep = -shapes_deg_normalize(a_fil_up_from - a_fil_up_to)
+    let a_fil_lo_from = shapes_angle_deg(tab_lo.sub(c_lo))
+    let a_fil_lo_to = shapes_angle_deg(out_lo.sub(c_lo))
+    let fil_lo_sweep = -shapes_deg_normalize(a_fil_lo_from - a_fil_lo_to)
+    let segs: Vec<sketch.Seg2> = [
+        sketch.Seg2.Arc {
+            center: geom.Vec2.zero(), radius: r, start_deg: a_out_lo, sweep_deg: outer_sweep
+        },
+        sketch.Seg2.Arc {
+            center: c_up, radius: rf, start_deg: a_fil_up_from, sweep_deg: fil_up_sweep
+        },
+        sketch.Seg2.Line { a: tab_up, b: end_up },
+        sketch.Seg2.Line { a: end_up, b: end_lo },
+        sketch.Seg2.Line { a: end_lo, b: tab_lo },
+        sketch.Seg2.Arc {
+            center: c_lo, radius: rf, start_deg: a_fil_lo_from, sweep_deg: fil_lo_sweep
+        },
+    ]
+    sketch.Loop2.new(segs)
+}
+
+/// Cross-section area of the tab-washer material in mm^2.
+pub fn TabWasher.area(w: TabWasher) -> f64 {
+    if !w.validate() {
+        return 0.0
+    }
+    let rb = w.bore_diameter_mm / 2.0
+    w.outline().signed_area() - std.f64.PI * rb * rb
+}
+
+pub fn TabWasher.volume(w: TabWasher) -> f64 {
+    w.area() * w.thickness_mm
+}
+
+/// Kernel shape: the extruded tab outline minus a circular bore.
+pub fn TabWasher.as_shape(w: TabWasher) -> Shape {
+    if !w.validate() {
+        return shapes_zero_box()
+    }
+    let h = w.thickness_mm
+    let profile = sketch.Profile2D.new(w.outline())
+        .add_hole(sketch.Loop2.circle(geom.Vec2.zero(), w.bore_diameter_mm / 2.0))
+        .normalized()
+    Shape.extruded(profile, geom.Plane.XY, h)
+}
+
+// ---------------------------------------------------------------------------------------------
+// ConicalExtrusion
+
+/// A tapered extrusion of a planar profile toward an on-axis apex: the large end lies on
+/// z = 0, the small end on z = height_mm, and the apex on the axis at z = apex_distance_mm.
+/// `round_bore` is an optional circular through-bore whose diameter does not scale.
+pub struct ConicalExtrusion {
+    pub profile: sketch.Profile2D
+    pub height_mm: f64
+    pub apex_distance_mm: f64
+    pub round_bore: Option<(geom.Vec2, f64)>
+}
+
+pub fn ConicalExtrusion.new(
+    outer: Vec<geom.Vec2>,
+    height_mm: f64,
+    apex_distance_mm: f64,
+    holes: Vec<Vec<geom.Vec2>> = [],
+    round_bore: Option<(geom.Vec2, f64)> = Option.None,
+) -> ConicalExtrusion {
+    let prof = sketch.Profile2D.new(sketch.Loop2.polygon(outer))
+    for h in holes {
+        prof = prof.add_hole(sketch.Loop2.polygon(h))
+    }
+    ConicalExtrusion { profile: prof, height_mm, apex_distance_mm, round_bore }
+}
+
+pub fn ConicalExtrusion.validate(e: ConicalExtrusion) -> bool {
+    e.height_mm > 0.0 && e.apex_distance_mm > e.height_mm &&
+        e.profile.outer.segs.len() >= 3
+}
+
+pub fn ConicalExtrusion.volume(e: ConicalExtrusion) -> f64 {
+    if !e.validate() {
+        return 0.0
+    }
+    let k = (e.apex_distance_mm - e.height_mm) / e.apex_distance_mm
+    let v = e.profile.area() * e.height_mm * (1.0 + k + k * k) / 3.0
+    match e.round_bore {
+        Option.Some((_, d)) => {
+            v = v - std.f64.PI * d * d * 0.25 * e.height_mm
+            v
+        }
+        Option.None => v
+    }
+}
+
+/// Kernel shape: a ruled loft from the outer profile at z = 0 to its scaled copy at
+/// z = height_mm, minus scaled hole lofts and the unscaled round bore.
+pub fn ConicalExtrusion.as_shape(e: ConicalExtrusion) -> Shape {
+    if !e.validate() {
+        return shapes_zero_box()
+    }
+    let h = e.height_mm
+    let k = (e.apex_distance_mm - h) / e.apex_distance_mm
+    let bottom = sketch.Profile2D.new(e.profile.outer.clone()).normalized()
+    let s0 = LoftSection.new(bottom.clone(), 0.0)
+    let s1 = LoftSection.new(bottom.scale(k), h)
+    let outer_node = Shape.lofted([s0, s1], 1).with_name("conical_extrusion")
+    let cutters: Vec<SceneNode> = []
+    for hole in e.profile.holes {
+        let hb = sketch.Profile2D.new(hole.clone()).normalized()
+        let hs0 = LoftSection.new(hb.clone(), 0.0)
+        let hs1 = LoftSection.new(hb.scale(k), h)
+        cutters.push(Shape.lofted([hs0, hs1], 1).with_name("hole"))
+    }
+    match e.round_bore {
+        Option.Some((c, d)) => {
+            if d > 0.0 {
+                cutters.push(
+                    Shape.cylinder(d, h)
+                        .with_name("round_bore")
+                        .translate(c.x, c.y, h / 2.0)
+                )
+            }
+            ()
+        }
+        Option.None => ()
+    }
+    if cutters.is_empty() {
+        outer_node.shape
+    } else {
+        difference(outer_node, move cutters, "conical_extrusion").shape
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// ChamferedPrism
+
+/// Why a `ChamferedPrism` cannot be compiled.
+@derive(Copy, Show, Eq)
+pub enum PrismError {
+    PrismTooFewVertices
+    PrismBadLevels
+    PrismInsetTooLarge { level: u64 }
+    PrismSelfIntersection
+    PrismBadHole
+}
+
+pub fn PrismError.message(err: PrismError) -> str {
+    match err {
+        PrismError.PrismTooFewVertices => "chamfered prism base needs at least three vertices"
+        PrismError.PrismBadLevels => "chamfered prism levels must have increasing z"
+        PrismError.PrismInsetTooLarge { level } =>
+            "chamfered prism inset ${level} does not fit the base"
+        PrismError.PrismSelfIntersection => "chamfered prism inset ring self-intersects"
+        PrismError.PrismBadHole => "chamfered prism hole is invalid"
+    }
+}
+
+/// A convex prism whose outer boundary is a stack of parallel-inset rings, with an optional
+/// polygonal hole (or tapered hole stack) or circular through-bore.
+pub struct ChamferedPrism {
+    pub base: Vec<geom.Vec2>
+    pub levels: Vec<(f64, f64)>
+    pub hole: Option<Vec<geom.Vec2>>
+    pub hole_levels: Option<Vec<(f64, f64)>>
+    pub round_bore: Option<(geom.Vec2, f64)>
+}
+
+pub fn ChamferedPrism.new(
+    base: Vec<geom.Vec2>,
+    levels: Vec<(f64, f64)>,
+    hole: Option<Vec<geom.Vec2>> = Option.None,
+    hole_levels: Option<Vec<(f64, f64)>> = Option.None,
+    round_bore: Option<(geom.Vec2, f64)> = Option.None,
+) -> ChamferedPrism {
+    ChamferedPrism {
+        base: base.clone(), levels: levels.clone(), hole: hole.clone(),
+        hole_levels: hole_levels.clone(), round_bore
+    }
+}
+
+/// Build a prism of `height` with an optional bottom and top conical chamfer.
+pub fn ChamferedPrism.from_chamfer(
+    base: Vec<geom.Vec2>,
+    height: f64,
+    bottom_chamfer: f64 = 0.0,
+    top_chamfer: f64 = 0.0,
+    chamfer_depth: f64 = 0.0,
+    hole: Option<Vec<geom.Vec2>> = Option.None,
+    round_bore: Option<(geom.Vec2, f64)> = Option.None,
+) -> ChamferedPrism {
+    let levels: Vec<(f64, f64)> = []
+    if bottom_chamfer > 0.0 && chamfer_depth > 0.0 {
+        levels.push((0.0, bottom_chamfer))
+        levels.push((chamfer_depth, 0.0))
+    } else {
+        levels.push((0.0, 0.0))
+    }
+    if top_chamfer > 0.0 && chamfer_depth > 0.0 {
+        levels.push((height - chamfer_depth, 0.0))
+        levels.push((height, top_chamfer))
+    } else {
+        levels.push((height, 0.0))
+    }
+    ChamferedPrism {
+        base: base.clone(), levels, hole: hole.clone(),
+        hole_levels: Option.None, round_bore
+    }
+}
+
+/// Check the ring stack and hole definitions.
+pub fn ChamferedPrism.validate(p: ChamferedPrism) -> Result<(), PrismError> {
+    let n = p.base.len()
+    if n < 3 || p.levels.len() < 2 {
+        return Result.Err(PrismError.PrismTooFewVertices)
+    }
+    let prev_z = -1.0e300
+    for i in 0..p.levels.len() {
+        let (z, inset) = p.levels[i]
+        if z < prev_z - 1.0e-12 {
+            return Result.Err(PrismError.PrismBadLevels)
+        }
+        prev_z = z
+        if inset < -1.0e-12 {
+            return Result.Err(PrismError.PrismInsetTooLarge { level: i })
+        }
+        match shapes_inset(p.base, inset) {
+            Option.Some(ring) => {
+                if !sketch.Profile2D.is_simple_points(ring) {
+                    return Result.Err(PrismError.PrismSelfIntersection)
+                }
+            }
+            Option.None => return Result.Err(PrismError.PrismInsetTooLarge { level: i })
+        }
+    }
+    match p.hole {
+        Option.Some(h) => {
+            if h.len() < 3 || !sketch.Profile2D.is_simple_points(h) {
+                return Result.Err(PrismError.PrismBadHole)
+            }
+        }
+        Option.None => ()
+    }
+    match p.round_bore {
+        Option.Some((center, diameter)) => {
+            if diameter <= 0.0 || p.hole.is_some() {
+                return Result.Err(PrismError.PrismBadHole)
+            }
+            if !sketch.is_point_in_polygon(center, p.base) {
+                return Result.Err(PrismError.PrismBadHole)
+            }
+        }
+        Option.None => ()
+    }
+    match p.hole_levels {
+        Option.Some(hls) => {
+            match p.hole {
+                Option.None => return Result.Err(PrismError.PrismBadHole)
+                Option.Some(h) => {
+                    if hls.len() < 2 {
+                        return Result.Err(PrismError.PrismBadHole)
+                    }
+                    let z_first = p.levels[0].0
+                    let z_last = p.levels[p.levels.len() - 1].0
+                    if std.f64.abs(hls[0].0 - z_first) > ShapesLenEps ||
+                        std.f64.abs(hls[hls.len() - 1].0 - z_last) > ShapesLenEps {
+                        return Result.Err(PrismError.PrismBadHole)
+                    }
+                    let prev_hz = -1.0e300
+                    let hccw = sketch.force_ccw(h)
+                    for i in 0..hls.len() {
+                        let (z, inset) = hls[i]
+                        if z < prev_hz - 1.0e-12 {
+                            return Result.Err(PrismError.PrismBadHole)
+                        }
+                        prev_hz = z
+                        if inset < -1.0e-12 {
+                            return Result.Err(PrismError.PrismBadHole)
+                        }
+                        match shapes_inset(hccw, inset) {
+                            Option.Some(ring) => {
+                                if !sketch.Profile2D.is_simple_points(ring) {
+                                    return Result.Err(PrismError.PrismBadHole)
+                                }
+                            }
+                            Option.None => return Result.Err(PrismError.PrismBadHole)
+                        }
+                    }
+                }
+            }
+        }
+        Option.None => ()
+    }
+    Result.Ok(())
+}
+
+/// Analytic prismatoid volume: consecutive inset rings joined by frustum bands, minus the
+/// hole (scaled by its own level stack) and the round bore.
+pub fn ChamferedPrism.volume(p: ChamferedPrism) -> f64 {
+    match p.validate() {
+        Result.Err(_) => return 0.0
+        Result.Ok(_) => ()
+    }
+    let volume = 0.0
+    for i in 0..(p.levels.len() - 1) {
+        let (z0, in0) = p.levels[i]
+        let (z1, in1) = p.levels[i + 1]
+        let a0 = match shapes_inset(p.base, in0) {
+            Option.Some(r) => std.f64.abs(sketch.polygon_area_2d(r))
+            Option.None => 0.0
+        }
+        let a1 = match shapes_inset(p.base, in1) {
+            Option.Some(r) => std.f64.abs(sketch.polygon_area_2d(r))
+            Option.None => 0.0
+        }
+        let dz = z1 - z0
+        volume = volume + dz / 3.0 * (a0 + a1 + std.f64.sqrt(a0 * a1))
+    }
+    let hole_vol = match p.hole {
+        Option.Some(h) => {
+            let hccw = sketch.force_ccw(h)
+            match p.hole_levels {
+                Option.Some(hls) => {
+                    let hv = 0.0
+                    for i in 0..(hls.len() - 1) {
+                        let (z0, i0) = hls[i]
+                        let (z1, i1) = hls[i + 1]
+                        let a0 = match shapes_inset(hccw, i0) {
+                            Option.Some(r) => std.f64.abs(sketch.polygon_area_2d(r))
+                            Option.None => 0.0
+                        }
+                        let a1 = match shapes_inset(hccw, i1) {
+                            Option.Some(r) => std.f64.abs(sketch.polygon_area_2d(r))
+                            Option.None => 0.0
+                        }
+                        hv = hv + (z1 - z0) / 3.0 * (a0 + a1 + std.f64.sqrt(a0 * a1))
+                    }
+                    hv
+                }
+                Option.None => {
+                    let z0 = p.levels[0].0
+                    let z1 = p.levels[p.levels.len() - 1].0
+                    std.f64.abs(sketch.polygon_area_2d(hccw)) * (z1 - z0)
+                }
+            }
+        }
+        Option.None => 0.0
+    }
+    let bore_vol = match p.round_bore {
+        Option.Some((_, d)) => {
+            let z0 = p.levels[0].0
+            let z1 = p.levels[p.levels.len() - 1].0
+            std.f64.PI * d * d * 0.25 * (z1 - z0)
+        }
+        Option.None => 0.0
+    }
+    let v = volume - hole_vol - bore_vol
+    if v < 0.0 { 0.0 } else { v }
+}
+
+fn shapes_prism_ring(base: Vec<geom.Vec2>, inset: f64) -> Vec<geom.Vec2> {
+    match shapes_inset(base, inset) {
+        Option.Some(r) => r
+        Option.None => base
+    }
+}
+
+/// Kernel shape: a ruled loft through the inset rings, minus the hole loft or round bore.
+pub fn ChamferedPrism.as_shape(p: ChamferedPrism) -> Shape {
+    match p.validate() {
+        Result.Err(_) => return shapes_zero_box()
+        Result.Ok(_) => ()
+    }
+    let eps = 0.01
+    let z_first = p.levels[0].0
+    let z_last = p.levels[p.levels.len() - 1].0
+    let rings: Vec<LoftSection> = []
+    for lv in p.levels {
+        let (z, inset) = lv
+        let ring = shapes_prism_ring(p.base, inset)
+        rings.push(LoftSection.new(shapes_point_profile(ring), z))
+    }
+    let base_node = Shape.lofted(rings, 1).with_name("chamfered_prism")
+    let cutters: Vec<SceneNode> = []
+    match p.hole {
+        Option.Some(h) => {
+            let hccw = sketch.force_ccw(h)
+            let hole_secs: Vec<LoftSection> = []
+            match p.hole_levels {
+                Option.Some(hls) => {
+                    let first_ring = shapes_prism_ring(hccw, hls[0].1)
+                    let last_ring = shapes_prism_ring(hccw, hls[hls.len() - 1].1)
+                    hole_secs.push(LoftSection.new(shapes_point_profile(first_ring), z_first - eps))
+                    for lv in hls {
+                        let (z, inset) = lv
+                        let ring = shapes_prism_ring(hccw, inset)
+                        hole_secs.push(LoftSection.new(shapes_point_profile(ring), z))
+                    }
+                    hole_secs.push(LoftSection.new(shapes_point_profile(last_ring), z_last + eps))
+                }
+                Option.None => {
+                    let prof = shapes_point_profile(hccw)
+                    hole_secs.push(LoftSection.new(prof.clone(), z_first - eps))
+                    hole_secs.push(LoftSection.new(prof, z_last + eps))
+                }
+            }
+            cutters.push(Shape.lofted(hole_secs, 1).with_name("prism_hole"))
+        }
+        Option.None => ()
+    }
+    match p.round_bore {
+        Option.Some((c, d)) => {
+            cutters.push(
+                Shape.cylinder(d, (z_last - z_first) + 2.0 * eps)
+                    .with_name("round_bore")
+                    .translate(c.x, c.y, (z_first + z_last) / 2.0)
+            )
+        }
+        Option.None => ()
+    }
+    if cutters.is_empty() {
+        base_node.shape
+    } else {
+        difference(base_node, move cutters, "chamfered_prism").shape
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// CalibrationChamferBlock
+
+/// A calibration block (millimeters) with an optional 45-degree top chamfer or rounded top
+/// edge built from a stack of inset rectangles.
+@derive(Copy, Show)
+pub struct CalibrationChamferBlock {
+    pub length_mm: f64
+    pub width_mm: f64
+    pub height_mm: f64
+    pub chamfer_size_mm: f64
+    pub fillet_radius_mm: f64
+    pub fillet_segments: u64
+}
+
+pub fn CalibrationChamferBlock.new(
+    length_mm: f64,
+    width_mm: f64,
+    height_mm: f64,
+    chamfer_size_mm: f64 = 0.0,
+    fillet_radius_mm: f64 = 0.0,
+    fillet_segments: u64 = 8,
+) -> CalibrationChamferBlock {
+    CalibrationChamferBlock {
+        length_mm, width_mm, height_mm, chamfer_size_mm, fillet_radius_mm, fillet_segments
+    }
+}
+
+pub fn CalibrationChamferBlock.validate(b: CalibrationChamferBlock) -> bool {
+    b.length_mm > 0.0 && b.width_mm > 0.0 && b.height_mm > 0.0 && b.chamfer_size_mm >= 0.0 &&
+        b.fillet_radius_mm >= 0.0 &&
+        b.fillet_radius_mm < std.f64.min(b.length_mm, b.width_mm) * 0.5 &&
+        b.chamfer_size_mm < std.f64.min(b.length_mm, b.width_mm) * 0.5 &&
+        (b.fillet_radius_mm <= 0.0 || b.fillet_radius_mm < b.height_mm)
+}
+
+/// Ring stack `(z, inset)` used by the block.
+pub fn CalibrationChamferBlock.levels(b: CalibrationChamferBlock) -> Vec<(f64, f64)> {
+    let rings: Vec<(f64, f64)> = []
+    let l = b.length_mm
+    let w = b.width_mm
+    let h = b.height_mm
+    if b.fillet_radius_mm > 0.0 {
+        let r = b.fillet_radius_mm
+        let segs = if b.fillet_segments <= 0 { 8 } else { b.fillet_segments }
+        rings.push((0.0, 0.0))
+        rings.push((h - r, 0.0))
+        for i in 1..=segs {
+            let phi = i.to_f64() * (std.f64.PI / 2.0) / segs.to_f64()
+            let offset = r - r * std.f64.cos(phi)
+            let z = h - r + r * std.f64.sin(phi)
+            rings.push((z, offset))
+        }
+        let _ = (l, w)
+    } else if b.chamfer_size_mm > 0.0 {
+        let c = b.chamfer_size_mm
+        rings.push((0.0, 0.0))
+        rings.push((h - c, 0.0))
+        rings.push((h, c))
+    } else {
+        rings.push((0.0, 0.0))
+        rings.push((h, 0.0))
+    }
+    rings
+}
+
+pub fn CalibrationChamferBlock.volume(b: CalibrationChamferBlock) -> f64 {
+    if !b.validate() {
+        return 0.0
+    }
+    let base = shp_rect_points(b.length_mm, b.width_mm)
+    let prism = ChamferedPrism.new(base, b.levels(), Option.None, Option.None, Option.None)
+    prism.volume()
+}
+
+/// Kernel shape: a ruled loft through the block's inset rectangle rings.
+pub fn CalibrationChamferBlock.as_shape(b: CalibrationChamferBlock) -> Shape {
+    if !b.validate() {
+        return shapes_zero_box()
+    }
+    let base = shp_rect_points(b.length_mm, b.width_mm)
+    let prism = ChamferedPrism.new(base, b.levels(), Option.None, Option.None, Option.None)
+    prism.as_shape()
+}
+
+fn shp_rect_points(w: f64, h: f64) -> Vec<geom.Vec2> {
+    [
+        geom.Vec2 { x: 0.0, y: 0.0 },
+        geom.Vec2 { x: w, y: 0.0 },
+        geom.Vec2 { x: w, y: h },
+        geom.Vec2 { x: 0.0, y: h },
+    ]
+}
+
+// ---------------------------------------------------------------------------------------------
+// HexHeadWasherFace
+
+/// A hexagon head trimmed by a conical washer face: the top is a circle of radius
+/// `across_flats / 2`, the chamfer is a cone, and an optional shank and under-head washer face
+/// complete a unified screw.
+@derive(Copy, Show)
+pub struct HexHeadWasherFace {
+    pub across_flats_mm: f64
+    pub head_height_mm: f64
+    pub face_angle_deg: f64
+    pub shank_diameter_mm: f64
+    pub shank_length_mm: f64
+    pub washer_face_diameter_mm: f64
+    pub washer_face_height_mm: f64
+    pub tip_chamfer_mm: f64
+}
+
+pub fn HexHeadWasherFace.new(
+    across_flats_mm: f64,
+    head_height_mm: f64,
+    face_angle_deg: f64 = 75.0,
+    shank_diameter_mm: f64 = 0.0,
+    shank_length_mm: f64 = 0.0,
+    washer_face_diameter_mm: f64 = 0.0,
+    washer_face_height_mm: f64 = 0.0,
+    tip_chamfer_mm: f64 = 0.0,
+) -> HexHeadWasherFace {
+    HexHeadWasherFace {
+        across_flats_mm, head_height_mm, face_angle_deg, shank_diameter_mm, shank_length_mm,
+        washer_face_diameter_mm, washer_face_height_mm, tip_chamfer_mm
+    }
+}
+
+pub fn HexHeadWasherFace.validate(h: HexHeadWasherFace) -> bool {
+    let s = h.across_flats_mm
+    let k = h.head_height_mm
+    if s <= 0.0 || k <= 0.0 || h.face_angle_deg <= 0.0 || h.face_angle_deg >= 90.0 {
+        return false
+    }
+    let rb = s / std.f64.sqrt(3.0)
+    let rt = s / 2.0
+    let tan_alpha = std.f64.tan(geom.deg_to_rad(h.face_angle_deg))
+    if tan_alpha <= 0.0 {
+        return false
+    }
+    let c = (rb - rt) / tan_alpha
+    let zb = k - c
+    let z_base = if h.washer_face_diameter_mm > 0.0 { h.washer_face_height_mm } else { 0.0 }
+    zb > z_base
+}
+
+/// Kernel shape: conical-topped hex head, optional under-head washer face, and optional
+/// chamfered shank.
+pub fn HexHeadWasherFace.as_shape(h: HexHeadWasherFace) -> Shape {
+    if !h.validate() {
+        return shapes_zero_box()
+    }
+    let s = h.across_flats_mm
+    let k = h.head_height_mm
+    let rb = s / std.f64.sqrt(3.0)
+    let rt = s / 2.0
+    let tan_alpha = std.f64.tan(geom.deg_to_rad(h.face_angle_deg))
+    let has_w = h.washer_face_diameter_mm > 0.0 && h.washer_face_height_mm > 0.0
+    let z_base = if has_w { h.washer_face_height_mm } else { 0.0 }
+
+    // Axisymmetric keep solid: cone line through (rb, zb) and (rt, k), extended to z = 0.
+    let r_big = rt + k * tan_alpha
+    let keep_pts: Vec<geom.Vec2> = [
+        geom.Vec2 { x: 0.0, y: 0.0 },
+        geom.Vec2 { x: r_big, y: 0.0 },
+        geom.Vec2 { x: rt, y: k },
+        geom.Vec2 { x: 0.0, y: k },
+    ]
+    let keep_node = shapes_revolved_xz(keep_pts, 360.0).with_name("head_keep")
+    let hex = sketch.Profile2D.new(sketch.Loop2.regular_polygon(6, rb, 0.0)).normalized()
+    let prism = Shape.extruded(hex, geom.Plane.XY, k - z_base)
+        .with_name("head")
+        .translate(0.0, 0.0, z_base)
+    let head = prism.intersect_with(keep_node)
+    if has_w {
+        let rw = h.washer_face_diameter_mm / 2.0
+        let washer = Shape.cylinder(h.washer_face_diameter_mm, z_base)
+            .with_name("washer_face")
+            .translate(0.0, 0.0, z_base / 2.0)
+        let _ = rw
+        head = washer.union_with(head)
+    }
+    let has_shank = h.shank_diameter_mm > 0.0 && h.shank_length_mm > 0.0
+    if has_shank {
+        let r_h = h.shank_diameter_mm / 2.0
+        let l = h.shank_length_mm
+        let c_tip = if h.tip_chamfer_mm > 0.0 && h.tip_chamfer_mm < r_h {
+            h.tip_chamfer_mm
+        } else {
+            0.0
+        }
+        let shank_pts: Vec<geom.Vec2> = if c_tip > 0.0 {
+            [
+                geom.Vec2 { x: 0.0, y: -l },
+                geom.Vec2 { x: r_h - c_tip, y: -l },
+                geom.Vec2 { x: r_h, y: -l + c_tip },
+                geom.Vec2 { x: r_h, y: 0.0 },
+                geom.Vec2 { x: 0.0, y: 0.0 },
+            ]
+        } else {
+            [
+                geom.Vec2 { x: 0.0, y: -l },
+                geom.Vec2 { x: r_h, y: -l },
+                geom.Vec2 { x: r_h, y: 0.0 },
+                geom.Vec2 { x: 0.0, y: 0.0 },
+            ]
+        }
+        let shank = shapes_revolved_xz(shank_pts, 360.0).with_name("shank")
+        head = shank.union_with(head)
+    }
+    head.shape
+}
+
+// ---------------------------------------------------------------------------------------------
+// Nuts
+
+fn shapes_revolved_xz(points: Vec<geom.Vec2>, angle_deg: f64) -> Shape {
+    Shape.revolved_z(shapes_point_profile(points), angle_deg)
+}
+
+fn shapes_hex_bbox(radius: f64, rotation_deg: f64) -> (f64, f64, f64, f64) {
+    let x0 = 0.0
+    let x1 = 0.0
+    let y0 = 0.0
+    let y1 = 0.0
+    for i in 0..6 {
+        let a = geom.deg_to_rad(rotation_deg + 60.0 * i.to_f64())
+        let x = radius * std.f64.cos(a)
+        let y = radius * std.f64.sin(a)
+        if x < x0 { x0 = x }
+        if x > x1 { x1 = x }
+        if y < y0 { y0 = y }
+        if y > y1 { y1 = y }
+    }
+    (x0, x1, y0, y1)
+}
+
+fn shapes_square_bbox(radius: f64, rotation_deg: f64) -> (f64, f64, f64, f64) {
+    let x0 = 0.0
+    let x1 = 0.0
+    let y0 = 0.0
+    let y1 = 0.0
+    for i in 0..4 {
+        let a = geom.deg_to_rad(rotation_deg + 90.0 * i.to_f64())
+        let x = radius * std.f64.cos(a)
+        let y = radius * std.f64.sin(a)
+        if x < x0 { x0 = x }
+        if x > x1 { x1 = x }
+        if y < y0 { y0 = y }
+        if y > y1 { y1 = y }
+    }
+    (x0, x1, y0, y1)
+}
+
+/// Hexagon nut with a conical washer face on each bearing face and a circular through bore.
+/// The face chamfers are cones trimmed by the six flats; `lead_in_mm` adds a 45-degree bore
+/// lead-in at each face.
+@derive(Copy, Show)
+pub struct ConicalNut {
+    pub across_flats_mm: f64
+    pub height_mm: f64
+    pub bore_diameter_mm: f64
+    pub face_angle_deg: f64
+    pub lead_in_mm: f64
+    pub rotation_deg: f64
+}
+
+pub fn ConicalNut.new(
+    across_flats_mm: f64,
+    height_mm: f64,
+    bore_diameter_mm: f64,
+    face_angle_deg: f64,
+    lead_in_mm: f64 = 0.0,
+    rotation_deg: f64 = 0.0,
+) -> ConicalNut {
+    ConicalNut {
+        across_flats_mm, height_mm, bore_diameter_mm, face_angle_deg, lead_in_mm, rotation_deg
+    }
+}
+
+pub fn ConicalNut.validate(n: ConicalNut) -> bool {
+    let s = n.across_flats_mm
+    let m = n.height_mm
+    let rb = n.bore_diameter_mm / 2.0
+    if s <= 0.0 || m <= 0.0 || rb <= 0.0 || n.face_angle_deg <= 0.0 ||
+        n.face_angle_deg >= 90.0 {
+        return false
+    }
+    let tan_alpha = std.f64.tan(geom.deg_to_rad(n.face_angle_deg))
+    if tan_alpha <= 0.0 {
+        return false
+    }
+    let rin = s / 2.0
+    let r_corner = s / std.f64.sqrt(3.0)
+    let lead = if n.lead_in_mm > 0.0 { n.lead_in_mm } else { 0.0 }
+    let mouth = rb + lead
+    if mouth >= rin - ShapesEps {
+        return false
+    }
+    let zc = (r_corner - rin) / tan_alpha
+    2.0 * zc < m - ShapesEps && 2.0 * lead < m - ShapesEps
+}
+
+/// True (trimmed) axis-aligned extent `(x0, x1, y0, y1, z0, z1)`; zero when invalid.
+pub fn ConicalNut.bounding_box(n: ConicalNut) -> (f64, f64, f64, f64, f64, f64) {
+    if !n.validate() {
+        return (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    }
+    let r_corner = n.across_flats_mm / std.f64.sqrt(3.0)
+    let (x0, x1, y0, y1) = shapes_hex_bbox(r_corner, n.rotation_deg)
+    (x0, x1, y0, y1, 0.0, n.height_mm)
+}
+
+pub fn conical_nut_bounding_box(n: ConicalNut) -> (f64, f64, f64, f64, f64, f64) {
+    n.bounding_box()
+}
+
+/// Kernel shape: hex prism intersected with the conical keep solid, minus the bore.
+pub fn ConicalNut.as_shape(n: ConicalNut) -> Shape {
+    if !n.validate() {
+        return shapes_zero_box()
+    }
+    let s = n.across_flats_mm
+    let m = n.height_mm
+    let rb = n.bore_diameter_mm / 2.0
+    let rin = s / 2.0
+    let r_corner = s / std.f64.sqrt(3.0)
+    let tan_alpha = std.f64.tan(geom.deg_to_rad(n.face_angle_deg))
+    let lead = if n.lead_in_mm > 0.0 { n.lead_in_mm } else { 0.0 }
+    let mouth = rb + lead
+    let r_mid = rin + 0.5 * m * tan_alpha
+    let keep_pts: Vec<geom.Vec2> = [
+        geom.Vec2 { x: 0.0, y: 0.0 },
+        geom.Vec2 { x: rin, y: 0.0 },
+        geom.Vec2 { x: r_mid, y: m / 2.0 },
+        geom.Vec2 { x: rin, y: m },
+        geom.Vec2 { x: 0.0, y: m },
+    ]
+    let keep_node = shapes_revolved_xz(keep_pts, 360.0).with_name("nut_keep")
+    let hex = sketch.Loop2.regular_polygon(6, r_corner, n.rotation_deg)
+    let prism = Shape.extruded(sketch.Profile2D.new(hex).normalized(), geom.Plane.XY, m)
+        .with_name("nut")
+    let body = prism.intersect_with(keep_node)
+    let bore = if lead > 0.0 {
+        let bore_pts: Vec<geom.Vec2> = [
+            geom.Vec2 { x: 0.0, y: 0.0 },
+            geom.Vec2 { x: mouth, y: 0.0 },
+            geom.Vec2 { x: rb, y: lead },
+            geom.Vec2 { x: rb, y: m - lead },
+            geom.Vec2 { x: mouth, y: m },
+            geom.Vec2 { x: 0.0, y: m },
+        ]
+        shapes_revolved_xz(bore_pts, 360.0).with_name("bore")
+    } else {
+        Shape.cylinder(n.bore_diameter_mm, m)
+            .with_name("bore")
+            .translate(0.0, 0.0, m / 2.0)
+    }
+    difference(body, [bore], "conical_nut").shape
+}
+
+/// DIN 557 square nut: square prism with a conical washer face on the top face only and a
+/// circular through bore.
+@derive(Copy, Show)
+pub struct SquareNut {
+    pub across_flats_mm: f64
+    pub height_mm: f64
+    pub bore_diameter_mm: f64
+    pub face_angle_deg: f64
+    pub rotation_deg: f64
+}
+
+pub fn SquareNut.new(
+    across_flats_mm: f64,
+    height_mm: f64,
+    bore_diameter_mm: f64,
+    face_angle_deg: f64 = 75.0,
+    rotation_deg: f64 = 45.0,
+) -> SquareNut {
+    SquareNut { across_flats_mm, height_mm, bore_diameter_mm, face_angle_deg, rotation_deg }
+}
+
+pub fn SquareNut.validate(n: SquareNut) -> bool {
+    let s = n.across_flats_mm
+    let m = n.height_mm
+    let rb = n.bore_diameter_mm / 2.0
+    if s <= 0.0 || m <= 0.0 || rb <= 0.0 || n.face_angle_deg <= 0.0 ||
+        n.face_angle_deg >= 90.0 {
+        return false
+    }
+    let tan_alpha = std.f64.tan(geom.deg_to_rad(n.face_angle_deg))
+    if tan_alpha <= 0.0 {
+        return false
+    }
+    let rin = s / 2.0
+    let r_corner = rin * std.f64.sqrt(2.0)
+    if rb >= rin - ShapesEps {
+        return false
+    }
+    let zc = (r_corner - rin) / tan_alpha
+    zc < m - ShapesEps
+}
+
+pub fn SquareNut.bounding_box(n: SquareNut) -> (f64, f64, f64, f64, f64, f64) {
+    if !n.validate() {
+        return (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    }
+    let r_corner = n.across_flats_mm / 2.0 * std.f64.sqrt(2.0)
+    let (x0, x1, y0, y1) = shapes_square_bbox(r_corner, n.rotation_deg)
+    (x0, x1, y0, y1, 0.0, n.height_mm)
+}
+
+pub fn square_nut_bounding_box(n: SquareNut) -> (f64, f64, f64, f64, f64, f64) {
+    n.bounding_box()
+}
+
+/// Kernel shape: square prism intersected with the top cone keep solid, minus the bore.
+pub fn SquareNut.as_shape(n: SquareNut) -> Shape {
+    if !n.validate() {
+        return shapes_zero_box()
+    }
+    let s = n.across_flats_mm
+    let m = n.height_mm
+    let rin = s / 2.0
+    let r_corner = rin * std.f64.sqrt(2.0)
+    let rb = n.bore_diameter_mm / 2.0
+    let tan_alpha = std.f64.tan(geom.deg_to_rad(n.face_angle_deg))
+    let zc = (r_corner - rin) / tan_alpha
+    let r_big = rin + 0.5 * (m + zc) * tan_alpha
+    let z_at = 0.5 * (m + zc)
+    let keep_pts: Vec<geom.Vec2> = [
+        geom.Vec2 { x: 0.0, y: 0.0 },
+        geom.Vec2 { x: r_big, y: 0.0 },
+        geom.Vec2 { x: r_big, y: z_at },
+        geom.Vec2 { x: rin, y: m },
+        geom.Vec2 { x: 0.0, y: m },
+    ]
+    let keep_node = shapes_revolved_xz(keep_pts, 360.0).with_name("nut_keep")
+    let sq = sketch.Loop2.regular_polygon(4, r_corner, n.rotation_deg)
+    let prism = Shape.extruded(sketch.Profile2D.new(sq).normalized(), geom.Plane.XY, m)
+        .with_name("square_nut")
+    let body = prism.intersect_with(keep_node)
+    let eps = 0.5
+    let bore = Shape.cylinder(n.bore_diameter_mm, m + 2.0 * eps)
+        .with_name("bore")
+        .translate(0.0, 0.0, m / 2.0)
+    let _ = rb
+    difference(body, [bore], "square_nut").shape
+}
+
+pub fn SquareNut.volume(n: SquareNut) -> f64 needs { kernel.Solidcore } {
+    match n.as_shape().analysis_volume() {
+        .Ok(v) => v
+        .Err(_) => 0.0
+    }
+}
+
+pub fn SquareNut.centroid(n: SquareNut) -> geom.Vec3 needs { kernel.Solidcore } {
+    match n.as_shape().analysis_centroid() {
+        .Ok(c) => c
+        .Err(_) => geom.Vec3.zero()
+    }
+}
+
+/// DIN 1587 hexagon domed cap nut: hexagon body with conical washer faces, through bore, and
+/// a spherical dome with a concentric spherical cavity leaving `wall_mm` of cap wall.
+@derive(Copy, Show)
+pub struct AcornNut {
+    pub across_flats_mm: f64
+    pub body_height_mm: f64
+    pub bore_diameter_mm: f64
+    pub total_height_mm: f64
+    pub dome_diameter_mm: f64
+    pub wall_mm: f64
+    pub face_angle_deg: f64
+    pub rotation_deg: f64
+}
+
+pub fn AcornNut.new(
+    across_flats_mm: f64,
+    body_height_mm: f64,
+    bore_diameter_mm: f64,
+    total_height_mm: f64,
+    dome_diameter_mm: f64,
+    wall_mm: f64 = 1.0,
+    face_angle_deg: f64 = 75.0,
+    rotation_deg: f64 = 0.0,
+) -> AcornNut {
+    AcornNut {
+        across_flats_mm, body_height_mm, bore_diameter_mm, total_height_mm, dome_diameter_mm,
+        wall_mm, face_angle_deg, rotation_deg
+    }
+}
+
+pub fn AcornNut.validate(n: AcornNut) -> bool {
+    let s = n.across_flats_mm
+    let m = n.body_height_mm
+    let rb = n.bore_diameter_mm / 2.0
+    let h = n.total_height_mm
+    let rd = n.dome_diameter_mm / 2.0
+    let wall = n.wall_mm
+    if s <= 0.0 || m <= 0.0 || rb <= 0.0 || h <= m || rd <= 0.0 || wall <= 0.0 ||
+        n.face_angle_deg <= 0.0 || n.face_angle_deg >= 90.0 {
+        return false
+    }
+    let rin = s / 2.0
+    let r_corner = s / std.f64.sqrt(3.0)
+    let tan_alpha = std.f64.tan(geom.deg_to_rad(n.face_angle_deg))
+    if rd >= rin - ShapesEps {
+        return false
+    }
+    let cap_height = h - m
+    let rs = (rd * rd + cap_height * cap_height) / (2.0 * cap_height)
+    if rs <= wall + ShapesEps {
+        return false
+    }
+    let ri = rs - wall
+    let z_c = m + cap_height - rs
+    let dz = z_c - m
+    let base_sq = ri * ri - dz * dz
+    if base_sq <= ShapesEps {
+        return false
+    }
+    let rc_base = std.f64.sqrt(base_sq)
+    if rc_base <= rb + ShapesEps || rc_base >= rd - ShapesEps {
+        return false
+    }
+    let zc = (r_corner - rin) / tan_alpha
+    2.0 * zc < m - ShapesEps
+}
+
+fn shapes_acorn_geom(n: AcornNut) -> (f64, f64, f64, f64) {
+    let m = n.body_height_mm
+    let h = n.total_height_mm
+    let rd = n.dome_diameter_mm / 2.0
+    let wall = n.wall_mm
+    let cap_height = h - m
+    let rs = (rd * rd + cap_height * cap_height) / (2.0 * cap_height)
+    let ri = rs - wall
+    let z_c = m + cap_height - rs
+    (rs, ri, z_c, rs - ri)
+}
+
+pub fn AcornNut.bounding_box(n: AcornNut) -> (f64, f64, f64, f64, f64, f64) {
+    if !n.validate() {
+        return (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    }
+    let r_corner = n.across_flats_mm / std.f64.sqrt(3.0)
+    let (x0, x1, y0, y1) = shapes_hex_bbox(r_corner, n.rotation_deg)
+    (x0, x1, y0, y1, 0.0, n.total_height_mm)
+}
+
+pub fn acorn_nut_bounding_box(n: AcornNut) -> (f64, f64, f64, f64, f64, f64) {
+    n.bounding_box()
+}
+
+/// Kernel shape: conical-washer hex body unioned with a spherical dome, minus the spherical
+/// cavity and the through bore.
+pub fn AcornNut.as_shape(n: AcornNut) -> Shape {
+    if !n.validate() {
+        return shapes_zero_box()
+    }
+    let s = n.across_flats_mm
+    let m = n.body_height_mm
+    let rin = s / 2.0
+    let r_corner = s / std.f64.sqrt(3.0)
+    let tan_alpha = std.f64.tan(geom.deg_to_rad(n.face_angle_deg))
+    let r_mid = rin + 0.5 * m * tan_alpha
+    let keep_pts: Vec<geom.Vec2> = [
+        geom.Vec2 { x: 0.0, y: 0.0 },
+        geom.Vec2 { x: rin, y: 0.0 },
+        geom.Vec2 { x: r_mid, y: m / 2.0 },
+        geom.Vec2 { x: rin, y: m },
+        geom.Vec2 { x: 0.0, y: m },
+    ]
+    let keep_node = shapes_revolved_xz(keep_pts, 360.0).with_name("nut_keep")
+    let hex = sketch.Loop2.regular_polygon(6, r_corner, n.rotation_deg)
+    let prism = Shape.extruded(sketch.Profile2D.new(hex).normalized(), geom.Plane.XY, m)
+        .with_name("nut")
+    let body = prism.intersect_with(keep_node)
+
+    let (rs, ri, z_c, _) = shapes_acorn_geom(n)
+    let limit_box = Shape.box(4.0 * rs, 4.0 * rs, 4.0 * rs)
+        .with_name("dome_limit")
+        .translate(0.0, 0.0, m + 2.0 * rs)
+    let dome = Shape.sphere(2.0 * rs)
+        .with_name("dome")
+        .translate(0.0, 0.0, z_c)
+        .intersect_with(limit_box.clone())
+    let outer = body.union_with(dome)
+    let cavity = Shape.sphere(2.0 * ri)
+        .with_name("dome_cavity")
+        .translate(0.0, 0.0, z_c)
+        .intersect_with(limit_box)
+    let eps = 0.5
+    let bore = Shape.cylinder(n.bore_diameter_mm, m + 2.0 * eps)
+        .with_name("bore")
+        .translate(0.0, 0.0, m / 2.0)
+    difference(outer, [cavity, bore], "acorn_nut").shape
+}
+
+pub fn AcornNut.volume(n: AcornNut) -> f64 needs { kernel.Solidcore } {
+    match n.as_shape().analysis_volume() {
+        .Ok(v) => v
+        .Err(_) => 0.0
+    }
+}
+
+pub fn AcornNut.centroid(n: AcornNut) -> geom.Vec3 needs { kernel.Solidcore } {
+    match n.as_shape().analysis_centroid() {
+        .Ok(c) => c
+        .Err(_) => geom.Vec3.zero()
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// ExtrudedBezierProfile
+
+/// One cubic Bezier anchor with absolute handle positions.
+@derive(Copy, Show)
+pub struct BezierAnchor {
+    pub position: geom.Vec2
+    pub handle_in: geom.Vec2
+    pub handle_out: geom.Vec2
+}
+
+pub fn BezierAnchor.new(
+    position: geom.Vec2,
+    handle_in: geom.Vec2,
+    handle_out: geom.Vec2,
+) -> BezierAnchor {
+    BezierAnchor { position, handle_in, handle_out }
+}
+
+/// A cubic Bezier contour; `clear` marks a hole contour.
+@derive(Show)
+pub struct BezierPath {
+    pub anchors: Vec<BezierAnchor>
+    pub closed: bool
+    pub clear: bool
+}
+
+pub fn BezierPath.new(
+    anchors: Vec<BezierAnchor>,
+    closed: bool = true,
+    clear: bool = false,
+) -> BezierPath {
+    BezierPath { anchors: anchors.clone(), closed, clear }
+}
+
+fn shapes_bezier_loop(path: BezierPath) -> sketch.Loop2 {
+    let segs: Vec<sketch.Seg2> = []
+    let n = path.anchors.len()
+    if n < 2 {
+        return sketch.Loop2.new(segs)
+    }
+    for i in 0..n {
+        let a = path.anchors[i]
+        let is_last = i + 1 == n
+        if is_last && !path.closed {
+            continue
+        }
+        let b = path.anchors[(i + 1) % n]
+        segs.push(sketch.Seg2.Cubic {
+            p0: a.position
+            p1: a.handle_out
+            p2: b.handle_in
+            p3: b.position
+        })
+    }
+    sketch.Loop2.new(segs)
+}
+
+/// Extruded cubic Bezier contours: each non-clear path is extruded along local Z, and clear
+/// paths inside a contour become holes.
+pub struct ExtrudedBezierProfile {
+    pub paths: Vec<BezierPath>
+    pub height_mm: f64
+}
+
+pub fn ExtrudedBezierProfile.new(paths: Vec<BezierPath>, height_mm: f64) -> ExtrudedBezierProfile {
+    ExtrudedBezierProfile { paths: paths.clone(), height_mm }
+}
+
+pub fn ExtrudedBezierProfile.validate(p: ExtrudedBezierProfile) -> bool {
+    if p.height_mm <= 0.0 {
+        return false
+    }
+    let has_outer = false
+    for path in p.paths {
+        if !path.clear && path.anchors.len() >= 2 {
+            has_outer = true
+        }
+    }
+    has_outer
+}
+
+/// Kernel shape: one extruded profile per outer contour, unioned when several contours exist.
+pub fn ExtrudedBezierProfile.as_shape(p: ExtrudedBezierProfile) -> Shape {
+    if !p.validate() {
+        return shapes_zero_box()
+    }
+    let acc: Option<Shape> = Option.None
+    for outer in p.paths {
+        if outer.clear || outer.anchors.len() < 2 {
+            continue
+        }
+        let outer_loop = shapes_bezier_loop(outer)
+        let outer_poly = outer_loop.polyline(16)
+        let profile = sketch.Profile2D.new(outer_loop)
+        let with_holes = profile
+        for hole in p.paths {
+            if !hole.clear || hole.anchors.len() < 2 {
+                continue
+            }
+            let hloop = shapes_bezier_loop(hole)
+            let hpoly = hloop.polyline(16)
+            if hpoly.len() > 0 && outer_poly.len() >= 3 &&
+                sketch.is_point_in_polygon(hpoly[0], outer_poly) {
+                with_holes = with_holes.add_hole(hloop)
+            }
+        }
+        let node = Shape.extruded(with_holes.normalized(), geom.Plane.XY, p.height_mm)
+            .with_name("text")
+        acc = match acc {
+            Option.None => Option.Some(node.shape)
+            Option.Some(prev) => Option.Some(union_all([prev.with_name("text"), node], "text").shape)
+        }
+    }
+    match acc {
+        Option.Some(s) => s
+        Option.None => shapes_zero_box()
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// PipeJunction
+
+/// A smooth, watertight multi-port orthogonal pipe fitting (tee, cross, corner, 4-way tee,
+/// 5-way cross) with open through-bores, concentric socket bores, pipe-stop shoulders, and
+/// optional 45-degree mouth chamfers.
+pub struct PipeJunction {
+    pub ports: Vec<geom.Vec3>
+    pub outer_diameter_mm: f64
+    pub through_bore_mm: f64
+    pub socket_bore_mm: f64
+    pub center_to_seat_mm: f64
+    pub socket_depth_mm: f64
+    pub mouth_chamfer_mm: f64
+}
+
+pub fn PipeJunction.new(
+    ports: Vec<geom.Vec3>,
+    outer_diameter_mm: f64,
+    through_bore_mm: f64,
+    socket_bore_mm: f64,
+    center_to_seat_mm: f64,
+    socket_depth_mm: f64,
+    mouth_chamfer_mm: f64 = 0.0,
+) -> PipeJunction {
+    PipeJunction {
+        ports: ports.clone(), outer_diameter_mm, through_bore_mm, socket_bore_mm,
+        center_to_seat_mm, socket_depth_mm, mouth_chamfer_mm
+    }
+}
+
+fn shapes_port_slot(v: geom.Vec3) -> Option<(u64, bool)> {
+    let len = v.length()
+    if len < ShapesLenEps {
+        return Option.None
+    }
+    let nx = v.x / len
+    let ny = v.y / len
+    let nz = v.z / len
+    let tol = 1.0e-6
+    if std.f64.abs(nx) > 1.0 - tol && std.f64.abs(ny) < tol && std.f64.abs(nz) < tol {
+        Option.Some((0, nx > 0.0))
+    } else if std.f64.abs(ny) > 1.0 - tol && std.f64.abs(nx) < tol && std.f64.abs(nz) < tol {
+        Option.Some((1, ny > 0.0))
+    } else if std.f64.abs(nz) > 1.0 - tol && std.f64.abs(nx) < tol && std.f64.abs(ny) < tol {
+        Option.Some((2, nz > 0.0))
+    } else {
+        Option.None
+    }
+}
+
+fn shapes_port_mask(ports: Vec<geom.Vec3>) -> Option<Vec<bool>> {
+    if ports.len() == 0 {
+        return Option.None
+    }
+    let mask: Vec<bool> = [false, false, false, false, false, false]
+    for p in ports {
+        match shapes_port_slot(p) {
+            Option.None => return Option.None
+            Option.Some((axis, is_pos)) => {
+                let idx = axis * 2 + (if is_pos { 0 } else { 1 })
+                if mask[idx] {
+                    return Option.None
+                }
+                mask[idx] = true
+            }
+        }
+    }
+    Option.Some(mask)
+}
+
+/// True when all ports are unique orthogonal axes and the radii, lay length, and socket
+/// depth produce a valid non-self-intersecting manifold fitting.
+pub fn PipeJunction.validate(j: PipeJunction) -> bool {
+    match shapes_port_mask(j.ports) {
+        Option.None => return false
+        Option.Some(_) => ()
+    }
+    let r_out = j.outer_diameter_mm / 2.0
+    let r_flow = j.through_bore_mm / 2.0
+    let r_sock = j.socket_bore_mm / 2.0
+    let lay = j.center_to_seat_mm
+    let c = j.mouth_chamfer_mm
+    let z_mouth = lay + j.socket_depth_mm
+    let tol = 1.0e-6
+    r_flow > tol && r_sock > r_flow + tol && r_out > r_sock + tol && lay > r_sock + tol &&
+        c >= 0.0 && z_mouth - c > r_out + tol &&
+        (c == 0.0 ||
+            (j.socket_depth_mm > c + tol && r_out - r_sock > 2.0 * c + tol))
+}
+
+/// Exact local axis-aligned bounding box; zero when the ports are invalid.
+pub fn PipeJunction.bounding_box(j: PipeJunction) -> (f64, f64, f64, f64, f64, f64) {
+    let r_out = j.outer_diameter_mm / 2.0
+    let ext = j.center_to_seat_mm + j.socket_depth_mm
+    match shapes_port_mask(j.ports) {
+        Option.None => (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        Option.Some(mask) => {
+            let x0 = if mask[1] { -ext } else { -r_out }
+            let x1 = if mask[0] { ext } else { r_out }
+            let y0 = if mask[3] { -ext } else { -r_out }
+            let y1 = if mask[2] { ext } else { r_out }
+            let z0 = if mask[5] { -ext } else { -r_out }
+            let z1 = if mask[4] { ext } else { r_out }
+            (x0, x1, y0, y1, z0, z1)
+        }
+    }
+}
+
+fn shapes_align_z_to(move node: SceneNode, u: geom.Vec3) -> SceneNode {
+    let tol = 1.0e-9
+    if std.f64.abs(u.z - 1.0) < tol {
+        node
+    } else if std.f64.abs(u.z + 1.0) < tol {
+        node.rotate_x(180.0)
+    } else if std.f64.abs(u.x - 1.0) < tol {
+        node.rotate_y(90.0)
+    } else if std.f64.abs(u.x + 1.0) < tol {
+        node.rotate_y(-90.0)
+    } else if std.f64.abs(u.y - 1.0) < tol {
+        node.rotate_x(-90.0)
+    } else if std.f64.abs(u.y + 1.0) < tol {
+        node.rotate_x(90.0)
+    } else {
+        node
+    }
+}
+
+/// Kernel shape: union of the outer barrels and center sphere, minus through-bores, socket
+/// bores, stop shoulders, and mouth chamfers.
+pub fn PipeJunction.as_shape(j: PipeJunction) -> Shape {
+    if !j.validate() {
+        return shapes_zero_box()
+    }
+    let r_out = j.outer_diameter_mm / 2.0
+    let ext: f64 = j.center_to_seat_mm + j.socket_depth_mm
+    let margin: f64 = 1.0
+    let origin = geom.Vec3.zero()
+    let outer = Shape.sphere(j.outer_diameter_mm).with_name("junction")
+    for p in j.ports {
+        let u = p.normalize()
+        let barrel = Shape.cylinder_between(origin, u.scale(ext), j.outer_diameter_mm)
+            .with_name("barrel")
+        outer = outer.union_with(barrel)
+    }
+    let cutters: Vec<SceneNode> = []
+    for p in j.ports {
+        let u = p.normalize()
+        let slot: (u64, bool) = match shapes_port_slot(p) {
+            Option.Some(s) => s
+            Option.None => (0, true)
+        }
+        let (axis, is_pos) = slot
+        let opp_pos = !is_pos
+        let has_opp: bool = match shapes_port_mask(j.ports) {
+            Option.Some(m) => {
+                let oi: u64 = axis * 2 + (if opp_pos { 0 } else { 1 })
+                m[oi]
+            }
+            Option.None => false
+        }
+        if !(opp_pos && has_opp) {
+            let start = if is_pos && has_opp {
+                u.scale(-(ext + margin))
+            } else {
+                origin
+            }
+            cutters.push(
+                Shape.cylinder_between(start, u.scale(ext + margin), j.through_bore_mm)
+                    .with_name("through_bore")
+            )
+        }
+        cutters.push(
+            Shape.cylinder_between(
+                u.scale(j.center_to_seat_mm), u.scale(ext + margin), j.socket_bore_mm,
+            ).with_name("socket_bore")
+        )
+        if j.mouth_chamfer_mm > 0.0 {
+            let c = j.mouth_chamfer_mm
+            let z_mouth = ext
+            let r_big = r_out + 2.0 * c + 2.0
+            let pts: Vec<geom.Vec2> = [
+                geom.Vec2 { x: r_out, y: z_mouth - c },
+                geom.Vec2 { x: r_big, y: z_mouth - c },
+                geom.Vec2 { x: r_big, y: z_mouth },
+                geom.Vec2 { x: r_out - c, y: z_mouth },
+            ]
+            let ring = shapes_revolved_xz(pts, 360.0).with_name("mouth_chamfer")
+            cutters.push(shapes_align_z_to(ring, u))
+        }
+    }
+    difference(outer, move cutters, "pipe_junction").shape
+}
+
+pub fn PipeJunction.volume_centroid(j: PipeJunction) -> (f64, geom.Vec3) needs { kernel.Solidcore } {
+    let shape = j.as_shape()
+    match shape.analysis_volume() {
+        .Ok(v) => match shape.analysis_centroid() {
+            .Ok(c) => (v, c)
+            .Err(_) => (v, geom.Vec3.zero())
+        }
+        .Err(_) => (0.0, geom.Vec3.zero())
+    }
+}
+
+pub fn PipeJunction.volume(j: PipeJunction) -> f64 needs { kernel.Solidcore } {
+    let (v, _) = j.volume_centroid()
+    v
+}
+
+pub fn PipeJunction.centroid(j: PipeJunction) -> geom.Vec3 needs { kernel.Solidcore } {
+    let (_, c) = j.volume_centroid()
+    c
+}
+
+// ---------------------------------------------------------------------------------------------
+// Plate
+
+/// Plan-view outline of a `Plate`: circle or (rounded) rectangle centered on the origin.
+@derive(Copy, Show)
+pub enum PlateOutline {
+    Round { diameter_mm: f64 }
+    Rect { width_mm: f64, height_mm: f64, corner_radius_mm: f64 }
+}
+
+/// Fluent builder for round, rectangular, or rounded-rectangle structural plates with an
+/// optional center bore, 3D-print chamfers, and hole patterns.
+pub struct Plate {
+    pub outline: PlateOutline
+    pub thickness_mm: f64
+    pub bore_diam_mm: f64
+    pub bottom_chamfer_mm: f64
+    pub top_chamfer_mm: f64
+    pub hole_groups: Vec<(sketch.PointPattern2D, f64)>
+    pub name: str
+    pub color: geom.Rgb
+}
+
+/// Starts a circular plate centered on the origin.
+pub fn Plate.round(
+    outer_diam_mm: f64, thickness_mm: f64, name: str = "plate",
+) -> Plate {
+    Plate {
+        outline: PlateOutline.Round { diameter_mm: outer_diam_mm }
+        thickness_mm
+        bore_diam_mm: 0.0
+        bottom_chamfer_mm: 0.0
+        top_chamfer_mm: 0.0
+        hole_groups: Vec.new()
+        name: name.clone()
+        color: geom.Rgb.gray()
+    }
+}
+
+/// Starts a rectangular (or rounded-rectangle when `corner_radius_mm > 0`) plate centered on
+/// the origin.
+pub fn Plate.rect(
+    width_mm: f64,
+    height_mm: f64,
+    thickness_mm: f64,
+    corner_radius_mm: f64 = 0.0,
+    name: str = "plate",
+) -> Plate {
+    Plate {
+        outline: PlateOutline.Rect { width_mm, height_mm, corner_radius_mm }
+        thickness_mm
+        bore_diam_mm: 0.0
+        bottom_chamfer_mm: 0.0
+        top_chamfer_mm: 0.0
+        hole_groups: Vec.new()
+        name: name.clone()
+        color: geom.Rgb.gray()
+    }
+}
+
+/// Adds a central shaft/clearance bore of diameter `bore_diam_mm`.
+pub fn Plate.with_bore(move p: Plate, bore_diam_mm: f64) -> Plate {
+    Plate { bore_diam_mm, ..p }
+}
+
+/// Sets the bottom (default 0.35 mm) and optional top face chamfers in millimeters.
+pub fn Plate.with_chamfer(move p: Plate, bottom_mm: f64 = 0.35, top_mm: f64 = 0.0) -> Plate {
+    Plate { bottom_chamfer_mm: bottom_mm, top_chamfer_mm: top_mm, ..p }
+}
+
+/// Adds a pattern of through-holes of diameter `diam_mm`.
+pub fn Plate.with_holes(move p: Plate, pattern: sketch.PointPattern2D, diam_mm: f64) -> Plate {
+    let groups = p.hole_groups.clone()
+    groups.push((pattern.clone(), diam_mm))
+    Plate { hole_groups: groups, ..p }
+}
+
+/// Adds a single through-hole of diameter `diam_mm` at `(x, y)`.
+pub fn Plate.with_hole_at(move p: Plate, x: f64, y: f64, diam_mm: f64) -> Plate {
+    let pattern = sketch.PointPattern2D.from_points([geom.Vec2 { x, y }])
+    p.with_holes(pattern, diam_mm)
+}
+
+pub fn Plate.with_color(move p: Plate, color: geom.Rgb) -> Plate {
+    Plate { color, ..p }
+}
+
+pub fn Plate.with_name(move p: Plate, move name: str) -> Plate {
+    Plate { name, ..p }
+}
+
+fn shapes_plate_holes(p: Plate) -> Vec<sketch.Loop2> {
+    let holes: Vec<sketch.Loop2> = []
+    if p.bore_diam_mm > 0.0 {
+        holes.push(sketch.Loop2.circle(geom.Vec2.zero(), p.bore_diam_mm * 0.5))
+    }
+    for group in p.hole_groups {
+        let (pattern, diam) = group
+        for h in pattern.to_arc_holes(diam) {
+            holes.push(h.clone())
+        }
+    }
+    holes
+}
+
+fn shapes_clamp_chamfer(v: f64, limit: f64) -> f64 {
+    if v > 0.0 && v < limit { v } else { 0.0 }
+}
+
+fn shapes_round_chamfer_solid(radius: f64, h: f64, cb: f64, ct: f64) -> Shape {
+    let pts: Vec<geom.Vec2> = []
+    pts.push(geom.Vec2 { x: 0.0, y: 0.0 })
+    if cb > 0.0 {
+        pts.push(geom.Vec2 { x: radius - cb, y: 0.0 })
+        pts.push(geom.Vec2 { x: radius, y: cb })
+    } else {
+        pts.push(geom.Vec2 { x: radius, y: 0.0 })
+    }
+    if ct > 0.0 {
+        pts.push(geom.Vec2 { x: radius, y: h - ct })
+        pts.push(geom.Vec2 { x: radius - ct, y: h })
+    } else {
+        pts.push(geom.Vec2 { x: radius, y: h })
+    }
+    pts.push(geom.Vec2 { x: 0.0, y: h })
+    shapes_revolved_xz(pts, 360.0)
+}
+
+fn shapes_plate_rect_profile(w: f64, h: f64, cr: f64) -> sketch.Loop2 {
+    let c = std.f64.max(cr, 0.0)
+    if c > 1.0e-9 {
+        sketch.Loop2.rounded_rect(w, h, c)
+    } else {
+        sketch.Loop2.centered_rect(w, h)
+    }
+}
+
+/// Builds the plate as a `SceneNode` spanning z = `[0, thickness_mm]`.
+pub fn Plate.to_node(p: Plate) -> SceneNode {
+    let h = p.thickness_mm
+    let has_chamfers = p.bottom_chamfer_mm > 0.0 || p.top_chamfer_mm > 0.0
+    let holes = shapes_plate_holes(p)
+    let shape = match p.outline {
+        PlateOutline.Round { diameter_mm } => {
+            let r = diameter_mm * 0.5
+            if !has_chamfers {
+                let profile = sketch.Profile2D.new(sketch.Loop2.circle(geom.Vec2.zero(), r))
+                let with_holes = profile
+                for hole in holes {
+                    with_holes = with_holes.add_hole(hole.clone())
+                }
+                Shape.extruded(with_holes.normalized(), geom.Plane.XY, h)
+            } else {
+                let cb = shapes_clamp_chamfer(p.bottom_chamfer_mm, r)
+                let ct = shapes_clamp_chamfer(p.top_chamfer_mm, r)
+                let outer = shapes_round_chamfer_solid(r, h, cb, ct)
+                let cutters: Vec<SceneNode> = []
+                if p.bore_diam_mm > 0.0 {
+                    let rb = p.bore_diam_mm * 0.5
+                    let bcb = shapes_clamp_chamfer(p.bottom_chamfer_mm, r - rb)
+                    let bct = shapes_clamp_chamfer(p.top_chamfer_mm, r - rb)
+                    let bore = shapes_round_chamfer_solid(rb, h, bcb, bct)
+                        .with_name("bore")
+                    cutters.push(bore)
+                }
+                for group in p.hole_groups {
+                    let (pattern, diam) = group
+                    for pt in pattern.points {
+                        cutters.push(
+                            Shape.cylinder(diam, h + 2.0)
+                                .with_name("hole")
+                                .translate(pt.x, pt.y, h * 0.5)
+                        )
+                    }
+                }
+                if cutters.is_empty() {
+                    outer
+                } else {
+                    difference(outer.with_name("plate"), move cutters, p.name.clone()).shape
+                }
+            }
+        }
+        PlateOutline.Rect { width_mm, height_mm, corner_radius_mm } => {
+            let outer_loop = shapes_plate_rect_profile(width_mm, height_mm, corner_radius_mm)
+            if !has_chamfers {
+                let profile = sketch.Profile2D.new(outer_loop)
+                let with_holes = profile
+                for hole in holes {
+                    with_holes = with_holes.add_hole(hole.clone())
+                }
+                Shape.extruded(with_holes.normalized(), geom.Plane.XY, h)
+            } else {
+                let limit = std.f64.min(width_mm, height_mm) * 0.5
+                let cb = shapes_clamp_chamfer(p.bottom_chamfer_mm, limit)
+                let ct = shapes_clamp_chamfer(p.top_chamfer_mm, limit)
+                let sections: Vec<LoftSection> = []
+                if cb > 0.0 {
+                    sections.push(LoftSection.new(
+                        shapes_point_profile(
+                            shapes_plate_rect_profile(
+                                width_mm - 2.0 * cb, height_mm - 2.0 * cb,
+                                corner_radius_mm - cb,
+                            ).polyline(24),
+                        ),
+                        0.0,
+                    ))
+                    sections.push(LoftSection.new(
+                        shapes_point_profile(
+                            shapes_plate_rect_profile(width_mm, height_mm, corner_radius_mm).polyline(24),
+                        ),
+                        cb,
+                    ))
+                } else {
+                    sections.push(LoftSection.new(
+                        shapes_point_profile(
+                            shapes_plate_rect_profile(width_mm, height_mm, corner_radius_mm).polyline(24),
+                        ),
+                        0.0,
+                    ))
+                }
+                if ct > 0.0 {
+                    sections.push(LoftSection.new(
+                        shapes_point_profile(
+                            shapes_plate_rect_profile(width_mm, height_mm, corner_radius_mm).polyline(24),
+                        ),
+                        h - ct,
+                    ))
+                    sections.push(LoftSection.new(
+                        shapes_point_profile(
+                            shapes_plate_rect_profile(
+                                width_mm - 2.0 * ct, height_mm - 2.0 * ct,
+                                corner_radius_mm - ct,
+                            ).polyline(24),
+                        ),
+                        h,
+                    ))
+                } else {
+                    sections.push(LoftSection.new(
+                        shapes_point_profile(
+                            shapes_plate_rect_profile(width_mm, height_mm, corner_radius_mm).polyline(24),
+                        ),
+                        h,
+                    ))
+                }
+                let outer = Shape.lofted(sections, 1)
+                let cutters: Vec<SceneNode> = []
+                for group in p.hole_groups {
+                    let (pattern, diam) = group
+                    for pt in pattern.points {
+                        cutters.push(
+                            Shape.cylinder(diam, h + 2.0)
+                                .with_name("hole")
+                                .translate(pt.x, pt.y, h * 0.5)
+                        )
+                    }
+                }
+                if p.bore_diam_mm > 0.0 {
+                    cutters.push(
+                        Shape.cylinder(p.bore_diam_mm, h + 2.0)
+                            .with_name("bore")
+                            .translate(0.0, 0.0, h * 0.5)
+                    )
+                }
+                if cutters.is_empty() {
+                    outer
+                } else {
+                    difference(outer.with_name("plate"), move cutters, p.name.clone()).shape
+                }
+            }
+        }
+    }
+    SceneNode {
+        shape
+        name: p.name.clone()
+        color: p.color
+        placement: geom.Transform.identity()
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// RevolvedProfile and SocketedSolid
+
+/// One band of a profile in the (r, z) half-plane revolved about +Z: a straight band or a minor
+/// circular arc.
+@derive(Copy, Show)
+pub enum RevSegment {
+    RevLine { a: geom.Vec2, b: geom.Vec2 }
+    RevArc { a: geom.Vec2, b: geom.Vec2, center: geom.Vec2 }
+}
+
+/// Why a `RevolvedProfile` cannot be compiled.
+@derive(Copy, Show, Eq)
+pub enum RevProfileError {
+    EmptyProfile
+    DiscontinuousChain { index: u64 }
+    NegativeRadius { index: u64 }
+    ArcEndpointMismatch { index: u64 }
+    DegenerateArc { index: u64 }
+    NotClosed
+    DegenerateArea
+}
+
+pub fn RevProfileError.message(err: RevProfileError) -> str {
+    match err {
+        RevProfileError.EmptyProfile => "revolved profile has no segments"
+        RevProfileError.DiscontinuousChain { index } =>
+            "revolved profile segment ${index} does not start where the previous one ended"
+        RevProfileError.NegativeRadius { index } =>
+            "revolved profile point ${index} has a negative radius"
+        RevProfileError.ArcEndpointMismatch { index } =>
+            "revolved profile arc ${index} does not have equal start/end radii about its center"
+        RevProfileError.DegenerateArc { index } =>
+            "revolved profile arc ${index} has a zero radius"
+        RevProfileError.NotClosed =>
+            "revolved profile must end on the axis or close on itself to bound a solid"
+        RevProfileError.DegenerateArea => "revolved profile encloses zero area"
+    }
+}
+
+/// A solid of revolution defined by a chain of `RevSegment` bands in the (r, z) half-plane.
+pub struct RevolvedProfile {
+    pub segments: Vec<RevSegment>
+}
+
+pub fn RevolvedProfile.new(segments: Vec<RevSegment>) -> RevolvedProfile {
+    RevolvedProfile { segments: segments.clone() }
+}
+
+fn shapes_rev_start(s: RevSegment) -> geom.Vec2 {
+    match s {
+        RevSegment.RevLine { a, .. } => a
+        RevSegment.RevArc { a, .. } => a
+    }
+}
+
+fn shapes_rev_end(s: RevSegment) -> geom.Vec2 {
+    match s {
+        RevSegment.RevLine { b, .. } => b
+        RevSegment.RevArc { b, .. } => b
+    }
+}
+
+pub fn RevolvedProfile.polyline(points: Vec<geom.Vec2>, closed: bool = false) -> RevolvedProfile {
+    let segs: Vec<RevSegment> = []
+    let n = points.len()
+    if n < 2 {
+        return RevolvedProfile { segments: segs }
+    }
+    for i in 0..(n - 1) {
+        segs.push(RevSegment.RevLine { a: points[i], b: points[i + 1] })
+    }
+    if closed {
+        segs.push(RevSegment.RevLine { a: points[n - 1], b: points[0] })
+    }
+    RevolvedProfile { segments: segs }
+}
+
+/// Solid right circular cylinder with its base at z = 0 and its axis on +Z.
+pub fn RevolvedProfile.cylinder(diameter: f64, height: f64) -> RevolvedProfile {
+    let r = diameter / 2.0
+    RevolvedProfile.polyline([
+        geom.Vec2 { x: 0.0, y: 0.0 },
+        geom.Vec2 { x: r, y: 0.0 },
+        geom.Vec2 { x: r, y: height },
+        geom.Vec2 { x: 0.0, y: height },
+    ])
+}
+
+/// Solid frustum between `radius_bottom` at z = 0 and `radius_top` at z = `height`.
+pub fn RevolvedProfile.frustum(
+    radius_bottom: f64, radius_top: f64, height: f64,
+) -> RevolvedProfile {
+    let pts: Vec<geom.Vec2> = []
+    if radius_bottom > 0.0 {
+        pts.push(geom.Vec2 { x: 0.0, y: 0.0 })
+        pts.push(geom.Vec2 { x: radius_bottom, y: 0.0 })
+        pts.push(geom.Vec2 { x: radius_top, y: height })
+    } else if radius_top > 0.0 {
+        pts.push(geom.Vec2 { x: 0.0, y: 0.0 })
+        pts.push(geom.Vec2 { x: radius_top, y: height })
+    }
+    if radius_top > 0.0 {
+        pts.push(geom.Vec2 { x: 0.0, y: height })
+    }
+    RevolvedProfile.polyline(pts)
+}
+
+pub fn RevolvedProfile.cone(radius: f64, height: f64) -> RevolvedProfile {
+    RevolvedProfile.frustum(radius, 0.0, height)
+}
+
+/// Solid right circular cylinder with optional 45-degree bottom/top rim chamfers.
+pub fn RevolvedProfile.chamfered_cylinder(
+    diameter: f64,
+    height: f64,
+    bottom_chamfer: f64 = 0.0,
+    top_chamfer: f64 = 0.0,
+) -> RevolvedProfile {
+    let r = diameter / 2.0
+    let cb = if bottom_chamfer > 0.0 && bottom_chamfer < r { bottom_chamfer } else { 0.0 }
+    let ct = if top_chamfer > 0.0 && top_chamfer < r { top_chamfer } else { 0.0 }
+    if cb <= 0.0 && ct <= 0.0 {
+        return RevolvedProfile.cylinder(diameter, height)
+    }
+    let pts: Vec<geom.Vec2> = [geom.Vec2 { x: 0.0, y: 0.0 }]
+    if cb > 0.0 {
+        pts.push(geom.Vec2 { x: r - cb, y: 0.0 })
+        pts.push(geom.Vec2 { x: r, y: cb })
+    } else {
+        pts.push(geom.Vec2 { x: r, y: 0.0 })
+    }
+    if ct > 0.0 {
+        pts.push(geom.Vec2 { x: r, y: height - ct })
+        pts.push(geom.Vec2 { x: r - ct, y: height })
+    } else {
+        pts.push(geom.Vec2 { x: r, y: height })
+    }
+    pts.push(geom.Vec2 { x: 0.0, y: height })
+    RevolvedProfile.polyline(pts)
+}
+
+pub fn RevolvedProfile.segments(p: RevolvedProfile) -> Vec<RevSegment> {
+    p.segments.clone()
+}
+
+pub fn RevolvedProfile.validate(p: RevolvedProfile) -> Result<(), RevProfileError> {
+    let n = p.segments.len()
+    if n == 0 {
+        return Result.Err(RevProfileError.EmptyProfile)
+    }
+    for i in 0..n {
+        let seg = p.segments[i]
+        let a = shapes_rev_start(seg)
+        let b = shapes_rev_end(seg)
+        if a.x < -ShapesEps {
+            return Result.Err(RevProfileError.NegativeRadius { index: i })
+        }
+        if b.x < -ShapesEps {
+            return Result.Err(RevProfileError.NegativeRadius { index: i })
+        }
+        if i > 0 {
+            let prev = shapes_rev_end(p.segments[i - 1])
+            if prev.sub(a).length() > 1.0e-6 {
+                return Result.Err(RevProfileError.DiscontinuousChain { index: i })
+            }
+        }
+        match seg {
+            RevSegment.RevLine { .. } => ()
+            RevSegment.RevArc { center, .. } => {
+                let r1 = a.sub(center).length()
+                let r2 = b.sub(center).length()
+                if r1 <= ShapesLenEps || r2 <= ShapesLenEps {
+                    return Result.Err(RevProfileError.DegenerateArc { index: i })
+                }
+                if std.f64.abs(r1 - r2) > 1.0e-6 {
+                    return Result.Err(RevProfileError.ArcEndpointMismatch { index: i })
+                }
+            }
+        }
+    }
+    let first = shapes_rev_start(p.segments[0])
+    let last = shapes_rev_end(p.segments[n - 1])
+    let closed_on_axis = first.x <= ShapesLenEps && last.x <= ShapesLenEps
+    let closed_on_itself = first.sub(last).length() <= 1.0e-6
+    if !(closed_on_axis || closed_on_itself) {
+        return Result.Err(RevProfileError.NotClosed)
+    }
+    let segs = shapes_rev_segments_to_seg2(p.segments)
+    let loop2 = sketch.Loop2.new(segs)
+    if std.f64.abs(loop2.signed_area()) <= ShapesEps {
+        return Result.Err(RevProfileError.DegenerateArea)
+    }
+    Result.Ok(())
+}
+
+fn shapes_rev_segments_to_seg2(segments: Vec<RevSegment>) -> Vec<sketch.Seg2> {
+    let out: Vec<sketch.Seg2> = []
+    for seg in segments {
+        match seg {
+            RevSegment.RevLine { a, b } => out.push(sketch.Seg2.Line { a, b }),
+            RevSegment.RevArc { a, b, center } => {
+                let r = a.sub(center).length()
+                let a0 = std.f64.atan2(a.y - center.y, a.x - center.x)
+                let a1 = std.f64.atan2(b.y - center.y, b.x - center.x)
+                let delta = ea_signed_sweep(a1 - a0)
+                out.push(sketch.Seg2.Arc {
+                    center
+                    radius: r
+                    start_deg: geom.rad_to_deg(a0)
+                    sweep_deg: geom.rad_to_deg(delta)
+                })
+            }
+        }
+    }
+    out
+}
+
+/// Kernel shape: the profile revolved 360 degrees about +Z.
+pub fn RevolvedProfile.as_shape(p: RevolvedProfile) -> Shape {
+    let segs = shapes_rev_segments_to_seg2(p.segments)
+    let profile = sketch.Profile2D.new(sketch.Loop2.new(segs)).normalized()
+    Shape.revolved_z(profile, 360.0)
+}
+
+/// Resolved geometry of a `SocketedSolid` pocket.
+@derive(Copy, Show)
+pub struct SocketGeometry {
+    pub top_z: f64
+    pub top_radius: f64
+    pub nominal_radius: f64
+    pub top_hex_radius: f64
+    pub mid_z: f64
+    pub floor_z: f64
+    pub lead: f64
+    pub across_flats: f64
+    pub rotation_deg: f64
+}
+
+/// A revolved body with a blind hexagonal socket cut into its flat top.
+pub struct SocketedSolid {
+    pub body: RevolvedProfile
+    pub across_flats_mm: f64
+    pub socket_floor_z_mm: f64
+    pub lead_in_mm: f64
+    pub rotation_deg: f64
+    pub conical: bool
+    pub rim_angle_deg: f64
+    pub floor_angle_deg: f64
+}
+
+pub fn SocketedSolid.new(
+    body: RevolvedProfile,
+    across_flats_mm: f64,
+    socket_floor_z_mm: f64,
+    lead_in_mm: f64 = 0.0,
+    rotation_deg: f64 = 0.0,
+    conical: bool = false,
+    rim_angle_deg: f64 = 45.0,
+    floor_angle_deg: f64 = 70.0,
+) -> SocketedSolid {
+    SocketedSolid {
+        body: RevolvedProfile { segments: body.segments.clone() }
+        across_flats_mm, socket_floor_z_mm, lead_in_mm, rotation_deg, conical,
+        rim_angle_deg, floor_angle_deg
+    }
+}
+
+pub fn SocketedSolid.body_segments(s: SocketedSolid) -> Vec<RevSegment> {
+    s.body.segments.clone()
+}
+
+fn shapes_socket_top(body: RevolvedProfile) -> Option<(f64, f64)> {
+    match body.validate() {
+        Result.Err(_) => return Option.None
+        Result.Ok(_) => ()
+    }
+    let n = body.segments.len()
+    if n < 2 {
+        return Option.None
+    }
+    match body.segments[n - 1] {
+        RevSegment.RevLine { a, b } => {
+            if std.f64.abs(b.x) > ShapesLenEps ||
+                std.f64.abs(a.y - b.y) > ShapesLenEps || a.x <= 0.0 {
+                Option.None
+            } else {
+                Option.Some((a.x, b.y))
+            }
+        }
+        RevSegment.RevArc { .. } => Option.None
+    }
+}
+
+fn shapes_conical_socket_geom(s: SocketedSolid) -> Option<f64> {
+    let top = match shapes_socket_top(s.body) {
+        Option.Some(v) => v
+        Option.None => return Option.None
+    }
+    let (top_radius, top_z) = top
+    let af = s.across_flats_mm
+    let rim_tan = std.f64.tan(geom.deg_to_rad(s.rim_angle_deg))
+    let floor_tan = std.f64.tan(geom.deg_to_rad(s.floor_angle_deg))
+    if af <= 0.0 || rim_tan <= 0.0 || floor_tan <= 0.0 {
+        return Option.None
+    }
+    let r_corner = af / std.f64.sqrt(3.0)
+    let rim_apex = top_z - r_corner / rim_tan
+    if s.socket_floor_z_mm >= rim_apex - ShapesLenEps ||
+        s.socket_floor_z_mm >= top_z - ShapesLenEps {
+        return Option.None
+    }
+    if top_radius <= r_corner + ShapesLenEps {
+        return Option.None
+    }
+    Option.Some(rim_apex)
+}
+
+/// Resolves the body's flat top and the socket dimensions; `None` when the socket does not
+/// fit or the body is not a canonical closed-on-axis profile with a flat top cap.
+pub fn socketed_geometry(s: SocketedSolid) -> Option<SocketGeometry> {
+    if s.conical {
+        return Option.None
+    }
+    let top = match shapes_socket_top(s.body) {
+        Option.Some(v) => v
+        Option.None => return Option.None
+    }
+    let (top_radius, top_z) = top
+    let af = s.across_flats_mm
+    let depth = top_z - s.socket_floor_z_mm
+    if af <= 0.0 || depth <= 0.0 {
+        return Option.None
+    }
+    let nominal = af / std.f64.sqrt(3.0)
+    let lead = if s.lead_in_mm > 0.0 {
+        let cap = depth / 2.0
+        if s.lead_in_mm < cap { s.lead_in_mm } else { cap }
+    } else {
+        0.0
+    }
+    let mid_z = top_z - lead
+    let top_hex = nominal + lead / std.f64.cos(std.f64.PI / 6.0)
+    if top_hex >= top_radius - ShapesLenEps {
+        return Option.None
+    }
+    Option.Some(SocketGeometry {
+        top_z
+        top_radius
+        nominal_radius: nominal
+        top_hex_radius: top_hex
+        mid_z
+        floor_z: s.socket_floor_z_mm
+        lead
+        across_flats: af
+        rotation_deg: s.rotation_deg
+    })
+}
+
+fn shapes_hex_profile(radius: f64, rotation_deg: f64) -> sketch.Profile2D {
+    sketch.Profile2D.new(sketch.Loop2.regular_polygon(6, radius, rotation_deg)).normalized()
+}
+
+/// Kernel shape: the revolved body with the blind hexagonal (or conical) socket cut into the
+/// flat top.
+pub fn SocketedSolid.as_shape(s: SocketedSolid) -> Shape {
+    let body_shape = s.body.as_shape()
+    if s.conical {
+        let rim_apex = match shapes_conical_socket_geom(s) {
+            Option.Some(v) => v
+            Option.None => return shapes_zero_box()
+        }
+        let top_z = match shapes_socket_top(s.body) {
+            Option.Some(v) => v.1
+            Option.None => return shapes_zero_box()
+        }
+        let floor_z = s.socket_floor_z_mm
+        let af = s.across_flats_mm
+        let r_corner = af / std.f64.sqrt(3.0)
+        let margin = 0.5
+        let hex = sketch.Loop2.regular_polygon(6, r_corner, s.rotation_deg)
+        let hex_prism = Shape.extruded(
+            sketch.Profile2D.new(hex).normalized(), geom.Plane.XY, (top_z + margin) - floor_z,
+        ).with_name("socket_hex").translate(0.0, 0.0, floor_z)
+        let floor_tan = std.f64.tan(geom.deg_to_rad(s.floor_angle_deg))
+        let rim_tan = std.f64.tan(geom.deg_to_rad(s.rim_angle_deg))
+        let top_ext = top_z + margin
+        let r_floor_ext = (top_ext - floor_z) * floor_tan
+        let drill_pts: Vec<geom.Vec2> = [
+            geom.Vec2 { x: 0.0, y: floor_z },
+            geom.Vec2 { x: r_floor_ext, y: top_ext },
+            geom.Vec2 { x: 0.0, y: top_ext },
+        ]
+        let drill = shapes_revolved_xz(drill_pts, 360.0).with_name("socket_drill")
+        let r_rim_ext = (top_ext - rim_apex) * rim_tan
+        let rim_pts: Vec<geom.Vec2> = [
+            geom.Vec2 { x: 0.0, y: rim_apex },
+            geom.Vec2 { x: r_rim_ext, y: top_ext },
+            geom.Vec2 { x: 0.0, y: top_ext },
+        ]
+        let rim = shapes_revolved_xz(rim_pts, 360.0).with_name("socket_rim")
+        let hex_drill = hex_prism.intersect_with(drill)
+        let void = hex_drill.union_with(rim)
+        return difference(body_shape.with_name("socketed_solid"), [void], "socketed_solid").shape
+    }
+    let g = match socketed_geometry(s) {
+        Option.Some(v) => v
+        Option.None => return shapes_zero_box()
+    }
+    let eps = 0.5
+    let r_top = (g.across_flats + 2.0 * g.lead) / std.f64.sqrt(3.0)
+    let sections: Vec<LoftSection> = []
+    sections.push(LoftSection.new(
+        shapes_hex_profile(g.nominal_radius, g.rotation_deg), g.floor_z,
+    ))
+    if g.lead > 0.0 {
+        sections.push(LoftSection.new(
+            shapes_hex_profile(g.nominal_radius, g.rotation_deg), g.mid_z,
+        ))
+        let slope = (r_top - g.nominal_radius) / g.lead
+        sections.push(LoftSection.new(
+            shapes_hex_profile(r_top + eps * slope, g.rotation_deg), g.top_z + eps,
+        ))
+    } else {
+        sections.push(LoftSection.new(
+            shapes_hex_profile(g.nominal_radius, g.rotation_deg), g.top_z + eps,
+        ))
+    }
+    let pocket = Shape.lofted(sections, 1).with_name("socket_pocket")
+    difference(body_shape.with_name("socketed_solid"), [pocket], "socketed_solid").shape
+}
+
+pub fn SocketedSolid.volume(s: SocketedSolid) -> f64 needs { kernel.Solidcore } {
+    match s.as_shape().analysis_volume() {
+        .Ok(v) => v
+        .Err(_) => 0.0
+    }
+}
+
+pub fn SocketedSolid.centroid(s: SocketedSolid) -> geom.Vec3 needs { kernel.Solidcore } {
+    match s.as_shape().analysis_centroid() {
+        .Ok(c) => c
+        .Err(_) => geom.Vec3.zero()
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// ExtrudedProfile
+
+/// An extruded planar profile with polygonal holes and an optional circular through-bore.
+pub struct ExtrudedProfile {
+    pub outer: Vec<geom.Vec2>
+    pub height_mm: f64
+    pub holes: Vec<Vec<geom.Vec2>>
+    pub round_bore: Option<(geom.Vec2, f64)>
+}
+
+pub fn ExtrudedProfile.new(
+    outer: Vec<geom.Vec2>,
+    height_mm: f64,
+    holes: Vec<Vec<geom.Vec2>> = Vec.new(),
+    round_bore: Option<(geom.Vec2, f64)> = Option.None,
+) -> ExtrudedProfile {
+    ExtrudedProfile { outer: outer.clone(), height_mm, holes: holes.clone(), round_bore }
+}
+
+pub fn ExtrudedProfile.validate(e: ExtrudedProfile) -> bool {
+    if e.height_mm <= 0.0 || e.outer.len() < 3 {
+        return false
+    }
+    for h in e.holes {
+        if h.len() < 3 {
+            return false
+        }
+    }
+    match e.round_bore {
+        Option.Some((_, d)) => d > 0.0
+        Option.None => true
+    }
+}
+
+/// Normalized sketch profile (outer CCW, holes clockwise, round bore as a circular hole).
+pub fn ExtrudedProfile.to_profile(e: ExtrudedProfile) -> sketch.Profile2D {
+    let profile = shapes_point_profile(e.outer)
+    let with_holes = profile
+    for hole in e.holes {
+        with_holes = with_holes.add_hole(sketch.Loop2.polygon(hole))
+    }
+    match e.round_bore {
+        Option.Some((center, d)) => {
+            if d > 0.0 {
+                with_holes.add_hole(sketch.Loop2.circle(center, d * 0.5))
+            } else {
+                with_holes
+            }
+        }
+        Option.None => with_holes
+    }.normalized()
+}
+
+/// Kernel shape: the profile extruded from z = 0 to `height_mm`.
+pub fn ExtrudedProfile.as_shape(e: ExtrudedProfile) -> Shape {
+    if !e.validate() {
+        return shapes_zero_box()
+    }
+    Shape.extruded(e.to_profile(), geom.Plane.XY, e.height_mm)
+}
+
+/// Exact volume from the net profile area and extrusion height.
+pub fn ExtrudedProfile.volume(e: ExtrudedProfile) -> f64 {
+    if !e.validate() {
+        return 0.0
+    }
+    e.to_profile().area() * e.height_mm
+}
+
+/// Place this extrusion on a planar `face`, extruding `e.height_mm` along the face normal
+/// (outward when `into` is false, inward when true), offset from the face plane and centered in
+/// the face frame.
+pub fn ExtrudedProfile.on_face(
+    e: ExtrudedProfile,
+    face: FaceInfo,
+    into: bool = false,
+    offset: f64 = 0.0,
+    center: geom.Vec2 = geom.Vec2.zero(),
+    name: str = "on-face",
+    color: geom.Rgb = geom.Rgb.orange(),
+) -> SceneNode {
+    profile_on_face(e.to_profile(), face, e.height_mm, into, offset, center, name.clone(), color)
+}

@@ -31,7 +31,7 @@ by a native B-rep kernel bridge to [SolidCore](https://github.com/tangency-labs/
 
 | Requirement | Notes |
 | --- | --- |
-| Blood ≥ 0.0.28 | `blood --version` (repo developed with 0.0.28); PATH setup per Blood docs |
+| Blood ≥ 0.0.30 | `blood --version` (repo developed with 0.0.30; pinned in `workspace.blood`); PATH setup per Blood docs |
 | Clang 16+ | Blood native build prerequisite |
 | Rust ≥ 1.88 (1.100.1 pinned by SolidCore) | builds the kernel bridge and the GPUI shim from the public `gmlewis/blood-gpui` dependency |
 | SolidCraft checkout | at `../storytold/solidcraft` relative to this repo (or set `SOLIDCORE_ROOT=/path/to/solidcraft/solidcore`), providing `solidcore/` |

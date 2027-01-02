@@ -1,0 +1,862 @@
+namespace brep
+
+fn shp_near(a: f64, b: f64, tol: f64) -> bool { std.f64.abs(a - b) <= tol }
+
+fn shp_rel(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol * (1.0 + std.f64.abs(b))
+}
+
+fn shp_rect(w: f64, h: f64) -> Vec<geom.Vec2> {
+    [
+        geom.Vec2 { x: 0.0, y: 0.0 },
+        geom.Vec2 { x: w, y: 0.0 },
+        geom.Vec2 { x: w, y: h },
+        geom.Vec2 { x: 0.0, y: h },
+    ]
+}
+
+fn shp_centered_rect(w: f64, h: f64) -> Vec<geom.Vec2> {
+    [
+        geom.Vec2 { x: -w / 2.0, y: -h / 2.0 },
+        geom.Vec2 { x: w / 2.0, y: -h / 2.0 },
+        geom.Vec2 { x: w / 2.0, y: h / 2.0 },
+        geom.Vec2 { x: -w / 2.0, y: h / 2.0 },
+    ]
+}
+
+test "ToroidalBend hollow and solid volume, bounds and STEP" {
+    provide { kernel.Solidcore } {
+        let hollow_tb = ToroidalBend.new(25.0, 20.0, 90.0, 14.0)
+        assert hollow_tb.validate()
+        let expected_hollow = std.f64.PI * (10.0 * 10.0 - 7.0 * 7.0) * 25.0 * (std.f64.PI / 2.0)
+        assert shp_rel(hollow_tb.volume(), expected_hollow, 1.0e-12)
+        let hollow = hollow_tb.as_shape()
+        match hollow.analysis_volume() {
+            .Ok(v) => assert shp_rel(v, expected_hollow, 1.0e-3)
+            .Err(_) => assert false
+        }
+        match hollow.analysis_centroid() {
+            .Ok(c) => {
+                let analytic = hollow_tb.centroid()
+                assert shp_near(c.x, analytic.x, 1.0e-2)
+                assert shp_near(c.y, analytic.y, 1.0e-2)
+                assert shp_near(c.z, 0.0, 1.0e-6)
+            }
+            .Err(_) => assert false
+        }
+        let (x0, x1, y0, y1, z0, z1) = hollow.bounding_box()
+        let (ax0, ax1, ay0, ay1, az0, az1) = hollow_tb.bounding_box()
+        assert shp_near(x0, ax0, 1.0e-2)
+        assert shp_near(x1, ax1, 1.0e-2)
+        assert shp_near(y0, ay0, 1.0e-2)
+        assert shp_near(y1, ay1, 1.0e-2)
+        assert shp_near(z0, az0, 1.0e-2)
+        assert shp_near(z1, az1, 1.0e-2)
+        let step = Design.new("torus-hollow").add(hollow.with_name("hollow")).to_step_text()?
+        assert step.contains("CLOSED_SHELL(")
+        assert step.contains("TOROIDAL_SURFACE(")
+
+        let solid_tb = ToroidalBend.new(30.0, 12.0, 45.0)
+        let expected_solid = std.f64.PI * 36.0 * 30.0 * (std.f64.PI / 4.0)
+        assert shp_rel(solid_tb.volume(), expected_solid, 1.0e-12)
+        let solid = solid_tb.as_shape()
+        match solid.analysis_volume() {
+            .Ok(v) => assert shp_rel(v, expected_solid, 1.0e-3)
+            .Err(_) => assert false
+        }
+        let c = solid_tb.centroid()
+        assert c.x > 0.0 && c.y > 0.0 && c.z == 0.0
+        let step_solid = Design.new("torus-solid").add(solid.with_name("solid")).to_step_text()?
+        assert step_solid.contains("CLOSED_SHELL(")
+        assert step_solid.contains("TOROIDAL_SURFACE(")
+    }
+}
+
+test "ToroidalBend validation rejects invalid parameters" {
+    let bad_radius = ToroidalBend { bend_radius_mm: 8.0, outer_diameter_mm: 20.0, inner_diameter_mm: 0.0, angle_deg: 90.0 }
+    let bad_bore = ToroidalBend { bend_radius_mm: 25.0, outer_diameter_mm: 20.0, inner_diameter_mm: 20.0, angle_deg: 90.0 }
+    let zero_angle = ToroidalBend { bend_radius_mm: 25.0, outer_diameter_mm: 20.0, inner_diameter_mm: 0.0, angle_deg: 0.0 }
+    let full_angle = ToroidalBend { bend_radius_mm: 25.0, outer_diameter_mm: 20.0, inner_diameter_mm: 0.0, angle_deg: 360.0 }
+    assert !bad_radius.validate()
+    assert !bad_bore.validate()
+    assert !zero_angle.validate()
+    assert !full_angle.validate()
+    assert bad_radius.volume() == 0.0
+}
+
+test "SlitTube volume, centroid and bounds match analytic geometry" {
+    provide { kernel.Solidcore } {
+        let t = SlitTube.new(8.0, 6.0, 20.0, 1.6)
+        assert t.validate()
+        let shape = t.as_shape()
+        match shape.analysis_volume() {
+            .Ok(v) => assert shp_rel(v, t.volume(), 2.0e-3)
+            .Err(_) => assert false
+        }
+        match shape.analysis_centroid() {
+            .Ok(c) => {
+                let ac = t.centroid()
+                assert shp_near(c.x, ac.x, 2.0e-2)
+                assert shp_near(c.y, ac.y, 1.0e-2)
+                assert shp_near(c.z, ac.z, 1.0e-6)
+            }
+            .Err(_) => assert false
+        }
+        let (x0, x1, y0, y1, z0, z1) = shape.bounding_box()
+        assert shp_near(x0, -4.0, 1.0e-2)
+        // The slot removes the +X extreme point; the remaining rim peaks at y = +/- slot_width/2.
+        assert shp_near(x1, std.f64.sqrt(16.0 - 0.64), 1.0e-2)
+        assert shp_near(y0, -4.0, 1.0e-2)
+        assert shp_near(y1, 4.0, 1.0e-2)
+        assert shp_near(z0, 0.0, 1.0e-2)
+        assert shp_near(z1, 20.0, 1.0e-2)
+        let bad = SlitTube.new(8.0, 8.0, 20.0, 1.6)
+        assert !bad.validate()
+        assert bad.volume() == 0.0
+    }
+}
+
+test "SquareHoleWasher volume and bounds are exact" {
+    provide { kernel.Solidcore } {
+        let w = SquareHoleWasher.new(20.0, 6.0, 2.0)
+        assert w.validate()
+        let expected = (std.f64.PI * 100.0 - 36.0) * 2.0
+        assert shp_near(w.volume(), expected, 1.0e-9)
+        let shape = w.as_shape()
+        match shape.analysis_volume() {
+            .Ok(v) => assert shp_rel(v, expected, 1.0e-4)
+            .Err(_) => assert false
+        }
+        let (x0, x1, y0, y1, z0, z1) = shape.bounding_box()
+        assert shp_near(x0, -10.0, 1.0e-2)
+        assert shp_near(x1, 10.0, 1.0e-2)
+        assert shp_near(y0, -10.0, 1.0e-2)
+        assert shp_near(y1, 10.0, 1.0e-2)
+        assert shp_near(z0, 0.0, 1.0e-2)
+        assert shp_near(z1, 2.0, 1.0e-2)
+        // A square hole that reaches the rim is rejected.
+        assert !SquareHoleWasher.new(10.0, 8.0, 2.0).validate()
+    }
+}
+
+test "TabWasher outline area, volume and bounds match analytic geometry" {
+    provide { kernel.Solidcore } {
+        let w = TabWasher.new(20.0, 6.0, 8.0, 22.0, 2.0, 1.5)
+        assert w.validate()
+        let shape = w.as_shape()
+        match shape.analysis_volume() {
+            .Ok(v) => assert shp_rel(v, w.volume(), 2.0e-3)
+            .Err(_) => assert false
+        }
+        let (x0, x1, y0, y1, z0, z1) = shape.bounding_box()
+        assert shp_near(x0, -22.0, 1.0e-2)
+        assert shp_near(x1, 10.0, 1.0e-2)
+        assert shp_near(y0, -10.0, 1.0e-2)
+        assert shp_near(y1, 10.0, 1.0e-2)
+        assert shp_near(z0, 0.0, 1.0e-2)
+        assert shp_near(z1, 1.5, 1.0e-2)
+        assert !TabWasher.new(20.0, 6.0, 8.0, 5.0, 2.0, 1.5).validate()
+    }
+}
+
+test "conical extrusion tapers a square to half scale" {
+    provide { kernel.Solidcore } {
+        let shape = ConicalExtrusion.new(shp_centered_rect(20.0, 20.0), 4.0, 8.0).as_shape()
+        let (x0, x1, y0, y1, z0, z1) = shape.bounding_box()
+        assert shp_near(x0, -10.0, 1.0e-3)
+        assert shp_near(x1, 10.0, 1.0e-3)
+        assert shp_near(y0, -10.0, 1.0e-3)
+        assert shp_near(y1, 10.0, 1.0e-3)
+        assert shp_near(z0, 0.0, 1.0e-3)
+        assert shp_near(z1, 4.0, 1.0e-3)
+        let expected: f64 = 400.0 * 4.0 * 1.75 / 3.0
+        match shape.analysis_volume() {
+            .Ok(v) => assert shp_rel(v, expected, 1.0e-4)
+            .Err(_) => assert false
+        }
+        match shape.section_at_local(2.0) {
+            .Ok(s) => assert shp_near(s.area_mm2, 225.0, 0.5)
+            .Err(_) => assert false
+        }
+        match shape.analysis_centroid() {
+            .Ok(c) => assert shp_near(c.z, 11.0 / 7.0, 1.0e-2)
+            .Err(_) => assert false
+        }
+    }
+}
+
+test "conical extrusion bore stays cylindrical while body tapers" {
+    provide { kernel.Solidcore } {
+        let bore: Option<(geom.Vec2, f64)> = Option.Some((geom.Vec2.zero(), 6.0))
+        let e = ConicalExtrusion.new(shp_centered_rect(20.0, 20.0), 4.0, 8.0, Vec.new(), bore)
+        let shape = e.as_shape()
+        let expected: f64 = 400.0 * 4.0 * 1.75 / 3.0 - std.f64.PI * 9.0 * 4.0
+        match shape.analysis_volume() {
+            .Ok(v) => assert shp_rel(v, expected, 1.0e-4)
+            .Err(_) => assert false
+        }
+        match shape.section_at_local(2.0) {
+            .Ok(s) => {
+                assert shp_near(s.area_mm2, 400.0 * 0.75 * 0.75 - std.f64.PI * 9.0, 0.5)
+                assert s.rings.len() == 1
+                assert shp_near(s.rings[0].inner_radius_mm, 3.0, 1.0e-2)
+                assert shp_near(s.rings[0].outer_radius_mm, 7.5 * std.f64.sqrt(2.0), 1.0e-1)
+            }
+            .Err(_) => assert false
+        }
+    }
+}
+
+test "conical extrusion scales a polygonal hole" {
+    provide { kernel.Solidcore } {
+        let hole = shp_centered_rect(4.0, 4.0)
+        let shape = ConicalExtrusion.new(shp_centered_rect(20.0, 20.0), 4.0, 8.0, [hole]).as_shape()
+        let expected: f64 = (400.0 - 16.0) * 4.0 * 1.75 / 3.0
+        match shape.analysis_volume() {
+            .Ok(v) => assert shp_rel(v, expected, 1.0e-4)
+            .Err(_) => assert false
+        }
+        match shape.section_at_local(4.0) {
+            .Ok(s) => {
+                assert shp_near(s.area_mm2, 96.0, 0.5)
+                assert s.rings.len() == 1
+                assert shp_near(s.rings[0].inner_radius_mm, std.f64.sqrt(2.0), 1.0e-2)
+                assert shp_near(s.rings[0].outer_radius_mm, 5.0 * std.f64.sqrt(2.0), 1.0e-1)
+            }
+            .Err(_) => assert false
+        }
+    }
+}
+
+test "conical extrusion rejects an apex at or below the small end" {
+    provide { kernel.Solidcore } {
+        let flat = ConicalExtrusion.new(shp_centered_rect(20.0, 20.0), 4.0, 4.0)
+        assert !flat.validate()
+        assert flat.volume() == 0.0
+        match flat.as_shape().analysis_volume() {
+            .Ok(_) => assert false
+            .Err(_) => assert true
+        }
+        let over = ConicalExtrusion.new(shp_centered_rect(20.0, 20.0), 4.0, 2.0)
+        assert !over.validate()
+    }
+}
+
+test "chamfered prism square with top chamfer is watertight and planar" {
+    provide { kernel.Solidcore } {
+        let prism = ChamferedPrism.from_chamfer(shp_rect(10.0, 10.0), 5.0, 0.0, 1.0, 1.0)
+        match prism.validate() {
+            .Ok(_) => assert true
+            .Err(e) => {
+                dbg(e)
+                assert false
+            }
+        }
+        let shape = prism.as_shape()
+        let (x0, x1, y0, y1, z0, z1) = shape.bounding_box()
+        assert shp_near(x0, 0.0, 1.0e-2)
+        assert shp_near(x1, 10.0, 1.0e-2)
+        assert shp_near(y0, 0.0, 1.0e-2)
+        assert shp_near(y1, 10.0, 1.0e-2)
+        assert shp_near(z0, 0.0, 1.0e-2)
+        assert shp_near(z1, 5.0, 1.0e-2)
+        let v0 = 100.0 * 4.0
+        let v1 = (100.0 + 64.0 + std.f64.sqrt(100.0 * 64.0)) / 3.0
+        assert shp_rel(prism.volume(), v0 + v1, 1.0e-9)
+        match shape.analysis_volume() {
+            .Ok(v) => assert shp_rel(v, v0 + v1, 2.0e-3)
+            .Err(_) => assert false
+        }
+        let step = Design.new("prism").add(shape.with_name("prism")).to_step_text()?
+        assert step.contains("ADVANCED_FACE(")
+        assert !step.contains("B_SPLINE_SURFACE")
+    }
+}
+
+test "chamfered prism hex with round bore has annular caps and hole walls" {
+    provide { kernel.Solidcore } {
+        let hex = shapes_regular_polygon_pts(6, 5.0, 30.0)
+        let bore: Option<(geom.Vec2, f64)> = Option.Some((geom.Vec2.zero(), 4.0))
+        let prism = ChamferedPrism.from_chamfer(hex, 6.0, 0.5, 0.5, 0.6, Option.None, bore)
+        match prism.validate() {
+            .Ok(_) => assert true
+            .Err(_) => assert false
+        }
+        let shape = prism.as_shape()
+        let hex_area = 1.5 * std.f64.sqrt(3.0) * 25.0
+        match shape.analysis_volume() {
+            .Ok(v) => assert shp_rel(v, prism.volume(), 2.0e-3)
+            .Err(_) => assert false
+        }
+        let flat_bore = ChamferedPrism.from_chamfer(hex, 6.0, 0.0, 0.0, 0.0, Option.None, bore)
+        let expected: f64 = (hex_area - std.f64.PI * 4.0) * 6.0
+        match flat_bore.as_shape().analysis_volume() {
+            .Ok(v) => assert shp_rel(v, expected, 2.0e-3)
+            .Err(_) => assert false
+        }
+        match flat_bore.as_shape().section_at_local(3.0) {
+            .Ok(s) => assert shp_rel(s.area_mm2, hex_area - std.f64.PI * 4.0, 1.0e-2)
+            .Err(_) => assert false
+        }
+        let step = Design.new("nut").add(shape.with_name("nut")).to_step_text()?
+        assert step.split("ADVANCED_FACE(").len() - 1 > 20
+    }
+}
+
+test "chamfered prism rejects an inset that collapses the base" {
+    let prism = ChamferedPrism.from_chamfer(shp_rect(2.0, 2.0), 3.0, 0.0, 2.0, 0.5)
+    match prism.validate() {
+        .Err(_) => assert true
+        .Ok(_) => assert false
+    }
+    assert prism.volume() == 0.0
+}
+
+test "chamfered prism tapered hole keeps a valid hole stack" {
+    provide { kernel.Solidcore } {
+        let hex = shapes_regular_polygon_pts(6, 5.0, 30.0)
+        let hole = shapes_regular_polygon_pts(6, 2.5, 30.0)
+        let levels: Vec<(f64, f64)> = [(0.0, 0.0), (6.0, 0.0)]
+        let hole_levels: Vec<(f64, f64)> = [(0.0, 0.5), (5.5, 0.5), (6.0, 0.0)]
+        let prism = ChamferedPrism.new(hex, levels, Option.Some(hole.clone()), Option.Some(hole_levels), Option.None)
+        match prism.validate() {
+            .Ok(_) => assert true
+            .Err(_) => assert false
+        }
+        let shape = prism.as_shape()
+        match shape.analysis_volume() {
+            .Ok(v) => assert v > 0.0
+            .Err(_) => assert false
+        }
+        let bad_levels: Vec<(f64, f64)> = [(1.0, 0.0), (6.0, 0.0)]
+        let bad = ChamferedPrism.new(
+            hex, levels, Option.Some(hole), Option.Some(bad_levels), Option.None,
+        )
+        match bad.validate() {
+            .Err(_) => assert true
+            .Ok(_) => assert false
+        }
+    }
+}
+
+test "conical nut bounding box, section and volume follow the trimmed cone" {
+    provide { kernel.Solidcore } {
+        let n = ConicalNut.new(10.0, 8.0, 6.0, 75.0)
+        assert n.validate()
+        let (x0, x1, y0, y1, z0, z1) = n.bounding_box()
+        let r_corner = 10.0 / std.f64.sqrt(3.0)
+        assert shp_near(x1, r_corner, 1.0e-9)
+        assert shp_near(x0, -r_corner, 1.0e-9)
+        assert shp_near(y1, 5.0, 1.0e-9)
+        assert shp_near(y0, -5.0, 1.0e-9)
+        assert shp_near(z0, 0.0, 1.0e-9)
+        assert shp_near(z1, 8.0, 1.0e-9)
+        let shape = n.as_shape()
+        let hex_area = std.f64.sqrt(3.0) / 2.0 * 100.0
+        match shape.section_at_local(4.0) {
+            .Ok(s) => assert shp_rel(s.area_mm2, hex_area - std.f64.PI * 9.0, 2.0e-2)
+            .Err(_) => assert false
+        }
+        // The chamfer trims the corners, so the volume is below a plain prism.
+        match shape.analysis_volume() {
+            .Ok(v) => {
+                let plain = (hex_area - std.f64.PI * 9.0) * 8.0
+                assert v > plain * 0.9 && v < plain
+            }
+            .Err(_) => assert false
+        }
+        let bad = ConicalNut.new(10.0, 8.0, 10.0, 75.0)
+        assert !bad.validate()
+        let lead = ConicalNut.new(10.0, 8.0, 6.0, 75.0, 0.5, 0.0)
+        assert lead.validate()
+        match lead.as_shape().analysis_volume() {
+            .Ok(v) => assert v > 0.0 && v < 500.0
+            .Err(_) => assert false
+        }
+    }
+}
+
+test "square nut volume and centroid match the square prism with washer face" {
+    provide { kernel.Solidcore } {
+        let n = SquareNut.new(10.0, 8.0, 6.0)
+        assert n.validate()
+        let (x0, x1, y0, y1, z0, z1) = n.bounding_box()
+        assert shp_near(x0, -5.0, 1.0e-9)
+        assert shp_near(x1, 5.0, 1.0e-9)
+        assert shp_near(y0, -5.0, 1.0e-9)
+        assert shp_near(y1, 5.0, 1.0e-9)
+        assert shp_near(z0, 0.0, 1.0e-9)
+        assert shp_near(z1, 8.0, 1.0e-9)
+        let shape = n.as_shape()
+        let plain = (100.0 - std.f64.PI * 9.0) * 8.0
+        let n_volume = n.volume()
+        assert n_volume > plain - 10.0 && n_volume < plain + 1.0e-6
+        match shape.analysis_volume() {
+            .Ok(v) => assert shp_rel(v, n_volume, 1.0e-3)
+            .Err(_) => assert false
+        }
+        let c = n.centroid()
+        assert c.z > 3.5 && c.z < 8.0
+        let bad = SquareNut.new(10.0, 8.0, 10.0)
+        assert !bad.validate()
+    }
+}
+
+test "acorn nut dome, cavity and bore produce a valid cap nut" {
+    provide { kernel.Solidcore } {
+        let n = AcornNut.new(10.0, 8.0, 5.0, 12.0, 9.0, 1.2)
+        assert n.validate()
+        let (x0, x1, y0, y1, z0, z1) = n.bounding_box()
+        assert shp_near(x1, 10.0 / std.f64.sqrt(3.0), 1.0e-9)
+        assert shp_near(x0, -10.0 / std.f64.sqrt(3.0), 1.0e-9)
+        assert shp_near(z0, 0.0, 1.0e-9)
+        assert shp_near(z1, 12.0, 1.0e-9)
+        let shape = n.as_shape()
+        match shape.analysis_volume() {
+            .Ok(v) => {
+                assert v > 300.0 && v < 800.0
+                assert shp_rel(v, n.volume(), 1.0e-9)
+            }
+            .Err(_) => assert false
+        }
+        match shape.analysis_centroid() {
+            .Ok(c) => assert c.z > 4.5 && c.z < 12.0
+            .Err(_) => assert false
+        }
+        let bad = AcornNut.new(10.0, 8.0, 5.0, 8.0, 9.0, 1.2)
+        assert !bad.validate()
+    }
+}
+
+test "hex head washer face builds head, washer and chamfered shank" {
+    provide { kernel.Solidcore } {
+        let head = HexHeadWasherFace.new(13.0, 8.0, 75.0, 6.0, 20.0, 10.0, 1.0, 1.0)
+        assert head.validate()
+        let shape = head.as_shape()
+        let (x0, x1, y0, y1, z0, z1) = shape.bounding_box()
+        let corner = 13.0 / std.f64.sqrt(3.0)
+        assert shp_near(x1, corner, 1.0e-2)
+        assert shp_near(x0, -corner, 1.0e-2)
+        assert shp_near(y1, 6.5, 1.0e-2)
+        assert shp_near(y0, -6.5, 1.0e-2)
+        assert shp_near(z0, -20.0, 1.0e-2)
+        assert shp_near(z1, 8.0, 1.0e-2)
+        // Hex body at mid height.
+        match shape.section_at_local(4.0) {
+            .Ok(s) => assert shp_rel(s.area_mm2, std.f64.sqrt(3.0) / 2.0 * 169.0, 5.0e-2)
+            .Err(_) => assert false
+        }
+        // Under-head washer face.
+        match shape.section_at_local(0.5) {
+            .Ok(s) => assert shp_rel(s.area_mm2, std.f64.PI * 25.0, 5.0e-2)
+            .Err(_) => assert false
+        }
+        // Cylindrical shank.
+        match shape.section_at_local(-10.0) {
+            .Ok(s) => assert shp_rel(s.area_mm2, std.f64.PI * 9.0, 5.0e-2)
+            .Err(_) => assert false
+        }
+        // Tip chamfer narrows the end.
+        match shape.section_at_local(-19.5) {
+            .Ok(s) => assert s.area_mm2 < std.f64.PI * 9.0
+            .Err(_) => assert false
+        }
+        match shape.analysis_volume() {
+            .Ok(v) => assert v > 500.0
+            .Err(_) => assert false
+        }
+        // A washer face above the chamfer start is rejected.
+        let bad = HexHeadWasherFace.new(13.0, 8.0, 75.0, 0.0, 0.0, 10.0, 7.8, 0.0)
+        assert !bad.validate()
+    }
+}
+
+test "calibration chamfer block is a rectangular stack" {
+    provide { kernel.Solidcore } {
+        let plain = CalibrationChamferBlock.new(10.0, 10.0, 5.0)
+        assert plain.validate()
+        let shape = plain.as_shape()
+        assert shape.surface_inventory().plane == 6
+        match shape.section_at_local(2.5) {
+            .Ok(s) => assert shp_rel(s.area_mm2, 100.0, 1.0e-6)
+            .Err(_) => assert false
+        }
+        match shape.analysis_volume() {
+            .Ok(v) => assert shp_rel(v, 500.0, 1.0e-6)
+            .Err(_) => assert false
+        }
+        match shape.analysis_centroid() {
+            .Ok(c) => {
+                assert shp_near(c.x, 5.0, 1.0e-3)
+                assert shp_near(c.y, 5.0, 1.0e-3)
+                assert shp_near(c.z, 2.5, 1.0e-3)
+            }
+            .Err(_) => assert false
+        }
+        let chamfered = CalibrationChamferBlock.new(10.0, 10.0, 5.0, 1.0)
+        let expected = 100.0 * 4.0 + (100.0 + 64.0 + std.f64.sqrt(100.0 * 64.0)) / 3.0
+        assert shp_rel(chamfered.volume(), expected, 1.0e-9)
+        match chamfered.as_shape().analysis_volume() {
+            .Ok(v) => assert shp_rel(v, expected, 2.0e-3)
+            .Err(_) => assert false
+        }
+        let rounded = CalibrationChamferBlock.new(10.0, 10.0, 5.0, 0.0, 1.0, 6)
+        assert rounded.validate()
+        match rounded.as_shape().analysis_volume() {
+            .Ok(v) => assert v > 450.0 && v < 500.0
+            .Err(_) => assert false
+        }
+    }
+}
+
+fn shp_bezier_circle(radius: f64, clear: bool) -> BezierPath {
+    let k = 0.5522847498307936 * radius
+    let r = radius
+    BezierPath.new(
+        [
+            BezierAnchor.new(
+                geom.Vec2 { x: r, y: 0.0 },
+                geom.Vec2 { x: r, y: -k },
+                geom.Vec2 { x: r, y: k },
+            ),
+            BezierAnchor.new(
+                geom.Vec2 { x: 0.0, y: r },
+                geom.Vec2 { x: k, y: r },
+                geom.Vec2 { x: -k, y: r },
+            ),
+            BezierAnchor.new(
+                geom.Vec2 { x: -r, y: 0.0 },
+                geom.Vec2 { x: -r, y: k },
+                geom.Vec2 { x: -r, y: -k },
+            ),
+            BezierAnchor.new(
+                geom.Vec2 { x: 0.0, y: -r },
+                geom.Vec2 { x: -k, y: -r },
+                geom.Vec2 { x: k, y: -r },
+            ),
+        ],
+        true,
+        clear,
+    )
+}
+
+test "extruded Bezier profile extrudes closed cubic contours" {
+    provide { kernel.Solidcore } {
+        let outer = shp_bezier_circle(5.0, false)
+        let disc = ExtrudedBezierProfile.new([outer.clone()], 3.0)
+        assert disc.validate()
+        let disc_shape = disc.as_shape()
+        let (x0, x1, y0, y1, z0, z1) = disc_shape.bounding_box()
+        assert shp_near(x0, -5.0, 1.0e-2)
+        assert shp_near(x1, 5.0, 1.0e-2)
+        assert shp_near(y0, -5.0, 1.0e-2)
+        assert shp_near(y1, 5.0, 1.0e-2)
+        assert shp_near(z0, 0.0, 1.0e-3)
+        assert shp_near(z1, 3.0, 1.0e-3)
+        match disc_shape.analysis_volume() {
+            .Ok(v) => assert shp_rel(v, std.f64.PI * 25.0 * 3.0, 2.0e-2)
+            .Err(_) => assert false
+        }
+        let hole = shp_bezier_circle(2.0, true)
+        let ring = ExtrudedBezierProfile.new([outer, hole], 3.0)
+        assert ring.validate()
+        match ring.as_shape().analysis_volume() {
+            .Ok(v) => assert shp_rel(v, std.f64.PI * 21.0 * 3.0, 2.0e-2)
+            .Err(_) => assert false
+        }
+        let flat = ExtrudedBezierProfile.new([shp_bezier_circle(5.0, false)], 0.0)
+        assert !flat.validate()
+        let empty = ExtrudedBezierProfile.new(Vec.new(), 2.0)
+        assert !empty.validate()
+    }
+}
+
+test "revolved profile validation and cylinder volume" {
+    provide { kernel.Solidcore } {
+        let cyl = RevolvedProfile.cylinder(10.0, 20.0)
+        match cyl.validate() {
+            .Ok(_) => assert true
+            .Err(_) => assert false
+        }
+        match cyl.as_shape().analysis_volume() {
+            .Ok(v) => assert shp_rel(v, std.f64.PI * 25.0 * 20.0, 1.0e-4)
+            .Err(_) => assert false
+        }
+        let cham = RevolvedProfile.chamfered_cylinder(10.0, 10.0, 0.0, 1.0)
+        match cham.validate() {
+            .Ok(_) => assert true
+            .Err(_) => assert false
+        }
+        let empty = RevolvedProfile.new(Vec.new())
+        match empty.validate() {
+            .Err(RevProfileError.EmptyProfile) => assert true
+            .Err(_) => assert false
+            .Ok(_) => assert false
+        }
+        let open = RevolvedProfile.new([
+            RevSegment.RevLine { a: geom.Vec2 { x: 1.0, y: 0.0 }, b: geom.Vec2 { x: 1.0, y: 5.0 } },
+        ])
+        match open.validate() {
+            .Err(RevProfileError.NotClosed) => assert true
+            .Err(_) => assert false
+            .Ok(_) => assert false
+        }
+        assert RevProfileError.EmptyProfile.message().contains("no segments")
+    }
+}
+
+test "socketed solid volume, section and rejection match the flat top" {
+    provide { kernel.Solidcore } {
+        let body = RevolvedProfile.chamfered_cylinder(10.0, 10.0, 0.0, 1.0)
+        let socket = SocketedSolid.new(body, 4.0, 5.0)
+        match socketed_geometry(socket) {
+            Option.Some(g) => {
+                assert shp_near(g.top_z, 10.0, 1.0e-9)
+                assert shp_near(g.top_radius, 4.0, 1.0e-9)
+                assert shp_near(g.nominal_radius, 4.0 / std.f64.sqrt(3.0), 1.0e-9)
+                assert shp_near(g.floor_z, 5.0, 1.0e-9)
+                assert shp_near(g.mid_z, 10.0, 1.0e-9)
+            }
+            Option.None => assert false
+        }
+        let body_volume = match body.as_shape().analysis_volume() {
+            .Ok(v) => v
+            .Err(_) => 0.0
+        }
+        let pocket_area = std.f64.sqrt(3.0) / 2.0 * 4.0 * 4.0
+        let expected = body_volume - pocket_area * 5.0
+        let shape = socket.as_shape()
+        match shape.analysis_volume() {
+            .Ok(v) => assert shp_rel(v, expected, 2.0e-3)
+            .Err(_) => assert false
+        }
+        match shape.section_at_local(7.0) {
+            .Ok(s) => assert shp_rel(s.area_mm2, std.f64.PI * 25.0 - pocket_area, 2.0e-2)
+            .Err(_) => assert false
+        }
+        let step = Design.new("socketed").add(shape.with_name("socketed")).to_step_text()?
+        assert step.contains("CLOSED_SHELL(")
+        assert step.contains("MANIFOLD_SOLID_BREP(")
+        let wide = SocketedSolid.new(RevolvedProfile.cylinder(10.0, 10.0), 20.0, 5.0)
+        match socketed_geometry(wide) {
+            Option.None => assert true
+            Option.Some(_) => assert false
+        }
+        assert wide.volume() == 0.0
+    }
+}
+
+test "socketed solid lead-in and conical socket evaluate" {
+    provide { kernel.Solidcore } {
+        let body = RevolvedProfile.chamfered_cylinder(12.0, 10.0, 0.0, 1.0)
+        let lead = SocketedSolid.new(body, 5.0, 4.0, 0.5, 0.0)
+        match socketed_geometry(lead) {
+            Option.Some(g) => assert shp_near(g.lead, 0.5, 1.0e-9)
+            Option.None => assert false
+        }
+        match lead.as_shape().analysis_volume() {
+            .Ok(v) => assert v > 0.0 && v < std.f64.PI * 36.0 * 10.0
+            .Err(_) => assert false
+        }
+        let conical = SocketedSolid.new(body, 5.0, 5.0, 0.0, 0.0, true, 45.0, 70.0)
+        match socketed_geometry(conical) {
+            Option.None => assert true
+            Option.Some(_) => assert false
+        }
+        match conical.as_shape().analysis_volume() {
+            .Ok(v) => assert v > 0.0 && v < std.f64.PI * 36.0 * 10.0
+            .Err(_) => assert false
+        }
+    }
+}
+
+test "extruded profile supports holes, round bore and face placement" {
+    provide { kernel.Solidcore } {
+        let outer = shp_centered_rect(40.0, 20.0)
+        let hole = shp_centered_rect(6.0, 6.0)
+        let bore: Option<(geom.Vec2, f64)> = Option.Some((geom.Vec2 { x: 12.0, y: 0.0 }, 4.0))
+        let e = ExtrudedProfile.new(outer, 5.0, [hole], bore)
+        assert e.validate()
+        let expected = (40.0 * 20.0 - 36.0 - std.f64.PI * 4.0) * 5.0
+        assert shp_rel(e.volume(), expected, 1.0e-9)
+        let shape = e.as_shape()
+        match shape.analysis_volume() {
+            .Ok(v) => assert shp_rel(v, expected, 1.0e-3)
+            .Err(_) => assert false
+        }
+        let top = FaceInfo {
+            normal: geom.Vec3.unit_z()
+            point: geom.Vec3 { x: 0.0, y: 0.0, z: 5.0 }
+            area: 2500.0
+            u: geom.Vec3.unit_x()
+            v: geom.Vec3.unit_y()
+            boundary: Vec.new()
+            face_id: 0
+            surface_id: 0
+        }
+        let node = e.on_face(top, false, 0.0, geom.Vec2.zero(), "boss")
+        assert node.name == "boss"
+        match node.shape.analysis_volume() {
+            .Ok(v) => assert shp_rel(v, expected, 1.0e-3)
+            .Err(_) => assert false
+        }
+        assert !ExtrudedProfile.new(shp_centered_rect(10.0, 10.0), 0.0).validate()
+    }
+}
+
+test "PointPattern2D::to_arc_holes builds exact analytic ExtrudedArcProfile" {
+    provide { kernel.Solidcore } {
+        let bolts = sketch.PointPattern2D.ring(4, 30.0, 0.0, 0.0, 0.0)
+        let outer = ea_circle(0.0, 0.0, 23.0)
+        let bore: Option<(geom.Vec2, f64)> = Option.Some((geom.Vec2.zero(), 8.0))
+        let prof = ExtrudedArcProfile.new(outer, 6.0, bore).with_pattern_holes(bolts, 4.5)
+        assert prof.validate()
+        let vol = prof.volume()
+        let expected = (std.f64.PI * 23.0 * 23.0 - std.f64.PI * 4.0 * 4.0 -
+            4.0 * std.f64.PI * 2.25 * 2.25) * 6.0
+        assert shp_rel(vol, expected, 1.0e-4)
+        let step = Design.new("analytic_flange").add(prof.as_shape().with_name("flange")).to_step_text()?
+        assert step.contains("CLOSED_SHELL(")
+        assert step.contains("CYLINDRICAL_SURFACE(")
+    }
+}
+
+test "Plate::round without chamfers uses zero-boolean analytic profile" {
+    provide { kernel.Solidcore } {
+        let holes = sketch.PointPattern2D.ring(6, 34.0, 0.0, 0.0, 0.0)
+        let node = Plate.round(46.0, 8.0, "output_flange")
+            .with_bore(8.2)
+            .with_holes(holes, 4.5)
+            .with_color(geom.Rgb.blue())
+            .to_node()
+        assert node.name == "output_flange"
+        assert node.color.b == 1.0
+        let design = Design.new("round_plate").add(node.clone())
+        assert !design.has_errors()
+        let step = design.to_step_text()?
+        assert step.contains("CLOSED_SHELL(")
+        assert step.contains("CYLINDRICAL_SURFACE(")
+        let expected = (std.f64.PI * 23.0 * 23.0 - std.f64.PI * 4.1 * 4.1 -
+            6.0 * std.f64.PI * 2.25 * 2.25) * 8.0
+        let vol = node.volume_mm3()?
+        assert shp_rel(vol, expected, 1.0e-3)
+    }
+}
+
+test "Plate::rect with rounded corners and rect hole pattern is analytic" {
+    provide { kernel.Solidcore } {
+        let standoffs = sketch.PointPattern2D.rect(32.0, 32.0, 0.0, 0.0)
+        let node = Plate.rect(44.0, 44.0, 5.0, 4.0, "moteus_plate")
+            .with_bore(10.0)
+            .with_holes(standoffs, 3.4)
+            .to_node()
+        assert node.name == "moteus_plate"
+        let design = Design.new("rect_plate").add(node.clone())
+        assert !design.has_errors()
+        let step = design.to_step_text()?
+        assert step.contains("CLOSED_SHELL(")
+        let rr_area = 44.0 * 44.0 - (4.0 - std.f64.PI) * 16.0
+        let expected = (rr_area - std.f64.PI * 25.0 - 4.0 * std.f64.PI * 1.7 * 1.7) * 5.0
+        let vol = node.volume_mm3()?
+        assert shp_rel(vol, expected, 1.0e-3)
+    }
+}
+
+test "Plate chamfers keep the outline and thickness" {
+    provide { kernel.Solidcore } {
+        let round = Plate.round(30.0, 6.0, "chamfered_round")
+            .with_bore(8.0)
+            .with_chamfer(0.5, 0.5)
+            .with_hole_at(8.0, 0.0, 3.0)
+            .to_node()
+        let b = round.bounds()?
+        assert shp_near(b.min.z, 0.0, 1.0e-3)
+        assert shp_near(b.max.z, 6.0, 1.0e-3)
+        assert shp_near(b.max.x, 15.0, 1.0e-2)
+        let vol = round.volume_mm3()?
+        assert vol > 0.0 && vol < std.f64.PI * 225.0 * 6.0
+        let rect = Plate.rect(40.0, 30.0, 5.0, 3.0, "chamfered_rect")
+            .with_bore(8.0)
+            .with_chamfer(0.4, 0.4)
+            .to_node()
+        let rb = rect.bounds()?
+        assert shp_near(rb.min.z, 0.0, 1.0e-3)
+        assert shp_near(rb.max.z, 5.0, 1.0e-3)
+        assert shp_near(rb.max.x, 20.0, 1.0e-2)
+        let rvol = rect.volume_mm3()?
+        assert rvol > 0.0 && rvol < 40.0 * 30.0 * 5.0
+    }
+}
+
+test "PipeJunction bounds, validation and STEP for tee, corner, 4way and 5way" {
+    provide { kernel.Solidcore } {
+        let tee = PipeJunction.new(
+            [
+                geom.Vec3 { x: 0.0, y: 0.0, z: -1.0 },
+                geom.Vec3 { x: 0.0, y: 0.0, z: 1.0 },
+                geom.Vec3 { x: 1.0, y: 0.0, z: 0.0 },
+            ],
+            34.0, 21.0, 27.0, 14.5, 22.0, 0.5,
+        )
+        assert tee.validate()
+        let (x0, x1, y0, y1, z0, z1) = tee.bounding_box()
+        assert shp_near(x0, -17.0, 1.0e-9)
+        assert shp_near(x1, 36.5, 1.0e-9)
+        assert shp_near(y0, -17.0, 1.0e-9)
+        assert shp_near(y1, 17.0, 1.0e-9)
+        assert shp_near(z0, -36.5, 1.0e-9)
+        assert shp_near(z1, 36.5, 1.0e-9)
+        let corner = PipeJunction.new(
+            [
+                geom.Vec3 { x: 1.0, y: 0.0, z: 0.0 },
+                geom.Vec3 { x: 0.0, y: 1.0, z: 0.0 },
+                geom.Vec3 { x: 0.0, y: 0.0, z: 1.0 },
+            ],
+            34.0, 21.0, 27.0, 14.5, 22.0,
+        )
+        let four_way = PipeJunction.new(
+            [
+                geom.Vec3 { x: 1.0, y: 0.0, z: 0.0 },
+                geom.Vec3 { x: -1.0, y: 0.0, z: 0.0 },
+                geom.Vec3 { x: 0.0, y: 1.0, z: 0.0 },
+                geom.Vec3 { x: 0.0, y: 0.0, z: 1.0 },
+            ],
+            34.0, 21.0, 27.0, 14.5, 22.0,
+        )
+        let five_way = PipeJunction.new(
+            [
+                geom.Vec3 { x: 1.0, y: 0.0, z: 0.0 },
+                geom.Vec3 { x: -1.0, y: 0.0, z: 0.0 },
+                geom.Vec3 { x: 0.0, y: 1.0, z: 0.0 },
+                geom.Vec3 { x: 0.0, y: -1.0, z: 0.0 },
+                geom.Vec3 { x: 0.0, y: 0.0, z: 1.0 },
+            ],
+            34.0, 21.0, 27.0, 14.5, 22.0,
+        )
+        for j in [tee.clone(), corner.clone(), four_way.clone(), five_way.clone()] {
+            assert j.validate()
+        }
+        let v_tee = tee.volume()
+        let v_corner = corner.volume()
+        let v_four = four_way.volume()
+        let v_five = five_way.volume()
+        assert v_tee > 0.0 && v_corner > 0.0 && v_four > 0.0 && v_five > 0.0
+        assert v_five > v_four
+        let step = Design.new("tee").add(tee.as_shape().with_name("tee")).to_step_text()?
+        assert step.contains("CLOSED_SHELL(")
+        assert step.contains("ELLIPSE(")
+        let empty = PipeJunction.new(Vec.new(), 34.0, 21.0, 27.0, 14.5, 22.0)
+        assert !empty.validate()
+        let diag = PipeJunction.new([geom.Vec3 { x: 1.0, y: 1.0, z: 0.0 }], 34.0, 21.0, 27.0, 14.5, 22.0)
+        assert !diag.validate()
+        let dup = PipeJunction.new(
+            [geom.Vec3 { x: 1.0, y: 0.0, z: 0.0 }, geom.Vec3 { x: 1.0, y: 0.0, z: 0.0 }],
+            34.0, 21.0, 27.0, 14.5, 22.0,
+        )
+        assert !dup.validate()
+        let short_seat = PipeJunction.new(
+            [geom.Vec3 { x: 1.0, y: 0.0, z: 0.0 }], 34.0, 21.0, 27.0, 13.0, 22.0,
+        )
+        assert !short_seat.validate()
+    }
+}

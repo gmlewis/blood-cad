@@ -28,7 +28,7 @@ Related skills (same folder as this file):
 | Examples | `examples/bracket`, `examples/flange`, `examples/planetary`, `examples/robot_arm`, `examples/tree-repair` |
 | SolidCraft (optional) | `solidcraft-cli` on `PATH` for GPU PNG snapshots; MCP `solidcraft` tools when available |
 
-Prerequisites: Blood 0.0.28 (`blood --version`), Rust 1.88+ (pinned 1.100.1) and a SolidCraft
+Prerequisites: Blood 0.0.30 (`blood --version`), Rust 1.88+ (pinned 1.100.1) and a SolidCraft
 checkout at `../storytold/solidcraft` relative to this repo so `kernel/` builds against
 `../storytold/solidcraft/solidcore`. Run `./scripts/build-kernel.sh` once after checkout changes.
 **Never use Python in this repository.**
