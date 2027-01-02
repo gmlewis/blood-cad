@@ -1,0 +1,613 @@
+namespace cycloidal
+
+/// Input parameters for a parametric cycloidal stage.
+@derive(Copy, Show)
+pub struct CycloidalParams {
+    /// Number of lobes on each cycloidal disk (`N >= 3`). Ring has `N + 1` pins.
+    /// Signed reduction ratio is `-N`.
+    pub num_lobes: u64
+    /// Pitch radius `R` of the fixed outer ring pin circle, in mm.
+    pub pin_circle_radius_mm: f64
+    /// Radius `r_p` of each outer ring pin / roller, in mm.
+    pub ring_pin_radius_mm: f64
+    /// Input cam eccentricity `e`, in mm.
+    pub eccentricity_mm: f64
+    /// Number of phase-opposed cycloidal disks (`1`, `2` at 180 degrees, or `3` at 120).
+    pub num_disks: u64
+    /// Axial thickness of each cycloidal disk, in mm.
+    pub disk_thickness_mm: f64
+    /// Axial gap between adjacent phased disks, in mm.
+    pub disk_gap_mm: f64
+    /// Number of output carrier drive pins (`>= 3`).
+    pub output_pin_count: u64
+    /// Pitch radius `R_out` of the output carrier pins, in mm.
+    pub output_pin_circle_radius_mm: f64
+    /// Radius `r_out` of each output carrier pin, in mm.
+    pub output_pin_radius_mm: f64
+    /// Input shaft bore radius in the eccentric hub, in mm.
+    pub input_bore_radius_mm: f64
+    /// Outer radius of the eccentric bearing pressed into each disk center, in mm.
+    pub eccentric_bearing_outer_radius_mm: f64
+    /// Radial wall thickness outside the outer ring pins, in mm.
+    pub outer_wall_mm: f64
+    /// Radial mesh and hole clearance, in mm.
+    pub tolerance_mm: f64
+    /// Curve samples per lobe along the cycloid profile (`>= 8`).
+    pub samples_per_lobe: u64
+}
+
+/// Build and validate cycloidal stage parameters.
+pub fn CycloidalParams.new(
+    num_lobes: u64 = 11, pin_circle_radius_mm: f64 = 42.0,
+    ring_pin_radius_mm: f64 = 3.0, eccentricity_mm: f64 = 1.5,
+    num_disks: u64 = 2, disk_thickness_mm: f64 = 8.0, disk_gap_mm: f64 = 1.0,
+    output_pin_count: u64 = 6, output_pin_circle_radius_mm: f64 = 24.0,
+    output_pin_radius_mm: f64 = 3.0, input_bore_radius_mm: f64 = 4.1,
+    eccentric_bearing_outer_radius_mm: f64 = 11.0, outer_wall_mm: f64 = 6.0,
+    tolerance_mm: f64 = common.DEFAULT_GEAR_TOLERANCE_MM, samples_per_lobe: u64 = 16,
+) -> Result<CycloidalParams, common.SpecError> {
+    if num_lobes < 3 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("num_lobes must be >= 3")
+        }
+    }
+    if pin_circle_radius_mm <= 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("pin_circle_radius_mm must be positive")
+        }
+    }
+    if ring_pin_radius_mm <= 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("ring_pin_radius_mm must be positive")
+        }
+    }
+    if eccentricity_mm <= 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("eccentricity_mm must be positive")
+        }
+    }
+    if num_disks < 1 || num_disks > 3 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("num_disks must be 1, 2, or 3")
+        }
+    }
+    if disk_thickness_mm <= 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("disk_thickness_mm must be positive")
+        }
+    }
+    if disk_gap_mm < 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("disk_gap_mm must be >= 0")
+        }
+    }
+    if output_pin_count < 3 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("output_pin_count must be >= 3")
+        }
+    }
+    if output_pin_circle_radius_mm <= 0.0 || output_pin_radius_mm <= 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "output pin circle radius and pin radius must be positive",
+            )
+        }
+    }
+    if input_bore_radius_mm <= 0.0 || eccentric_bearing_outer_radius_mm <= 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "input bore and eccentric bearing radii must be positive",
+            )
+        }
+    }
+    if outer_wall_mm <= 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("outer_wall_mm must be positive")
+        }
+    }
+    if tolerance_mm < 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("tolerance_mm must be >= 0")
+        }
+    }
+    if samples_per_lobe < 8 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("samples_per_lobe must be >= 8")
+        }
+    }
+    // Cycloid sharpness factor k = e * (N + 1) / R must stay safely below 1.0.
+    let z_ring = (num_lobes + 1).to_f64()
+    let k = eccentricity_mm * z_ring / pin_circle_radius_mm
+    if k >= 0.85 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "eccentricity_mm * (num_lobes + 1) / pin_circle_radius_mm = ${geom.fmt_num(k)} must be < 0.85 to avoid cusping",
+            )
+        }
+    }
+    // Ring pins must not overlap each other on the pitch circle.
+    let pin_chord = 2.0 * pin_circle_radius_mm * std.f64.sin(std.f64.PI / z_ring)
+    if 2.0 * ring_pin_radius_mm >= pin_chord - 0.5 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "ring_pin_radius_mm too large: adjacent ring pins would overlap (chord ${geom.fmt_num(pin_chord)} mm)",
+            )
+        }
+    }
+    // Minimum radius of curvature at the concave valley.
+    let r_eff = ring_pin_radius_mm + tolerance_mm
+    let denom = pin_circle_radius_mm * pin_circle_radius_mm +
+        eccentricity_mm * eccentricity_mm * z_ring * z_ring * z_ring -
+        eccentricity_mm * pin_circle_radius_mm * z_ring * (z_ring + 1.0)
+    if denom > 1.0e-9 {
+        let diff = pin_circle_radius_mm - eccentricity_mm * z_ring
+        let rho_valley = diff * diff * diff / denom
+        if r_eff >= rho_valley * 0.98 {
+            return Result.Err {
+                error: common.SpecError.InvalidParameter(
+                    "ring_pin_radius_mm + tolerance_mm (${geom.fmt_num(r_eff)} mm) exceeds valley curvature radius (${geom.fmt_num(rho_valley)} mm); reduce ring_pin_radius_mm or eccentricity_mm",
+                )
+            }
+        }
+    }
+    // Eccentric cam wall check.
+    if input_bore_radius_mm + eccentricity_mm >=
+        eccentric_bearing_outer_radius_mm - 1.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "input_bore_radius_mm + eccentricity_mm does not fit inside eccentric_bearing_outer_radius_mm",
+            )
+        }
+    }
+    // Output pin hole clearance checks inside the cycloidal disk.
+    let out_hole_r = output_pin_radius_mm + eccentricity_mm + tolerance_mm
+    if output_pin_circle_radius_mm - out_hole_r <=
+        eccentric_bearing_outer_radius_mm + 1.5 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "output pin holes collide with eccentric bearing bore; increase output_pin_circle_radius_mm or reduce eccentric_bearing_outer_radius_mm",
+            )
+        }
+    }
+    let out_chord = 2.0 * output_pin_circle_radius_mm *
+        std.f64.sin(std.f64.PI / output_pin_count.to_f64())
+    if 2.0 * out_hole_r >= out_chord - 1.5 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "output pin holes overlap each other; reduce output_pin_count or output_pin_radius_mm",
+            )
+        }
+    }
+    let disk_valley_r = pin_circle_radius_mm - eccentricity_mm - r_eff
+    if output_pin_circle_radius_mm + out_hole_r >= disk_valley_r - 2.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "output pin holes break through cycloidal disk valley; reduce output_pin_circle_radius_mm or increase pin_circle_radius_mm",
+            )
+        }
+    }
+    Result.Ok {
+        value: CycloidalParams {
+            num_lobes
+            pin_circle_radius_mm
+            ring_pin_radius_mm
+            eccentricity_mm
+            num_disks
+            disk_thickness_mm
+            disk_gap_mm
+            output_pin_count
+            output_pin_circle_radius_mm
+            output_pin_radius_mm
+            input_bore_radius_mm
+            eccentric_bearing_outer_radius_mm
+            outer_wall_mm
+            tolerance_mm
+            samples_per_lobe
+        }
+    }
+}
+
+/// Derived geometric dimensions of a cycloidal stage.
+pub struct CycloidalLayout {
+    pub params: CycloidalParams
+    pub ring_pin_count: u64
+    pub signed_reduction: f64
+    pub reduction_ratio: f64
+    pub output_hole_radius_mm: f64
+    pub disk_valley_radius_mm: f64
+    pub disk_crest_radius_mm: f64
+    pub ring_inner_radius_mm: f64
+    pub ring_outer_radius_mm: f64
+    pub stack_length_mm: f64
+    pub disk_z_offsets_mm: Vec<f64>
+    pub disk_phase_rad: Vec<f64>
+    pub ring_pins: Vec<(f64, f64)>
+    pub output_pins: Vec<(f64, f64)>
+}
+
+/// Compute the derived layout of a cycloidal stage.
+pub fn cycloidal_layout(params: CycloidalParams) -> CycloidalLayout {
+    let ring_pin_count = params.num_lobes + 1
+    let reduction_ratio = params.num_lobes.to_f64()
+    let signed_reduction = -reduction_ratio
+    let r_eff = params.ring_pin_radius_mm + params.tolerance_mm
+    let output_hole_radius_mm = params.output_pin_radius_mm +
+        params.eccentricity_mm + params.tolerance_mm
+    let disk_valley_radius_mm = params.pin_circle_radius_mm -
+        params.eccentricity_mm - r_eff
+    let disk_crest_radius_mm = params.pin_circle_radius_mm +
+        params.eccentricity_mm - r_eff
+    let ring_inner_radius_mm = params.pin_circle_radius_mm +
+        params.ring_pin_radius_mm * 0.25
+    let ring_outer_radius_mm = params.pin_circle_radius_mm +
+        params.ring_pin_radius_mm + params.outer_wall_mm
+    let stack_length_mm = params.num_disks.to_f64() * params.disk_thickness_mm +
+        (params.num_disks.to_f64() - 1.0) * params.disk_gap_mm
+    let disk_z_offsets_mm: Vec<f64> = []
+    let disk_phase_rad: Vec<f64> = []
+    for d in 0..params.num_disks {
+        disk_z_offsets_mm.push(
+            d.to_f64() * (params.disk_thickness_mm + params.disk_gap_mm),
+        )
+        disk_phase_rad.push(
+            2.0 * std.f64.PI * d.to_f64() / params.num_disks.to_f64(),
+        )
+    }
+    let ring_pins: Vec<(f64, f64)> = []
+    for i in 0..ring_pin_count {
+        let a = 2.0 * std.f64.PI * i.to_f64() / ring_pin_count.to_f64()
+        ring_pins.push((
+            params.pin_circle_radius_mm * std.f64.cos(a),
+            params.pin_circle_radius_mm * std.f64.sin(a),
+        ))
+    }
+    let output_pins: Vec<(f64, f64)> = []
+    for j in 0..params.output_pin_count {
+        let a = 2.0 * std.f64.PI * j.to_f64() / params.output_pin_count.to_f64()
+        output_pins.push((
+            params.output_pin_circle_radius_mm * std.f64.cos(a),
+            params.output_pin_circle_radius_mm * std.f64.sin(a),
+        ))
+    }
+    CycloidalLayout {
+        params
+        ring_pin_count
+        signed_reduction
+        reduction_ratio
+        output_hole_radius_mm
+        disk_valley_radius_mm
+        disk_crest_radius_mm
+        ring_inner_radius_mm
+        ring_outer_radius_mm
+        stack_length_mm
+        disk_z_offsets_mm
+        disk_phase_rad
+        ring_pins
+        output_pins
+    }
+}
+
+/// Pose of one cycloidal disk in the housing frame at a given input angle.
+@derive(Copy, Show)
+pub struct CycloidalDiskPose {
+    pub center_x_mm: f64
+    pub center_y_mm: f64
+    pub rotation_rad: f64
+    pub lobe_phase_rad: f64
+}
+
+/// Kinematic state of the cycloidal stage for a given input angle.
+pub struct CycloidalKinematics {
+    pub input_rad: f64
+    pub output_rad: f64
+    pub disks: Vec<CycloidalDiskPose>
+}
+
+/// Exact kinematic poses of all disks and the output carrier for an input rotation.
+pub fn cycloidal_kinematics(
+    layout: CycloidalLayout, input_deg: f64,
+) -> CycloidalKinematics {
+    let theta = geom.deg_to_rad(input_deg)
+    let n = layout.params.num_lobes.to_f64()
+    let e = layout.params.eccentricity_mm
+    let output_rad = -theta / n
+    let disks: Vec<CycloidalDiskPose> = []
+    for i in 0..layout.disk_phase_rad.len() {
+        let phase = layout.disk_phase_rad[i]
+        let a = theta + phase
+        disks.push(CycloidalDiskPose {
+            center_x_mm: e * std.f64.cos(a)
+            center_y_mm: e * std.f64.sin(a)
+            rotation_rad: output_rad
+            lobe_phase_rad: -phase / n
+        })
+    }
+    CycloidalKinematics { input_rad: theta, output_rad, disks }
+}
+
+/// Closed 2D counter-clockwise epitrochoid offset outline of a cycloidal disk in its local
+/// body frame, with optional `lobe_phase_rad` rotation applied to the lobes.
+pub fn cycloidal_disk_outline(
+    params: CycloidalParams, lobe_phase_rad: f64 = 0.0,
+) -> Vec<geom.Vec2> {
+    let n = params.num_lobes
+    let z = (n + 1).to_f64()
+    let r = params.pin_circle_radius_mm
+    let e = params.eccentricity_mm
+    let r_eff = params.ring_pin_radius_mm + params.tolerance_mm
+    let total_pts = n * params.samples_per_lobe
+    let c_rot = std.f64.cos(lobe_phase_rad)
+    let s_rot = std.f64.sin(lobe_phase_rad)
+    let pts: Vec<geom.Vec2> = []
+    for i in 0..total_pts {
+        let t = 2.0 * std.f64.PI * i.to_f64() / total_pts.to_f64()
+        let x0 = r * std.f64.cos(t) - e * std.f64.cos(z * t)
+        let y0 = r * std.f64.sin(t) - e * std.f64.sin(z * t)
+        let dx = -r * std.f64.sin(t) + e * z * std.f64.sin(z * t)
+        let dy = r * std.f64.cos(t) - e * z * std.f64.cos(z * t)
+        let norm = std.f64.sqrt(dx * dx + dy * dy)
+        // Inward normal for a CCW curve is (-dy, dx) / norm.
+        let nx = -dy / norm
+        let ny = dx / norm
+        let lx = x0 + r_eff * nx
+        let ly = y0 + r_eff * ny
+        let rx = lx * c_rot - ly * s_rot
+        let ry = lx * s_rot + ly * c_rot
+        pts.push(geom.Vec2 { x: rx, y: ry })
+    }
+    pts
+}
+
+fn cyc_arc(a: geom.Vec2, b: geom.Vec2, center: geom.Vec2) -> sketch.Seg2 {
+    let radius = std.f64.sqrt(
+        (a.x - center.x) * (a.x - center.x) + (a.y - center.y) * (a.y - center.y),
+    )
+    let a0 = std.f64.atan2(a.y - center.y, a.x - center.x)
+    let a1 = std.f64.atan2(b.y - center.y, b.x - center.x)
+    let two_pi = 2.0 * std.f64.PI
+    let delta = a1 - a0
+    while delta > std.f64.PI {
+        delta = delta - two_pi
+    }
+    while delta <= -std.f64.PI {
+        delta = delta + two_pi
+    }
+    sketch.Seg2.Arc {
+        center
+        radius
+        start_deg: geom.rad_to_deg(a0)
+        sweep_deg: geom.rad_to_deg(delta)
+    }
+}
+
+/// Four quarter arcs forming a closed circle centered at `(cx, cy)`, counter-clockwise
+/// when `cw` is false and clockwise when `cw` is true.
+fn cyc_circle_segments_at(
+    cx: f64, cy: f64, radius: f64, cw: bool,
+) -> Vec<sketch.Seg2> {
+    let center = geom.Vec2 { x: cx, y: cy }
+    let p0 = geom.Vec2 { x: cx + radius, y: cy }
+    let p1 = geom.Vec2 { x: cx, y: cy + radius }
+    let p2 = geom.Vec2 { x: cx - radius, y: cy }
+    let p3 = geom.Vec2 { x: cx, y: cy - radius }
+    if cw {
+        [cyc_arc(p0, p3, center), cyc_arc(p3, p2, center),
+         cyc_arc(p2, p1, center), cyc_arc(p1, p0, center)]
+    } else {
+        [cyc_arc(p0, p1, center), cyc_arc(p1, p2, center),
+         cyc_arc(p2, p3, center), cyc_arc(p3, p0, center)]
+    }
+}
+
+fn cyc_disk_shape(layout: CycloidalLayout, lobe_phase_rad: f64) -> brep.Shape {
+    let outline = cycloidal_disk_outline(layout.params, lobe_phase_rad)
+    let outer_segs = gears.arc_outline_runs(outline)
+    let holes: Vec<Vec<sketch.Seg2>> = []
+    holes.push(cyc_circle_segments_at(
+        0.0, 0.0, layout.params.eccentric_bearing_outer_radius_mm, false,
+    ))
+    for i in 0..layout.output_pins.len() {
+        let pin = layout.output_pins[i]
+        holes.push(cyc_circle_segments_at(pin.0, pin.1, layout.output_hole_radius_mm, false))
+    }
+    brep.ExtrudedArcProfile.new(
+        outer_segs, layout.params.disk_thickness_mm, Option.None, holes,
+    ).as_shape()
+}
+
+fn cyc_outer_ring_shape(layout: CycloidalLayout) -> brep.Shape {
+    let rb = layout.ring_inner_radius_mm
+    let rpc = layout.params.pin_circle_radius_mm
+    let r_seat = layout.params.ring_pin_radius_mm + 0.05
+    let n_pins = layout.ring_pins.len()
+    let cos_delta = (rb * rb + rpc * rpc - r_seat * r_seat) / (2.0 * rb * rpc)
+    let hole: Vec<sketch.Seg2> = if n_pins >= 3 && cos_delta > -1.0 && cos_delta < 1.0 {
+        let delta = std.f64.acos(cos_delta)
+        let pitch = 2.0 * std.f64.PI / n_pins.to_f64()
+        if 2.0 * delta < pitch - 1.0e-3 {
+            let segs: Vec<sketch.Seg2> = []
+            let origin = geom.Vec2.zero()
+            for i in 0..n_pins {
+                let a = pitch * i.to_f64()
+                let a_next = pitch * ((i + 1) % n_pins).to_f64()
+                let pin = layout.ring_pins[i]
+                let pin_center = geom.Vec2 { x: pin.0, y: pin.1 }
+                let p_start = geom.Vec2 {
+                    x: rb * std.f64.cos(a - delta), y: rb * std.f64.sin(a - delta),
+                }
+                let p_mid = geom.Vec2 {
+                    x: pin.0 + r_seat * std.f64.cos(a), y: pin.1 + r_seat * std.f64.sin(a),
+                }
+                let p_end = geom.Vec2 {
+                    x: rb * std.f64.cos(a + delta), y: rb * std.f64.sin(a + delta),
+                }
+                let p_next_start = geom.Vec2 {
+                    x: rb * std.f64.cos(a_next - delta), y: rb * std.f64.sin(a_next - delta),
+                }
+                segs.push(cyc_arc(p_start, p_mid, pin_center))
+                segs.push(cyc_arc(p_mid, p_end, pin_center))
+                segs.push(cyc_arc(p_end, p_next_start, origin))
+            }
+            segs
+        } else {
+            cyc_circle_segments_at(0.0, 0.0, rb, false)
+        }
+    } else {
+        cyc_circle_segments_at(0.0, 0.0, rb, false)
+    }
+    brep.ExtrudedArcProfile.new(
+        gears.arc_circle_segments(2.0 * layout.ring_outer_radius_mm),
+        layout.stack_length_mm, Option.None, [hole],
+    ).as_shape()
+}
+
+fn cyc_connector(
+    move name: str, placement: geom.Transform, axis: geom.Vec3, kind: common.MateKind,
+    gender: common.MateGender, diameter_mm: f64, depth_mm: f64, move description: str,
+) -> common.MateConnector {
+    common.MateConnector.new(name)
+        .with_placement(placement)
+        .with_axis(axis)
+        .with_kind(kind)
+        .with_gender(gender)
+        .with_diameter(diameter_mm)
+        .with_depth(depth_mm)
+        .with_description(description)
+}
+
+/// Build a complete parametric cycloidal gearbox stage as a `step_common.Component` with
+/// named layers (`ring`, `ring-pin-*`, `disk-*`, `eccentric-cam-*`, `output-pin-*`) and mate
+/// connectors. The native frame has the shaft along `+Z` from `z = 0` to
+/// `z = layout.stack_length_mm`; pass `y_up = true` to rotate to `+Y` up.
+pub fn cycloidal_gearbox(
+    params: CycloidalParams, input_deg: f64 = 0.0, y_up: bool = false,
+) -> Result<step_common.Component, common.SpecError> {
+    let layout = cycloidal_layout(params)
+    let kin = cycloidal_kinematics(layout, input_deg)
+    let name = "cycloidal-n${params.num_lobes}-d${params.num_disks}-r${geom.fmt_num(params.pin_circle_radius_mm)}"
+    let features = step_common.FeatureRecord.new(
+        [
+            "phased-cycloidal-disks", "outer-ring-housing", "outer-ring-pins",
+            "phased-eccentric-cams", "output-drive-pins",
+        ],
+        [
+            step_common.Approximation.new(
+                "epitrochoid-lobe-outline", step_common.ApproximationKind.PolylineArc, 0.0,
+                "${params.samples_per_lobe} samples per lobe fitted with smooth arc runs",
+            ),
+        ],
+        [
+            step_common.Omission.new(
+                "roller-bearing-balls", "eccentric bearings are represented by their bore/cam envelope",
+            ),
+        ],
+    )
+    let comp = step_common.Component.new(
+        name,
+        step_common.Metadata.new(
+            "Cycloidal reducer ${params.num_lobes}:1 (${params.num_disks} phased disks, R=${geom.fmt_num(params.pin_circle_radius_mm)} mm, e=${geom.fmt_num(params.eccentricity_mm)} mm)",
+            "",
+            "cycloidal gearbox",
+            "n${params.num_lobes}-${params.num_disks}d",
+            Option.Some(layout.stack_length_mm),
+            Option.None,
+            "Parametric multi-disk cycloidal reducer with 180-deg/120-deg phase balance.",
+        ),
+        "Parametric cycloidal drive stage with phase-opposed cycloidal disks to cancel radial vibration, fixed outer pin ring, phased eccentric cams, and output drive pins.",
+        Option.Some(features),
+    )
+    // Outer housing ring.
+    comp = comp.add_layer(
+        cyc_outer_ring_shape(layout), "ring", geom.Rgb.gray(), geom.Transform.identity(),
+    )
+    // Fixed outer ring pins.
+    for i in 0..layout.ring_pins.len() {
+        let pin = layout.ring_pins[i]
+        let pin_shape = brep.Shape.cylinder(2.0 * params.ring_pin_radius_mm, layout.stack_length_mm)
+        comp = comp.add_layer(
+            pin_shape, "ring-pin-${i + 1}", geom.Rgb.new(0.75, 0.78, 0.82),
+            geom.Transform.from_translation(pin.0, pin.1, 0.0),
+        )
+    }
+    // Phased cycloidal disks and their eccentric input cams.
+    let disk_colors = [
+        geom.Rgb.blue(), geom.Rgb.new(0.15, 0.72, 0.45), geom.Rgb.new(0.75, 0.35, 0.85),
+    ]
+    for d in 0..params.num_disks {
+        let pose = kin.disks[d]
+        let z0 = layout.disk_z_offsets_mm[d]
+        let disk_shape = cyc_disk_shape(layout, pose.lobe_phase_rad)
+        let rot_deg = geom.rad_to_deg(pose.rotation_rad)
+        comp = comp.add_layer(
+            disk_shape, "disk-${d + 1}", disk_colors[d % 3],
+            geom.Transform.from_euler_deg(0.0, 0.0, rot_deg)
+                .with_translation(pose.center_x_mm, pose.center_y_mm, z0),
+        )
+        let cam_outer_r = params.eccentric_bearing_outer_radius_mm * 0.65
+        let cam_outer_r_safe = if cam_outer_r >
+            params.input_bore_radius_mm + params.eccentricity_mm + 0.8 {
+            cam_outer_r
+        } else {
+            params.eccentric_bearing_outer_radius_mm - 0.5
+        }
+        let phase_angle = kin.input_rad + layout.disk_phase_rad[d]
+        let bore_cx = -params.eccentricity_mm * std.f64.cos(phase_angle)
+        let bore_cy = -params.eccentricity_mm * std.f64.sin(phase_angle)
+        let cam_shape = brep.ExtrudedArcProfile.new(
+            gears.arc_circle_segments(2.0 * cam_outer_r_safe),
+            params.disk_thickness_mm, Option.None,
+            [cyc_circle_segments_at(bore_cx, bore_cy, params.input_bore_radius_mm, false)],
+        ).as_shape()
+        comp = comp.add_layer(
+            cam_shape, "eccentric-cam-${d + 1}", geom.Rgb.orange(),
+            geom.Transform.from_translation(pose.center_x_mm, pose.center_y_mm, z0),
+        )
+    }
+    // Output carrier drive pins passing through all disks.
+    let c_out = std.f64.cos(kin.output_rad)
+    let s_out = std.f64.sin(kin.output_rad)
+    for j in 0..layout.output_pins.len() {
+        let pin = layout.output_pins[j]
+        let ox = pin.0 * c_out - pin.1 * s_out
+        let oy = pin.0 * s_out + pin.1 * c_out
+        let out_pin = brep.Shape.cylinder(2.0 * params.output_pin_radius_mm, layout.stack_length_mm)
+        comp = comp.add_layer(
+            out_pin, "output-pin-${j + 1}", geom.Rgb.new(0.85, 0.85, 0.90),
+            geom.Transform.from_translation(ox, oy, 0.0),
+        )
+    }
+    // Mate connectors along +Z.
+    let z_top = geom.Transform.from_translation(0.0, 0.0, layout.stack_length_mm)
+    comp = comp
+        .with_connector_unchecked(cyc_connector(
+            "ring-outer-seat", geom.Transform.identity(), geom.Vec3.unit_z(),
+            common.MateKind.CylindricalShaft, common.MateGender.Male,
+            2.0 * layout.ring_outer_radius_mm, layout.stack_length_mm,
+            "outer housing ring cylindrical seat",
+        ))
+        .with_connector_unchecked(cyc_connector(
+            "ring-face-a", geom.Transform.identity(), geom.Vec3.neg(geom.Vec3.unit_z()),
+            common.MateKind.PlaneFace, common.MateGender.Neutral,
+            2.0 * layout.ring_outer_radius_mm, 0.0, "input-side face of outer ring (z = 0)",
+        ))
+        .with_connector_unchecked(cyc_connector(
+            "ring-face-b", z_top, geom.Vec3.unit_z(), common.MateKind.PlaneFace,
+            common.MateGender.Neutral, 2.0 * layout.ring_outer_radius_mm, 0.0,
+            "output-side face of outer ring (z = stack_length)",
+        ))
+        .with_connector_unchecked(cyc_connector(
+            "input-bore", geom.Transform.identity(), geom.Vec3.unit_z(),
+            common.MateKind.CylindricalBore, common.MateGender.Female,
+            2.0 * params.input_bore_radius_mm, layout.stack_length_mm,
+            "eccentric input shaft bore",
+        ))
+        .with_connector_unchecked(cyc_connector(
+            "output-face", z_top, geom.Vec3.unit_z(), common.MateKind.PlaneFace,
+            common.MateGender.Neutral, 2.0 * params.output_pin_circle_radius_mm, 0.0,
+            "output carrier pin plane",
+        ))
+    if y_up {
+        comp = comp.rotate_x(-90.0)
+    }
+    Result.Ok { value: comp }
+}

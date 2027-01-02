@@ -1,0 +1,198 @@
+namespace stepped
+
+// Herringbone (`num_elbows > 0`) builder for the stepped (compound) planetary stage.
+// Built in the same +Y-axis frame as the planetary herringbone generator and rotated into
+// the caller's frame at the end. Tooth phasing at z = 0 matches the straight generator.
+
+/// Sampling resolution used for tooth tip/root arcs in the swept outlines.
+const STEP_HB_RESOLUTION: u64 = 5
+
+fn stepped_clamp_deg(value: f64, lo: f64, hi: f64) -> f64 {
+    if value < lo { lo } else if value > hi { hi } else { value }
+}
+
+/// Half-sweep angles (radians) of every gear in the stage.
+@derive(Copy, Show)
+struct SteppedHelix {
+    sun: f64
+    planet1: f64
+    planet2: f64
+    ring: f64
+}
+
+fn stepped_helix(
+    params: SteppedPlanetaryParams, layout: SteppedPlanetaryLayout,
+) -> SteppedHelix {
+    let h = geom.deg_to_rad(stepped_clamp_deg(params.helix_angle_deg, 0.0, 45.0))
+    let tan_h = std.f64.tan(h)
+    let zs = params.sun_teeth.to_f64()
+    let zp1 = params.planet_sun_teeth.to_f64()
+    let lf = params.tier1_length_mm
+    let l2 = params.tier2_length_mm
+    let m = params.module_mm
+    let sun_outer = m * (zs / 2.0 + 1.0)
+    let p1_outer = m * (zp1 / 2.0 + 1.0)
+    let zp2 = params.planet_ring_teeth.to_f64()
+    let p2_outer = m * (zp2 / 2.0 + 1.0)
+    let zr = layout.ring_teeth.to_f64()
+    let tan_bp = tan_h * zp1 / (zp1 + 2.0)
+    let h_sun_raw = std.f64.atan(tan_bp * (zs + 2.0) / zs)
+    let h_sun = geom.deg_to_rad(
+        stepped_clamp_deg(geom.rad_to_deg(h_sun_raw), 0.0, 45.0),
+    )
+    SteppedHelix {
+        sun: std.f64.tan(h_sun) * (lf / 2.0) / sun_outer
+        planet1: tan_h * (lf / 2.0) / p1_outer
+        planet2: tan_h * (l2 / 2.0) / p2_outer
+        ring: zp2 / zr * tan_h * (l2 / 2.0) / p2_outer
+    }
+}
+
+/// Build the herringbone variant of `stepped_planetary_gearbox`.
+fn stepped_planetary_gearbox_herringbone(
+    params: SteppedPlanetaryParams, y_up: bool,
+) -> Result<step_common.Component, common.SpecError> {
+    let layout = stepped_planetary_layout(params)
+    let m = params.module_mm
+    let pa = params.pressure_angle_deg
+    let lf = params.tier1_length_mm
+    let l2 = params.tier2_length_mm
+    let zt = lf + params.tier_gap_mm
+    let n_elbows = params.num_elbows.to_u64()
+    let zs = params.sun_teeth
+    let zp1 = params.planet_sun_teeth
+    let zp2 = params.planet_ring_teeth
+    let zr = layout.ring_teeth
+    let helix = stepped_helix(params, layout)
+    let name = "stepped-planetary-m${geom.fmt_num(m)}-z${zs}-${zp1}-${zp2}"
+    // Outlines (unswept cross-sections; swept by hb_swept_gear_shape).
+    let sun_backlash = stepped_sun_mesh_backlash_mm(params)
+    let sun_outline = herringbone.hb_gear_outline(m, pa, zs, STEP_HB_RESOLUTION, sun_backlash)
+    let p1_outline = herringbone.hb_gear_outline(m, pa, zp1, STEP_HB_RESOLUTION, sun_backlash)
+    let ring_backlash = stepped_ring_mesh_backlash_mm(params)
+    let p2_outline = herringbone.hb_gear_outline(m, pa, zp2, STEP_HB_RESOLUTION, ring_backlash)
+    let sun_holes: Vec<Vec<geom.Vec2>> = [herringbone.hb_circle_outline(
+        params.sun_bore_radius_mm, zs * STEP_HB_RESOLUTION, false,
+    )]
+    let planet_holes: Vec<Vec<geom.Vec2>> = [herringbone.hb_circle_outline(
+        params.planet_bore_radius_mm, zp1 * STEP_HB_RESOLUTION, false,
+    )]
+    // Sun gear (z = 0 .. tier1_length).
+    let sun_shape = herringbone.hb_swept_gear_shape(
+        sun_outline, sun_holes, lf, n_elbows, helix.sun, 1.0, true, false, true,
+    )
+    // Planet tier 1 (sun side).
+    let p1_shape = herringbone.hb_swept_gear_shape(
+        p1_outline, planet_holes, lf, n_elbows, helix.planet1, -1.0, true, false, true,
+    )
+    // Planet tier 2 (ring side).
+    let p2_shape = herringbone.hb_swept_gear_shape(
+        p2_outline, planet_holes, l2, n_elbows, helix.planet2, -1.0, true, false, true,
+    )
+    // Fixed tier-2 internal ring gear.
+    let ring_shape = herringbone.hb_swept_gear_shape(
+        herringbone.hb_circle_outline(layout.ring_outer_radius_mm, 64, true),
+        [herringbone.hb_ring_bore(m, pa, zr, STEP_HB_RESOLUTION, ring_backlash)],
+        l2, n_elbows, helix.ring, -1.0, false, true, true,
+    )
+    // Tier-1 smooth housing sleeve (kept straight).
+    let sleeve_shape = brep.ExtrudedArcProfile.new(
+        gears.arc_circle_segments(2.0 * layout.ring_outer_radius_mm), zt, Option.None,
+        [gears.arc_circle_segments(2.0 * layout.casing_inner_envelope_mm)],
+    ).as_shape()
+    let features = step_common.FeatureRecord.new(
+        [
+            "sun-gear", "stepped-two-tier-planets", "fixed-tier2-ring-gear",
+            "herringbone-true-helix",
+        ],
+        [
+            step_common.Approximation.new(
+                "tooth-outline", step_common.ApproximationKind.PolylineArc, 0.0,
+                "involute sampled at 20 points per flank with resolution=5 tip/root arcs",
+            ),
+            step_common.Approximation.new(
+                "helical-flank-sampling", step_common.ApproximationKind.SweptSpline,
+                step_common.chord_deviation(
+                    layout.ring_outer_radius_mm,
+                    (360.0 / herringbone.HB_MAX_SMOOTH_SWEEP_STEP_DEG).to_i64(),
+                ),
+                "cross-sections every ${geom.fmt_num(herringbone.HB_MAX_SMOOTH_SWEEP_STEP_DEG)} deg of profile rotation, sharp elbow creases",
+            ),
+        ],
+        [],
+    )
+    let comp = step_common.Component.new(
+        name,
+        step_common.Metadata.new(
+            "Stepped planetary ${geom.fmt_num(layout.signed_reduction)}:1 (m=${geom.fmt_num(m)}, Zs=${zs}, Zp1=${zp1}, Zp2=${zp2}, Zr=${zr}) herringbone x${n_elbows}",
+            "",
+            "stepped planetary gearbox",
+            "m${geom.fmt_num(m)}-${zs}t-${params.planet_count}p",
+            Option.Some(layout.total_length_mm),
+            Option.None,
+            "Parametric compound stepped planetary gearbox with herringbone gears.",
+        ),
+        "Backdrivable high-ratio stepped (compound) planetary stage with herringbone gears: sun meshes with the large planet tier, the small planet tier meshes with a fixed outer ring.",
+        Option.Some(features),
+    )
+    comp = comp.add_layer(sun_shape, "sun", geom.Rgb.orange(), geom.Transform.identity())
+    for i in 0..layout.planets.len() {
+        let (px, py) = layout.planets[i]
+        let ry = geom.rad_to_deg(stepped_planet_phase(
+            params.sun_teeth, params.planet_sun_teeth, i, params.planet_count,
+        ))
+        comp = comp.add_layer(
+            p1_shape.clone(), "planet-${i + 1}-tier1", geom.Rgb.blue(),
+            geom.Transform.from_euler_deg(0.0, -ry, 0.0).with_translation(px, 0.0, py),
+        )
+        comp = comp.add_layer(
+            p2_shape.clone(), "planet-${i + 1}-tier2", geom.Rgb.new(0.25, 0.55, 0.95),
+            geom.Transform.from_euler_deg(0.0, -ry, 0.0).with_translation(px, zt, py),
+        )
+    }
+    let ring_phase_deg = geom.rad_to_deg(stepped_ring_phase_herringbone(
+        params.planet_sun_teeth, params.planet_ring_teeth, zr,
+    ))
+    comp = comp.add_layer(
+        ring_shape, "ring", geom.Rgb.gray(),
+        geom.Transform.from_euler_deg(0.0, -ring_phase_deg, 0.0)
+            .with_translation(0.0, zt, 0.0),
+    )
+    comp = comp.add_layer(
+        sleeve_shape, "ring-sleeve", geom.Rgb.gray(),
+        geom.Transform.from_rotation_x_deg(-90.0),
+    )
+    comp = comp
+        .with_connector_unchecked(stepped_connector(
+            "ring-outer-seat", geom.Transform.identity(), geom.Vec3.unit_y(),
+            common.MateKind.CylindricalShaft, common.MateGender.Male,
+            2.0 * layout.ring_outer_radius_mm, layout.total_length_mm,
+            "outer ring cylindrical seat",
+        ))
+        .with_connector_unchecked(stepped_connector(
+            "input-bore", geom.Transform.identity(), geom.Vec3.unit_y(),
+            common.MateKind.CylindricalBore, common.MateGender.Female,
+            2.0 * params.sun_bore_radius_mm, params.tier1_length_mm,
+            "sun input shaft bore",
+        ))
+        .with_connector_unchecked(stepped_connector(
+            "output-face", geom.Transform.from_translation(0.0, layout.total_length_mm, 0.0),
+            geom.Vec3.unit_y(), common.MateKind.PlaneFace, common.MateGender.Neutral,
+            2.0 * layout.center_distance_mm, 0.0, "carrier output plane",
+        ))
+    for i in 0..layout.planets.len() {
+        let (px, pz) = layout.planets[i]
+        comp = comp.with_connector_unchecked(stepped_connector(
+            "planet-${i + 1}-bore",
+            geom.Transform.from_translation(px, layout.total_length_mm, pz),
+            geom.Vec3.unit_y(), common.MateKind.CylindricalBore, common.MateGender.Female,
+            2.0 * params.planet_bore_radius_mm, params.tier2_length_mm,
+            "upper planet carrier bore; enter from the output face",
+        ))
+    }
+    if y_up {
+        Result.Ok { value: comp }
+    } else {
+        Result.Ok { value: comp.rotate_x(90.0) }
+    }
+}

@@ -1,0 +1,409 @@
+namespace gears
+
+// 2D gear-mesh interference tests. A single static pose is not evidence that a gear pair
+// can rotate: these tests sample one complete mesh cycle and count proper crossings between
+// the two tooth outlines. Endpoint contact at the pitch point is not a crossing.
+
+fn mesh_rotate(p: geom.Vec2, angle_rad: f64) -> geom.Vec2 {
+    let c = std.f64.cos(angle_rad)
+    let s = std.f64.sin(angle_rad)
+    geom.Vec2 { x: c * p.x - s * p.y, y: s * p.x + c * p.y }
+}
+
+fn mesh_edge_crosses(
+    a0: geom.Vec2, a1: geom.Vec2, b0: geom.Vec2, b1: geom.Vec2,
+) -> bool {
+    let o1 = (a1.x - a0.x) * (b0.y - a0.y) - (a1.y - a0.y) * (b0.x - a0.x)
+    let o2 = (a1.x - a0.x) * (b1.y - a0.y) - (a1.y - a0.y) * (b1.x - a0.x)
+    let o3 = (b1.x - b0.x) * (a0.y - b0.y) - (b1.y - b0.y) * (a0.x - b0.x)
+    let o4 = (b1.x - b0.x) * (a1.y - b0.y) - (b1.y - b0.y) * (a1.x - b0.x)
+    let eps = 1.0e-9
+    o1 * o2 < -eps && o3 * o4 < -eps
+}
+
+fn in_mesh_zone(p: geom.Vec2, pitch_radius: f64) -> bool {
+    let x_ok = p.x > pitch_radius - 4.0 && p.x < pitch_radius + 6.0
+    let y_ok = std.f64.abs(p.y) < 8.0
+    x_ok && y_ok
+}
+
+fn mesh_zone_edges(
+    outline: Vec<geom.Vec2>, pitch_radius: f64,
+) -> Vec<(geom.Vec2, geom.Vec2)> {
+    let edges: Vec<(geom.Vec2, geom.Vec2)> = []
+    let n = outline.len()
+    for i in 0..n {
+        let a = outline[i]
+        let b = outline[(i + 1) % n]
+        if in_mesh_zone(a, pitch_radius) || in_mesh_zone(b, pitch_radius) {
+            edges.push((a, b))
+        }
+    }
+    edges
+}
+
+test "external gear pair has no tooth interference through a mesh cycle" {
+    let module_mm = 2.0
+    let driver_teeth = 20u64
+    let driven_teeth = 40u64
+    let pressure_angle = 20.0
+    let driver = external_involute_outline(module_mm, driver_teeth, pressure_angle)
+    let driven = external_involute_outline(module_mm, driven_teeth, pressure_angle)
+    let pitch_driver = module_mm * driver_teeth.to_f64() / 2.0
+    let pitch_driven = module_mm * driven_teeth.to_f64() / 2.0
+    let center = pitch_driver + pitch_driven + 0.05
+    let phase_deg = 180.0 + 180.0 / driven_teeth.to_f64()
+    let steps = 16u64
+    let crossings: u64 = 0
+    for step in 0..steps {
+        let driver_angle = 360.0 * step.to_f64() /
+            (driver_teeth.to_f64() * steps.to_f64())
+        let driven_angle = -(driver_angle * driver_teeth.to_f64() /
+            driven_teeth.to_f64())
+        let da = geom.deg_to_rad(driver_angle)
+        let dda = geom.deg_to_rad(phase_deg + driven_angle)
+        let driver_rot: Vec<geom.Vec2> = []
+        for i in 0..driver.len() {
+            driver_rot.push(mesh_rotate(driver[i], da))
+        }
+        let driven_rot: Vec<geom.Vec2> = []
+        for i in 0..driven.len() {
+            let r = mesh_rotate(driven[i], dda)
+            driven_rot.push(geom.Vec2 { x: r.x + center, y: r.y })
+        }
+        let driver_edges = mesh_zone_edges(driver_rot, pitch_driver)
+        let driven_edges = mesh_zone_edges(driven_rot, pitch_driven)
+        for i in 0..driver_edges.len() {
+            let (a0, a1) = driver_edges[i]
+            for j in 0..driven_edges.len() {
+                let (b0, b1) = driven_edges[j]
+                if mesh_edge_crosses(a0, a1, b0, b1) {
+                    crossings += 1
+                }
+            }
+        }
+    }
+    assert crossings == 0
+}
+
+fn near_mesh_point(p: geom.Vec2, mesh: geom.Vec2, radius: f64) -> bool {
+    let dx = p.x - mesh.x
+    let dy = p.y - mesh.y
+    dx * dx + dy * dy < radius * radius
+}
+
+fn edges_near(
+    outline: Vec<geom.Vec2>, mesh: geom.Vec2, radius: f64,
+) -> Vec<(geom.Vec2, geom.Vec2)> {
+    let edges: Vec<(geom.Vec2, geom.Vec2)> = []
+    let n = outline.len()
+    for i in 0..n {
+        let a = outline[i]
+        let b = outline[(i + 1) % n]
+        if near_mesh_point(a, mesh, radius) || near_mesh_point(b, mesh, radius) {
+            edges.push((a, b))
+        }
+    }
+    edges
+}
+
+fn mesh_crossings(
+    a_edges: Vec<(geom.Vec2, geom.Vec2)>, b_edges: Vec<(geom.Vec2, geom.Vec2)>,
+) -> u64 {
+    let crossings = 0u64
+    for i in 0..a_edges.len() {
+        let (a0, a1) = a_edges[i]
+        for j in 0..b_edges.len() {
+            let (b0, b1) = b_edges[j]
+            if mesh_edge_crosses(a0, a1, b0, b1) {
+                crossings += 1
+            }
+        }
+    }
+    crossings
+}
+
+fn transform_outline_2d(outline: Vec<geom.Vec2>, t: geom.Transform) -> Vec<geom.Vec2> {
+    let out: Vec<geom.Vec2> = []
+    for i in 0..outline.len() {
+        let q = t.apply_point(geom.Vec3 { x: outline[i].x, y: outline[i].y, z: 0.0 })
+        out.push(geom.Vec2 { x: q.x, y: q.y })
+    }
+    out
+}
+
+test "planetary sun-planet phases mesh for a non-divisible layout" {
+    provide { kernel.Solidcore } {
+        // (18 + 42) % 5 == 0, but the sun tooth phase differs at each planet angle.
+        let params = match PlanetaryParams.new(2.0, 18, 12, 5, 20.0, 10.0) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let set = match planetary_gear_set(params) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let sun = external_involute_outline(2.0, 18, 20.0)
+        let planet = external_involute_outline(2.0, 12, 20.0)
+        let sun_radius = 2.0 * 18.0 / 2.0
+        let planet_radius = 2.0 * 12.0 / 2.0
+        let total = 0u64
+        let items = set.items()
+        for i in 0..items.len() {
+            let item = items[i].clone()
+            if item.instance_name.starts_with("planet-") {
+                let planet_world = transform_outline_2d(planet, item.placement)
+                let cx = item.placement.trans.x
+                let cy = item.placement.trans.y
+                let r = std.f64.sqrt(cx * cx + cy * cy)
+                let mesh = geom.Vec2 { x: sun_radius * cx / r, y: sun_radius * cy / r }
+                let sun_edges = edges_near(sun, mesh, 6.0)
+                let planet_edges = edges_near(planet_world, mesh, 6.0)
+                total += mesh_crossings(sun_edges, planet_edges)
+            }
+        }
+        assert total == 0
+        let center = params.center_distance()
+        let adjacent = 2.0 * center * std.f64.sin(std.f64.PI / 5.0)
+        let planet_tip = planet_radius + 2.0
+        assert adjacent > 2.0 * planet_tip
+    }
+}
+
+fn in_radial_band(p: geom.Vec2, r_min: f64, r_max: f64) -> bool {
+    let r2 = p.x * p.x + p.y * p.y
+    r2 > r_min * r_min && r2 < r_max * r_max
+}
+
+fn edges_in_band(
+    outline: Vec<geom.Vec2>, r_min: f64, r_max: f64,
+) -> Vec<(geom.Vec2, geom.Vec2)> {
+    let edges: Vec<(geom.Vec2, geom.Vec2)> = []
+    let n = outline.len()
+    for i in 0..n {
+        let a = outline[i]
+        let b = outline[(i + 1) % n]
+        if in_radial_band(a, r_min, r_max) || in_radial_band(b, r_min, r_max) {
+            edges.push((a, b))
+        }
+    }
+    edges
+}
+
+test "standard planetary planets clear the approximate ring gear" {
+    provide { kernel.Solidcore } {
+        let params = match PlanetaryParams.new(2.0, 12, 12, 3, 20.0, 10.0) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let set = match planetary_gear_set(params) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let planet = external_involute_outline(2.0, 12, 20.0)
+        let ring = internal_ring_gear_profile(2.0, 36)
+        let ring_edges = edges_in_band(ring, 30.0, 40.0)
+        let total = 0u64
+        let items = set.items()
+        for i in 0..items.len() {
+            let item = items[i].clone()
+            if item.instance_name.starts_with("planet-") {
+                let world = transform_outline_2d(planet, item.placement)
+                let planet_edges = edges_in_band(world, 28.0, 40.0)
+                total += mesh_crossings(ring_edges, planet_edges)
+            }
+        }
+        assert total == 0
+    }
+}
+
+fn rotate_outline(outline: Vec<geom.Vec2>, angle_deg: f64) -> Vec<geom.Vec2> {
+    let rad = geom.deg_to_rad(angle_deg)
+    let out: Vec<geom.Vec2> = []
+    for i in 0..outline.len() {
+        out.push(mesh_rotate(outline[i], rad))
+    }
+    out
+}
+
+test "sun and planet have no interference through a full mesh cycle" {
+    provide { kernel.Solidcore } {
+        let module_mm = 2.0
+        let sun_teeth = 12u64
+        let planet_teeth = 12u64
+        let params = match PlanetaryParams.new(module_mm, sun_teeth, planet_teeth, 3, 20.0, 10.0) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let set = match planetary_gear_set(params) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let sun = external_involute_outline(2.0, 12, 20.0)
+        let planet = external_involute_outline(2.0, 12, 20.0)
+        let sun_radius = 2.0 * 12.0 / 2.0
+        let steps = 16u64
+        let total = 0u64
+        let items = set.items()
+        for i in 0..items.len() {
+            let item = items[i].clone()
+            if item.instance_name.starts_with("planet-") {
+                let cx = item.placement.trans.x
+                let cy = item.placement.trans.y
+                let r = std.f64.sqrt(cx * cx + cy * cy)
+                let mesh = geom.Vec2 { x: sun_radius * cx / r, y: sun_radius * cy / r }
+                for step in 0..steps {
+                    let sun_angle = 360.0 * step.to_f64() /
+                        (sun_teeth.to_f64() * steps.to_f64())
+                    let planet_angle = -sun_angle * sun_teeth.to_f64() /
+                        planet_teeth.to_f64()
+                    let sun_world = rotate_outline(sun, sun_angle)
+                    let placement = item.placement.compose(
+                        geom.Transform.from_rotation_z_deg(planet_angle),
+                    )
+                    let world = transform_outline_2d(planet, placement)
+                    let sun_edges = edges_near(sun_world, mesh, 6.0)
+                    let planet_edges = edges_near(world, mesh, 6.0)
+                    total += mesh_crossings(sun_edges, planet_edges)
+                }
+            }
+        }
+        assert total == 0
+    }
+}
+
+test "odd planet tooth count gets a half-pitch ring offset" {
+    provide { kernel.Solidcore } {
+        // Sun 18 / planet 11 / ring 40: the planet's sun-side and ring-side tooth phases
+        // differ by half a planet pitch, so the ring must be rotated by half a ring pitch.
+        let params = match PlanetaryParams.new(2.0, 18, 11, 2, 20.0, 10.0) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let set = match planetary_gear_set(params) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let planet = external_involute_outline(2.0, 11, 20.0, 0.1)
+        let ring = match internal_involute_ring_profile(2.0, 40, 20.0, 0.1) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let sun = external_involute_outline(2.0, 18, 20.0, 0.1)
+        let ring_world = ring.clone()
+        let items = set.items()
+        for i in 0..items.len() {
+            if items[i].instance_name == "ring" {
+                let placed = transform_outline_2d(ring, items[i].placement)
+                for k in 0..placed.len() {
+                    ring_world[k] = placed[k]
+                }
+            }
+        }
+        let ring_crossings = 0u64
+        let unphased_crossings = 0u64
+        let sun_crossings = 0u64
+        for i in 0..items.len() {
+            let item = items[i].clone()
+            if item.instance_name.starts_with("planet-") {
+                let cx = item.placement.trans.x
+                let cy = item.placement.trans.y
+                let theta = std.f64.atan2(cy, cx)
+                let mesh = geom.Vec2 { x: 40.0 * std.f64.cos(theta), y: 40.0 * std.f64.sin(theta) }
+                let sun_mesh = geom.Vec2 { x: 18.0 * std.f64.cos(theta), y: 18.0 * std.f64.sin(theta) }
+                let world = transform_outline_2d(planet, item.placement)
+                let planet_edges = edges_near(world, mesh, 8.0)
+                ring_crossings += mesh_crossings(edges_near(ring_world, mesh, 8.0), planet_edges)
+                unphased_crossings += mesh_crossings(edges_near(ring, mesh, 8.0), planet_edges)
+                sun_crossings += mesh_crossings(
+                    edges_near(sun, sun_mesh, 6.0),
+                    edges_near(world, sun_mesh, 6.0),
+                )
+            }
+        }
+        assert ring_crossings == 0
+        assert sun_crossings == 0
+        assert unphased_crossings > 0
+        let cycle = match internal_mesh_interference(2.0, 40, 11, 20.0, 0.1, 1.0, 1.25, 12, 8, 32) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        assert cycle == 0
+    }
+}
+
+test "planetary rejects overlapping planets" {
+    assert PlanetaryParams.new(2.0, 18, 18, 6, 20.0, 10.0).is_err()
+    assert PlanetaryParams.new(2.0, 18, 12, 5, 20.0, 10.0).is_ok()
+}
+
+test "external gear rejects a backlash that closes the tooth" {
+    assert SpurGearParams.new(2.0, 20, 20.0, 10.0, 0.0, 3.2).is_err()
+    assert SpurGearParams.new(2.0, 20, 20.0, 10.0, 0.0, 3.0).is_ok()
+}
+
+test "low-tooth gear records the undercut limitation" {
+    provide { kernel.Solidcore } {
+        let low = match SpurGearParams.new(2.0, 12) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let low_gear = match spur_gear(low) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let reason = low_gear.features().omission_reason("undercut")
+        assert reason.is_some()
+        let high = match SpurGearParams.new(2.0, 20) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let high_gear = match spur_gear(high) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        assert high_gear.features().omission_reason("undercut").is_some()
+    }
+}

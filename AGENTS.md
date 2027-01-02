@@ -66,6 +66,13 @@ blood lint                                # gating: keep at 0 findings
 | `pkg/jsondoc` | `jsondoc` | ordered JSON value, parser and serializer for artifact contracts (`explode-offsets.json`, `explode-plan.json`) |
 | `pkg/cad` | `cad` | Component intent tree, mates, joints, compile, BOM, inspect, analysis |
 | `pkg/components` | `components` | gears, cycloidal disks, gearbox topologies, motors, actuators |
+| `pkg/assemblies` | `assemblies` | placed component instances, patterns, flat/AP242 STEP, feature aggregation, part schedule, connector sidecar |
+| `pkg/gears` | `gears` | involute outlines with fillet/chamfer, exact internal ring gears, spur gear components, gear pairs, planetary sets |
+| `pkg/herringbone` | `herringbone` | herringbone outline and true-helix swept gear shape helpers |
+| `pkg/stepped` | `stepped` | stepped (compound) planetary stage parameters, layout, backlash rules, straight and herringbone builders |
+| `pkg/wolfrom` | `wolfrom` | Wolfrom (3K) planetary stage parameters, layout, straight and herringbone builders, design-space analysis |
+| `pkg/cycloidal` | `cycloidal` | cycloidal reducers: validation, layout, kinematics, disk outline, gearbox component |
+| `pkg/harmonic` | `harmonic` | cup and flat (split-ring) harmonic drives: validation, layout, kinematics, outlines, gearbox components |
 | `pkg/view` | `view` | SVG renderer (shaded, four-view sheet) |
 | `pkg/cli` | `cadcli` | command-line runner for components and raw designs |
 | `tools/gearbox_studio` | `gearbox_studio` | native GPUI gearbox designer + CLI / Blood code generator |

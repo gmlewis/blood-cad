@@ -1,0 +1,297 @@
+namespace gears
+
+/// Approximate internal-ring bore boundary in the XY plane. The tooth form is a trapezoidal
+/// approximation, not the exact involute envelope of a generated planet. Tips point inward
+/// at `rp - m`; root material reaches `rp + 1.25 m`. `tooth_fraction` controls how much of
+/// the angular pitch is tooth tip.
+pub fn internal_ring_gear_profile(
+    module_mm: f64, teeth: u64, tooth_fraction: f64 = 0.35,
+    tip_points: u64 = 3, root_points: u64 = 4,
+) -> Vec<geom.Vec2> {
+    let pitch = module_mm * teeth.to_f64() / 2.0
+    let tip_radius = pitch - module_mm
+    let root_radius = pitch + 1.25 * module_mm
+    let pitch_angle = 2.0 * std.f64.PI / teeth.to_f64()
+    let tip_half = pitch_angle * tooth_fraction / 2.0
+    let tip_n = if tip_points < 2 { 2 } else { tip_points }
+    let root_n = if root_points < 2 { 2 } else { root_points }
+    let out: Vec<geom.Vec2> = []
+    for i in 0..teeth {
+        let center = i.to_f64() * pitch_angle
+        // Tip arc (tooth points inward).
+        for k in 0..tip_n {
+            let t = center - tip_half + 2.0 * tip_half * k.to_f64() / (tip_n - 1).to_f64()
+            out.push(geom.Vec2 { x: tip_radius * std.f64.cos(t), y: tip_radius * std.f64.sin(t) })
+        }
+        // Root arc (material between teeth).
+        let root_start = center + tip_half
+        let root_span = pitch_angle - 2.0 * tip_half
+        for k in 0..root_n {
+            let t = root_start + root_span * k.to_f64() / (root_n - 1).to_f64()
+            out.push(geom.Vec2 { x: root_radius * std.f64.cos(t), y: root_radius * std.f64.sin(t) })
+        }
+    }
+    out
+}
+
+/// Build an approximate internal ring gear body as a `step_common.Component`. Axis +Z, base
+/// at z = 0. The outer boundary is circular; the bore is the trapezoidal toothed profile
+/// and is explicitly not an exact involute internal gear.
+pub fn internal_ring_gear(
+    module_mm: f64, teeth: u64, face_width_mm: f64,
+    pressure_angle_deg: f64 = 20.0, outer_wall_mm: f64 = 5.0,
+    tooth_fraction: f64 = 0.35, detail: cad.DetailLevel = cad.DetailLevel.Detailed,
+) -> Result<step_common.Component, common.SpecError> {
+    match common.require_positive("ring module", module_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    if teeth < 6 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("ring teeth must be >= 6")
+        }
+    }
+    match common.require_positive("ring face width", face_width_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    match common.require_positive("ring outer wall", outer_wall_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    match common.require_in_range("pressure angle", pressure_angle_deg, 10.0, 35.0) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    let pitch = module_mm * teeth.to_f64() / 2.0
+    let root_radius = pitch + 1.25 * module_mm
+    let outer_radius = root_radius + outer_wall_mm
+    let bore = internal_ring_gear_profile(module_mm, teeth, tooth_fraction, 3, 4)
+    let policy = cad.DetailPolicy.for_level(detail)
+    let segments = if policy.circle_segments < 48 { 48 } else { policy.circle_segments }
+    let outer = sketch.Profile2D.new(
+        sketch.Loop2.polygon(sketch.bolt_circle(segments, outer_radius)),
+    )
+    let body = brep.Shape.extruded(
+        outer.add_hole(sketch.Loop2.polygon(sketch.force_ccw(bore))),
+        geom.Plane.XY, face_width_mm,
+    )
+    let name = "ring-gear-m${geom.fmt_num(module_mm)}-z${teeth}"
+    let record = step_common.FeatureRecord.new(
+        ["body"],
+        [
+            step_common.Approximation.new(
+                "internal-tooth-form", step_common.ApproximationKind.PolylineArc, 0.0,
+                "tooth_fraction, tip_points, root_points",
+            ),
+            step_common.Approximation.new(
+                "outer-boundary", step_common.ApproximationKind.PolylineArc,
+                step_common.chord_deviation(outer_radius, segments.to_i64()),
+                "circle_segments=${segments}",
+            ),
+        ],
+        [
+            step_common.Omission.new(
+                "exact-involute-internal-envelope", "the ring uses a trapezoidal tooth approximation",
+            ),
+            step_common.Omission.new("root-fillet", "not modeled by this builder"),
+            step_common.Omission.new("tip-chamfer", "not modeled by this builder"),
+        ],
+    )
+    let comp = step_common.Component.new(
+        name,
+        step_common.Metadata.new(
+            "Internal ring gear m${geom.fmt_num(module_mm)} z${teeth}",
+            "Approximate internal tooth form (not ISO 21771 exact)",
+            "internal ring gear",
+            "m${geom.fmt_num(module_mm)}-z${teeth}",
+            Option.Some(face_width_mm),
+            Option.None,
+            "Trapezoidal internal tooth approximation generated by this library; verify against a designed internal gear before load-bearing use.",
+        ),
+        "Circular ring with an approximate toothed bore. Tooth flanks are straight; no involute internal envelope, root fillet, or relief is modeled.",
+        Option.Some(record),
+    ).add_layer(body, "body", geom.Rgb.purple(), geom.Transform.identity())
+    Result.Ok {
+        value: with_gear_connectors(
+            comp, 0.0, 2.0 * pitch, 2.0 * outer_radius, face_width_mm, 0.0,
+        )
+    }
+}
+
+/// Validated straight-spur planetary gear set request.
+@derive(Copy, Show)
+pub struct PlanetaryParams {
+    pub module_mm: f64
+    pub sun_teeth: u64
+    pub planet_teeth: u64
+    pub ring_teeth: u64
+    pub planet_count: u64
+    pub pressure_angle_deg: f64
+    pub face_width_mm: f64
+    pub sun_bore_mm: f64
+    pub planet_bore_mm: f64
+    pub backlash_mm: f64
+}
+
+/// Validate tooth counts and the assembly condition `ring = sun + 2 * planet`,
+/// `(sun + ring) % planet_count == 0`, and non-overlapping planets.
+pub fn PlanetaryParams.new(
+    module_mm: f64, sun_teeth: u64, planet_teeth: u64, planet_count: u64 = 3,
+    pressure_angle_deg: f64 = 20.0, face_width_mm: f64 = 10.0,
+    sun_bore_mm: f64 = 0.0, planet_bore_mm: f64 = 0.0, backlash_mm: f64 = 0.0,
+) -> Result<PlanetaryParams, common.SpecError> {
+    match common.require_positive("module", module_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    if sun_teeth < 6 || planet_teeth < 6 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("sun and planet teeth must both be >= 6")
+        }
+    }
+    if planet_count < 1 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("planet count must be >= 1")
+        }
+    }
+    let ring_teeth = sun_teeth + 2 * planet_teeth
+    if (sun_teeth + ring_teeth) % planet_count != 0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "tooth counts cannot be equally spaced: (sun + ring) must be divisible by the planet count",
+            )
+        }
+    }
+    if planet_count > 1 {
+        let center = module_mm * (sun_teeth + planet_teeth).to_f64() / 2.0
+        let adjacent = 2.0 * center *
+            std.f64.sin(std.f64.PI / planet_count.to_f64())
+        let planet_tip_diameter = module_mm * (planet_teeth.to_f64() + 2.0)
+        if adjacent <= planet_tip_diameter {
+            return Result.Err {
+                error: common.SpecError.InvalidParameter(
+                    "planets overlap: adjacent center distance ${geom.fmt_num(adjacent)} mm is not greater than the planet tip diameter ${geom.fmt_num(planet_tip_diameter)} mm; use fewer planets or a smaller planet tooth count",
+                )
+            }
+        }
+    }
+    match SpurGearParams.new(
+        module_mm, sun_teeth, pressure_angle_deg, face_width_mm, sun_bore_mm, backlash_mm,
+    ) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    match SpurGearParams.new(
+        module_mm, planet_teeth, pressure_angle_deg, face_width_mm, planet_bore_mm, backlash_mm,
+    ) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    Result.Ok {
+        value: PlanetaryParams {
+            module_mm
+            sun_teeth
+            planet_teeth
+            ring_teeth
+            planet_count
+            pressure_angle_deg
+            face_width_mm
+            sun_bore_mm
+            planet_bore_mm
+            backlash_mm
+        }
+    }
+}
+
+/// Sun/planet center distance `m (z_sun + z_planet) / 2`.
+pub fn PlanetaryParams.center_distance(p: PlanetaryParams) -> f64 {
+    p.module_mm * (p.sun_teeth + p.planet_teeth).to_f64() / 2.0
+}
+
+/// Compact set designation `m<module>-s<sun>-p<planet>-r<ring>-<count>`.
+pub fn PlanetaryParams.designation(p: PlanetaryParams) -> str {
+    "m${geom.fmt_num(p.module_mm)}-s${p.sun_teeth}-p${p.planet_teeth}-r${p.ring_teeth}-${p.planet_count}"
+}
+
+/// Circumferential backlash used for the internal ring mesh. A per-gear backlash of
+/// `0.05 * module` is applied by default so a low-tooth-count planet clears the ring tip
+/// through a full rotation cycle; a caller-supplied positive backlash overrides it.
+pub fn PlanetaryParams.internal_mesh_backlash(p: PlanetaryParams) -> f64 {
+    if p.backlash_mm > 0.0 {
+        p.backlash_mm
+    } else {
+        0.05 * p.module_mm
+    }
+}
+
+/// Build a straight-spur planetary set: sun, planets, and an exact internal involute ring
+/// gear. The ring uses `internal_ring_gear_exact`, whose tooth thickness follows the
+/// internal involute relation, so the planet tooth space is conjugate through a rotation
+/// cycle. The layout is geometric (a static pose, not a solved kinematic train).
+pub fn planetary_gear_set(
+    p: PlanetaryParams, detail: cad.DetailLevel = cad.DetailLevel.Detailed,
+    smooth: bool = false,
+) -> Result<assemblies.Assembly, common.SpecError> {
+    let backlash = p.internal_mesh_backlash()
+    let outline_involute_points = if smooth { SMOOTH_INVOLUTE_POINTS } else { 12 }
+    let outline_arc_points = if smooth { SMOOTH_ARC_POINTS } else { 8 }
+    let sun = match SpurGearParams.new(
+        p.module_mm, p.sun_teeth, p.pressure_angle_deg, p.face_width_mm, p.sun_bore_mm,
+        backlash, outline_involute_points, outline_arc_points,
+    ) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let planet = match SpurGearParams.new(
+        p.module_mm, p.planet_teeth, p.pressure_angle_deg, p.face_width_mm, p.planet_bore_mm,
+        backlash, outline_involute_points, outline_arc_points,
+    ) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let sun_component = match spur_gear(sun, detail, geom.Rgb.orange(), smooth) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let planet_component = match spur_gear(planet, detail, geom.Rgb.orange(), smooth) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let ring = match internal_ring_gear_exact(
+        p.module_mm, p.ring_teeth, p.face_width_mm, p.pressure_angle_deg, 5.0, backlash,
+        1.0, 1.25, outline_involute_points, outline_arc_points, detail, smooth,
+    ) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let center = p.center_distance()
+    let name = "planetary-${p.designation()}"
+    let sun_pitch_deg = 360.0 / p.sun_teeth.to_f64()
+    let assembly = assemblies.Assembly.new(
+        name, "Straight-spur planetary set with an exact internal involute ring gear. Static layout; no kinematics.", "",
+    ).add(sun_component, geom.Transform.identity(), "sun")
+    for j in 0..p.planet_count {
+        let theta = 360.0 * j.to_f64() / p.planet_count.to_f64()
+        let rad = geom.deg_to_rad(theta)
+        let x = center * std.f64.cos(rad)
+        let y = center * std.f64.sin(rad)
+        let sun_offset_deg = theta -
+            std.f64.round(theta / sun_pitch_deg) * sun_pitch_deg
+        let phase = theta + 180.0 + 180.0 / p.planet_teeth.to_f64() +
+            sun_offset_deg * p.sun_teeth.to_f64() / p.planet_teeth.to_f64()
+        let placement = geom.Transform.from_euler_deg(0.0, 0.0, phase)
+            .with_translation(x, y, 0.0)
+        assembly = assembly.add(
+            planet_component.clone(), placement, "planet-${j + 1}",
+        )
+    }
+    let ring_phase = if p.planet_teeth % 2 == 1 {
+        180.0 / p.ring_teeth.to_f64()
+    } else {
+        0.0
+    }
+    let ring_placement = geom.Transform.from_euler_deg(0.0, 0.0, ring_phase)
+    assembly = assembly.add(ring, ring_placement, "ring")
+    Result.Ok { value: assembly }
+}

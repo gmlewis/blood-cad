@@ -1,0 +1,15 @@
+/// `assemblies`: ordered lists of placed `step_common.Component` instances with
+/// stable instance names, flattened or AP242 STEP export, aggregated feature records,
+/// connector sidecars, and part schedules.
+Package {
+    name: "assemblies"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "geom" }
+        Dep { name: "brep", allow_ffi: true }
+        Dep { name: "common" }
+        Dep { name: "step_common", allow_ffi: true }
+        Dep { name: "kernel", allow_ffi: true }
+    ]
+    caps: []
+}

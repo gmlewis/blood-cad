@@ -1,0 +1,187 @@
+namespace cycloidal
+
+fn cyc_orient(a: geom.Vec2, b: geom.Vec2, c: geom.Vec2) -> f64 {
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}
+
+fn cyc_seg_intersect(
+    a: geom.Vec2, b: geom.Vec2, c: geom.Vec2, d: geom.Vec2,
+) -> bool {
+    let o1 = cyc_orient(a, b, c)
+    let o2 = cyc_orient(a, b, d)
+    let o3 = cyc_orient(c, d, a)
+    let o4 = cyc_orient(c, d, b)
+    o1 * o2 < -1.0e-12 && o3 * o4 < -1.0e-12
+}
+
+test "cycloidal params validation rejects invalid and cusping configs" {
+    assert CycloidalParams.new(2).is_err()
+    assert CycloidalParams.new(11, 42.0, 3.0, 1.5, 0).is_err()
+    assert CycloidalParams.new(11, 42.0, 3.0, 1.5, 4).is_err()
+    // Excessive eccentricity causes cusping: e * (N + 1) / R >= 0.85.
+    assert CycloidalParams.new(11, 42.0, 3.0, 3.2).is_err()
+    // Default config is valid.
+    assert CycloidalParams.new().is_ok()
+}
+
+test "dual and triple cycloidal disks cancel radial center-of-mass unbalance" {
+    let counts = [2u64, 3u64]
+    let degs: Vec<f64> = [0.0, 23.0, 90.0, 147.0, 270.0, 315.0]
+    for ci in 0..counts.len() {
+        let params = match CycloidalParams.new(11, 42.0, 3.0, 1.5, counts[ci]) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let layout = cycloidal_layout(params)
+        for di in 0..degs.len() {
+            let kin = cycloidal_kinematics(layout, degs[di])
+            let sx = 0.0
+            let sy = 0.0
+            for d in 0..kin.disks.len() {
+                sx += kin.disks[d].center_x_mm
+                sy += kin.disks[d].center_y_mm
+            }
+            assert std.f64.abs(sx) < 1.0e-9
+            assert std.f64.abs(sy) < 1.0e-9
+        }
+    }
+}
+
+test "cycloidal disk outline is simple (non-self-intersecting) and signed CCW" {
+    let params = match CycloidalParams.new() {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            return
+        }
+    }
+    let pts = cycloidal_disk_outline(params)
+    let n = pts.len()
+    assert n == 11 * 16
+    let area2 = 0.0
+    for i in 0..n {
+        let a = pts[i]
+        let b = pts[(i + 1) % n]
+        area2 = area2 + (a.x * b.y - b.x * a.y)
+    }
+    assert area2 > 0.0
+    for i in 0..n {
+        let a = pts[i]
+        let b = pts[(i + 1) % n]
+        for j in (i + 2)..n {
+            if i == 0 && j == n - 1 {
+                continue
+            }
+            let c = pts[j]
+            let d = pts[(j + 1) % n]
+            assert !cyc_seg_intersect(a, b, c, d)
+        }
+    }
+}
+
+test "full-360 kinematic clearance: ring pins clear disks and output pins stay in holes" {
+    let params = match CycloidalParams.new(11, 42.0, 3.0, 1.5, 2) {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            return
+        }
+    }
+    let layout = cycloidal_layout(params)
+    assert layout.ring_pin_count == 12
+    assert layout.signed_reduction == -11.0
+    let disk_outlines: Vec<Vec<geom.Vec2>> = []
+    for i in 0..layout.disk_phase_rad.len() {
+        let phase = layout.disk_phase_rad[i]
+        disk_outlines.push(cycloidal_disk_outline(
+            params, -phase / params.num_lobes.to_f64(),
+        ))
+    }
+    for step in 0..24u64 {
+        let deg = step.to_f64() * 15.0
+        let kin = cycloidal_kinematics(layout, deg)
+        let c_out = std.f64.cos(kin.output_rad)
+        let s_out = std.f64.sin(kin.output_rad)
+        for d in 0..params.num_disks {
+            let pose = kin.disks[d]
+            let c_d = std.f64.cos(pose.rotation_rad)
+            let s_d = std.f64.sin(pose.rotation_rad)
+            // 1. Every outer ring pin must clear every disk outline vertex.
+            for pi in 0..layout.ring_pins.len() {
+                let pin = layout.ring_pins[pi]
+                let min_dist = 1.0e9
+                let outline = disk_outlines[d]
+                for k in 0..outline.len() {
+                    let pt = outline[k]
+                    let wx = pose.center_x_mm + pt.x * c_d - pt.y * s_d
+                    let wy = pose.center_y_mm + pt.x * s_d + pt.y * c_d
+                    let dx = wx - pin.0
+                    let dy = wy - pin.1
+                    let dist = std.f64.sqrt(dx * dx + dy * dy)
+                    if dist < min_dist {
+                        min_dist = dist
+                    }
+                }
+                assert min_dist >= params.ring_pin_radius_mm + params.tolerance_mm - 0.04
+            }
+            // 2. Every output pin must stay inside its disk hole.
+            for j in 0..layout.output_pins.len() {
+                let op = layout.output_pins[j]
+                let px = op.0 * c_out - op.1 * s_out
+                let py = op.0 * s_out + op.1 * c_out
+                let hx = pose.center_x_mm + op.0 * c_d - op.1 * s_d
+                let hy = pose.center_y_mm + op.0 * s_d + op.1 * c_d
+                let dist = std.f64.sqrt((px - hx) * (px - hx) + (py - hy) * (py - hy))
+                assert std.f64.abs(dist - params.eccentricity_mm) < 1.0e-9
+                let clearance = layout.output_hole_radius_mm - dist - params.output_pin_radius_mm
+                assert std.f64.abs(clearance - params.tolerance_mm) < 1.0e-9
+            }
+        }
+    }
+}
+
+test "cycloidal_gearbox builds valid STEP component with expected layers and connectors" {
+    provide { kernel.Solidcore } {
+        let params = match CycloidalParams.new() {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let comp = match cycloidal_gearbox(params) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let names: Vec<str> = []
+        let connectors = comp.connectors()
+        for i in 0..connectors.len() {
+            names.push(connectors[i].name.clone())
+        }
+        assert names.contains("ring-outer-seat")
+        assert names.contains("ring-face-a")
+        assert names.contains("ring-face-b")
+        assert names.contains("input-bore")
+        assert names.contains("output-face")
+        let layer_names: Vec<str> = []
+        let layers = comp.layers()
+        for i in 0..layers.len() {
+            layer_names.push(layers[i].name.clone())
+        }
+        assert layer_names.contains("cycloidal-n11-d2-r42/ring")
+        assert layer_names.contains("cycloidal-n11-d2-r42/disk-1")
+        assert layer_names.contains("cycloidal-n11-d2-r42/disk-2")
+        assert layer_names.contains("cycloidal-n11-d2-r42/eccentric-cam-1")
+        assert layer_names.contains("cycloidal-n11-d2-r42/ring-pin-1")
+        assert layer_names.contains("cycloidal-n11-d2-r42/output-pin-1")
+        let step_text = comp.to_step(false)?
+        assert step_text.contains("ISO-10303-21;")
+        assert step_text.contains("ADVANCED_BREP_SHAPE_REPRESENTATION")
+    }
+}

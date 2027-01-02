@@ -1,0 +1,406 @@
+namespace stepped
+
+/// Input parameters for a stepped (compound) planetary stage. Each orbiting planet is a
+/// rigid two-tier gear: tier 1 (`planet_sun_teeth`) meshes with the central sun at
+/// `z = 0 .. tier1_length_mm`; tier 2 (`planet_ring_teeth`) meshes with the fixed outer ring
+/// (`ring_teeth = sun_teeth + planet_sun_teeth + planet_ring_teeth`) at
+/// `z = tier1_length_mm + tier_gap_mm .. total_length_mm`.
+/// Exact reduction ratio (fixed ring, carrier output):
+/// `R = 1 + (ring_teeth * planet_sun_teeth) / (sun_teeth * planet_ring_teeth)`.
+@derive(Copy, Show)
+pub struct SteppedPlanetaryParams {
+    pub module_mm: f64
+    pub sun_teeth: u64
+    pub planet_sun_teeth: u64
+    pub planet_ring_teeth: u64
+    pub planet_count: u64
+    pub tier1_length_mm: f64
+    pub tier2_length_mm: f64
+    pub tier_gap_mm: f64
+    pub pressure_angle_deg: f64
+    pub num_elbows: i64
+    pub helix_angle_deg: f64
+    pub sun_bore_radius_mm: f64
+    pub planet_bore_radius_mm: f64
+    pub outer_wall_mm: f64
+    pub tolerance_mm: f64
+}
+
+/// Validate stepped planetary stage parameters.
+pub fn SteppedPlanetaryParams.new(
+    module_mm: f64 = 1.5, sun_teeth: u64 = 12, planet_sun_teeth: u64 = 24,
+    planet_ring_teeth: u64 = 10, planet_count: u64 = 3,
+    tier1_length_mm: f64 = 8.0, tier2_length_mm: f64 = 8.0, tier_gap_mm: f64 = 1.0,
+    pressure_angle_deg: f64 = 20.0, num_elbows: i64 = 0, helix_angle_deg: f64 = 30.0,
+    sun_bore_radius_mm: f64 = 4.1, planet_bore_radius_mm: f64 = 3.5,
+    outer_wall_mm: f64 = 6.0,
+    tolerance_mm: f64 = common.DEFAULT_GEAR_TOLERANCE_MM,
+) -> Result<SteppedPlanetaryParams, common.SpecError> {
+    if module_mm <= 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("module_mm must be positive")
+        }
+    }
+    if num_elbows < 0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("num_elbows must be >= 0")
+        }
+    }
+    if sun_teeth < 8 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("sun_teeth must be >= 8")
+        }
+    }
+    if planet_sun_teeth < 10 || planet_ring_teeth < 8 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "planet_sun_teeth must be >= 10 and planet_ring_teeth must be >= 8",
+            )
+        }
+    }
+    if planet_count < 2 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("planet_count must be >= 2")
+        }
+    }
+    if tier1_length_mm <= 0.0 || tier2_length_mm <= 0.0 || tier_gap_mm < 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("tier lengths must be positive and gap >= 0")
+        }
+    }
+    if outer_wall_mm <= 0.0 || tolerance_mm < 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "outer_wall_mm must be > 0 and tolerance >= 0",
+            )
+        }
+    }
+    let sun_root = module_mm * (sun_teeth.to_f64() / 2.0 - 1.25)
+    if sun_bore_radius_mm <= 0.0 || sun_bore_radius_mm >= sun_root - 1.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "sun_bore_radius_mm does not fit inside sun root",
+            )
+        }
+    }
+    let min_planet_teeth = if planet_sun_teeth < planet_ring_teeth {
+        planet_sun_teeth
+    } else {
+        planet_ring_teeth
+    }
+    let planet_min_root = module_mm * (min_planet_teeth.to_f64() / 2.0 - 1.25)
+    if planet_bore_radius_mm <= 0.0 || planet_bore_radius_mm >= planet_min_root - 1.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "planet_bore_radius_mm does not fit inside smaller planet tier root",
+            )
+        }
+    }
+    // Adjacent large planets must not collide on the carrier circle.
+    let center_dist = module_mm * (sun_teeth + planet_sun_teeth).to_f64() / 2.0
+    let p1_outer = module_mm * (planet_sun_teeth.to_f64() / 2.0 + 1.0)
+    let chord = 2.0 * center_dist * std.f64.sin(std.f64.PI / planet_count.to_f64())
+    if 2.0 * p1_outer >= chord - 0.5 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "adjacent tier-1 planets collide (2 * outer = ${2.0 * p1_outer} mm, chord = ${chord} mm); reduce planet_count or planet_sun_teeth",
+            )
+        }
+    }
+    // Assembly condition for equally spaced planets around one fixed ring.
+    let ring_teeth = sun_teeth + planet_sun_teeth + planet_ring_teeth
+    let assembly_sum = sun_teeth * planet_ring_teeth + ring_teeth * planet_sun_teeth
+    if assembly_sum % (planet_count * planet_sun_teeth) != 0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "tooth counts (${sun_teeth}/${planet_sun_teeth}/${planet_ring_teeth}/${ring_teeth}) cannot be assembled with ${planet_count} equally spaced planets: ${assembly_sum} is not divisible by ${planet_count} * ${planet_sun_teeth}",
+            )
+        }
+    }
+    Result.Ok {
+        value: SteppedPlanetaryParams {
+            module_mm
+            sun_teeth
+            planet_sun_teeth
+            planet_ring_teeth
+            planet_count
+            tier1_length_mm
+            tier2_length_mm
+            tier_gap_mm
+            pressure_angle_deg
+            num_elbows
+            helix_angle_deg
+            sun_bore_radius_mm
+            planet_bore_radius_mm
+            outer_wall_mm
+            tolerance_mm
+        }
+    }
+}
+
+/// Flank backlash (mm) used for the small planet tier / fixed ring mesh. The ring tooth tip
+/// reaches below the base circle of a low-tooth-count planet, where the planet flank is
+/// radial; the clearance needed falls as the planet gains teeth and is zero from 20 teeth up.
+pub fn stepped_ring_mesh_backlash_mm(params: SteppedPlanetaryParams) -> f64 {
+    let linear = 0.008 * params.module_mm * (20.0 - params.planet_ring_teeth.to_f64())
+    let extra = if params.planet_ring_teeth < 10 {
+        0.03 * params.module_mm * (10.0 - params.planet_ring_teeth.to_f64())
+    } else {
+        0.0
+    }
+    let floor = linear + extra
+    if floor > params.tolerance_mm { floor } else { params.tolerance_mm }
+}
+
+/// Flank backlash (mm) used for the sun / large planet tier mesh: `max(tolerance,
+/// 0.03 * module)` for a sun with fewer than 14 teeth, the requested tolerance otherwise.
+pub fn stepped_sun_mesh_backlash_mm(params: SteppedPlanetaryParams) -> f64 {
+    let floor = 0.03 * params.module_mm
+    if params.sun_teeth < 14 && floor > params.tolerance_mm {
+        floor
+    } else {
+        params.tolerance_mm
+    }
+}
+
+/// Derived geometry and kinematics for a stepped planetary stage.
+pub struct SteppedPlanetaryLayout {
+    pub params: SteppedPlanetaryParams
+    pub ring_teeth: u64
+    pub signed_reduction: f64
+    pub center_distance_mm: f64
+    pub planet_sun_outer_radius_mm: f64
+    pub planet_ring_outer_radius_mm: f64
+    pub ring_root_radius_mm: f64
+    pub casing_inner_envelope_mm: f64
+    pub ring_outer_radius_mm: f64
+    pub total_length_mm: f64
+    pub planets: Vec<(f64, f64)>
+}
+
+/// Rotation (radians) to apply to planet `index` so it meshes with the sun (and, by the
+/// assembly condition, with the ring).
+fn stepped_planet_phase(
+    sun_teeth: u64, planet_sun_teeth: u64, index: u64, planet_count: u64,
+) -> f64 {
+    let orbit = 2.0 * std.f64.PI * index.to_f64() / planet_count.to_f64()
+    orbit * (1.0 + sun_teeth.to_f64() / planet_sun_teeth.to_f64()) +
+        std.f64.PI + std.f64.PI / planet_sun_teeth.to_f64()
+}
+
+/// Ring rotation (radians) for the straight (`gears` outline) build.
+fn stepped_ring_phase_straight(
+    planet_sun_teeth: u64, planet_ring_teeth: u64, ring_teeth: u64,
+) -> f64 {
+    let phi0 = std.f64.PI + std.f64.PI / planet_sun_teeth.to_f64()
+    let zp2_pitch = 2.0 * std.f64.PI / planet_ring_teeth.to_f64()
+    let ring_pitch = 2.0 * std.f64.PI / ring_teeth.to_f64()
+    let frac = phi0 / zp2_pitch - std.f64.floor(phi0 / zp2_pitch)
+    ring_pitch * (frac + 0.5)
+}
+
+/// Ring rotation (radians) for the herringbone build.
+fn stepped_ring_phase_herringbone(
+    planet_sun_teeth: u64, planet_ring_teeth: u64, ring_teeth: u64,
+) -> f64 {
+    let phi0 = std.f64.PI + std.f64.PI / planet_sun_teeth.to_f64()
+    let zp2_pitch = 2.0 * std.f64.PI / planet_ring_teeth.to_f64()
+    let ring_pitch = 2.0 * std.f64.PI / ring_teeth.to_f64()
+    let frac = phi0 / zp2_pitch - std.f64.floor(phi0 / zp2_pitch)
+    ring_pitch * frac
+}
+
+/// Compute the derived layout of a stepped planetary stage.
+pub fn stepped_planetary_layout(
+    params: SteppedPlanetaryParams,
+) -> SteppedPlanetaryLayout {
+    let m = params.module_mm
+    let ring_teeth = params.sun_teeth + params.planet_sun_teeth + params.planet_ring_teeth
+    let signed_reduction = 1.0 + ring_teeth.to_f64() * params.planet_sun_teeth.to_f64() /
+        (params.sun_teeth.to_f64() * params.planet_ring_teeth.to_f64())
+    let center_distance_mm = m * (params.sun_teeth + params.planet_sun_teeth).to_f64() / 2.0
+    let planet_sun_outer_radius_mm = m * (params.planet_sun_teeth.to_f64() / 2.0 + 1.0)
+    let planet_ring_outer_radius_mm = m * (params.planet_ring_teeth.to_f64() / 2.0 + 1.0)
+    let ring_root_radius_mm = m * (ring_teeth.to_f64() / 2.0 + 1.25)
+    let tier1_sweep = center_distance_mm + planet_sun_outer_radius_mm + 1.0
+    let casing_inner_envelope_mm = if tier1_sweep > ring_root_radius_mm {
+        tier1_sweep
+    } else {
+        ring_root_radius_mm
+    }
+    let ring_outer_radius_mm = casing_inner_envelope_mm + params.outer_wall_mm
+    let total_length_mm = params.tier1_length_mm + params.tier_gap_mm + params.tier2_length_mm
+    let planets: Vec<(f64, f64)> = []
+    for i in 0..params.planet_count {
+        let a = 2.0 * std.f64.PI * i.to_f64() / params.planet_count.to_f64()
+        planets.push((center_distance_mm * std.f64.cos(a), center_distance_mm * std.f64.sin(a)))
+    }
+    SteppedPlanetaryLayout {
+        params
+        ring_teeth
+        signed_reduction
+        center_distance_mm
+        planet_sun_outer_radius_mm
+        planet_ring_outer_radius_mm
+        ring_root_radius_mm
+        casing_inner_envelope_mm
+        ring_outer_radius_mm
+        total_length_mm
+        planets
+    }
+}
+
+fn stepped_connector(
+    move name: str, placement: geom.Transform, axis: geom.Vec3, kind: common.MateKind,
+    gender: common.MateGender, diameter_mm: f64, depth_mm: f64, move description: str,
+) -> common.MateConnector {
+    common.MateConnector.new(name)
+        .with_placement(placement)
+        .with_axis(axis)
+        .with_kind(kind)
+        .with_gender(gender)
+        .with_diameter(diameter_mm)
+        .with_depth(depth_mm)
+        .with_description(description)
+}
+
+/// Build a complete parametric stepped (compound) planetary gearbox stage as a
+/// `step_common.Component` along `+Z` (or `+Y` when `y_up = true`). When `num_elbows > 0`
+/// every gear is a true-helix herringbone gear; otherwise exact straight extrusions are
+/// emitted.
+pub fn stepped_planetary_gearbox(
+    params: SteppedPlanetaryParams, y_up: bool = false,
+) -> Result<step_common.Component, common.SpecError> {
+    if params.num_elbows > 0 {
+        return stepped_planetary_gearbox_herringbone(params, y_up)
+    }
+    let layout = stepped_planetary_layout(params)
+    let name = "stepped-planetary-m${geom.fmt_num(params.module_mm)}-z${params.sun_teeth}-${params.planet_sun_teeth}-${params.planet_ring_teeth}"
+    let features = step_common.FeatureRecord.new(
+        [
+            "sun-gear", "stepped-two-tier-planets", "fixed-tier2-ring-gear",
+            "exact-involute-extrusions",
+        ],
+        [
+            step_common.Approximation.new(
+                "involute-flanks", step_common.ApproximationKind.PolylineArc, 0.0,
+                "smooth involute arc runs",
+            ),
+        ],
+        [],
+    )
+    let comp = step_common.Component.new(
+        name,
+        step_common.Metadata.new(
+            "Stepped planetary ${geom.fmt_num(layout.signed_reduction)}:1 (m=${geom.fmt_num(params.module_mm)}, Zs=${params.sun_teeth}, Zp1=${params.planet_sun_teeth}, Zp2=${params.planet_ring_teeth}, Zr=${layout.ring_teeth})",
+            "",
+            "stepped planetary gearbox",
+            "m${geom.fmt_num(params.module_mm)}-${params.sun_teeth}t-${params.planet_count}p",
+            Option.Some(layout.total_length_mm),
+            Option.None,
+            "Parametric compound stepped planetary gearbox.",
+        ),
+        "Backdrivable high-ratio stepped (compound) planetary stage: sun meshes with large planet tier, small planet tier meshes with fixed outer ring.",
+        Option.Some(features),
+    )
+    // 1. Sun gear (z = 0 .. tier1_length).
+    let sun_backlash = stepped_sun_mesh_backlash_mm(params)
+    let sun_outline = gears.external_involute_outline(
+        params.module_mm, params.sun_teeth, params.pressure_angle_deg, sun_backlash,
+    )
+    let sun_shape = brep.ExtrudedArcProfile.new(
+        gears.arc_outline_runs(sun_outline), params.tier1_length_mm, Option.None,
+        [gears.arc_circle_segments(2.0 * params.sun_bore_radius_mm)],
+    ).as_shape()
+    comp = comp.add_layer(sun_shape, "sun", geom.Rgb.orange(), geom.Transform.identity())
+    // 2. Stepped planets (tier 1 + spacer + tier 2).
+    let p1_outline = gears.external_involute_outline(
+        params.module_mm, params.planet_sun_teeth, params.pressure_angle_deg, sun_backlash,
+    )
+    let ring_backlash = stepped_ring_mesh_backlash_mm(params)
+    let p2_outline = gears.external_involute_outline(
+        params.module_mm, params.planet_ring_teeth, params.pressure_angle_deg, ring_backlash,
+    )
+    let p1_shape = brep.ExtrudedArcProfile.new(
+        gears.arc_outline_runs(p1_outline), params.tier1_length_mm, Option.None,
+        [gears.arc_circle_segments(2.0 * params.planet_bore_radius_mm)],
+    ).as_shape()
+    let p2_shape = brep.ExtrudedArcProfile.new(
+        gears.arc_outline_runs(p2_outline), params.tier2_length_mm, Option.None,
+        [gears.arc_circle_segments(2.0 * params.planet_bore_radius_mm)],
+    ).as_shape()
+    let tier2_z = params.tier1_length_mm + params.tier_gap_mm
+    for i in 0..layout.planets.len() {
+        let (px, py) = layout.planets[i]
+        let rz = geom.rad_to_deg(stepped_planet_phase(
+            params.sun_teeth, params.planet_sun_teeth, i, params.planet_count,
+        ))
+        comp = comp.add_layer(
+            p1_shape.clone(), "planet-${i + 1}-tier1", geom.Rgb.blue(),
+            geom.Transform.from_euler_deg(0.0, 0.0, rz).with_translation(px, py, 0.0),
+        )
+        comp = comp.add_layer(
+            p2_shape.clone(), "planet-${i + 1}-tier2", geom.Rgb.new(0.25, 0.55, 0.95),
+            geom.Transform.from_euler_deg(0.0, 0.0, rz).with_translation(px, py, tier2_z),
+        )
+    }
+    // 3. Fixed tier-2 internal ring gear (z = tier2_z .. total_length).
+    let ring_inner = match gears.internal_involute_ring_profile(
+        params.module_mm, layout.ring_teeth, params.pressure_angle_deg, ring_backlash,
+    ) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let ring_shape = brep.ExtrudedArcProfile.new(
+        gears.arc_circle_segments(2.0 * layout.ring_outer_radius_mm), params.tier2_length_mm,
+        Option.None, [gears.arc_outline_runs(ring_inner)],
+    ).as_shape()
+    let ring_phase_deg = geom.rad_to_deg(stepped_ring_phase_straight(
+        params.planet_sun_teeth, params.planet_ring_teeth, layout.ring_teeth,
+    ))
+    comp = comp.add_layer(
+        ring_shape, "ring", geom.Rgb.gray(),
+        geom.Transform.from_euler_deg(0.0, 0.0, ring_phase_deg)
+            .with_translation(0.0, 0.0, tier2_z),
+    )
+    // Tier-1 smooth housing sleeve (z = 0 .. tier2_z).
+    let sleeve_shape = brep.ExtrudedArcProfile.new(
+        gears.arc_circle_segments(2.0 * layout.ring_outer_radius_mm), tier2_z, Option.None,
+        [gears.arc_circle_segments(2.0 * layout.casing_inner_envelope_mm)],
+    ).as_shape()
+    comp = comp.add_layer(
+        sleeve_shape, "ring-sleeve", geom.Rgb.gray(), geom.Transform.identity(),
+    )
+    comp = comp
+        .with_connector_unchecked(stepped_connector(
+            "ring-outer-seat", geom.Transform.identity(), geom.Vec3.unit_z(),
+            common.MateKind.CylindricalShaft, common.MateGender.Male,
+            2.0 * layout.ring_outer_radius_mm, layout.total_length_mm,
+            "outer ring cylindrical seat",
+        ))
+        .with_connector_unchecked(stepped_connector(
+            "input-bore", geom.Transform.identity(), geom.Vec3.unit_z(),
+            common.MateKind.CylindricalBore, common.MateGender.Female,
+            2.0 * params.sun_bore_radius_mm, params.tier1_length_mm,
+            "sun input shaft bore",
+        ))
+        .with_connector_unchecked(stepped_connector(
+            "output-face", geom.Transform.from_translation(0.0, 0.0, layout.total_length_mm),
+            geom.Vec3.unit_z(), common.MateKind.PlaneFace, common.MateGender.Neutral,
+            2.0 * layout.center_distance_mm, 0.0, "carrier output plane",
+        ))
+    for i in 0..layout.planets.len() {
+        let (px, py) = layout.planets[i]
+        comp = comp.with_connector_unchecked(stepped_connector(
+            "planet-${i + 1}-bore",
+            geom.Transform.from_translation(px, py, layout.total_length_mm),
+            geom.Vec3.unit_z(), common.MateKind.CylindricalBore, common.MateGender.Female,
+            2.0 * params.planet_bore_radius_mm, params.tier2_length_mm,
+            "upper planet carrier bore; enter from the output face",
+        ))
+    }
+    if y_up {
+        comp = comp.rotate_x(-90.0)
+    }
+    Result.Ok { value: comp }
+}

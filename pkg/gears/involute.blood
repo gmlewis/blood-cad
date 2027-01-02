@@ -1,0 +1,345 @@
+namespace gears
+
+/// Dimensional description of an external involute gear at one module and tooth count.
+@derive(Copy, Show)
+pub struct InvoluteGearGeometry {
+    pub module_mm: f64
+    pub teeth: u64
+    pub pressure_angle_deg: f64
+    pub pitch_radius_mm: f64
+    pub base_radius_mm: f64
+    pub root_radius_mm: f64
+    pub outer_radius_mm: f64
+}
+
+/// Standard radii of an external involute gear: pitch = module * teeth / 2,
+/// base = pitch * cos(pressure angle), root = pitch - 1.25 * module,
+/// outer = pitch + module.
+pub fn involute_gear_geometry(
+    module_mm: f64, teeth: u64, pressure_angle_deg: f64,
+) -> InvoluteGearGeometry {
+    let pitch = module_mm * teeth.to_f64() / 2.0
+    let pa = geom.deg_to_rad(pressure_angle_deg)
+    InvoluteGearGeometry {
+        module_mm
+        teeth
+        pressure_angle_deg
+        pitch_radius_mm: pitch
+        base_radius_mm: pitch * std.f64.cos(pa)
+        root_radius_mm: pitch - 1.25 * module_mm
+        outer_radius_mm: pitch + module_mm
+    }
+}
+
+/// Rotate `pt` counter-clockwise around the origin by `theta` radians.
+pub fn rotate_xy(pt: geom.Vec2, theta: f64) -> geom.Vec2 {
+    let c = std.f64.cos(theta)
+    let s = std.f64.sin(theta)
+    geom.Vec2 { x: c * pt.x - s * pt.y, y: s * pt.x + c * pt.y }
+}
+
+/// Point on the involute of a base circle of radius `radius` at roll angle `theta` radians.
+pub fn involute_xy(radius: f64, theta: f64) -> geom.Vec2 {
+    let c = std.f64.cos(theta)
+    let s = std.f64.sin(theta)
+    geom.Vec2 { x: radius * (c + theta * s), y: radius * (s - theta * c) }
+}
+
+/// Roll angle (radians) of the involute of a base circle of radius `radius` at distance
+/// `distance` from the axis: `sqrt((distance / radius)^2 - 1)`.
+pub fn involute_theta(radius: f64, distance: f64) -> f64 {
+    let x = distance / radius
+    std.f64.sqrt(x * x - 1.0)
+}
+
+/// Squared distance between two points.
+pub fn sq_dist(a: geom.Vec2, b: geom.Vec2) -> f64 {
+    let dx = a.x - b.x
+    let dy = a.y - b.y
+    dx * dx + dy * dy
+}
+
+/// Remove consecutive points closer than `eps2` (squared distance) and a duplicated seam
+/// point.
+pub fn clean_polygon(pts: Vec<geom.Vec2>, eps2: f64) -> Vec<geom.Vec2> {
+    let out: Vec<geom.Vec2> = []
+    for pt in pts {
+        let keep = out.len() == 0 || sq_dist(out[out.len() - 1], pt) > eps2
+        if keep {
+            out.push(pt)
+        }
+    }
+    let n = out.len()
+    let end = n
+    while end > 1 && sq_dist(out[0], out[end - 1]) <= eps2 {
+        end -= 1
+    }
+    if end == n {
+        return out
+    }
+    let trimmed: Vec<geom.Vec2> = []
+    for i in 0..end {
+        trimmed.push(out[i])
+    }
+    trimmed
+}
+
+/// Complete external involute gear boundary in the XY plane with one tooth centered on +X.
+/// `backlash_mm` is a per-gear tooth-thickness reduction at the pitch circle; it shifts each
+/// flank by `backlash_mm / 2`, so a mesh of two gears built with the same value has
+/// `2 * backlash_mm` of total circumferential clearance. `involute_points` controls points
+/// along each flank and `arc_points` the tip and root arcs.
+pub fn external_involute_outline(
+    module_mm: f64, teeth: u64, pressure_angle_deg: f64,
+    backlash_mm: f64 = 0.0, involute_points: u64 = 12, arc_points: u64 = 8,
+) -> Vec<geom.Vec2> {
+    let g = involute_gear_geometry(module_mm, teeth, pressure_angle_deg)
+    let n = teeth.to_f64()
+    let rb = g.base_radius_mm
+    let rp = g.pitch_radius_mm
+    let rr = g.root_radius_mm
+    let ra = g.outer_radius_mm
+    let inv_points = if involute_points < 2 { 2 } else { involute_points }
+    let arcs = if arc_points < 2 { 2 } else { arc_points }
+    let two_pi = 2.0 * std.f64.PI
+    let backlash_angle = backlash_mm / (2.0 * rp)
+    let pitch_point = involute_xy(rb, involute_theta(rb, rp))
+    let face_angle = std.f64.atan2(pitch_point.y, pitch_point.x)
+    let center_angle = std.f64.PI / (2.0 * n) + face_angle - backlash_angle
+    let start_angle = involute_theta(rb, if rr > rb { rr } else { rb })
+    let stop_angle = involute_theta(rb, ra)
+    let d_theta = (stop_angle - start_angle) / inv_points.to_f64()
+    // Sample one tooth flank, mirrored about the tooth centerline.
+    let inv: Vec<geom.Vec2> = []
+    if rr < rb {
+        inv.push(rotate_xy(geom.Vec2 { x: rr, y: 0.0 }, -center_angle))
+    }
+    let angle = start_angle
+    for _ in 0..(inv_points + 1) {
+        inv.push(rotate_xy(involute_xy(rb, angle), -center_angle))
+        angle = angle + d_theta
+    }
+    let num_facets = inv.len()
+    let arc_tip = inv[num_facets - 1]
+    let arc_tip_angle = std.f64.abs(std.f64.atan2(arc_tip.y, arc_tip.x))
+    for i in 1..arcs {
+        let phi = -arc_tip_angle + 2.0 * arc_tip_angle * i.to_f64() / arcs.to_f64()
+        inv.push(rotate_xy(geom.Vec2 { x: ra, y: 0.0 }, phi))
+    }
+    for i in 1..=num_facets {
+        let pt = inv[num_facets - i]
+        inv.push(geom.Vec2 { x: pt.x, y: -pt.y })
+    }
+    // Root-gap arc angle between teeth.
+    let first_angle = std.f64.atan2(inv[0].y, inv[0].x)
+    let last = inv[inv.len() - 1]
+    let last_angle = std.f64.atan2(last.y, last.x)
+    let involute_arc_angle = std.f64.abs(last_angle - first_angle)
+    let gap_arc_angle = two_pi / n - involute_arc_angle
+    let gap_delta = gap_arc_angle / arcs.to_f64()
+    let outline: Vec<geom.Vec2> = []
+    let num_inv = inv.len()
+    for i in 0..teeth {
+        let theta = -i.to_f64() * two_pi / n
+        for k in 0..num_inv {
+            outline.push(rotate_xy(inv[num_inv - 1 - k], theta))
+        }
+        let lower_root = rotate_xy(inv[0], theta)
+        for j in 1..arcs {
+            outline.push(rotate_xy(lower_root, -j.to_f64() * gap_delta))
+        }
+    }
+    clean_polygon(outline, 1.0e-16)
+}
+
+/// Polygon area of a generated outline.
+pub fn involute_outline_area(outline: Vec<geom.Vec2>) -> f64 {
+    sketch.polygon_area_2d(outline)
+}
+
+fn gear_radius(p: geom.Vec2) -> f64 {
+    std.f64.sqrt(p.x * p.x + p.y * p.y)
+}
+
+fn outline_indices_at_radius(pts: Vec<geom.Vec2>, radius: f64, tol: f64) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for i in 0..pts.len() {
+        if std.f64.abs(gear_radius(pts[i]) - radius) <= tol {
+            out.push(i.to_i64())
+        }
+    }
+    out
+}
+
+fn outline_indices_at_most_radius(pts: Vec<geom.Vec2>, radius: f64, tol: f64) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for i in 0..pts.len() {
+        if gear_radius(pts[i]) <= radius + tol {
+            out.push(i.to_i64())
+        }
+    }
+    out
+}
+
+fn keep_run_endpoints(pts: Vec<geom.Vec2>, threshold: f64, tol: f64) -> Vec<geom.Vec2> {
+    let n = pts.len()
+    let out: Vec<geom.Vec2> = []
+    for i in 0..n {
+        let on_run = gear_radius(pts[i]) <= threshold + tol
+        if on_run {
+            let prev = pts[(i + n - 1) % n]
+            let next = pts[(i + 1) % n]
+            let prev_on = gear_radius(prev) <= threshold + tol
+            let next_on = gear_radius(next) <= threshold + tol
+            if prev_on && next_on {
+                continue
+            }
+        }
+        out.push(pts[i])
+    }
+    out
+}
+
+fn keep_root_endpoints(
+    pts: Vec<geom.Vec2>, root_radius: f64, band: f64, tol: f64,
+) -> Vec<geom.Vec2> {
+    let any_above = false
+    for i in 0..pts.len() {
+        if gear_radius(pts[i]) > root_radius + band + tol {
+            any_above = true
+        }
+    }
+    if !any_above {
+        return pts.clone()
+    }
+    keep_run_endpoints(pts, root_radius + band, tol)
+}
+
+fn keep_tip_endpoints(pts: Vec<geom.Vec2>, tip_radius: f64, tol: f64) -> Vec<geom.Vec2> {
+    let n = pts.len()
+    let out: Vec<geom.Vec2> = []
+    for i in 0..n {
+        let on_run = std.f64.abs(gear_radius(pts[i]) - tip_radius) <= tol
+        if on_run {
+            let prev = pts[(i + n - 1) % n]
+            let next = pts[(i + 1) % n]
+            let prev_on = std.f64.abs(gear_radius(prev) - tip_radius) <= tol
+            let next_on = std.f64.abs(gear_radius(next) - tip_radius) <= tol
+            if prev_on && next_on {
+                continue
+            }
+        }
+        out.push(pts[i])
+    }
+    out
+}
+
+/// `external_involute_outline` with optional root fillets and tip chamfers applied to the
+/// true involute boundary. `root_fillet_radius_mm` rounds the re-entrant root corners
+/// (material is added at the root), and `tip_chamfer_mm` bevels the tip vertices (material
+/// is removed at the tip). A rejected operation is returned as a typed `SpecError`; the
+/// outline is never silently returned unmodified.
+pub fn external_involute_outline_ex(
+    module_mm: f64, teeth: u64, pressure_angle_deg: f64,
+    backlash_mm: f64 = 0.0, involute_points: u64 = 12, arc_points: u64 = 8,
+    root_fillet_radius_mm: f64 = 0.0, tip_chamfer_mm: f64 = 0.0, fillet_segments: u64 = 4,
+) -> Result<Vec<geom.Vec2>, common.SpecError> {
+    if !(root_fillet_radius_mm >= 0.0) || !(tip_chamfer_mm >= 0.0) ||
+        !common.is_finite(root_fillet_radius_mm) || !common.is_finite(tip_chamfer_mm) {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "gear root fillet radius and tip chamfer must be non-negative and finite",
+            )
+        }
+    }
+    let g = involute_gear_geometry(module_mm, teeth, pressure_angle_deg)
+    let tol = 1.0e-6 * (1.0 + g.outer_radius_mm)
+    let pts = external_involute_outline(
+        module_mm, teeth, pressure_angle_deg, backlash_mm, involute_points, arc_points,
+    )
+    // Apply the tip chamfer if requested.
+    if tip_chamfer_mm > 0.0 {
+        let tip_pts = keep_tip_endpoints(pts, g.outer_radius_mm, tol)
+        let indices = outline_indices_at_radius(tip_pts, g.outer_radius_mm, tol)
+        if indices.len() == 0 {
+            return Result.Err {
+                error: common.SpecError.InvalidParameter("gear tip chamfer found no tip vertices")
+            }
+        }
+        match sketch.Profile2D.chamfer_vertices(
+            tip_pts, tip_chamfer_mm, Option.None, sketch.VertexSelection.Indices { indices },
+        ) {
+            Result.Ok { value } => { pts = value }
+            Result.Err { error } => {
+                return Result.Err {
+                    error: common.SpecError.InvalidParameter(
+                        "gear tip chamfer rejected: ${error.message}",
+                    )
+                }
+            }
+        }
+    }
+    // Fillet the root vertices if requested.
+    if root_fillet_radius_mm > 0.0 {
+        let max_band = 0.5 * (g.outer_radius_mm - g.root_radius_mm)
+        let band = root_fillet_radius_mm
+        let result: Option<Vec<geom.Vec2>> = Option.None
+        let last_error = ""
+        while band <= max_band && result.is_none() {
+            let root_pts = keep_root_endpoints(pts, g.root_radius_mm, band, tol)
+            let indices = outline_indices_at_most_radius(
+                root_pts, g.root_radius_mm + band, tol,
+            )
+            if indices.len() > 0 {
+                match sketch.Profile2D.fillet_vertices(
+                    root_pts, root_fillet_radius_mm, fillet_segments,
+                    sketch.VertexSelection.Indices { indices },
+                ) {
+                    Result.Ok { value } => { result = Option.Some(value) }
+                    Result.Err { error } => { last_error = error.message }
+                }
+            }
+            band = band * 1.5
+        }
+        match result {
+            Option.Some(value) => { pts = value }
+            Option.None => {
+                return Result.Err {
+                    error: common.SpecError.InvalidParameter(
+                        "gear root fillet rejected: ${last_error}",
+                    )
+                }
+            }
+        }
+    }
+    Result.Ok { value: pts.clone() }
+}
+
+/// Chord deviation of a polyline fillet arc sampled with `segments` points.
+pub fn gear_outline_deviation_mm(radius_mm: f64, segments: u64) -> f64 {
+    step_common.chord_deviation(radius_mm, segments.to_i64())
+}
+
+/// Smallest distance from the origin to any outline vertex (the modeled root radius).
+pub fn gear_outline_min_radius(outline: Vec<geom.Vec2>) -> f64 {
+    let min_r = 1.0e300
+    for i in 0..outline.len() {
+        let r = gear_radius(outline[i])
+        if r < min_r {
+            min_r = r
+        }
+    }
+    min_r
+}
+
+/// Largest distance from the origin to any outline vertex (the modeled tip radius).
+pub fn gear_outline_max_radius(outline: Vec<geom.Vec2>) -> f64 {
+    let max_r = 0.0
+    for i in 0..outline.len() {
+        let r = gear_radius(outline[i])
+        if r > max_r {
+            max_r = r
+        }
+    }
+    max_r
+}

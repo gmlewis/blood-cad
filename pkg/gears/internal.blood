@@ -1,0 +1,388 @@
+namespace gears
+
+/// Dimensional description of an exact internal involute ring gear at one module and tooth
+/// count. Internal tooth tips point inward at `pitch - addendum * m`; roots reach outward at
+/// `pitch + dedendum * m`; tooth thickness grows outward: `psi(r) = psi_p + inv(a_r) - inv(a_p)`.
+@derive(Copy, Show)
+pub struct InternalRingGeometry {
+    pub module_mm: f64
+    pub teeth: u64
+    pub pressure_angle_deg: f64
+    pub pitch_radius_mm: f64
+    pub base_radius_mm: f64
+    pub tip_radius_mm: f64
+    pub root_radius_mm: f64
+    pub addendum_factor: f64
+    pub dedendum_factor: f64
+}
+
+/// Standard internal-gear radii: pitch = module * teeth / 2,
+/// base = pitch * cos(pressure angle), tip = pitch - addendum * module,
+/// root = pitch + dedendum * module.
+pub fn internal_ring_geometry(
+    module_mm: f64, teeth: u64, pressure_angle_deg: f64,
+    addendum_factor: f64 = 1.0, dedendum_factor: f64 = 1.25,
+) -> InternalRingGeometry {
+    let pitch = module_mm * teeth.to_f64() / 2.0
+    let pa = geom.deg_to_rad(pressure_angle_deg)
+    InternalRingGeometry {
+        module_mm
+        teeth
+        pressure_angle_deg
+        pitch_radius_mm: pitch
+        base_radius_mm: pitch * std.f64.cos(pa)
+        tip_radius_mm: pitch - addendum_factor * module_mm
+        root_radius_mm: pitch + dedendum_factor * module_mm
+        addendum_factor
+        dedendum_factor
+    }
+}
+
+/// `inv(a_r) = tan(a_r) - a_r` at radius `r`.
+fn internal_involute_angle(base_radius: f64, r: f64) -> f64 {
+    let t = involute_theta(base_radius, r)
+    t - std.f64.atan(t)
+}
+
+/// Half angular tooth thickness of an internal gear at radius `r`:
+/// `psi(r) = psi_p + inv(a_r) - inv(a_p)`.
+fn internal_ring_tooth_half_angle(
+    base_radius: f64, inv_pitch_angle: f64, psi_p: f64, r: f64,
+) -> f64 {
+    psi_p + internal_involute_angle(base_radius, r) - inv_pitch_angle
+}
+
+/// Exact internal involute bore boundary of a ring gear in the XY plane, with tooth 0
+/// centered on +X. The returned loop is the hole boundary (the ring material lies outside
+/// it) and is wound counter-clockwise. The ring tip radius must be outside the base circle
+/// (`r_a > r_b`); a smaller ring is rejected with a typed error.
+pub fn internal_involute_ring_profile(
+    module_mm: f64, teeth: u64, pressure_angle_deg: f64,
+    backlash_mm: f64 = 0.0, addendum_factor: f64 = 1.0, dedendum_factor: f64 = 1.25,
+    involute_points: u64 = 12, arc_points: u64 = 8,
+) -> Result<Vec<geom.Vec2>, common.SpecError> {
+    match common.require_positive("ring module", module_mm) {
+        Result.Ok { .. } => ()
+        Result.Err { error } => return Result.Err { error }
+    }
+    if teeth < 6 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("ring teeth must be >= 6")
+        }
+    }
+    match common.require_in_range("pressure angle", pressure_angle_deg, 10.0, 35.0) {
+        Result.Ok { .. } => ()
+        Result.Err { error } => return Result.Err { error }
+    }
+    match common.require_non_negative("ring backlash", backlash_mm) {
+        Result.Ok { .. } => ()
+        Result.Err { error } => return Result.Err { error }
+    }
+    match common.require_positive("ring addendum factor", addendum_factor) {
+        Result.Ok { .. } => ()
+        Result.Err { error } => return Result.Err { error }
+    }
+    match common.require_positive("ring dedendum factor", dedendum_factor) {
+        Result.Ok { .. } => ()
+        Result.Err { error } => return Result.Err { error }
+    }
+    let g = internal_ring_geometry(
+        module_mm, teeth, pressure_angle_deg, addendum_factor, dedendum_factor,
+    )
+    let rb = g.base_radius_mm
+    let rp = g.pitch_radius_mm
+    let ra = g.tip_radius_mm
+    let rf = g.root_radius_mm
+    if !(ra > rb + 1.0e-9) {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "ring tip radius r_p - addendum*m is at or below the base circle r_p*cos(pressure angle); reduce the addendum factor or increase the tooth count",
+            )
+        }
+    }
+    let n = teeth.to_f64()
+    let pa = geom.deg_to_rad(pressure_angle_deg)
+    let inv_p = std.f64.tan(pa) - pa
+    let psi_p = std.f64.PI / (2.0 * n) - backlash_mm / (2.0 * rp)
+    if !(psi_p > 0.0) {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "ring backlash is too large: the tooth thickness at the pitch circle is not positive",
+            )
+        }
+    }
+    let inv_points = if involute_points < 2 { 2 } else { involute_points }
+    let arcs = if arc_points < 2 { 2 } else { arc_points }
+    let pitch_angle = 2.0 * std.f64.PI / n
+    let psi_tip = internal_ring_tooth_half_angle(rb, inv_p, psi_p, ra)
+    let psi_root = internal_ring_tooth_half_angle(rb, inv_p, psi_p, rf)
+    if !(psi_tip > 0.0) {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "ring tooth closes at the tip; reduce backlash or addendum",
+            )
+        }
+    }
+    if 2.0 * psi_root >= pitch_angle {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "ring root space collapses; reduce backlash or dedendum",
+            )
+        }
+    }
+    // Build one tooth sector of the bore boundary, one tooth centered on +X.
+    let sector: Vec<geom.Vec2> = []
+    // Tip arc (the inward-most part of the boundary) from -psi_tip to +psi_tip.
+    for k in 0..=arcs {
+        let a = -psi_tip + 2.0 * psi_tip * k.to_f64() / arcs.to_f64()
+        sector.push(geom.Vec2 { x: ra * std.f64.cos(a), y: ra * std.f64.sin(a) })
+    }
+    // +Y flank from the tip out to the root.
+    for k in 1..=inv_points {
+        let r = ra + (rf - ra) * k.to_f64() / inv_points.to_f64()
+        let a = internal_ring_tooth_half_angle(rb, inv_p, psi_p, r)
+        sector.push(geom.Vec2 { x: r * std.f64.cos(a), y: r * std.f64.sin(a) })
+    }
+    // Root arc across the tooth gap to the next tooth.
+    let root_span = pitch_angle - 2.0 * psi_root
+    for k in 1..arcs {
+        let a = psi_root + root_span * k.to_f64() / arcs.to_f64()
+        sector.push(geom.Vec2 { x: rf * std.f64.cos(a), y: rf * std.f64.sin(a) })
+    }
+    // -Y flank of the next tooth, from the root back in to the tip.
+    for k in 0..=inv_points {
+        let idx = inv_points - k
+        let r = ra + (rf - ra) * idx.to_f64() / inv_points.to_f64()
+        let a = pitch_angle - internal_ring_tooth_half_angle(rb, inv_p, psi_p, r)
+        sector.push(geom.Vec2 { x: r * std.f64.cos(a), y: r * std.f64.sin(a) })
+    }
+    // Tile the sector around the ring.
+    let outline: Vec<geom.Vec2> = []
+    let sector_len = sector.len()
+    for i in 0..teeth {
+        let theta = i.to_f64() * pitch_angle
+        for k in 0..sector_len {
+            outline.push(rotate_xy(sector[k], theta))
+        }
+    }
+    let tol = 1.0e-12 * (1.0 + rf * rf)
+    Result.Ok { value: clean_polygon(outline, tol) }
+}
+
+/// Strict interior crossing of two segments. Endpoint contact is not a crossing.
+fn internal_segments_cross(
+    a0: geom.Vec2, a1: geom.Vec2, b0: geom.Vec2, b1: geom.Vec2,
+) -> bool {
+    let o1 = (a1.x - a0.x) * (b0.y - a0.y) - (a1.y - a0.y) * (b0.x - a0.x)
+    let o2 = (a1.x - a0.x) * (b1.y - a0.y) - (a1.y - a0.y) * (b1.x - a0.x)
+    let o3 = (b1.x - b0.x) * (a0.y - b0.y) - (b1.y - b0.y) * (a0.x - b0.x)
+    let o4 = (b1.x - b0.x) * (a1.y - b0.y) - (b1.y - b0.y) * (a1.x - b0.x)
+    let eps = 1.0e-12
+    o1 * o2 < -eps && o3 * o4 < -eps
+}
+
+fn internal_in_window(
+    p: geom.Vec2, x_min: f64, x_max: f64, y_max: f64,
+) -> bool {
+    p.x >= x_min && p.x <= x_max && std.f64.abs(p.y) <= y_max
+}
+
+fn internal_edges_in_window(
+    outline: Vec<geom.Vec2>, x_min: f64, x_max: f64, y_max: f64,
+) -> Vec<(geom.Vec2, geom.Vec2)> {
+    let edges: Vec<(geom.Vec2, geom.Vec2)> = []
+    let len = outline.len()
+    for i in 0..len {
+        let a = outline[i]
+        let b = outline[(i + 1) % len]
+        if internal_in_window(a, x_min, x_max, y_max) ||
+            internal_in_window(b, x_min, x_max, y_max) {
+            edges.push((a, b))
+        }
+    }
+    edges
+}
+
+/// Sample one complete internal-mesh rotation cycle and return the number of proper
+/// planet/ring tooth-outline crossings. The planet is placed at the standard internal center
+/// distance `m (N - z_p) / 2` along +X with a tooth space facing the ring. The planet
+/// advances by one angular pitch while the ring turns in the same direction at
+/// `planet_teeth / ring_teeth`, sampled at `phases` poses. This is an outline (2D) check.
+pub fn internal_mesh_interference(
+    module_mm: f64, ring_teeth: u64, planet_teeth: u64, pressure_angle_deg: f64,
+    backlash_mm: f64 = 0.0, addendum_factor: f64 = 1.0, dedendum_factor: f64 = 1.25,
+    involute_points: u64 = 12, arc_points: u64 = 8, phases: u64 = 32,
+) -> Result<u64, common.SpecError> {
+    if planet_teeth < 6 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("planet teeth must be >= 6")
+        }
+    }
+    if ring_teeth <= planet_teeth {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "internal mesh requires more ring teeth than planet teeth",
+            )
+        }
+    }
+    let ring = match internal_involute_ring_profile(
+        module_mm, ring_teeth, pressure_angle_deg, backlash_mm, addendum_factor,
+        dedendum_factor, involute_points, arc_points,
+    ) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let planet = external_involute_outline(
+        module_mm, planet_teeth, pressure_angle_deg, backlash_mm, involute_points, arc_points,
+    )
+    let pitch_ring = module_mm * ring_teeth.to_f64() / 2.0
+    let center = module_mm * (ring_teeth - planet_teeth).to_f64() / 2.0
+    let phase_deg = 180.0 + 180.0 / planet_teeth.to_f64()
+    let ring_phase_deg = if planet_teeth % 2 == 1 {
+        180.0 / ring_teeth.to_f64()
+    } else {
+        0.0
+    }
+    let steps = if phases < 1 { 1 } else { phases }
+    let x_min = center - module_mm
+    let x_max = pitch_ring + 4.0 * module_mm
+    let y_max = pitch_ring
+    let crossings = 0u64
+    for step in 0..steps {
+        let planet_deg = 360.0 * step.to_f64() /
+            (planet_teeth.to_f64() * steps.to_f64())
+        let ring_deg = planet_deg * planet_teeth.to_f64() / ring_teeth.to_f64()
+        let planet_rad = geom.deg_to_rad(phase_deg + planet_deg)
+        let ring_rad = geom.deg_to_rad(ring_deg + ring_phase_deg)
+        let planet_world: Vec<geom.Vec2> = []
+        for i in 0..planet.len() {
+            let q = rotate_xy(planet[i], planet_rad)
+            planet_world.push(geom.Vec2 { x: q.x + center, y: q.y })
+        }
+        let ring_world: Vec<geom.Vec2> = []
+        for i in 0..ring.len() {
+            ring_world.push(rotate_xy(ring[i], ring_rad))
+        }
+        let ring_edges = internal_edges_in_window(ring_world, x_min, x_max, y_max)
+        let planet_edges = internal_edges_in_window(planet_world, x_min, x_max, y_max)
+        for i in 0..ring_edges.len() {
+            let (a0, a1) = ring_edges[i]
+            for j in 0..planet_edges.len() {
+                let (b0, b1) = planet_edges[j]
+                if internal_segments_cross(a0, a1, b0, b1) {
+                    crossings += 1
+                }
+            }
+        }
+    }
+    Result.Ok { value: crossings }
+}
+
+fn gear_polyline_segments(pts: Vec<geom.Vec2>) -> Vec<sketch.Seg2> {
+    let n = pts.len()
+    let out: Vec<sketch.Seg2> = []
+    for i in 0..n {
+        out.push(sketch.Seg2.Line { a: pts[i], b: pts[(i + 1) % n] })
+    }
+    out
+}
+
+/// Build an exact internal involute ring gear body as a `step_common.Component`. Axis +Z,
+/// base at z = 0. The outer boundary is circular; the bore is the exact internal involute
+/// envelope from `internal_involute_ring_profile`. `outer_wall_mm` is the radial wall beyond
+/// the root circle. Pass about `0.05 * module` of backlash when the ring meshes with a
+/// low-tooth-count planet over a full rotation cycle.
+pub fn internal_ring_gear_exact(
+    module_mm: f64, teeth: u64, face_width_mm: f64,
+    pressure_angle_deg: f64 = 20.0, outer_wall_mm: f64 = 5.0, backlash_mm: f64 = 0.0,
+    addendum_factor: f64 = 1.0, dedendum_factor: f64 = 1.25,
+    involute_points: u64 = 12, arc_points: u64 = 8,
+    detail: cad.DetailLevel = cad.DetailLevel.Detailed, smooth: bool = false,
+) -> Result<step_common.Component, common.SpecError> {
+    match common.require_positive("ring module", module_mm) {
+        Result.Ok { .. } => ()
+        Result.Err { error } => return Result.Err { error }
+    }
+    match common.require_positive("ring face width", face_width_mm) {
+        Result.Ok { .. } => ()
+        Result.Err { error } => return Result.Err { error }
+    }
+    match common.require_positive("ring outer wall", outer_wall_mm) {
+        Result.Ok { .. } => ()
+        Result.Err { error } => return Result.Err { error }
+    }
+    let g = internal_ring_geometry(
+        module_mm, teeth, pressure_angle_deg, addendum_factor, dedendum_factor,
+    )
+    let bore = match internal_involute_ring_profile(
+        module_mm, teeth, pressure_angle_deg, backlash_mm, addendum_factor,
+        dedendum_factor, involute_points, arc_points,
+    ) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let outer_radius = g.root_radius_mm + outer_wall_mm
+    let arcs = if arc_points < 2 { 2 } else { arc_points }
+    let policy = cad.DetailPolicy.for_level(detail)
+    let segments = if policy.circle_segments < 48 { 48 } else { policy.circle_segments }
+    let body = if smooth {
+        brep.ExtrudedArcProfile.new(
+            arc_circle_segments(2.0 * outer_radius), face_width_mm, Option.None,
+            [arc_outline_runs(bore)],
+        ).as_shape()
+    } else {
+        let outer = sketch.Profile2D.new(
+            sketch.Loop2.polygon(sketch.bolt_circle(segments, outer_radius)),
+        )
+        brep.Shape.extruded(
+            outer.add_hole(sketch.Loop2.polygon(sketch.force_ccw(bore))),
+            geom.Plane.XY, face_width_mm,
+        )
+    }
+    let name = "ring-gear-m${geom.fmt_num(module_mm)}-z${teeth}"
+    let features = step_common.FeatureRecord.new(
+        ["body", "internal-involute-tooth-envelope"],
+        [
+            step_common.Approximation.new(
+                "internal-involute-flank", step_common.ApproximationKind.PolylineArc, 0.0,
+                "involute_points=${involute_points}",
+            ),
+            step_common.Approximation.new(
+                "tip-and-root-arc", step_common.ApproximationKind.PolylineArc,
+                step_common.chord_deviation(g.tip_radius_mm, arcs.to_i64()),
+                "arc_points=${arc_points}",
+            ),
+            step_common.Approximation.new(
+                "outer-boundary", step_common.ApproximationKind.PolylineArc,
+                step_common.chord_deviation(outer_radius, segments.to_i64()),
+                "circle_segments=${segments}",
+            ),
+        ],
+        [
+            step_common.Omission.new("root-fillet", "not modeled by this builder"),
+            step_common.Omission.new("tip-chamfer", "not modeled by this builder"),
+            step_common.Omission.new(
+                "profile-shift", "zero profile shift; a shifted ring needs a different basic-rack offset",
+            ),
+        ],
+    )
+    let comp = step_common.Component.new(
+        name,
+        step_common.Metadata.new(
+            "Internal ring gear m${geom.fmt_num(module_mm)} z${teeth}",
+            "ISO 53 basic rack internal involute form (zero profile shift)",
+            "internal ring gear",
+            "m${geom.fmt_num(module_mm)}-z${teeth}",
+            Option.Some(face_width_mm),
+            Option.None,
+            "Exact internal involute envelope generated by this library from the standard basic rack; the flank is sampled as a polyline.",
+        ),
+        "Circular ring with an exact internal involute toothed bore. Tooth thickness follows the standard internal relation psi(r) = psi_p + inv(a_r) - inv(a_p); tip/root arcs are sampled polylines.",
+        Option.Some(features),
+    ).add_layer(body, "body", geom.Rgb.purple(), geom.Transform.identity())
+    Result.Ok {
+        value: with_gear_connectors(
+            comp, 0.0, 2.0 * g.pitch_radius_mm, 2.0 * outer_radius, face_width_mm, 0.0,
+        )
+    }
+}

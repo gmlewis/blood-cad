@@ -466,6 +466,14 @@ test "hole_report includes round_bore alongside bolt circle holes" {
     assert report.text.contains("12.0")
 }
 
+test "hole report suppresses negative zero for tiny negative coordinates" {
+    assert audit_num(-1.0e-17) == "0.0"
+    assert audit_num(-0.04) == "0.0"
+    assert audit_num(-0.06) == "-0.1"
+    assert audit_num(-4.0) == "-4.0"
+    assert hole_point(geom.Vec3 { x: -1.0e-17, y: 0.0, z: -4.0 }) == "(0.0, 0.0, -4.0)"
+}
+
 test "comma lists repeat the last value" {
     match parse_double_list("1.0, 2.0", 4, "module") {
         Result.Ok { value } => {

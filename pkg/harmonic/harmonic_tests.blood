@@ -1,0 +1,156 @@
+namespace harmonic
+
+fn harm_names(connectors: Vec<common.MateConnector>) -> Vec<str> {
+    let names: Vec<str> = []
+    for i in 0..connectors.len() {
+        names.push(connectors[i].name.clone())
+    }
+    names
+}
+
+test "harmonic params validation rejects odd tooth counts and too-small cups" {
+    assert HarmonicParams.new(1.0, 59).is_err()
+    assert HarmonicParams.new(1.0, 20).is_err()
+    assert HarmonicParams.new(1.0, 60, 1).is_err()
+    assert HarmonicParams.new(1.0, 60, 2, 12.0, 14.0).is_err()
+    assert HarmonicParams.new().is_ok()
+}
+
+test "harmonic layout reduction ratio and radial balance symmetry" {
+    let params = match HarmonicParams.new(1.0, 60, 2) {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            return
+        }
+    }
+    let layout = harmonic_layout(params)
+    assert layout.circular_spline_teeth == 62
+    assert layout.signed_reduction == -30.0
+    assert layout.reduction_ratio == 30.0
+    let degs: Vec<f64> = [0.0, 37.0, 90.0, 145.0, 270.0]
+    for di in 0..degs.len() {
+        let kin = harmonic_kinematics(layout.clone(), degs[di])
+        let flex = harmonic_flexspline_outline(layout.clone(), kin.wave_gen_rad, true)
+        let fx = 0.0
+        let fy = 0.0
+        for i in 0..flex.len() {
+            fx += flex[i].x
+            fy += flex[i].y
+        }
+        assert std.f64.abs(fx / flex.len().to_f64()) < 1.0e-9
+        assert std.f64.abs(fy / flex.len().to_f64()) < 1.0e-9
+        let wg = harmonic_wave_generator_outline(layout.clone(), kin.wave_gen_rad, 72)
+        let wx = 0.0
+        let wy = 0.0
+        for i in 0..wg.len() {
+            wx += wg[i].x
+            wy += wg[i].y
+        }
+        assert std.f64.abs(wx / wg.len().to_f64()) < 1.0e-9
+        assert std.f64.abs(wy / wg.len().to_f64()) < 1.0e-9
+    }
+}
+
+test "deformed flexspline engages at major axis and clears at minor axis" {
+    let params = match HarmonicParams.new(1.0, 60, 2, 12.0, 24.0, 1.2, 20.0, 6.0, 4.1, 0.15) {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            return
+        }
+    }
+    let layout = harmonic_layout(params)
+    let flex = harmonic_flexspline_outline(layout.clone(), 0.0, true)
+    let n = flex.len()
+    let area2 = 0.0
+    for i in 0..n {
+        let a = flex[i]
+        let b = flex[(i + 1) % n]
+        area2 += a.x * b.y - b.x * a.y
+    }
+    assert area2 > 0.0
+    let max_r_major = 0.0
+    let max_r_minor = 0.0
+    for i in 0..flex.len() {
+        let pt = flex[i]
+        let r = std.f64.sqrt(pt.x * pt.x + pt.y * pt.y)
+        let ang = std.f64.abs(std.f64.atan2(pt.y, pt.x))
+        if ang < 0.08 || std.f64.abs(std.f64.PI - ang) < 0.08 {
+            if r > max_r_major {
+                max_r_major = r
+            }
+        }
+        if std.f64.abs(ang - std.f64.PI / 2.0) < 0.08 {
+            if r > max_r_minor {
+                max_r_minor = r
+            }
+        }
+    }
+    assert max_r_major > layout.circ_tip_radius_mm
+    assert max_r_major < layout.circ_root_radius_mm
+    assert max_r_minor < layout.circ_tip_radius_mm
+}
+
+test "harmonic_gearbox builds valid STEP in both deformed and unstressed modes" {
+    provide { kernel.Solidcore } {
+        let modes = [true, false]
+        for i in 0..modes.len() {
+            let params = match HarmonicParams.new(
+                1.0, 60, 2, 12.0, 24.0, 1.2, 20.0, 6.0, 4.1,
+                common.DEFAULT_GEAR_TOLERANCE_MM, modes[i],
+            ) {
+                Result.Ok { value } => value
+                Result.Err { .. } => {
+                    assert false
+                    return
+                }
+            }
+            let comp = match harmonic_gearbox(params) {
+                Result.Ok { value } => value
+                Result.Err { .. } => {
+                    assert false
+                    return
+                }
+            }
+            let names = harm_names(comp.connectors())
+            assert names.contains("ring-outer-seat")
+            assert names.contains("ring-face-a")
+            assert names.contains("ring-face-b")
+            assert names.contains("input-bore")
+            assert names.contains("output-face")
+            let step_text = comp.to_step(false)?
+            assert step_text.contains("ISO-10303-21;")
+            assert step_text.contains("ADVANCED_BREP_SHAPE_REPRESENTATION")
+        }
+    }
+}
+
+test "flat_harmonic_gearbox builds compact pancake split-ring STEP component" {
+    provide { kernel.Solidcore } {
+        let params = match FlatHarmonicParams.new() {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let fl = flat_harmonic_layout(params)
+        assert fl.base.signed_reduction == -30.0
+        assert fl.total_length_mm < 20.0
+        let comp = match flat_harmonic_gearbox(params) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let names = harm_names(comp.connectors())
+        assert names.contains("ring-outer-seat")
+        assert names.contains("output-ring-outer-seat")
+        assert names.contains("output-face")
+        let step_text = comp.to_step(false)?
+        assert step_text.contains("ISO-10303-21;")
+        assert step_text.contains("ADVANCED_BREP_SHAPE_REPRESENTATION")
+    }
+}

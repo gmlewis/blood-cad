@@ -1,0 +1,442 @@
+namespace assemblies
+
+/// One placed component instance in an assembly. `instance_name` is unique within the
+/// assembly; component metadata is kept so a schedule or BOM can be reconstructed without
+/// re-parsing STEP.
+pub struct AssemblyItem {
+    pub component: step_common.Component
+    pub placement: geom.Transform
+    pub instance_name: str
+}
+
+/// An ordered list of placed component instances. Each item keeps its own rigid placement
+/// and parametric component identity. `to_step` writes a flat STEP design with one solid per
+/// component layer; `to_assembly_step` emits one product occurrence per materialized layer
+/// with an `ITEM_DEFINED_TRANSFORMATION`, named `instance/layer`.
+pub struct Assembly {
+    pub name: str
+    pub items: Vec<AssemblyItem>
+    pub description: str
+    pub documentation: str
+}
+
+/// Empty assembly.
+pub fn Assembly.new(
+    move name: str, move description: str = "", move documentation: str = "",
+) -> Assembly {
+    Assembly { name, items: [], description, documentation }
+}
+
+/// Assembly name.
+pub fn Assembly.name(a: Assembly) -> str { a.name.clone() }
+
+/// Copy of the placed items.
+pub fn Assembly.items(a: Assembly) -> Vec<AssemblyItem> {
+    let out: Vec<AssemblyItem> = []
+    for i in 0..a.items.len() {
+        out.push(a.items[i].clone())
+    }
+    out
+}
+
+/// Number of component instances.
+pub fn Assembly.count(a: Assembly) -> u64 { a.items.len() }
+
+/// Copy with a new description.
+pub fn Assembly.with_description(move a: Assembly, move description: str) -> Assembly {
+    Assembly { description, ..a }
+}
+
+/// Copy with additional header documentation.
+pub fn Assembly.with_documentation(move a: Assembly, move documentation: str) -> Assembly {
+    Assembly { documentation, ..a }
+}
+
+/// `base` or `base-2`, `base-3`, ... so every assembly item has a unique product name.
+fn unique_instance_name(items: Vec<AssemblyItem>, base: str) -> str {
+    let candidate = base.clone()
+    let suffix = 2u64
+    let taken = true
+    while taken {
+        taken = false
+        for i in 0..items.len() {
+            if items[i].instance_name == candidate {
+                taken = true
+            }
+        }
+        if taken {
+            candidate = "${base}-${suffix}"
+            suffix += 1
+        }
+    }
+    candidate
+}
+
+/// Place a component instance.
+pub fn Assembly.add(
+    move a: Assembly, move component: step_common.Component,
+    placement: geom.Transform = geom.Transform.identity(), instance_name: str = "",
+) -> Assembly {
+    let base = if instance_name == "" { component.name() } else { instance_name.clone() }
+    let name = unique_instance_name(a.items, base)
+    let items = a.items.clone()
+    items.push(AssemblyItem { component, placement, instance_name: name })
+    Assembly { items, ..a }
+}
+
+/// Place a component at a translation and Euler rotation in degrees.
+pub fn Assembly.add_at(
+    move a: Assembly, move component: step_common.Component,
+    x: f64 = 0.0, y: f64 = 0.0, z: f64 = 0.0,
+    rx: f64 = 0.0, ry: f64 = 0.0, rz: f64 = 0.0, instance_name: str = "",
+) -> Assembly {
+    let placement = geom.Transform.from_euler_deg(rx, ry, rz).with_translation(x, y, z)
+    a.add(component, placement, instance_name)
+}
+
+/// Place `count` instances in a straight line. Item `i` is at
+/// `base + i * (dx, dy, dz)`; a rotation in `base` rotates the whole pattern.
+pub fn Assembly.linear_pattern(
+    move a: Assembly, component: step_common.Component, count: i64,
+    dx: f64 = 0.0, dy: f64 = 0.0, dz: f64 = 0.0,
+    instance_name: str = "", base: geom.Transform = geom.Transform.identity(),
+) -> Assembly {
+    let mut_assembly = a
+    let stem = if instance_name == "" { component.name() } else { instance_name.clone() }
+    let i = 0u64
+    let n = if count < 0 { 0 } else { count.to_u64() }
+    while i < n {
+        let t = i.to_f64()
+        let placement = base.compose(geom.Transform.from_translation(t * dx, t * dy, t * dz))
+        mut_assembly = mut_assembly.add(
+            component.clone(), placement, "${stem}-${i + 1}",
+        )
+        i += 1
+    }
+    mut_assembly
+}
+
+/// Place `count` instances evenly around the Z axis on a circle of `radius`. Each instance
+/// is rotated about Z by its angular position plus `orientation_deg`.
+pub fn Assembly.circular_pattern(
+    move a: Assembly, component: step_common.Component, count: i64, radius: f64,
+    start_angle_deg: f64 = 0.0, orientation_deg: f64 = 0.0,
+    instance_name: str = "", base: geom.Transform = geom.Transform.identity(),
+) -> Assembly {
+    let mut_assembly = a
+    let stem = if instance_name == "" { component.name() } else { instance_name.clone() }
+    let step_deg = if count <= 0 { 0.0 } else { 360.0 / count.to_f64() }
+    let i = 0u64
+    let n = if count < 0 { 0 } else { count.to_u64() }
+    while i < n {
+        let angle = start_angle_deg + i.to_f64() * step_deg
+        let rad = geom.deg_to_rad(angle)
+        let x = radius * std.f64.cos(rad)
+        let y = radius * std.f64.sin(rad)
+        let placement = base.compose(
+            geom.Transform.from_euler_deg(0.0, 0.0, angle + orientation_deg)
+                .with_translation(x, y, 0.0),
+        )
+        mut_assembly = mut_assembly.add(
+            component.clone(), placement, "${stem}-${i + 1}",
+        )
+        i += 1
+    }
+    mut_assembly
+}
+
+/// Materialize every item, giving each node the unique `instance/layer` name while
+/// preserving component layer order.
+pub fn Assembly.nodes(a: Assembly) -> Vec<brep.SceneNode> {
+    let out: Vec<brep.SceneNode> = []
+    for i in 0..a.items.len() {
+        let item = a.items[i].clone()
+        let layers = item.component.layers()
+        for j in 0..layers.len() {
+            let layer = layers[j].clone()
+            let combined = item.placement.compose(layer.placement)
+            let node = layer.shape
+                .with_name("${item.instance_name}/${layer.name}")
+                .with_color(layer.color)
+                .with_placement(combined)
+            out.push(node)
+        }
+    }
+    out
+}
+
+/// Axis-aligned bounds of all materialized nodes, or zeros when the assembly is empty.
+pub fn Assembly.bounding_box(
+    a: Assembly,
+) -> (f64, f64, f64, f64, f64, f64) needs { kernel.Solidcore } {
+    let nodes = a.nodes()
+    if nodes.len() == 0 {
+        return (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    }
+    let x0 = 1.0e300
+    let x1 = -1.0e300
+    let y0 = 1.0e300
+    let y1 = -1.0e300
+    let z0 = 1.0e300
+    let z1 = -1.0e300
+    for i in 0..nodes.len() {
+        let node = nodes[i].clone()
+        let b: Option<(f64, f64, f64, f64, f64, f64)> = try {
+            let (a0, a1, b0, b1, c0, c1) = node.bounding_box()?
+            Option.Some((a0, a1, b0, b1, c0, c1))
+        } catch {
+            kernel.Error { .. } => Option.None
+        }
+        match b {
+            Option.Some(bounds) => {
+                if bounds.0 < x0 { x0 = bounds.0 }
+                if bounds.1 > x1 { x1 = bounds.1 }
+                if bounds.2 < y0 { y0 = bounds.2 }
+                if bounds.3 > y1 { y1 = bounds.3 }
+                if bounds.4 < z0 { z0 = bounds.4 }
+                if bounds.5 > z1 { z1 = bounds.5 }
+            }
+            Option.None => ()
+        }
+    }
+    (x0, x1, y0, y1, z0, z1)
+}
+
+/// Aggregated feature records of every placed component, de-duplicated by feature name.
+/// Approximations sharing a feature name keep the largest deviation.
+pub fn Assembly.features(a: Assembly) -> step_common.FeatureRecord {
+    let modeled: Vec<str> = []
+    let approximated: Vec<step_common.Approximation> = []
+    let omitted: Vec<step_common.Omission> = []
+    for i in 0..a.items.len() {
+        let record = a.items[i].component.features()
+        for j in 0..record.modeled.len() {
+            let feature = record.modeled[j].clone()
+            if !modeled.contains(feature.clone()) {
+                modeled.push(feature)
+            }
+        }
+        for j in 0..record.approximated.len() {
+            let approx = record.approximated[j].clone()
+            let replaced = false
+            for k in 0..approximated.len() {
+                if approximated[k].feature == approx.feature {
+                    if approx.deviation_mm > approximated[k].deviation_mm {
+                        approximated[k] = approx.clone()
+                    }
+                    replaced = true
+                }
+            }
+            if !replaced {
+                approximated.push(approx)
+            }
+        }
+        for j in 0..record.omitted.len() {
+            let o = record.omitted[j].clone()
+            let seen = false
+            for k in 0..omitted.len() {
+                if omitted[k].feature == o.feature {
+                    seen = true
+                }
+            }
+            if !seen {
+                omitted.push(o)
+            }
+        }
+    }
+    step_common.FeatureRecord.new(modeled, approximated, omitted)
+}
+
+/// Assembly header notes, including one line per placed component and the aggregated
+/// feature record.
+pub fn Assembly.documentation(a: Assembly) -> str {
+    let s = "Assembly:   ${a.name}\nInstances:  ${a.items.len()}\n"
+    if a.description != "" {
+        s.push("Description: ${a.description}\n")
+    }
+    if a.documentation != "" {
+        s.push("${a.documentation}\n")
+    }
+    for i in 0..a.items.len() {
+        let meta = a.items[i].component.metadata()
+        s.push("  ${a.items[i].instance_name} = ${meta.designation} (${meta.standard})\n")
+    }
+    s.push(a.features().documentation())
+    s
+}
+
+/// Compile the assembly to a flat `brep.Design`.
+pub fn Assembly.to_design(
+    a: Assembly, name: Option<str> = Option.None, documentation: Option<str> = Option.None,
+) -> brep.Design {
+    let design_name = match name {
+        Option.Some(n) => n.clone()
+        Option.None => a.name.clone()
+    }
+    let doc1 = a.documentation()
+    let doc = match documentation {
+        Option.Some(d) => "${doc1}\n${d}",
+        Option.None => doc1
+    }
+    brep.Design.new(design_name)
+        .with_description("${a.description}\n${doc}")
+        .add_all(a.nodes())
+}
+
+/// Flat STEP rendering. Pass `checked = true` to refuse designs with error diagnostics.
+pub fn Assembly.to_step(
+    a: Assembly, checked: bool = false,
+) -> str needs { kernel.Solidcore } fails { kernel.Error } {
+    let design = a.to_design()
+    if checked && design.has_errors() {
+        fail kernel.Error.new("assembly has design errors")
+    }
+    design.to_step_text()?
+}
+
+/// AP242 STEP assembly with one product per component instance and a placement
+/// transformation for each materialized layer.
+pub fn Assembly.to_assembly_step(
+    a: Assembly, assembly_name: Option<str> = Option.None,
+) -> str needs { kernel.Solidcore } fails { kernel.Error } {
+    let name = match assembly_name {
+        Option.Some(n) => n.clone()
+        Option.None => a.name.clone()
+    }
+    a.to_design().to_assembly_step(name)?
+}
+
+/// Instance names in insertion order.
+pub fn Assembly.component_names(a: Assembly) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..a.items.len() {
+        out.push(a.items[i].instance_name.clone())
+    }
+    out
+}
+
+const sidecar_header: str = "# blood-cad connector sidecar v1"
+const sidecar_columns: str = "# name\tox\toy\toz\tax\tay\taz\txx\txy\txz\tkind\tgender\tdiameter_mm\tdepth_mm"
+
+fn assem_sidecar_num(v: f64) -> str {
+    if v == std.f64.floor(v) && std.f64.abs(v) < 1.0e15 {
+        "${v.to_i64()}"
+    } else {
+        "${v}"
+    }
+}
+
+fn assem_sidecar_optional_mm(value: f64) -> str {
+    if value > 0.0 {
+        assem_sidecar_num(value)
+    } else {
+        ""
+    }
+}
+
+fn assem_sidecar_x_direction(connector: common.MateConnector) -> geom.Vec3 {
+    let a = connector.axis.normalize()
+    let p = connector.placement.apply_dir(geom.Vec3 { x: 1.0, y: 0.0, z: 0.0 })
+    let projection = p.x * a.x + p.y * a.y + p.z * a.z
+    let x = geom.Vec3 {
+        x: p.x - projection * a.x
+        y: p.y - projection * a.y
+        z: p.z - projection * a.z
+    }
+    let length = x.length()
+    if length > 1.0e-6 {
+        return x.scale(1.0 / length)
+    }
+    let fallback = if std.f64.abs(a.x) < 0.9 {
+        geom.Vec3 { x: 1.0, y: 0.0, z: 0.0 }
+    } else if std.f64.abs(a.y) < 0.9 {
+        geom.Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+    } else {
+        geom.Vec3 { x: 0.0, y: 0.0, z: 1.0 }
+    }
+    let fp = fallback.dot(a)
+    let raw = geom.Vec3 {
+        x: fallback.x - fp * a.x
+        y: fallback.y - fp * a.y
+        z: fallback.z - fp * a.z
+    }
+    raw.normalize()
+}
+
+/// Tab-separated connector list for every connector on every placed component, named
+/// `<instance>/<connector>` and expressed in the assembly frame.
+pub fn Assembly.connector_sidecar(a: Assembly) -> str {
+    let text = "${sidecar_header}\n${sidecar_columns}"
+    for i in 0..a.items.len() {
+        let item = a.items[i].clone()
+        let connectors = item.component.connectors()
+        for j in 0..connectors.len() {
+            let placed = connectors[j].clone().transformed(item.placement)
+            let o = placed.placement.trans
+            let axis = placed.axis
+            let x = assem_sidecar_x_direction(placed)
+            let diameter = assem_sidecar_optional_mm(placed.diameter_mm)
+            let depth = assem_sidecar_optional_mm(placed.depth_mm)
+            text.push("\n${item.instance_name}/${placed.name}\t${assem_sidecar_num(o.x)}\t${assem_sidecar_num(o.y)}\t${assem_sidecar_num(o.z)}\t${assem_sidecar_num(axis.x)}\t${assem_sidecar_num(axis.y)}\t${assem_sidecar_num(axis.z)}\t${assem_sidecar_num(x.x)}\t${assem_sidecar_num(x.y)}\t${assem_sidecar_num(x.z)}\t${placed.kind.to_string()}\t${placed.gender.to_string()}\t${diameter}\t${depth}")
+        }
+    }
+    text.push("\n")
+    text
+}
+
+/// One distinct part in an assembly schedule.
+pub struct PartScheduleEntry {
+    pub part_name: str
+    pub designation: str
+    pub standard: str
+    pub quantity: u64
+    pub instances: Vec<str>
+}
+
+/// Grouped part schedule in first-seen order.
+pub fn Assembly.schedule(a: Assembly) -> Vec<PartScheduleEntry> {
+    let entries: Vec<PartScheduleEntry> = []
+    let index_of: Map<str, u64> = Map.new()
+    for i in 0..a.items.len() {
+        let item = a.items[i].clone()
+        let name = item.component.name()
+        match index_of.lookup(name.clone()) {
+            Option.Some(idx) => {
+                let entry = entries[idx].clone()
+                let instances = entry.instances.clone()
+                instances.push(item.instance_name.clone())
+                entries[idx] = PartScheduleEntry {
+                    quantity: entry.quantity + 1, instances, ..entry
+                }
+            }
+            Option.None => {
+                let meta = item.component.metadata()
+                let idx = entries.len()
+                index_of.insert(name.clone(), idx)
+                entries.push(PartScheduleEntry {
+                    part_name: name
+                    designation: meta.designation.clone()
+                    standard: meta.standard.clone()
+                    quantity: 1
+                    instances: [item.instance_name.clone()]
+                })
+            }
+        }
+    }
+    entries
+}
+
+/// Human-readable part schedule, one line per distinct part.
+pub fn Assembly.schedule_text(a: Assembly) -> str {
+    let out = ""
+    let entries = a.schedule()
+    for i in 0..entries.len() {
+        let e = entries[i].clone()
+        let names = std.text.join(e.instances, ", ")
+        if i > 0 {
+            out.push("\n")
+        }
+        out.push("${e.quantity} x ${e.part_name} [${e.designation}] instances: ${names}")
+    }
+    out
+}

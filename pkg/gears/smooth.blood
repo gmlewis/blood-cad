@@ -1,0 +1,149 @@
+namespace gears
+
+// Exact line-plus-arc extrusion helpers for sampled gear outlines. They split a closed
+// outline at its sharp corners and fit one minor arc through each smooth run between them,
+// producing a closed counter-clockwise line-plus-arc loop for `brep.ExtrudedArcProfile`.
+
+/// Per-flank sample count used to build the outline that the arc runs are fitted to.
+pub const SMOOTH_INVOLUTE_POINTS: u64 = 4
+
+/// Per-arc sample count for the outline.
+pub const SMOOTH_ARC_POINTS: u64 = 2
+
+/// Circumcenter of three points, or `None` when they are collinear.
+fn arc_center_xy(a: geom.Vec2, b: geom.Vec2, c: geom.Vec2) -> Option<geom.Vec2> {
+    let d = 2.0 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y))
+    if std.f64.abs(d) < 1.0e-12 {
+        Option.None
+    } else {
+        let aa = a.x * a.x + a.y * a.y
+        let bb = b.x * b.x + b.y * b.y
+        let cc = c.x * c.x + c.y * c.y
+        Option.Some(geom.Vec2 {
+            x: (aa * (b.y - c.y) + bb * (c.y - a.y) + cc * (a.y - b.y)) / d
+            y: (aa * (c.x - b.x) + bb * (a.x - c.x) + cc * (b.x - a.x)) / d
+        })
+    }
+}
+
+fn arc_signed_sweep(a: f64) -> f64 {
+    let two_pi = 2.0 * std.f64.PI
+    let x = a
+    while x > std.f64.PI {
+        x = x - two_pi
+    }
+    while x <= -std.f64.PI {
+        x = x + two_pi
+    }
+    x
+}
+
+/// Minor arc segment from `a` to `b` about `center`, or a line when collinear or degenerate.
+fn arc_seg_or_line(a: geom.Vec2, b: geom.Vec2, center: Option<geom.Vec2>) -> sketch.Seg2 {
+    match center {
+        Option.Some(c) => {
+            let r = std.f64.sqrt(sq_dist(a, c))
+            let r2 = std.f64.sqrt(sq_dist(b, c))
+            let a0 = std.f64.atan2(a.y - c.y, a.x - c.x)
+            let a1 = std.f64.atan2(b.y - c.y, b.x - c.x)
+            let delta = arc_signed_sweep(a1 - a0)
+            if r < 1.0e-9 || std.f64.abs(r - r2) > 1.0e-6 || std.f64.abs(delta) < 1.0e-9 {
+                sketch.Seg2.Line { a, b }
+            } else {
+                sketch.Seg2.Arc {
+                    center: c
+                    radius: r
+                    start_deg: geom.rad_to_deg(a0)
+                    sweep_deg: geom.rad_to_deg(delta)
+                }
+            }
+        }
+        Option.None => sketch.Seg2.Line { a, b }
+    }
+}
+
+/// Closed counter-clockwise loop of minor arcs (one per edge) for an outline with no corners.
+pub fn arc_outline_segments(outline: Vec<geom.Vec2>) -> Vec<sketch.Seg2> {
+    let n = outline.len()
+    let reversed = sketch.polygon_area_2d(outline) < 0.0
+    let pts = if reversed {
+        sketch.force_ccw(outline)
+    } else {
+        outline
+    }
+    let segments: Vec<sketch.Seg2> = []
+    for i in 0..n {
+        let a = pts[i]
+        let b = pts[(i + 1) % n]
+        let c = pts[(i + 2) % n]
+        segments.push(arc_seg_or_line(a, b, arc_center_xy(a, b, c)))
+    }
+    segments
+}
+
+/// Split a closed outline at its sharp corners (tooth tips and root junctions) and fit one
+/// minor arc through each smooth run, producing a closed counter-clockwise line-plus-arc
+/// loop that follows the sampled geometry.
+pub fn arc_outline_runs(outline: Vec<geom.Vec2>) -> Vec<sketch.Seg2> {
+    let n = outline.len()
+    let reversed = sketch.polygon_area_2d(outline) < 0.0
+    let pts = if reversed {
+        sketch.force_ccw(outline)
+    } else {
+        outline
+    }
+    let corner_cos = std.f64.cos(geom.deg_to_rad(25.0))
+    let corners: Vec<u64> = []
+    for k in 0..n {
+        let p = pts[k]
+        let a = pts[(k + n - 1) % n]
+        let b = pts[(k + 1) % n]
+        let ax = p.x - a.x
+        let ay = p.y - a.y
+        let bx = b.x - p.x
+        let by = b.y - p.y
+        let alen = std.f64.sqrt(ax * ax + ay * ay)
+        let blen = std.f64.sqrt(bx * bx + by * by)
+        let sharp = if alen < 1.0e-12 || blen < 1.0e-12 {
+            true
+        } else {
+            (ax * bx + ay * by) / (alen * blen) < corner_cos
+        }
+        if sharp {
+            corners.push(k)
+        }
+    }
+    if corners.len() < 2 {
+        return arc_outline_segments(outline)
+    }
+    let segments: Vec<sketch.Seg2> = []
+    let c = corners.len()
+    for j in 0..c {
+        let i0 = corners[j]
+        let i1 = corners[(j + 1) % c]
+        let run_len = if i1 > i0 { i1 - i0 } else { n - i0 + i1 }
+        let im = (i0 + run_len / 2) % n
+        let a = pts[i0]
+        let b = pts[i1]
+        let m = pts[im]
+        if run_len <= 1 {
+            segments.push(sketch.Seg2.Line { a, b })
+        } else {
+            segments.push(arc_seg_or_line(a, b, arc_center_xy(a, m, b)))
+        }
+    }
+    segments
+}
+
+/// Four minor counter-clockwise quarter arcs forming a circle of `diameter` centered on the
+/// origin.
+pub fn arc_circle_segments(diameter: f64) -> Vec<sketch.Seg2> {
+    let r = diameter / 2.0
+    let c = geom.Vec2.zero()
+    [
+        sketch.Seg2.Arc { center: c, radius: r, start_deg: 0.0, sweep_deg: 90.0 }
+        sketch.Seg2.Arc { center: c, radius: r, start_deg: 90.0, sweep_deg: 90.0 }
+        sketch.Seg2.Arc { center: c, radius: r, start_deg: 180.0, sweep_deg: 90.0 }
+        sketch.Seg2.Arc { center: c, radius: r, start_deg: 270.0, sweep_deg: 90.0 }
+    ]
+}

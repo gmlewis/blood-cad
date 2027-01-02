@@ -1,0 +1,15 @@
+/// `herringbone`: low-level helpers for building herringbone (helical zig-zag) gear geometry —
+/// involute outline sampling in the XZ plane, internal-ring boundary profiles, and the swept
+/// solid used for true-helix herringbone gears.
+Package {
+    name: "herringbone"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "geom" }
+        Dep { name: "sketch" }
+        Dep { name: "brep", allow_ffi: true }
+        Dep { name: "gears", allow_ffi: true }
+        Dep { name: "kernel", allow_ffi: true }
+    ]
+    caps: []
+}

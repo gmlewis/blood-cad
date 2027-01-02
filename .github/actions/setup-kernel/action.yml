@@ -100,6 +100,13 @@ runs:
       shell: bash
       run: ./scripts/build-kernel.sh
 
+    - name: Save kernel Cargo target cache
+      if: success() && inputs.save_cache == 'true' && steps.kernel-lib.outputs.cache-hit != 'true' && steps.kernel-target.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: kernel/target
+        key: Linux-kernel-target-v2-00f81162359c15016d738917cbb87dfb9d779c95-${{ steps.key.outputs.target_hash }}
+
     - name: Save Cargo registry cache
       if: success() && inputs.save_cache == 'true' && steps.kernel-lib.outputs.cache-hit != 'true' && steps.cargo-registry.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6

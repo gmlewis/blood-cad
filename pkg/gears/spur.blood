@@ -1,0 +1,285 @@
+namespace gears
+
+/// Validated external involute spur gear request.
+@derive(Copy, Show)
+pub struct SpurGearParams {
+    pub module_mm: f64
+    pub teeth: u64
+    pub pressure_angle_deg: f64
+    pub face_width_mm: f64
+    pub bore_diameter_mm: f64
+    pub backlash_mm: f64
+    pub involute_points: u64
+    pub arc_points: u64
+    pub root_fillet_radius_mm: f64
+    pub tip_chamfer_mm: f64
+    pub fillet_segments: u64
+}
+
+/// Validate a spur gear request. `module_mm` must be positive, `teeth >= 6`, pressure
+/// angle in 10..35 degrees, backlash below half the circular pitch, root fillet at most
+/// 0.4 * module, tip chamfer at most 0.3 * module, and enough root material around the bore.
+pub fn SpurGearParams.new(
+    module_mm: f64, teeth: u64,
+    pressure_angle_deg: f64 = 20.0, face_width_mm: f64 = 10.0,
+    bore_diameter_mm: f64 = 0.0, backlash_mm: f64 = 0.0,
+    involute_points: u64 = 12, arc_points: u64 = 8,
+    root_fillet_radius_mm: f64 = 0.0, tip_chamfer_mm: f64 = 0.0, fillet_segments: u64 = 4,
+) -> Result<SpurGearParams, common.SpecError> {
+    match common.require_positive("gear module", module_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    if teeth < 6 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("gear teeth must be >= 6")
+        }
+    }
+    match common.require_in_range("pressure angle", pressure_angle_deg, 10.0, 35.0) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    match common.require_positive("face width", face_width_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    match common.require_non_negative("bore diameter", bore_diameter_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    match common.require_non_negative("gear backlash", backlash_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    if backlash_mm >= std.f64.PI * module_mm / 2.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "gear backlash must be below half the circular pitch (pi * module / 2)",
+            )
+        }
+    }
+    match common.require_non_negative("root fillet radius", root_fillet_radius_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    match common.require_non_negative("tip chamfer", tip_chamfer_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    if root_fillet_radius_mm > 0.4 * module_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "root fillet radius must not exceed 0.4 * module",
+            )
+        }
+    }
+    if tip_chamfer_mm > 0.3 * module_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("tip chamfer must not exceed 0.3 * module")
+        }
+    }
+    if bore_diameter_mm >= module_mm * teeth.to_f64() - 2.5 * module_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidDimension("bore diameter leaves no tooth root material")
+        }
+    }
+    Result.Ok {
+        value: SpurGearParams {
+            module_mm
+            teeth
+            pressure_angle_deg
+            face_width_mm
+            bore_diameter_mm
+            backlash_mm
+            involute_points
+            arc_points
+            root_fillet_radius_mm
+            tip_chamfer_mm
+            fillet_segments
+        }
+    }
+}
+
+/// Computed radii of this gear.
+pub fn SpurGearParams.geometry(p: SpurGearParams) -> InvoluteGearGeometry {
+    involute_gear_geometry(p.module_mm, p.teeth, p.pressure_angle_deg)
+}
+
+/// Compact gear designation `m<module>-z<teeth>`.
+pub fn SpurGearParams.designation(p: SpurGearParams) -> str {
+    "m${geom.fmt_num(p.module_mm)}-z${p.teeth}"
+}
+
+/// Build an external involute spur gear. Axis +Z, base at z = 0. One watertight extrusion
+/// with an optional central bore; teeth are true involute flanks and the tip and root arcs
+/// are polygonal approximations controlled by `arc_points`. `smooth` turns the outline into
+/// one closed line-plus-arc contour extruded as a single smooth solid.
+pub fn spur_gear(
+    p: SpurGearParams, detail: cad.DetailLevel = cad.DetailLevel.Detailed,
+    color: geom.Rgb = geom.Rgb.orange(), smooth: bool = false,
+) -> Result<step_common.Component, common.SpecError> {
+    let g = p.geometry()
+    if g.root_radius_mm <= 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidDimension("gear root radius must be positive")
+        }
+    }
+    let policy = cad.DetailPolicy.for_level(detail)
+    let outline = match external_involute_outline_ex(
+        p.module_mm, p.teeth, p.pressure_angle_deg, p.backlash_mm, p.involute_points,
+        p.arc_points, p.root_fillet_radius_mm, p.tip_chamfer_mm, p.fillet_segments,
+    ) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let body = if smooth {
+        let bore: Option<(geom.Vec2, f64)> = if p.bore_diameter_mm > 0.0 {
+            Option.Some((geom.Vec2.zero(), p.bore_diameter_mm))
+        } else {
+            Option.None
+        }
+        brep.ExtrudedArcProfile.new(
+            arc_outline_runs(outline), p.face_width_mm, bore, Vec.new(),
+        ).as_shape()
+    } else {
+        let prof = sketch.Profile2D.new(
+            sketch.Loop2.polygon(sketch.force_ccw(outline)),
+        )
+        let with_bore = if p.bore_diameter_mm > 0.0 {
+            prof.with_hole_circle(0.0, 0.0, p.bore_diameter_mm)
+        } else {
+            prof
+        }
+        brep.Shape.extruded(with_bore, geom.Plane.XY, p.face_width_mm)
+    }
+    let name = "spur-gear-${p.designation()}"
+    let record = step_common.FeatureRecord.new(
+        ["body", "involute-tooth-envelope"],
+        [
+            step_common.Approximation.new(
+                "involute-flank", step_common.ApproximationKind.PolylineArc,
+                step_common.chord_deviation(g.outer_radius_mm, p.involute_points.to_i64()),
+                "involute_points=${p.involute_points} (upper bound)",
+            ),
+            step_common.Approximation.new(
+                "tip-and-root-arc", step_common.ApproximationKind.PolylineArc,
+                step_common.chord_deviation(g.outer_radius_mm, p.arc_points.to_i64()),
+                "arc_points=${p.arc_points} (upper bound)",
+            ),
+        ],
+        [
+            step_common.Omission.new("hub", "no hub or web is modeled"),
+            step_common.Omission.new(
+                "keyway", "not modeled; represent it with an evaluated cut",
+            ),
+        ],
+    )
+    if p.root_fillet_radius_mm > 0.0 {
+        record = record
+            .add_modeled("root-fillet")
+            .add_approximated(step_common.Approximation.new(
+                "root-fillet-arc", step_common.ApproximationKind.PolylineArc,
+                gear_outline_deviation_mm(p.root_fillet_radius_mm, p.fillet_segments),
+                "fillet_segments=${p.fillet_segments}",
+            ))
+    } else {
+        record = record.add_omitted(step_common.Omission.new(
+            "root-fillet", "sharp root corners at this builder",
+        ))
+    }
+    if p.tip_chamfer_mm > 0.0 {
+        record = record.add_modeled("tip-chamfer")
+    } else {
+        record = record.add_omitted(step_common.Omission.new(
+            "tip-chamfer", "not modeled by this builder",
+        ))
+    }
+    let pa = geom.deg_to_rad(p.pressure_angle_deg)
+    let sin_pa = std.f64.sin(pa)
+    let z_min = 2.0 / (sin_pa * sin_pa)
+    if p.teeth.to_f64() < z_min {
+        record = record.add_omitted(step_common.Omission.new(
+            "undercut",
+            "tooth count ${p.teeth} is below the standard no-undercut limit ${geom.fmt_num(z_min)}; the profile is the theoretical involute to the base circle, not a cutter-generated trochoid",
+        ))
+    } else {
+        record = record.add_omitted(step_common.Omission.new(
+            "undercut", "not modeled; the profile is the theoretical involute",
+        ))
+    }
+    if p.bore_diameter_mm > 0.0 {
+        let segments = if policy.circle_segments < 32 { 32 } else { policy.circle_segments }
+        record = record.add_approximated(step_common.Approximation.new(
+            "bore", step_common.ApproximationKind.PolylineArc,
+            step_common.chord_deviation(p.bore_diameter_mm / 2.0, segments.to_i64()),
+            "circle_segments=${segments}",
+        ))
+    }
+    let comp = step_common.Component.new(
+        name,
+        step_common.Metadata.new(
+            "Spur gear ${p.designation()}",
+            "ISO 21771 involute geometry (parametric)",
+            "external involute spur gear",
+            p.designation(),
+            Option.Some(p.face_width_mm),
+            Option.None,
+            "Involute gear formulas follow ISO 21771 / standard gear practice. Tip/root arcs are polygonal approximations.",
+        ),
+        "External involute spur gear with optional central bore. Sharp root corners; no hub, keyway, or fillet.",
+        Option.Some(record),
+    ).add_layer(body, "body", color, geom.Transform.identity())
+    Result.Ok {
+        value: with_gear_connectors(
+            comp, p.bore_diameter_mm, 2.0 * g.pitch_radius_mm, 2.0 * g.outer_radius_mm,
+            p.face_width_mm, 0.0,
+        )
+    }
+}
+
+/// Build the blank envelope of a spur gear: a plain cylinder at the tip diameter with an
+/// optional central bore, centered on z = 0. `spur_gear` is the toothed builder.
+pub fn spur_gear_envelope(
+    p: SpurGearParams, color: geom.Rgb = geom.Rgb.orange(),
+) -> Result<step_common.Component, common.SpecError> {
+    let g = p.geometry()
+    let tip_diameter = 2.0 * g.outer_radius_mm
+    let shape = if p.bore_diameter_mm > 0.0 {
+        brep.Shape.cylinder(tip_diameter, p.face_width_mm).with_name("body")
+            .cut_with(
+                brep.Shape.cylinder(p.bore_diameter_mm, p.face_width_mm + 2.0).with_name("bore"),
+            ).shape
+    } else {
+        brep.Shape.cylinder(tip_diameter, p.face_width_mm)
+    }
+    let record = step_common.FeatureRecord.new(
+        ["body", "tip-diameter-envelope", "bore"],
+        [],
+        [
+            step_common.Omission.new(
+                "teeth",
+                "the reference is a blank envelope; use spur_gear for an involute tooth form",
+            ),
+        ],
+    )
+    let comp = step_common.Component.new(
+        "spur-gear-envelope-${p.designation()}",
+        step_common.Metadata.new(
+            "Spur gear blank ${p.designation()}",
+            "ISO 21771 tip-diameter envelope",
+            "external spur gear blank",
+            p.designation(),
+            Option.Some(p.face_width_mm),
+            Option.None,
+            "tip diameter = module * (teeth + 2); plain cylinder with central bore",
+        ),
+        "Spur gear blank envelope: a plain cylinder at the tip diameter with an optional central bore. No tooth form.",
+        Option.Some(record),
+    ).add_layer(shape, "body", color, geom.Transform.identity())
+    Result.Ok {
+        value: with_gear_connectors(
+            comp, p.bore_diameter_mm, 2.0 * g.pitch_radius_mm, tip_diameter,
+            p.face_width_mm, -p.face_width_mm / 2.0,
+        )
+    }
+}

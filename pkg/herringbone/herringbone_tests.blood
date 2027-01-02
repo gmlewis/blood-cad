@@ -1,0 +1,82 @@
+namespace herringbone
+
+fn hb_radius(p: geom.Vec2) -> f64 { std.f64.sqrt(p.x * p.x + p.y * p.y) }
+
+test "herringbone helpers clamp and convert angles" {
+    assert hb_clamp(-3.0, 0.0, 45.0) == 0.0
+    assert hb_clamp(99.0, 0.0, 45.0) == 45.0
+    assert hb_clamp(17.0, 0.0, 45.0) == 17.0
+    assert std.f64.abs(hb_deg2rad(180.0) - std.f64.PI) < 1.0e-12
+    let p = hb_rotate_xz(geom.Vec2 { x: 1.0, y: 0.0 }, std.f64.PI / 2.0)
+    assert std.f64.abs(p.x) < 1.0e-12 && std.f64.abs(p.y - 1.0) < 1.0e-12
+    let q = hb_involute_xz(10.0, 0.0)
+    assert std.f64.abs(q.x - 10.0) < 1.0e-12 && std.f64.abs(q.y) < 1.0e-12
+    assert hb_involute_theta(10.0, 20.0) > 1.7
+}
+
+test "herringbone gear outline spans root to tip and cleans duplicates" {
+    let outline = hb_gear_outline(1.5, 20.0, 12, 5, 0.002)
+    assert outline.len() > 12 * 20
+    let min_r = 1.0e300
+    let max_r = 0.0
+    for i in 0..outline.len() {
+        let r = hb_radius(outline[i])
+        if r < min_r { min_r = r }
+        if r > max_r { max_r = r }
+    }
+    // pitch = 1.5 * 12 / 2 = 9; root = 9 - 1.875 = 7.125; tip ~ 9 + 1.5.
+    assert min_r >= 7.125 - 1.0e-6
+    assert max_r <= 10.5 + 1.0e-6
+    assert max_r > 10.2
+    let cleaned = hb_clean_polygon(
+        [geom.Vec2 { x: 0.0, y: 0.0 }, geom.Vec2 { x: 0.0, y: 0.0 }, geom.Vec2 { x: 1.0, y: 0.0 }],
+        1.0e-12,
+    )
+    assert cleaned.len() == 2
+}
+
+test "herringbone circle outline and ring bore wind opposite" {
+    let ccw = hb_circle_outline(5.0, 32, false)
+    let cw = hb_circle_outline(5.0, 32, true)
+    assert ccw.len() == 32
+    assert sketch.polygon_area_2d(ccw) > 0.0
+    assert sketch.polygon_area_2d(cw) < 0.0
+    let bore = hb_ring_bore(1.5, 20.0, 46, 5, 0.002)
+    assert sketch.polygon_area_2d(bore) > 0.0
+    let min_r = 1.0e300
+    let max_r = 0.0
+    for i in 0..bore.len() {
+        let r = hb_radius(bore[i])
+        if r < min_r { min_r = r }
+        if r > max_r { max_r = r }
+    }
+    // pitch = 1.5 * 46 / 2 = 34.5; phantom root ~ 33.0; phantom tip = 34.5 + 1.875 = 36.375.
+    assert min_r > 32.0
+    assert max_r <= 36.375 + 1.0e-6
+}
+
+test "herringbone swept gear shape builds a watertight solid along +Y" {
+    provide { kernel.Solidcore } {
+        let outline = hb_gear_outline(1.5, 20.0, 12, 5, 0.002)
+        let holes: Vec<Vec<geom.Vec2>> = [hb_circle_outline(3.0, 12 * 5, false)]
+        let shape = hb_swept_gear_shape(outline, holes, 8.0, 0, 0.0, 1.0, true, false, true)
+        let (x0, x1, y0, y1, z0, z1) = shape.clone().with_name("hb").bounding_box()?
+        assert x1 <= 10.5 + 1.0e-6
+        assert x0 >= -10.5 - 1.0e-6
+        assert z1 <= 10.5 + 1.0e-6
+        assert z0 >= -10.5 - 1.0e-6
+        assert std.f64.abs(y0) < 1.0e-9
+        assert std.f64.abs(y1 - 8.0) < 1.0e-9
+        let volume = match shape.analysis_volume() {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        // Toothed annulus of 12 teeth around r = 9 mm with a 3 mm bore over 8 mm height.
+        let area_est = std.f64.PI * (9.0 * 9.0 - 3.0 * 3.0)
+        assert volume > area_est * 8.0 * 0.8
+        assert volume < area_est * 8.0 * 1.4
+    }
+}

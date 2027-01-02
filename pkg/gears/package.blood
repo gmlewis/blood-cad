@@ -1,0 +1,19 @@
+/// `gears`: parametric involute gear geometry and components — exact external involute
+/// outlines with optional root fillets and tip chamfers, exact internal ring gears with
+/// mesh interference checks, spur gear blanks and components, external gear pairs, and
+/// straight-spur planetary sets.
+Package {
+    name: "gears"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "geom" }
+        Dep { name: "sketch" }
+        Dep { name: "brep", allow_ffi: true }
+        Dep { name: "common" }
+        Dep { name: "step_common", allow_ffi: true }
+        Dep { name: "assemblies", allow_ffi: true }
+        Dep { name: "cad", allow_ffi: true }
+        Dep { name: "kernel", allow_ffi: true }
+    ]
+    caps: []
+}

@@ -1,0 +1,48 @@
+namespace gears
+
+fn gear_connector(
+    move name: str, placement: geom.Transform, axis: geom.Vec3, kind: common.MateKind,
+    gender: common.MateGender, diameter_mm: f64, depth_mm: f64, move description: str,
+) -> common.MateConnector {
+    common.MateConnector.new(name)
+        .with_placement(placement)
+        .with_axis(axis)
+        .with_kind(kind)
+        .with_gender(gender)
+        .with_diameter(diameter_mm)
+        .with_depth(depth_mm)
+        .with_description(description)
+}
+
+/// Attach a bore (when present), a pitch-plane datum, and two face frames to a spur gear or
+/// ring gear component.
+pub fn with_gear_connectors(
+    move component: step_common.Component, bore_diameter_mm: f64, pitch_diameter_mm: f64,
+    outer_diameter_mm: f64, face_width_mm: f64, base_z_mm: f64 = 0.0,
+) -> step_common.Component {
+    let top_z = base_z_mm + face_width_mm
+    let out = component
+    if bore_diameter_mm > 0.0 {
+        out = out.with_connector_unchecked(gear_connector(
+            "bore", geom.Transform.from_translation(0.0, 0.0, base_z_mm),
+            geom.Vec3.unit_z(), common.MateKind.CylindricalBore, common.MateGender.Female,
+            bore_diameter_mm, face_width_mm, "central bore, entered from the negative-Z face",
+        ))
+    }
+    out
+        .with_connector_unchecked(gear_connector(
+            "pitch-plane", geom.Transform.from_translation(0.0, 0.0, base_z_mm + face_width_mm / 2.0),
+            geom.Vec3.unit_z(), common.MateKind.Datum, common.MateGender.Neutral,
+            pitch_diameter_mm, 0.0, "pitch-circle datum at the mid-plane",
+        ))
+        .with_connector_unchecked(gear_connector(
+            "face-negative", geom.Transform.from_translation(0.0, 0.0, base_z_mm),
+            geom.Vec3.neg(geom.Vec3.unit_z()), common.MateKind.PlaneFace,
+            common.MateGender.Neutral, outer_diameter_mm, 0.0, "face at the negative-Z end",
+        ))
+        .with_connector_unchecked(gear_connector(
+            "face-positive", geom.Transform.from_translation(0.0, 0.0, top_z),
+            geom.Vec3.unit_z(), common.MateKind.PlaneFace, common.MateGender.Neutral,
+            outer_diameter_mm, 0.0, "face at the positive-Z end",
+        ))
+}

@@ -1,0 +1,473 @@
+namespace gears
+
+fn close(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 1.0e-6 }
+
+fn gear20() -> SpurGearParams {
+    match SpurGearParams.new(2.0, 20, 20.0, 10.0, 8.0) {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            SpurGearParams {
+                module_mm: 2.0, teeth: 20, pressure_angle_deg: 20.0, face_width_mm: 10.0,
+                bore_diameter_mm: 8.0, backlash_mm: 0.0, involute_points: 12, arc_points: 8,
+                root_fillet_radius_mm: 0.0, tip_chamfer_mm: 0.0, fillet_segments: 4,
+            }
+        }
+    }
+}
+
+fn ok_gear(move result: Result<step_common.Component, common.SpecError>) -> step_common.Component {
+    match result {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            step_common.Component.new("failed", step_common.Metadata.new("FAILED"))
+        }
+    }
+}
+
+fn has_gear_connector(part: step_common.Component, name: str) -> bool {
+    for connector in part.connectors() {
+        if connector.name == name {
+            return true
+        }
+    }
+    false
+}
+
+test "spur gear blank envelope matches the tip cylinder" {
+    provide { kernel.Solidcore } {
+        let params = match SpurGearParams.new(2.0, 20, 20.0, 16.0, 8.0) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let part = ok_gear(spur_gear_envelope(params))
+        let (x0, x1, _y0, _y1, z0, z1) = part.bounding_box()
+        assert close(x0, -22.0)
+        assert close(x1, 22.0)
+        assert close(z0, -8.0)
+        assert close(z1, 8.0)
+        let layers = part.layers()
+        let inventory = layers[0].shape.surface_inventory()
+        assert inventory.plane == 2
+        assert inventory.cylinder == 2
+        let volume = match layers[0].shape.analysis_volume() {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        assert std.f64.abs(volume - std.f64.PI * (22.0 * 22.0 - 4.0 * 4.0) * 16.0) < 0.01
+    }
+}
+
+test "involute gear radii" {
+    let g = involute_gear_geometry(2.0, 20, 20.0)
+    assert close(g.pitch_radius_mm, 20.0)
+    assert close(g.base_radius_mm, 20.0 * 0.9396926207859084)
+    assert close(g.root_radius_mm, 17.5)
+    assert close(g.outer_radius_mm, 22.0)
+}
+
+test "involute outline is a closed positive-area polygon" {
+    let outline = external_involute_outline(2.0, 20, 20.0)
+    assert outline.len() > 100
+    let area = involute_outline_area(outline)
+    assert std.f64.abs(area) > 100.0
+    let max_r = gear_outline_max_radius(outline)
+    assert max_r <= 22.0 + 1.0e-6
+    assert max_r > 21.0
+}
+
+test "spur gear component dimensions" {
+    provide { kernel.Solidcore } {
+        let gear = ok_gear(spur_gear(gear20()))
+        let (x0, x1, y0, y1, z0, z1) = gear.bounding_box()
+        assert x1 <= 22.0 + 1.0e-6
+        assert x0 >= -22.0 - 1.0e-6
+        assert y1 <= 22.0 + 1.0e-6
+        assert y0 >= -22.0 - 1.0e-6
+        assert close(z0, 0.0)
+        assert close(z1, 10.0)
+        assert gear.layers().len() == 1
+        assert gear.name().contains("m2-z20")
+    }
+}
+
+test "spur gear parameter validation" {
+    assert SpurGearParams.new(0.0, 20).is_err()
+    assert SpurGearParams.new(2.0, 4).is_err()
+    assert SpurGearParams.new(2.0, 20, 50.0).is_err()
+    assert SpurGearParams.new(2.0, 20, 20.0, 10.0, 40.0).is_err()
+}
+
+test "gear pair center distance and layout" {
+    provide { kernel.Solidcore } {
+        let driver = gear20()
+        let driven = match SpurGearParams.new(2.0, 40, 20.0, 10.0, 10.0) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let center = gear_pair_center_distance(driver, driven, 0.05)
+        assert close(center, 60.05)
+        let pair = match gear_pair(driver, driven, 0.05) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        assert pair.count() == 2
+        let (x0, x1, _y0, _y1, z0, z1) = pair.bounding_box()
+        assert x0 <= -21.0
+        assert x1 >= 60.0 + 41.0
+        assert close(z0, 0.0)
+        assert close(z1, 10.0)
+    }
+}
+
+test "gear pair rejects mismatched module" {
+    provide { kernel.Solidcore } {
+        let driver = gear20()
+        let driven = match SpurGearParams.new(2.5, 40) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        assert gear_pair(driver, driven).is_err()
+    }
+}
+
+test "planetary parameter validation" {
+    let good = PlanetaryParams.new(2.0, 12, 12, 3, 20.0, 10.0, 6.0, 4.0)
+    assert good.is_ok()
+    assert PlanetaryParams.new(2.0, 10, 6, 3).is_err()
+    assert PlanetaryParams.new(2.0, 12, 12, 5).is_err()
+}
+
+test "planetary set layout and ring envelope" {
+    provide { kernel.Solidcore } {
+        let params = match PlanetaryParams.new(2.0, 12, 12, 3, 20.0, 10.0, 6.0, 4.0) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        assert close(params.center_distance(), 24.0)
+        let set = match planetary_gear_set(params) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        assert set.count() == 5
+        let (x0, x1, y0, y1, z0, z1) = set.bounding_box()
+        assert x1 <= 43.5 + 1.0e-6
+        assert x0 >= -43.5 - 1.0e-6
+        assert y1 <= 43.5 + 1.0e-6
+        assert y0 >= -43.5 - 1.0e-6
+        assert close(z0, 0.0)
+        assert close(z1, 10.0)
+    }
+}
+
+test "gear root fillet rounds the root and stays a simple polygon" {
+    let base = external_involute_outline(2.0, 20, 20.0)
+    let filleted = match external_involute_outline_ex(
+        2.0, 20, 20.0, 0.0, 12, 8, 0.4, 0.0, 6,
+    ) {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            return
+        }
+    }
+    assert sketch.Profile2D.is_simple_points(filleted)
+    assert filleted.len() > base.len()
+    let g = involute_gear_geometry(2.0, 20, 20.0)
+    assert gear_outline_min_radius(filleted) >= g.root_radius_mm - 0.1
+    assert gear_outline_max_radius(filleted) <= g.outer_radius_mm + 1.0e-6
+    let area0 = involute_outline_area(base)
+    let area1 = involute_outline_area(filleted)
+    assert std.f64.abs(area1) > std.f64.abs(area0)
+    assert gear_outline_deviation_mm(0.4, 6) < 0.06
+    assert gear_outline_deviation_mm(0.4, 24) < 0.01
+}
+
+test "gear tip chamfer bevels the tip and stays a simple polygon" {
+    let base = external_involute_outline(2.0, 20, 20.0)
+    let chamfered = match external_involute_outline_ex(
+        2.0, 20, 20.0, 0.0, 12, 8, 0.0, 0.1, 4,
+    ) {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            return
+        }
+    }
+    assert sketch.Profile2D.is_simple_points(chamfered)
+    assert chamfered.len() >= 2 * 20
+    let g = involute_gear_geometry(2.0, 20, 20.0)
+    assert gear_outline_max_radius(chamfered) <= g.outer_radius_mm + 1.0e-6
+    assert std.f64.abs(involute_outline_area(chamfered)) <
+        std.f64.abs(involute_outline_area(base))
+}
+
+test "gear feature parameters reject oversized values" {
+    assert SpurGearParams.new(2.0, 20, 20.0, 10.0, 0.0, 0.0, 12, 8, 1.0).is_err()
+    assert SpurGearParams.new(2.0, 20, 20.0, 10.0, 0.0, 0.0, 12, 8, 0.0, 1.0).is_err()
+    assert external_involute_outline_ex(2.0, 20, 20.0, 0.0, 12, 8, -1.0).is_err()
+    assert external_involute_outline_ex(2.0, 20, 20.0, 0.0, 12, 8, 5.0).is_err()
+}
+
+test "spur gear with root fillet and tip chamfer builds and records them" {
+    provide { kernel.Solidcore } {
+        let params = match SpurGearParams.new(
+            2.0, 20, 20.0, 10.0, 8.0, 0.0, 12, 8, 0.4, 0.1, 6,
+        ) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let gear = ok_gear(spur_gear(params))
+        let features = gear.features()
+        assert features.has_modeled("root-fillet")
+        assert features.has_modeled("tip-chamfer")
+        assert features.has_approximated("root-fillet-arc")
+        let step = gear.to_step(true)?
+        assert step.contains("MANIFOLD_SOLID_BREP")
+        assert step.contains("CLOSED_SHELL")
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Exact internal involute ring gear
+
+fn ring_radius_range(outline: Vec<geom.Vec2>) -> (f64, f64) {
+    let min_r = 1.0e300
+    let max_r = 0.0
+    for i in 0..outline.len() {
+        let p = outline[i]
+        let r = std.f64.sqrt(p.x * p.x + p.y * p.y)
+        if r < min_r {
+            min_r = r
+        }
+        if r > max_r {
+            max_r = r
+        }
+    }
+    (min_r, max_r)
+}
+
+test "internal involute ring geometry has an inward tip and outward root" {
+    let g = internal_ring_geometry(2.0, 36, 20.0)
+    assert std.f64.abs(g.pitch_radius_mm - 36.0) < 1.0e-9
+    assert std.f64.abs(g.base_radius_mm - 36.0 * 0.9396926207859084) < 1.0e-6
+    assert std.f64.abs(g.tip_radius_mm - 34.0) < 1.0e-9
+    assert std.f64.abs(g.root_radius_mm - 38.5) < 1.0e-9
+    assert g.tip_radius_mm > g.base_radius_mm
+}
+
+test "internal involute ring profile is a simple closed bore boundary" {
+    let outline = match internal_involute_ring_profile(2.0, 36, 20.0, 0.1) {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            return
+        }
+    }
+    assert sketch.Profile2D.is_simple_points(outline)
+    assert outline.len() > 36 * 20
+    assert sketch.polygon_area_2d(outline) > 0.0
+    let (min_r, max_r) = ring_radius_range(outline)
+    let g = internal_ring_geometry(2.0, 36, 20.0)
+    assert std.f64.abs(min_r - g.tip_radius_mm) < 1.0e-6
+    assert std.f64.abs(max_r - g.root_radius_mm) < 1.0e-6
+}
+
+test "internal ring rejects a tip at or below the base circle" {
+    assert internal_involute_ring_profile(2.0, 20, 20.0).is_err()
+    assert internal_ring_gear_exact(2.0, 20, 10.0).is_err()
+}
+
+test "internal ring parameter validation" {
+    assert internal_involute_ring_profile(0.0, 36, 20.0).is_err()
+    assert internal_involute_ring_profile(2.0, 4, 20.0).is_err()
+    assert internal_involute_ring_profile(2.0, 36, 50.0).is_err()
+    assert internal_involute_ring_profile(2.0, 36, 20.0, -1.0).is_err()
+}
+
+test "internal mesh clears a full rotation cycle with declared backlash" {
+    let m = 2.0
+    let cases = [(36u64, 12u64), (42, 12), (48, 12), (48, 18), (60, 20)]
+    for i in 0..cases.len() {
+        let (ring_teeth, planet_teeth) = cases[i]
+        let crossings = match internal_mesh_interference(
+            m, ring_teeth, planet_teeth, 20.0, 0.05 * m, 1.0, 1.25, 12, 8, 32,
+        ) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        assert crossings == 0
+    }
+}
+
+test "the internal mesh check is sensitive to a missing backlash" {
+    let crossings = match internal_mesh_interference(
+        2.0, 36, 12, 20.0, 0.0, 1.0, 1.25, 12, 8, 32,
+    ) {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            return
+        }
+    }
+    assert crossings > 0
+}
+
+test "internal mesh is scale invariant" {
+    for i in 0..2 {
+        let m = if i == 0 { 1.0 } else { 3.0 }
+        let crossings = match internal_mesh_interference(
+            m, 36, 12, 20.0, 0.05 * m, 1.0, 1.25, 12, 8, 24,
+        ) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        assert crossings == 0
+    }
+}
+
+test "exact internal ring gear builds and records the involute envelope" {
+    provide { kernel.Solidcore } {
+        let ring = ok_gear(internal_ring_gear_exact(2.0, 36, 10.0, 20.0, 5.0, 0.1))
+        let features = ring.features()
+        assert features.has_modeled("internal-involute-tooth-envelope")
+        assert features.has_approximated("internal-involute-flank")
+        assert !features.has_modeled("exact-involute-internal-envelope")
+        let g = internal_ring_geometry(2.0, 36, 20.0)
+        let outer = g.root_radius_mm + 5.0
+        let (x0, x1, y0, y1, z0, z1) = ring.bounding_box()
+        assert x1 <= outer + 1.0e-6 && x0 >= -outer - 1.0e-6
+        assert y1 <= outer + 1.0e-6 && y0 >= -outer - 1.0e-6
+        assert std.f64.abs(z0) < 1.0e-9 && std.f64.abs(z1 - 10.0) < 1.0e-9
+        let step = ring.to_step(true)?
+        assert step.contains("MANIFOLD_SOLID_BREP")
+        assert step.contains("CLOSED_SHELL")
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Connectors
+
+test "spur gear exposes a bore, pitch datum, and two faces" {
+    provide { kernel.Solidcore } {
+        let gear = ok_gear(spur_gear(gear20()))
+        assert has_gear_connector(gear, "bore")
+        assert has_gear_connector(gear, "pitch-plane")
+        assert has_gear_connector(gear, "face-negative")
+        assert has_gear_connector(gear, "face-positive")
+    }
+}
+
+test "every public gear builder family exposes a connector" {
+    provide { kernel.Solidcore } {
+        let params = gear20()
+        let builders = [
+            (ok_gear(spur_gear(params)), "pitch-plane")
+            (ok_gear(spur_gear_envelope(params)), "pitch-plane")
+            (ok_gear(internal_ring_gear(2.0, 40, 10.0)), "pitch-plane")
+            (ok_gear(internal_ring_gear_exact(2.0, 40, 10.0)), "pitch-plane")
+        ]
+        for i in 0..builders.len() {
+            let (part, expected) = builders[i]
+            assert part.connectors().len() > 0
+            assert has_gear_connector(part, expected)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Smooth line-plus-arc extrusion
+
+test "smooth spur gear is one arc extrusion" {
+    provide { kernel.Solidcore } {
+        let params = match SpurGearParams.new(2.0, 20, 20.0, 10.0, 8.0) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let part = ok_gear(spur_gear(params, cad.DetailLevel.Detailed, geom.Rgb.orange(), true))
+        let step = part.to_step(false)?
+        assert step.contains("CYLINDRICAL_SURFACE(")
+        assert step.contains("CIRCLE(")
+        let layers = part.layers()
+        let inventory = layers[0].shape.surface_inventory()
+        // Two planar caps; the tooth runs and the bore are smooth cylinders with no
+        // tessellated or spline side faces.
+        assert inventory.plane == 2
+        assert inventory.cylinder >= 2
+        assert inventory.bspline == 0
+    }
+}
+
+test "smooth internal ring gear is one arc extrusion" {
+    provide { kernel.Solidcore } {
+        let part = ok_gear(internal_ring_gear_exact(2.0, 36, 10.0, 20.0, 5.0, 0.0, 1.0, 1.25, 12, 8, cad.DetailLevel.Detailed, true))
+        let step = part.to_step(false)?
+        assert step.contains("CYLINDRICAL_SURFACE(")
+        assert step.contains("CIRCLE(")
+        let layers = part.layers()
+        let inventory = layers[0].shape.surface_inventory()
+        assert inventory.plane == 2
+        assert inventory.cylinder >= 3
+        assert inventory.bspline == 0
+    }
+}
+
+test "smooth planetary set uses smooth extrusions for every gear" {
+    provide { kernel.Solidcore } {
+        let params = match PlanetaryParams.new(2.0, 12, 12, 3) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let set = match planetary_gear_set(params, cad.DetailLevel.Detailed, true) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let items = set.items()
+        for i in 0..items.len() {
+            let layers = items[i].component.layers()
+            let inventory = layers[0].shape.surface_inventory()
+            assert inventory.plane == 2
+            assert inventory.cylinder >= 2
+        }
+    }
+}

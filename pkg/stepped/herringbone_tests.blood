@@ -1,0 +1,341 @@
+namespace stepped
+
+// Herringbone stepped-planetary tests: the straight-path coverage lives in
+// `stepped_tests.blood`; this covers the `num_elbows > 0` swept path.
+
+fn rot2(pt: geom.Vec2, angle: f64) -> geom.Vec2 {
+    let c = std.f64.cos(angle)
+    let s = std.f64.sin(angle)
+    geom.Vec2 { x: pt.x * c - pt.y * s, y: pt.x * s + pt.y * c }
+}
+
+fn rot_poly(pts: Vec<geom.Vec2>, angle: f64) -> Vec<geom.Vec2> {
+    let out: Vec<geom.Vec2> = []
+    for i in 0..pts.len() {
+        out.push(rot2(pts[i], angle))
+    }
+    out
+}
+
+fn translate_poly(pts: Vec<geom.Vec2>, dx: f64, dy: f64) -> Vec<geom.Vec2> {
+    let out: Vec<geom.Vec2> = []
+    for i in 0..pts.len() {
+        out.push(geom.Vec2 { x: pts[i].x + dx, y: pts[i].y + dy })
+    }
+    out
+}
+
+fn orient2d(a: geom.Vec2, b: geom.Vec2, c: geom.Vec2) -> f64 {
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}
+
+fn segs_strictly_intersect(
+    a: geom.Vec2, b: geom.Vec2, c: geom.Vec2, d: geom.Vec2,
+) -> bool {
+    let eps = 1.0e-9
+    let o1 = orient2d(a, b, c)
+    let o2 = orient2d(a, b, d)
+    let o3 = orient2d(c, d, a)
+    let o4 = orient2d(c, d, b)
+    ((o1 > eps && o2 < -eps) || (o1 < -eps && o2 > eps)) &&
+        ((o3 > eps && o4 < -eps) || (o3 < -eps && o4 > eps))
+}
+
+fn point_in_poly(pt: geom.Vec2, poly: Vec<geom.Vec2>) -> bool {
+    let n = poly.len()
+    let inside = false
+    let j = n - 1
+    for i in 0..n {
+        let pi = poly[i]
+        let pj = poly[j]
+        let crosses = (pi.y > pt.y) != (pj.y > pt.y)
+        if crosses {
+            let x_int = (pj.x - pi.x) * (pt.y - pi.y) / (pj.y - pi.y) + pi.x
+            if pt.x < x_int {
+                inside = !inside
+            }
+        }
+        j = i
+    }
+    inside
+}
+
+fn planet_penetrates_ring(
+    planet: Vec<geom.Vec2>, ring_bore: Vec<geom.Vec2>,
+) -> Option<str> {
+    let np = planet.len()
+    let nr = ring_bore.len()
+    for i in 0..np {
+        let p0 = planet[i]
+        let p1 = planet[(i + 1) % np]
+        for j in 0..nr {
+            let r0 = ring_bore[j]
+            let r1 = ring_bore[(j + 1) % nr]
+            if segs_strictly_intersect(p0, p1, r0, r1) {
+                return Option.Some(
+                    "edge crossing at planet seg ${i} (${p0.x}, ${p0.y}) vs ring seg ${j} (${r0.x}, ${r0.y})",
+                )
+            }
+        }
+    }
+    for i in 0..np {
+        if !point_in_poly(planet[i], ring_bore) {
+            return Option.Some("planet vertex ${i} outside ring bore")
+        }
+    }
+    for j in 0..nr {
+        if point_in_poly(ring_bore[j], planet) {
+            return Option.Some("ring vertex ${j} inside planet")
+        }
+    }
+    Option.None
+}
+
+fn polys_overlap(a: Vec<geom.Vec2>, b: Vec<geom.Vec2>) -> bool {
+    let na = a.len()
+    let nb = b.len()
+    for i in 0..na {
+        let a0 = a[i]
+        let a1 = a[(i + 1) % na]
+        for j in 0..nb {
+            let b0 = b[j]
+            let b1 = b[(j + 1) % nb]
+            if segs_strictly_intersect(a0, a1, b0, b1) {
+                return true
+            }
+        }
+    }
+    for i in 0..na {
+        if point_in_poly(a[i], b) {
+            return true
+        }
+    }
+    for i in 0..nb {
+        if point_in_poly(b[i], a) {
+            return true
+        }
+    }
+    false
+}
+
+/// Signed twist of the swept profile at local height `y` (mirror of the sweep path).
+fn hb_twist_at(
+    y: f64, length: f64, max_rotation: f64, num_elbows: i64, direction: f64,
+) -> f64 {
+    let chunks = num_elbows + 1
+    let chunk_len = length / chunks.to_f64()
+    let idx_raw = (y / chunk_len).to_i64()
+    let idx = if y >= length { chunks - 1 } else { idx_raw }
+    let t = (y - idx.to_f64() * chunk_len) / chunk_len
+    let twist = if idx % 2 == 0 {
+        max_rotation * t
+    } else {
+        max_rotation * (1.0 - t)
+    }
+    -direction * twist
+}
+
+@derive(Copy, Show)
+priv struct SteppedHalfSweeps {
+    sun: f64
+    planet1: f64
+    planet2: f64
+    ring: f64
+}
+
+fn stepped_half_sweeps(params: SteppedPlanetaryParams) -> SteppedHalfSweeps {
+    let layout = stepped_planetary_layout(params)
+    let m = params.module_mm
+    let zs = params.sun_teeth.to_f64()
+    let zp1 = params.planet_sun_teeth.to_f64()
+    let zp2 = params.planet_ring_teeth.to_f64()
+    let lf = params.tier1_length_mm
+    let l2 = params.tier2_length_mm
+    let tan_h = std.f64.tan(geom.deg_to_rad(params.helix_angle_deg))
+    let tan_bp = tan_h * zp1 / (zp1 + 2.0)
+    let h_sun = std.f64.atan(tan_bp * (zs + 2.0) / zs)
+    let sun_outer = m * (zs / 2.0 + 1.0)
+    let p1_outer = m * (zp1 / 2.0 + 1.0)
+    let p2_outer = m * (zp2 / 2.0 + 1.0)
+    SteppedHalfSweeps {
+        sun: std.f64.tan(h_sun) * (lf / 2.0) / sun_outer
+        planet1: tan_h * (lf / 2.0) / p1_outer
+        planet2: tan_h * (l2 / 2.0) / p2_outer
+        ring: zp2 / layout.ring_teeth.to_f64() * tan_h * (l2 / 2.0) / p2_outer
+    }
+}
+
+/// Check tooth-level clearances in both tiers at a slice height `z`. Returns `None` when
+/// clear, or a description of the violation.
+fn mesh_clearance_at(params: SteppedPlanetaryParams, z: f64) -> Option<str> {
+    let layout = stepped_planetary_layout(params)
+    let m = params.module_mm
+    let pa = params.pressure_angle_deg
+    let zs = params.sun_teeth
+    let zp1 = params.planet_sun_teeth
+    let zp2 = params.planet_ring_teeth
+    let zr = layout.ring_teeth
+    let lf = params.tier1_length_mm
+    let zt = lf + params.tier_gap_mm
+    let l2 = params.tier2_length_mm
+    let zs_f = zs.to_f64()
+    let zp1_f = zp1.to_f64()
+    let zp2_f = zp2.to_f64()
+    let res = 5u64
+    let hw = stepped_half_sweeps(params)
+    let in_tier1 = z >= 0.0 && z <= lf
+    let in_tier2 = z >= zt && z <= zt + l2
+    let sun_backlash = stepped_sun_mesh_backlash_mm(params)
+    let sun_ol = herringbone.hb_gear_outline(m, pa, zs, res, sun_backlash)
+    let p1_ol = herringbone.hb_gear_outline(m, pa, zp1, res, sun_backlash)
+    let ring_backlash = stepped_ring_mesh_backlash_mm(params)
+    let p2_ol = herringbone.hb_gear_outline(m, pa, zp2, res, ring_backlash)
+    let bore_rev = herringbone.hb_ring_bore(m, pa, zr, res, ring_backlash)
+    let ring_ol: Vec<geom.Vec2> = []
+    for i in 0..bore_rev.len() {
+        ring_ol.push(bore_rev[bore_rev.len() - 1 - i])
+    }
+    let phi0 = std.f64.PI + std.f64.PI / zp1_f
+    let zp2_pitch = 2.0 * std.f64.PI / zp2_f
+    let zr_pitch = 2.0 * std.f64.PI / zr.to_f64()
+    let frac0 = phi0 / zp2_pitch - std.f64.floor(phi0 / zp2_pitch)
+    let ring_phase = zr_pitch * frac0
+    let center = layout.center_distance_mm
+    for i in 0..layout.planets.len() {
+        let orbit = 2.0 * std.f64.PI * i.to_f64() / params.planet_count.to_f64()
+        let mesh = orbit * (1.0 + zs_f / zp1_f) + phi0
+        let px = center * std.f64.cos(orbit)
+        let py = -center * std.f64.sin(orbit)
+        if in_tier1 {
+            let sun_rot = hb_twist_at(z, lf, hw.sun, params.num_elbows, 1.0)
+            let p1_rot = -mesh + hb_twist_at(z, lf, hw.planet1, params.num_elbows, -1.0)
+            let sun = rot_poly(sun_ol, sun_rot)
+            let p1 = translate_poly(rot_poly(p1_ol, p1_rot), px, py)
+            if polys_overlap(sun, p1) {
+                return Option.Some("planet ${i} overlaps sun at z=${z}")
+            }
+            for j in 0..layout.planets.len() {
+                if j <= i {
+                    continue
+                }
+                let orbit_j = 2.0 * std.f64.PI * j.to_f64() / params.planet_count.to_f64()
+                let mesh_j = orbit_j * (1.0 + zs_f / zp1_f) + phi0
+                let pj = translate_poly(
+                    rot_poly(
+                        p1_ol,
+                        -mesh_j + hb_twist_at(z, lf, hw.planet1, params.num_elbows, -1.0),
+                    ),
+                    center * std.f64.cos(orbit_j),
+                    -center * std.f64.sin(orbit_j),
+                )
+                if polys_overlap(p1, pj) {
+                    return Option.Some("planets ${i} and ${j} overlap at z=${z}")
+                }
+            }
+        }
+        if in_tier2 {
+            let zl = z - zt
+            let p2_rot = -mesh + hb_twist_at(zl, l2, hw.planet2, params.num_elbows, -1.0)
+            let ring_rot = -ring_phase + hb_twist_at(zl, l2, hw.ring, params.num_elbows, -1.0)
+            let p2 = translate_poly(rot_poly(p2_ol, p2_rot), px, py)
+            let ring = rot_poly(ring_ol, ring_rot)
+            match planet_penetrates_ring(p2, ring) {
+                Option.Some(why) => return Option.Some("planet ${i} vs ring at z=${z}: ${why}")
+                Option.None => ()
+            }
+            for j in 0..layout.planets.len() {
+                if j <= i {
+                    continue
+                }
+                let orbit_j = 2.0 * std.f64.PI * j.to_f64() / params.planet_count.to_f64()
+                let mesh_j = orbit_j * (1.0 + zs_f / zp1_f) + phi0
+                let pj = translate_poly(
+                    rot_poly(
+                        p2_ol,
+                        -mesh_j + hb_twist_at(zl, l2, hw.planet2, params.num_elbows, -1.0),
+                    ),
+                    center * std.f64.cos(orbit_j),
+                    -center * std.f64.sin(orbit_j),
+                )
+                if polys_overlap(p2, pj) {
+                    return Option.Some("planets ${i} and ${j} overlap (tier 2) at z=${z}")
+                }
+            }
+        }
+    }
+    Option.None
+}
+
+test "herringbone stepped planetary slices never interpenetrate across elbows" {
+    let params = match SteppedPlanetaryParams.new(1.5, 12, 24, 10, 3, 8.0, 8.0, 1.0, 20.0, 4) {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            return
+        }
+    }
+    let lf = params.tier1_length_mm
+    let l2 = params.tier2_length_mm
+    let zt = lf + params.tier_gap_mm
+    let zs: Vec<f64> = [lf / 2.0, zt + l2 / 2.0]
+    let all_clear = true
+    for i in 0..zs.len() {
+        match mesh_clearance_at(params, zs[i]) {
+            Option.Some(_) => { all_clear = false }
+            Option.None => ()
+        }
+    }
+    assert all_clear
+}
+
+test "num_elbows 0 keeps the straight extrusion path" {
+    provide { kernel.Solidcore } {
+        let params = match SteppedPlanetaryParams.new(1.5, 12, 24, 10, 3, 8.0, 8.0, 1.0, 20.0, 0) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let comp = match stepped_planetary_gearbox(params) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        assert comp.features().has_modeled("exact-involute-extrusions")
+        let layers = comp.layers()
+        for i in 0..layers.len() {
+            let inventory = layers[i].shape.surface_inventory()
+            assert inventory.bspline == 0
+        }
+    }
+}
+
+test "9-tooth small planet tier clears the fixed ring" {
+    // 12/18/9 with 3 planets: Zr = 39, 12*9 + 39*18 = 810 = 15 * (3 * 18).
+    let params = match SteppedPlanetaryParams.new(1.5, 12, 18, 9, 3, 8.0, 8.0, 1.0, 20.0, 4) {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            return
+        }
+    }
+    let lf = params.tier1_length_mm
+    let l2 = params.tier2_length_mm
+    let zt = lf + params.tier_gap_mm
+    let zs: Vec<f64> = [lf / 2.0, zt + l2 / 2.0]
+    let all_clear = true
+    for i in 0..zs.len() {
+        match mesh_clearance_at(params, zs[i]) {
+            Option.Some(_) => { all_clear = false }
+            Option.None => ()
+        }
+    }
+    assert all_clear
+}
+
+test "negative num_elbows is rejected" {
+    assert SteppedPlanetaryParams.new(1.5, 12, 24, 10, 3, 8.0, 8.0, 1.0, 20.0, -1).is_err()
+}

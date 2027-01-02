@@ -16,46 +16,66 @@ concurrency:
 permissions:
   contents: read
 
-# Linux-only by design: no OS matrix. Sections of scripts/test-full.sh run as parallel jobs;
-# the kernel and GPUI static libraries are restored from caches keyed on their inputs.
+# Linux-only by design: no OS matrix. A single kernel job restores or builds the SolidCore
+# static library first so a kernel change is built once instead of in every parallel section
+# job; the section jobs of scripts/test-full.sh then restore it from the cache.
 jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout blood-cad
+        uses: actions/checkout@v7
+
+      - name: Set up kernel library
+        uses: ./.github/actions/setup-kernel
+        with:
+          save_cache: true
+
   tests:
+    needs: kernel
     uses: ./.github/workflows/run-section.yml
     with:
       section: packages
       needs_gpui: true
 
   examples:
+    needs: kernel
     uses: ./.github/workflows/run-section.yml
     with:
       section: examples
       needs_gpui: false
 
   cli-a:
+    needs: kernel
     uses: ./.github/workflows/run-section.yml
     with:
       section: cli-a
       needs_gpui: false
 
   cli-b:
+    needs: kernel
     uses: ./.github/workflows/run-section.yml
     with:
       section: cli-b
       needs_gpui: false
 
   gearbox-a:
+    needs: kernel
     uses: ./.github/workflows/run-section.yml
     with:
       section: gearbox-a
       needs_gpui: true
 
   studio-b:
+    needs: kernel
     uses: ./.github/workflows/run-section.yml
     with:
       section: studio-b
       needs_gpui: true
 
   actuator:
+    needs: kernel
     uses: ./.github/workflows/run-section.yml
     with:
       section: actuator

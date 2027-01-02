@@ -1,0 +1,681 @@
+namespace harmonic
+
+/// Input parameters for a cup-style harmonic (strain-wave) gearbox stage.
+@derive(Copy, Show)
+pub struct HarmonicParams {
+    pub module_mm: f64
+    pub flexspline_teeth: u64
+    pub tooth_diff: u64
+    pub gear_length_mm: f64
+    pub cup_length_mm: f64
+    pub flex_wall_mm: f64
+    pub pressure_angle_deg: f64
+    pub outer_wall_mm: f64
+    pub input_bore_radius_mm: f64
+    pub tolerance_mm: f64
+    pub deformed: bool
+}
+
+/// Validate harmonic stage parameters.
+pub fn HarmonicParams.new(
+    module_mm: f64 = 1.0, flexspline_teeth: u64 = 60, tooth_diff: u64 = 2,
+    gear_length_mm: f64 = 12.0, cup_length_mm: f64 = 24.0, flex_wall_mm: f64 = 1.2,
+    pressure_angle_deg: f64 = 20.0, outer_wall_mm: f64 = 6.0,
+    input_bore_radius_mm: f64 = 4.1,
+    tolerance_mm: f64 = common.DEFAULT_GEAR_TOLERANCE_MM, deformed: bool = true,
+) -> Result<HarmonicParams, common.SpecError> {
+    if module_mm <= 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("module_mm must be positive")
+        }
+    }
+    if flexspline_teeth < 30 || flexspline_teeth % 2 != 0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("flexspline_teeth must be even and >= 30")
+        }
+    }
+    if tooth_diff < 2 || tooth_diff % 2 != 0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("tooth_diff must be even and >= 2")
+        }
+    }
+    if gear_length_mm <= 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("gear_length_mm must be positive")
+        }
+    }
+    if cup_length_mm < gear_length_mm + 4.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "cup_length_mm must be >= gear_length_mm + 4.0 mm for flexspline compliance",
+            )
+        }
+    }
+    if flex_wall_mm <= 0.2 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("flex_wall_mm must be > 0.2 mm")
+        }
+    }
+    if pressure_angle_deg < 10.0 || pressure_angle_deg > 35.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("pressure_angle_deg must be in [10, 35]")
+        }
+    }
+    if outer_wall_mm <= 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("outer_wall_mm must be positive")
+        }
+    }
+    if input_bore_radius_mm <= 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("input_bore_radius_mm must be positive")
+        }
+    }
+    if tolerance_mm < 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("tolerance_mm must be >= 0")
+        }
+    }
+    // Check that the wave generator minor radius leaves sufficient hub wall around the bore.
+    let flex_pitch_r = module_mm * flexspline_teeth.to_f64() / 2.0
+    let w0 = module_mm * tooth_diff.to_f64() / 2.0
+    let flex_root_r = flex_pitch_r - 1.0 * module_mm
+    let flex_inner_r = flex_root_r - flex_wall_mm
+    let wg_minor_r = flex_inner_r - w0 - tolerance_mm
+    if wg_minor_r <= input_bore_radius_mm + 2.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "wave generator minor radius (${geom.fmt_num(wg_minor_r)} mm) is too small for input_bore_radius_mm (${geom.fmt_num(input_bore_radius_mm)} mm)",
+            )
+        }
+    }
+    Result.Ok {
+        value: HarmonicParams {
+            module_mm
+            flexspline_teeth
+            tooth_diff
+            gear_length_mm
+            cup_length_mm
+            flex_wall_mm
+            pressure_angle_deg
+            outer_wall_mm
+            input_bore_radius_mm
+            tolerance_mm
+            deformed
+        }
+    }
+}
+
+/// Derived geometric dimensions of a harmonic drive stage.
+pub struct HarmonicLayout {
+    pub params: HarmonicParams
+    pub circular_spline_teeth: u64
+    pub signed_reduction: f64
+    pub reduction_ratio: f64
+    pub addendum_mm: f64
+    pub dedendum_mm: f64
+    pub flex_pitch_radius_mm: f64
+    pub flex_root_radius_mm: f64
+    pub flex_tip_radius_mm: f64
+    pub flex_inner_radius_mm: f64
+    pub circ_pitch_radius_mm: f64
+    pub circ_tip_radius_mm: f64
+    pub circ_root_radius_mm: f64
+    pub circ_outer_radius_mm: f64
+    pub radial_deflection_mm: f64
+    pub wave_gen_major_radius_mm: f64
+    pub wave_gen_minor_radius_mm: f64
+    pub total_length_mm: f64
+}
+
+/// Compute the derived layout of a harmonic drive stage.
+pub fn harmonic_layout(params: HarmonicParams) -> HarmonicLayout {
+    let circular_spline_teeth = params.flexspline_teeth + params.tooth_diff
+    let reduction_ratio = params.flexspline_teeth.to_f64() / params.tooth_diff.to_f64()
+    let signed_reduction = -reduction_ratio
+    let m = params.module_mm
+    let addendum_mm = 0.75 * m
+    let dedendum_mm = 1.0 * m
+    let flex_pitch_radius_mm = m * params.flexspline_teeth.to_f64() / 2.0
+    let flex_root_radius_mm = flex_pitch_radius_mm - dedendum_mm
+    let flex_tip_radius_mm = flex_pitch_radius_mm + addendum_mm - params.tolerance_mm
+    let flex_inner_radius_mm = flex_root_radius_mm - params.flex_wall_mm
+    let circ_pitch_radius_mm = m * circular_spline_teeth.to_f64() / 2.0
+    let circ_tip_radius_mm = circ_pitch_radius_mm - addendum_mm + params.tolerance_mm
+    let circ_root_radius_mm = circ_pitch_radius_mm + dedendum_mm
+    let circ_outer_radius_mm = circ_root_radius_mm + params.outer_wall_mm
+    let radial_deflection_mm = m * params.tooth_diff.to_f64() / 2.0
+    let wave_gen_major_radius_mm = flex_inner_radius_mm + radial_deflection_mm - params.tolerance_mm
+    let wave_gen_minor_radius_mm = flex_inner_radius_mm - radial_deflection_mm - params.tolerance_mm
+    HarmonicLayout {
+        params
+        circular_spline_teeth
+        signed_reduction
+        reduction_ratio
+        addendum_mm
+        dedendum_mm
+        flex_pitch_radius_mm
+        flex_root_radius_mm
+        flex_tip_radius_mm
+        flex_inner_radius_mm
+        circ_pitch_radius_mm
+        circ_tip_radius_mm
+        circ_root_radius_mm
+        circ_outer_radius_mm
+        radial_deflection_mm
+        wave_gen_major_radius_mm
+        wave_gen_minor_radius_mm
+        total_length_mm: params.cup_length_mm
+    }
+}
+
+/// Kinematic state of the harmonic stage for a given input angle.
+@derive(Copy, Show)
+pub struct HarmonicKinematics {
+    pub wave_gen_rad: f64
+    pub output_rad: f64
+}
+
+/// Evaluate the kinematic state of the harmonic drive for an input rotation.
+pub fn harmonic_kinematics(layout: HarmonicLayout, input_deg: f64) -> HarmonicKinematics {
+    let wave_gen_rad = geom.deg_to_rad(input_deg)
+    let output_rad = -wave_gen_rad / layout.reduction_ratio
+    HarmonicKinematics { wave_gen_rad, output_rad }
+}
+
+fn harm_deform_polar(
+    r: f64, psi: f64, r_pitch: f64, w0: f64, wave_gen_rad: f64, lobes: u64,
+) -> (f64, f64) {
+    let k = lobes.to_f64()
+    let rel = psi - wave_gen_rad
+    let r_def = r + w0 * std.f64.cos(k * rel)
+    // First-order inextensible neutral-line tangential shift: dv/dpsi + w = 0.
+    let psi_def = psi - w0 / (k * r_pitch) * std.f64.sin(k * rel)
+    (r_def * std.f64.cos(psi_def), r_def * std.f64.sin(psi_def))
+}
+
+/// Closed CCW tooth outline of the flexspline. When `deformed` is true, applies the
+/// inextensible elliptical strain-wave deformation aligned with `wave_gen_rad`.
+pub fn harmonic_flexspline_outline(
+    layout: HarmonicLayout, wave_gen_rad: f64 = 0.0, deformed: bool = true,
+) -> Vec<geom.Vec2> {
+    let z = layout.params.flexspline_teeth
+    let pitch_ang = 2.0 * std.f64.PI / z.to_f64()
+    let tan_a = std.f64.tan(geom.deg_to_rad(layout.params.pressure_angle_deg))
+    let half_pitch = pitch_ang * 0.24
+    let d_tip = layout.addendum_mm * tan_a / layout.flex_pitch_radius_mm
+    let d_root = layout.dedendum_mm * tan_a / layout.flex_pitch_radius_mm
+    let half_tip = if half_pitch - d_tip > pitch_ang * 0.06 {
+        half_pitch - d_tip
+    } else {
+        pitch_ang * 0.06
+    }
+    let half_root = if half_pitch + d_root < pitch_ang * 0.44 {
+        half_pitch + d_root
+    } else {
+        pitch_ang * 0.44
+    }
+    let r_root = layout.flex_root_radius_mm
+    let r_tip = layout.flex_tip_radius_mm
+    let r_pitch = layout.flex_pitch_radius_mm
+    let w0 = layout.radial_deflection_mm
+    let lobes = layout.params.tooth_diff
+    let pts: Vec<geom.Vec2> = []
+    for i in 0..z {
+        let center = pitch_ang * i.to_f64()
+        let samples: Vec<(f64, f64)> = [
+            (r_root, center - half_root),
+            (r_tip, center - half_tip),
+            (r_tip, center + half_tip),
+            (r_root, center + half_root),
+        ]
+        for s in samples {
+            let (r, psi) = s
+            let (x, y) = if deformed {
+                harm_deform_polar(r, psi, r_pitch, w0, wave_gen_rad, lobes)
+            } else {
+                (r * std.f64.cos(psi), r * std.f64.sin(psi))
+            }
+            pts.push(geom.Vec2 { x, y })
+        }
+    }
+    pts
+}
+
+/// Closed CCW internal tooth outline of the rigid circular spline (use as a CCW hole in an
+/// extruded arc profile).
+pub fn harmonic_circular_spline_inner_outline(layout: HarmonicLayout) -> Vec<geom.Vec2> {
+    let z = layout.circular_spline_teeth
+    let pitch_ang = 2.0 * std.f64.PI / z.to_f64()
+    let tan_a = std.f64.tan(geom.deg_to_rad(layout.params.pressure_angle_deg))
+    let half_space_pitch = pitch_ang * 0.26
+    let d_tip = layout.addendum_mm * tan_a / layout.circ_pitch_radius_mm
+    let d_root = layout.dedendum_mm * tan_a / layout.circ_pitch_radius_mm
+    let half_space_root = if half_space_pitch - d_root > pitch_ang * 0.08 {
+        half_space_pitch - d_root
+    } else {
+        pitch_ang * 0.08
+    }
+    let half_space_tip = if half_space_pitch + d_tip < pitch_ang * 0.44 {
+        half_space_pitch + d_tip
+    } else {
+        pitch_ang * 0.44
+    }
+    let r_tip = layout.circ_tip_radius_mm
+    let r_root = layout.circ_root_radius_mm
+    let pts: Vec<geom.Vec2> = []
+    for i in 0..z {
+        let center = pitch_ang * i.to_f64()
+        let samples: Vec<(f64, f64)> = [
+            (r_tip, center - half_space_tip),
+            (r_root, center - half_space_root),
+            (r_root, center + half_space_root),
+            (r_tip, center + half_space_tip),
+        ]
+        for s in samples {
+            pts.push(geom.Vec2 {
+                x: s.0 * std.f64.cos(s.1), y: s.0 * std.f64.sin(s.1),
+            })
+        }
+    }
+    pts
+}
+
+/// Closed CCW elliptical outline of the wave generator cam at `wave_gen_rad`.
+pub fn harmonic_wave_generator_outline(
+    layout: HarmonicLayout, wave_gen_rad: f64 = 0.0, num_points: u64 = 72,
+) -> Vec<geom.Vec2> {
+    let n = if num_points < 24 { 24 } else { num_points }
+    let r_mean = layout.flex_inner_radius_mm - layout.params.tolerance_mm
+    let w0 = layout.radial_deflection_mm
+    let k = layout.params.tooth_diff.to_f64()
+    let pts: Vec<geom.Vec2> = []
+    for i in 0..n {
+        let psi = 2.0 * std.f64.PI * i.to_f64() / n.to_f64()
+        let r = r_mean + w0 * std.f64.cos(k * (psi - wave_gen_rad))
+        pts.push(geom.Vec2 { x: r * std.f64.cos(psi), y: r * std.f64.sin(psi) })
+    }
+    pts
+}
+
+fn harm_circle_ccw(radius: f64) -> Vec<sketch.Seg2> {
+    gears.arc_circle_segments(2.0 * radius)
+}
+
+fn harm_ellipse_ring_ccw(
+    layout: HarmonicLayout, wave_gen_rad: f64, deformed: bool, num_points: u64,
+) -> Vec<geom.Vec2> {
+    let n = if num_points < 24 { 24 } else { num_points }
+    let r_in = layout.flex_inner_radius_mm
+    let w0 = layout.radial_deflection_mm
+    let k = layout.params.tooth_diff.to_f64()
+    let pts: Vec<geom.Vec2> = []
+    for i in 0..n {
+        let psi = 2.0 * std.f64.PI * i.to_f64() / n.to_f64()
+        let r = if deformed {
+            r_in + w0 * std.f64.cos(k * (psi - wave_gen_rad))
+        } else {
+            r_in
+        }
+        pts.push(geom.Vec2 { x: r * std.f64.cos(psi), y: r * std.f64.sin(psi) })
+    }
+    pts
+}
+
+fn harm_connector(
+    move name: str, placement: geom.Transform, axis: geom.Vec3, kind: common.MateKind,
+    gender: common.MateGender, diameter_mm: f64, depth_mm: f64, move description: str,
+) -> common.MateConnector {
+    common.MateConnector.new(name)
+        .with_placement(placement)
+        .with_axis(axis)
+        .with_kind(kind)
+        .with_gender(gender)
+        .with_diameter(diameter_mm)
+        .with_depth(depth_mm)
+        .with_description(description)
+}
+
+/// Build a complete parametric cup-style harmonic gearbox stage as a `step_common.Component`
+/// with named layers (`ring`, `flexspline-teeth`, `flexspline-cup`, `flexspline-diaphragm`,
+/// `wave-generator`) and mate connectors. The native frame has the shaft along `+Z` from
+/// `z = 0` to `z = layout.total_length_mm`; pass `y_up = true` to rotate to `+Y` up.
+pub fn harmonic_gearbox(
+    params: HarmonicParams, input_deg: f64 = 0.0, y_up: bool = false,
+) -> Result<step_common.Component, common.SpecError> {
+    let layout = harmonic_layout(params)
+    let kin = harmonic_kinematics(layout.clone(), input_deg)
+    let name = "harmonic-m${geom.fmt_num(params.module_mm)}-zf${params.flexspline_teeth}-zc${layout.circular_spline_teeth}"
+    let flex_mode = if params.deformed {
+        "deformed-elliptical-flexspline"
+    } else {
+        "unstressed-circular-flexspline"
+    }
+    let features = step_common.FeatureRecord.new(
+        [
+            "circular-spline-ring", flex_mode, "flexspline-cup", "elliptical-wave-generator",
+        ],
+        [
+            step_common.Approximation.new(
+                "harmonic-tooth-profile", step_common.ApproximationKind.PolylineArc, 0.0,
+                "stubbed 20-deg harmonic tooth flanks with inextensible strain-wave ellipse mapping",
+            ),
+        ],
+        [
+            step_common.Omission.new(
+                "wave-generator-bearing-balls",
+                "thin-section flexible bearing is represented by the elliptical cam envelope",
+            ),
+        ],
+    )
+    let comp = step_common.Component.new(
+        name,
+        step_common.Metadata.new(
+            "Harmonic drive ${geom.fmt_num(layout.reduction_ratio)}:1 (m=${geom.fmt_num(params.module_mm)}, Zf=${params.flexspline_teeth}, Zc=${layout.circular_spline_teeth})",
+            "",
+            "harmonic gearbox",
+            "m${geom.fmt_num(params.module_mm)}-zf${params.flexspline_teeth}",
+            Option.Some(layout.total_length_mm),
+            Option.None,
+            "Parametric strain-wave (harmonic) reducer with circular spline, cup flexspline, and radially balanced elliptical wave generator.",
+        ),
+        "Parametric harmonic (strain-wave) drive stage: fixed circular spline, thin-walled flexspline cup (deformed elliptical or circular as-printed), and symmetric 2-lobe elliptical wave generator.",
+        Option.Some(features),
+    )
+    // 1. Rigid circular spline ring (tooth engagement zone z = 0..gear_length).
+    let circ_inner = harmonic_circular_spline_inner_outline(layout.clone())
+    let ring_shape = brep.ExtrudedArcProfile.new(
+        harm_circle_ccw(layout.circ_outer_radius_mm), params.gear_length_mm, Option.None,
+        [gears.arc_outline_runs(circ_inner)],
+    ).as_shape()
+    comp = comp.add_layer(ring_shape, "ring", geom.Rgb.gray(), geom.Transform.identity())
+    // 2. Flexspline toothed band (z = 0..gear_length).
+    let flex_outer = harmonic_flexspline_outline(
+        layout.clone(), kin.wave_gen_rad, params.deformed,
+    )
+    let flex_inner = harm_ellipse_ring_ccw(
+        layout.clone(), kin.wave_gen_rad, params.deformed, 72,
+    )
+    let flex_teeth_shape = brep.ExtrudedArcProfile.new(
+        gears.arc_outline_runs(flex_outer), params.gear_length_mm, Option.None,
+        [gears.arc_outline_runs(flex_inner)],
+    ).as_shape()
+    comp = comp.add_layer(
+        flex_teeth_shape, "flexspline-teeth", geom.Rgb.blue(), geom.Transform.identity(),
+    )
+    // 3. Flexspline thin-walled cup sleeve + output diaphragm (z = gear_length..cup_length).
+    let cup_sleeve_len = params.cup_length_mm - params.gear_length_mm
+    let diaphragm_t = 3.0
+    let sleeve_h = if cup_sleeve_len > diaphragm_t + 1.0 {
+        cup_sleeve_len - diaphragm_t
+    } else {
+        1.0
+    }
+    let cup_sleeve_shape = brep.ExtrudedArcProfile.new(
+        harm_circle_ccw(layout.flex_root_radius_mm), sleeve_h, Option.None,
+        [harm_circle_ccw(layout.flex_inner_radius_mm)],
+    ).as_shape()
+    comp = comp.add_layer(
+        cup_sleeve_shape, "flexspline-cup", geom.Rgb.new(0.20, 0.55, 0.90),
+        geom.Transform.from_translation(0.0, 0.0, params.gear_length_mm),
+    )
+    let diaphragm_shape = brep.Shape.cylinder(2.0 * layout.flex_root_radius_mm, diaphragm_t)
+    comp = comp.add_layer(
+        diaphragm_shape, "flexspline-diaphragm", geom.Rgb.new(0.15, 0.45, 0.80),
+        geom.Transform.from_translation(0.0, 0.0, params.gear_length_mm + sleeve_h),
+    )
+    // 4. Elliptical wave generator cam (z = 0..gear_length).
+    let wg_outer = harmonic_wave_generator_outline(layout.clone(), kin.wave_gen_rad, 72)
+    let wg_shape = brep.ExtrudedArcProfile.new(
+        gears.arc_outline_runs(wg_outer), params.gear_length_mm, Option.None,
+        [harm_circle_ccw(params.input_bore_radius_mm)],
+    ).as_shape()
+    comp = comp.add_layer(wg_shape, "wave-generator", geom.Rgb.orange(), geom.Transform.identity())
+    // Mate connectors along +Z.
+    let z_top = geom.Transform.from_translation(0.0, 0.0, params.gear_length_mm)
+    let z_out = geom.Transform.from_translation(0.0, 0.0, layout.total_length_mm)
+    comp = comp
+        .with_connector_unchecked(harm_connector(
+            "ring-outer-seat", geom.Transform.identity(), geom.Vec3.unit_z(),
+            common.MateKind.CylindricalShaft, common.MateGender.Male,
+            2.0 * layout.circ_outer_radius_mm, params.gear_length_mm,
+            "circular spline outer cylindrical seat",
+        ))
+        .with_connector_unchecked(harm_connector(
+            "ring-face-a", geom.Transform.identity(), geom.Vec3.neg(geom.Vec3.unit_z()),
+            common.MateKind.PlaneFace, common.MateGender.Neutral,
+            2.0 * layout.circ_outer_radius_mm, 0.0,
+            "input-side face of circular spline (z = 0)",
+        ))
+        .with_connector_unchecked(harm_connector(
+            "ring-face-b", z_top, geom.Vec3.unit_z(), common.MateKind.PlaneFace,
+            common.MateGender.Neutral, 2.0 * layout.circ_outer_radius_mm, 0.0,
+            "output-side face of circular spline (z = gear_length)",
+        ))
+        .with_connector_unchecked(harm_connector(
+            "input-bore", geom.Transform.identity(), geom.Vec3.unit_z(),
+            common.MateKind.CylindricalBore, common.MateGender.Female,
+            2.0 * params.input_bore_radius_mm, params.gear_length_mm,
+            "wave generator input shaft bore",
+        ))
+        .with_connector_unchecked(harm_connector(
+            "output-face", z_out, geom.Vec3.unit_z(), common.MateKind.PlaneFace,
+            common.MateGender.Neutral, 2.0 * layout.flex_root_radius_mm, 0.0,
+            "flexspline output diaphragm face",
+        ))
+    if y_up {
+        comp = comp.rotate_x(-90.0)
+    }
+    Result.Ok { value: comp }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Flat / pancake (split-ring) harmonic drive
+
+/// Input parameters for a flat / pancake (split-ring) harmonic stage.
+@derive(Copy, Show)
+pub struct FlatHarmonicParams {
+    pub module_mm: f64
+    pub flexspline_teeth: u64
+    pub tooth_diff: u64
+    pub ring_length_mm: f64
+    pub ring_gap_mm: f64
+    pub flex_wall_mm: f64
+    pub pressure_angle_deg: f64
+    pub outer_wall_mm: f64
+    pub input_bore_radius_mm: f64
+    pub tolerance_mm: f64
+    pub deformed: bool
+}
+
+/// Validate flat harmonic parameters by reusing the cup-style checks with an equivalent
+/// cup length.
+pub fn FlatHarmonicParams.new(
+    module_mm: f64 = 1.0, flexspline_teeth: u64 = 60, tooth_diff: u64 = 2,
+    ring_length_mm: f64 = 7.0, ring_gap_mm: f64 = 1.0, flex_wall_mm: f64 = 1.2,
+    pressure_angle_deg: f64 = 20.0, outer_wall_mm: f64 = 6.0,
+    input_bore_radius_mm: f64 = 4.1,
+    tolerance_mm: f64 = common.DEFAULT_GEAR_TOLERANCE_MM, deformed: bool = true,
+) -> Result<FlatHarmonicParams, common.SpecError> {
+    match HarmonicParams.new(
+        module_mm, flexspline_teeth, tooth_diff, ring_length_mm, ring_length_mm + 6.0,
+        flex_wall_mm, pressure_angle_deg, outer_wall_mm, input_bore_radius_mm, tolerance_mm,
+        deformed,
+    ) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    if ring_gap_mm < 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("ring_gap_mm must be >= 0")
+        }
+    }
+    Result.Ok {
+        value: FlatHarmonicParams {
+            module_mm
+            flexspline_teeth
+            tooth_diff
+            ring_length_mm
+            ring_gap_mm
+            flex_wall_mm
+            pressure_angle_deg
+            outer_wall_mm
+            input_bore_radius_mm
+            tolerance_mm
+            deformed
+        }
+    }
+}
+
+/// Derived layout for a flat / pancake (split-ring) harmonic stage.
+pub struct FlatHarmonicLayout {
+    pub params: FlatHarmonicParams
+    pub base: HarmonicLayout
+    pub total_length_mm: f64
+    pub output_ring_outer_radius_mm: f64
+}
+
+/// Compute the derived layout of a flat / pancake harmonic stage.
+pub fn flat_harmonic_layout(params: FlatHarmonicParams) -> FlatHarmonicLayout {
+    let hp = HarmonicParams {
+        module_mm: params.module_mm
+        flexspline_teeth: params.flexspline_teeth
+        tooth_diff: params.tooth_diff
+        gear_length_mm: params.ring_length_mm
+        cup_length_mm: params.ring_length_mm * 2.0 + params.ring_gap_mm
+        flex_wall_mm: params.flex_wall_mm
+        pressure_angle_deg: params.pressure_angle_deg
+        outer_wall_mm: params.outer_wall_mm
+        input_bore_radius_mm: params.input_bore_radius_mm
+        tolerance_mm: params.tolerance_mm
+        deformed: params.deformed
+    }
+    let base = harmonic_layout(hp)
+    let total_length_mm = 2.0 * params.ring_length_mm + params.ring_gap_mm
+    let output_ring_outer_radius_mm = base.circ_root_radius_mm + 3.5
+    FlatHarmonicLayout { params, base, total_length_mm, output_ring_outer_radius_mm }
+}
+
+/// Build a flat / pancake (split-ring) harmonic drive stage along `+Z` (layers:
+/// `ring-fixed`, `ring-output`, `flexspline-ring`, `wave-generator`).
+pub fn flat_harmonic_gearbox(
+    params: FlatHarmonicParams, input_deg: f64 = 0.0, y_up: bool = false,
+) -> Result<step_common.Component, common.SpecError> {
+    let fl = flat_harmonic_layout(params)
+    let base = fl.base.clone()
+    let kin = harmonic_kinematics(base.clone(), input_deg)
+    let name = "flat-harmonic-m${geom.fmt_num(params.module_mm)}-zf${params.flexspline_teeth}-zc${base.circular_spline_teeth}"
+    let features = step_common.FeatureRecord.new(
+        [
+            "fixed-circular-spline", "output-dynamic-spline", "floating-flex-ring",
+            "elliptical-wave-generator",
+        ],
+        [],
+        [],
+    )
+    let comp = step_common.Component.new(
+        name,
+        step_common.Metadata.new(
+            "Flat pancake harmonic ${geom.fmt_num(base.reduction_ratio)}:1 (Zf=${params.flexspline_teeth}, Zc=${base.circular_spline_teeth})",
+            "",
+            "flat harmonic gearbox",
+            "m${geom.fmt_num(params.module_mm)}-zf${params.flexspline_teeth}-flat",
+            Option.Some(fl.total_length_mm),
+            Option.None,
+            "Parametric split-ring pancake harmonic drive.",
+        ),
+        "Compact pancake (split-ring) harmonic drive with fixed circular spline, rotating output dynamic spline, floating flex-ring, and elliptical wave generator.",
+        Option.Some(features),
+    )
+    // 1. Fixed circular spline (z = 0..ring_length).
+    let circ_inner = harmonic_circular_spline_inner_outline(base.clone())
+    let fixed_ring_shape = brep.ExtrudedArcProfile.new(
+        harm_circle_ccw(base.circ_outer_radius_mm), params.ring_length_mm, Option.None,
+        [gears.arc_outline_runs(circ_inner)],
+    ).as_shape()
+    comp = comp.add_layer(fixed_ring_shape, "ring-fixed", geom.Rgb.gray(), geom.Transform.identity())
+    // 2. Output dynamic spline (z = ring_length + ring_gap .. total_length).
+    let dyn_pitch = base.flex_pitch_radius_mm + base.radial_deflection_mm
+    let dyn_module = 2.0 * dyn_pitch / params.flexspline_teeth.to_f64()
+    let dyn_addendum = 0.75 * dyn_module
+    let dyn_dedendum = 1.0 * dyn_module
+    let dyn_tip = dyn_pitch - dyn_addendum + params.tolerance_mm
+    let dyn_root = dyn_pitch + dyn_dedendum
+    let dyn_layout = HarmonicLayout {
+        params: base.params
+        circular_spline_teeth: params.flexspline_teeth
+        signed_reduction: base.signed_reduction
+        reduction_ratio: base.reduction_ratio
+        addendum_mm: dyn_addendum
+        dedendum_mm: dyn_dedendum
+        flex_pitch_radius_mm: base.flex_pitch_radius_mm
+        flex_root_radius_mm: base.flex_root_radius_mm
+        flex_tip_radius_mm: base.flex_tip_radius_mm
+        flex_inner_radius_mm: base.flex_inner_radius_mm
+        circ_pitch_radius_mm: dyn_pitch
+        circ_tip_radius_mm: dyn_tip
+        circ_root_radius_mm: dyn_root
+        circ_outer_radius_mm: dyn_root + params.outer_wall_mm
+        radial_deflection_mm: base.radial_deflection_mm
+        wave_gen_major_radius_mm: base.wave_gen_major_radius_mm
+        wave_gen_minor_radius_mm: base.wave_gen_minor_radius_mm
+        total_length_mm: base.total_length_mm
+    }
+    let dyn_inner = harmonic_circular_spline_inner_outline(dyn_layout)
+    let out_ring_shape = brep.ExtrudedArcProfile.new(
+        harm_circle_ccw(fl.output_ring_outer_radius_mm), params.ring_length_mm, Option.None,
+        [gears.arc_outline_runs(dyn_inner)],
+    ).as_shape()
+    comp = comp.add_layer(
+        out_ring_shape, "ring-output", geom.Rgb.new(0.18, 0.72, 0.45),
+        geom.Transform.from_translation(0.0, 0.0, params.ring_length_mm + params.ring_gap_mm),
+    )
+    // 3. Floating flex-ring spanning both splines (z = 0..total_length).
+    let flex_outer = harmonic_flexspline_outline(base.clone(), kin.wave_gen_rad, params.deformed)
+    let flex_inner = harm_ellipse_ring_ccw(base.clone(), kin.wave_gen_rad, params.deformed, 72)
+    let flex_ring_shape = brep.ExtrudedArcProfile.new(
+        gears.arc_outline_runs(flex_outer), fl.total_length_mm, Option.None,
+        [gears.arc_outline_runs(flex_inner)],
+    ).as_shape()
+    comp = comp.add_layer(
+        flex_ring_shape, "flexspline-ring", geom.Rgb.blue(), geom.Transform.identity(),
+    )
+    // 4. Elliptical wave generator spanning the full pancake width.
+    let wg_outer = harmonic_wave_generator_outline(base.clone(), kin.wave_gen_rad, 72)
+    let wg_shape = brep.ExtrudedArcProfile.new(
+        gears.arc_outline_runs(wg_outer), fl.total_length_mm, Option.None,
+        [harm_circle_ccw(params.input_bore_radius_mm)],
+    ).as_shape()
+    comp = comp.add_layer(wg_shape, "wave-generator", geom.Rgb.orange(), geom.Transform.identity())
+    let z_out_ring =
+        geom.Transform.from_translation(0.0, 0.0, params.ring_length_mm + params.ring_gap_mm)
+    let z_out = geom.Transform.from_translation(0.0, 0.0, fl.total_length_mm)
+    comp = comp
+        .with_connector_unchecked(harm_connector(
+            "ring-outer-seat", geom.Transform.identity(), geom.Vec3.unit_z(),
+            common.MateKind.CylindricalShaft, common.MateGender.Male,
+            2.0 * base.circ_outer_radius_mm, params.ring_length_mm,
+            "fixed circular spline outer seat",
+        ))
+        .with_connector_unchecked(harm_connector(
+            "input-bore", geom.Transform.identity(), geom.Vec3.unit_z(),
+            common.MateKind.CylindricalBore, common.MateGender.Female,
+            2.0 * params.input_bore_radius_mm, fl.total_length_mm,
+            "wave generator input bore",
+        ))
+        .with_connector_unchecked(harm_connector(
+            "output-ring-outer-seat", z_out_ring, geom.Vec3.unit_z(),
+            common.MateKind.CylindricalShaft, common.MateGender.Male,
+            2.0 * fl.output_ring_outer_radius_mm, params.ring_length_mm,
+            "output dynamic spline outer seat",
+        ))
+        .with_connector_unchecked(harm_connector(
+            "output-face", z_out, geom.Vec3.unit_z(), common.MateKind.PlaneFace,
+            common.MateGender.Neutral, 2.0 * fl.output_ring_outer_radius_mm, 0.0,
+            "output dynamic spline face",
+        ))
+    if y_up {
+        comp = comp.rotate_x(-90.0)
+    }
+    Result.Ok { value: comp }
+}

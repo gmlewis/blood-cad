@@ -108,6 +108,13 @@ blood run my_harmonic.main -- --step /tmp/my_harmonic.step --info
 | `pkg/collision` | placed-part overlap analysis |
 | `pkg/mechanisms` | Ackermann steering, four-bar and five-bar kinematics |
 | `pkg/components` | gears, gearbox topologies, motors, actuators, cartridges |
+| `pkg/assemblies` | placed component instances, patterns, AP242 assembly STEP, part schedules |
+| `pkg/gears` | involute outlines, internal ring gears, spur gears, gear pairs, planetary sets |
+| `pkg/herringbone` | herringbone outlines and true-helix swept gear shapes |
+| `pkg/stepped` | stepped (compound) planetary stage builders |
+| `pkg/wolfrom` | Wolfrom (3K) planetary stage builders and design-space analysis |
+| `pkg/cycloidal` | cycloidal reducer layout, kinematics and gearbox component |
+| `pkg/harmonic` | cup and flat (split-ring) harmonic drive builders |
 | `pkg/jsondoc` | ordered JSON values for artifact contracts |
 | `pkg/cad` | `Component`/`BodyPart` intent tree, compile, BOM, inspect, explode |
 | `pkg/view` | SVG renderer |

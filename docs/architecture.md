@@ -73,6 +73,28 @@ including herringbone lofted gears and full cycloidal/harmonic mechanisms), two-
 cartridges (`cartridge.blood`), motor presets (`motors.blood`), `StageSpec` + recommendation
 search (`stages.blood`), and the motorized actuator assembler (`actuator.blood`).
 
+### `gears`, `herringbone`, `stepped`, `wolfrom`, `cycloidal`, `harmonic`, `assemblies`
+Parametric gear-stage packages built on `step_common.Component`:
+
+- `gears` — involute outline geometry (with optional root fillets and tip chamfers), exact
+  internal involute ring profiles and mesh-interference checks, `SpurGearParams`/`spur_gear`/
+  `spur_gear_envelope`, `internal_ring_gear`/`internal_ring_gear_exact`, `PlanetaryParams`/
+  `planetary_gear_set`, and `gear_pair`/`gear_pair_center_distance`.
+- `herringbone` — `hb_*` outline helpers and `hb_swept_gear_shape` built on
+  `brep.SweptProfile` for true-helix herringbone gears with sharp elbow creases.
+- `stepped` — `SteppedPlanetaryParams`, layout, mesh-backlash rules, and straight/herringbone
+  `stepped_planetary_gearbox`.
+- `wolfrom` — `WolfromParams`, layout, straight/herringbone `wolfrom_gearbox`, and
+  design-space analysis (`wolfrom_check_undercutting`, `wolfrom_possible_planets`,
+  `wolfrom_planet_uniqueness`).
+- `cycloidal` — `CycloidalParams`, layout, kinematics, disk outline, `cycloidal_gearbox`.
+- `harmonic` — cup (`HarmonicParams`, `harmonic_gearbox`) and flat split-ring
+  (`FlatHarmonicParams`, `flat_harmonic_gearbox`) drives with layouts, kinematics, and
+  flexspline/circular-spline/wave-generator outlines.
+- `assemblies` — `Assembly` placed-instance lists with unique instance names, linear and
+  circular patterns, flat and AP242 STEP export, feature aggregation, connector sidecars and
+  grouped part schedules.
+
 ### `standards` — ISO/DIN fastener tables
 Metric thread sizes (`MetricSize`, `ThreadHand`, `ThreadSeries`, `ThreadSpec` with ISO 68-1
 derived diameters, widths and lead angle), bolt thread-length rules, and validated

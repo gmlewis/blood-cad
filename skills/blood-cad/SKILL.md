@@ -23,7 +23,7 @@ Related skills (same folder as this file):
 | --- | --- |
 | Workspace root | this repository (`blood run ...` from here) |
 | Kernel bridge (Rust) | `kernel/` → `pkg/kernel/vendor/lib/libbloodcad_kernel.a` (build: `./scripts/build-kernel.sh`) |
-| Blood packages | `pkg/geom`, `pkg/sketch`, `pkg/kernel`, `pkg/brep`, `pkg/urdf`, `pkg/cad`, `pkg/components`, `pkg/standards`, `pkg/sensors`, `pkg/view`, `pkg/cli` |
+| Blood packages | `pkg/geom`, `pkg/sketch`, `pkg/kernel`, `pkg/brep`, `pkg/urdf`, `pkg/cad`, `pkg/components`, `pkg/assemblies`, `pkg/gears`, `pkg/herringbone`, `pkg/stepped`, `pkg/wolfrom`, `pkg/cycloidal`, `pkg/harmonic`, `pkg/standards`, `pkg/sensors`, `pkg/view`, `pkg/cli` |
 | CLIs | `tools/gearbox_studio`, `tools/actuator_studio`, `tools/validate-urdf`, `tools/step-stats` |
 | Examples | `examples/bracket`, `examples/flange`, `examples/planetary`, `examples/robot_arm`, `examples/tree-repair` |
 | SolidCraft (optional) | `solidcraft-cli` on `PATH` for GPU PNG snapshots; MCP `solidcraft` tools when available |
@@ -95,7 +95,10 @@ suppress default STEP stdout and exit 1 on errors (`design checks found N error(
    cycloidal disks, six full gearbox topologies, snap cartridges, BLDC/A12/NEMA motor presets,
    stage recommendations, motorized actuators, and the capstan/cable drive and worm gear
    drive (`.blood` modules under `pkg/components` build `step_common.Component` hardware with
-   `common.MateConnector` frames).
+   `common.MateConnector` frames). The `gears`, `herringbone`, `stepped`, `wolfrom`,
+   `cycloidal`, and `harmonic` packages add parametric gear-stage APIs (validated
+   parameter structs, layouts, kinematics, outlines, and `step_common.Component` builders) and
+   `assemblies` provides placed-instance lists with AP242 export and part schedules.
 4. **Studios** — native GPUI desktop apps (no args or `--gui`) plus CLI generators for gearbox /
    actuator configurations; export STEP/STL/SVG/PNG, cartridges, or runnable Blood packages.
    The GPUI app code uses the public `gmlewis/blood-gpui` dependency (`gpui.Shim`, pinned in

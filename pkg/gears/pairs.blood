@@ -1,0 +1,51 @@
+namespace gears
+
+/// Standard external-mesh center distance plus an optional offset:
+/// `m * (N1 + N2) / 2 + offset`.
+pub fn gear_pair_center_distance(
+    driver: SpurGearParams, driven: SpurGearParams, offset_mm: f64 = 0.0,
+) -> f64 {
+    driver.module_mm * (driver.teeth + driven.teeth).to_f64() / 2.0 + offset_mm
+}
+
+/// Build a two-gear external mesh assembly. The driver is at the origin with a tooth
+/// centered on +X. The driven gear is placed at the standard center distance along +X and
+/// rotated by half its angular pitch so a tooth space faces the driver. `offset_mm`
+/// increases the center distance. This is a static geometric assembly.
+pub fn gear_pair(
+    driver: SpurGearParams, driven: SpurGearParams, offset_mm: f64 = 0.05,
+    detail: cad.DetailLevel = cad.DetailLevel.Detailed, smooth: bool = false,
+) -> Result<assemblies.Assembly, common.SpecError> {
+    if !common.near(driver.module_mm, driven.module_mm, 1.0e-9) {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("gear pair requires the same module")
+        }
+    }
+    if !common.near(driver.pressure_angle_deg, driven.pressure_angle_deg, 1.0e-9) {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "gear pair requires the same pressure angle",
+            )
+        }
+    }
+    let driver_component = match spur_gear(driver, detail, geom.Rgb.orange(), smooth) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let driven_component = match spur_gear(driven, detail, geom.Rgb.orange(), smooth) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let center = gear_pair_center_distance(driver, driven, offset_mm)
+    let half_pitch_deg = 180.0 / driven.teeth.to_f64()
+    let driven_angle = 180.0 + half_pitch_deg
+    let name = "gear-pair-${driver.designation()}-${driven.designation()}"
+    let assembly = assemblies.Assembly.new(
+        name,
+        "External involute gear pair at the standard center distance plus offset. Static assembly; no kinematic constraints.",
+        "",
+    ).add(driver_component, geom.Transform.identity(), "driver")
+    let placement = geom.Transform.from_euler_deg(0.0, 0.0, driven_angle)
+        .with_translation(center, 0.0, 0.0)
+    Result.Ok { value: assembly.add(driven_component, placement, "driven") }
+}

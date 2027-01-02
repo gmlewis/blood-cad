@@ -1,0 +1,226 @@
+namespace wolfrom
+
+// Herringbone (`num_elbows > 0`) builder for the Wolfrom (3K) stage. Built in the same
+// +Y-axis frame as the planetary herringbone generator and rotated into the caller's frame
+// at the end. The sun sweeps in the +1 direction; planets and both internal rings sweep in
+// the -1 direction; every gear starts untwisted at its local bottom face.
+
+/// Sampling resolution used for tooth tip/root arcs in the swept outlines.
+const WOLF_HB_RESOLUTION: u64 = 5
+
+fn wolf_clamp_deg(value: f64, lo: f64, hi: f64) -> f64 {
+    if value < lo { lo } else if value > hi { hi } else { value }
+}
+
+/// Per-gear half-sweep angles for the herringbone sweep, in radians.
+@derive(Copy, Show)
+priv struct WolfromHelix {
+    sun: f64
+    planet1: f64
+    planet2: f64
+    ring1: f64
+    ring2: f64
+}
+
+fn wolfrom_helix(params: WolfromParams, layout: WolfromLayout) -> WolfromHelix {
+    let h = geom.deg_to_rad(wolf_clamp_deg(params.helix_angle_deg, 0.0, 45.0))
+    let tan_h = std.f64.tan(h)
+    let zs = params.sun_teeth.to_f64()
+    let zp = params.planet_teeth.to_f64()
+    let zr1 = layout.fixed_ring_teeth.to_f64()
+    let zr2 = layout.output_ring_teeth.to_f64()
+    let m1 = params.module_mm
+    let m2 = layout.output_ring_module_mm
+    let lf = params.fixed_ring_length_mm
+    let lo = params.output_ring_length_mm
+    let sun_outer = m1 * (zs / 2.0 + 1.0)
+    let p1_outer = m1 * (zp / 2.0 + 1.0)
+    let p2_outer = m2 * (zp / 2.0 + 1.0)
+    let tan_bp = tan_h * zp / (zp + 2.0)
+    let h_sun_raw = std.f64.atan(tan_bp * (zs + 2.0) / zs)
+    let h_sun = geom.deg_to_rad(wolf_clamp_deg(geom.rad_to_deg(h_sun_raw), 0.0, 45.0))
+    WolfromHelix {
+        sun: std.f64.tan(h_sun) * (lf / 2.0) / sun_outer
+        planet1: tan_h * (lf / 2.0) / p1_outer
+        planet2: tan_h * (lo / 2.0) / p2_outer
+        ring1: zp / zr1 * tan_h * (lf / 2.0) / p1_outer
+        ring2: zp / zr2 * tan_h * (lo / 2.0) / p2_outer
+    }
+}
+
+fn wolfrom_ring_phase_rad(ring_teeth: i64, phi0: f64, zp_pitch: f64) -> f64 {
+    let pitch = 2.0 * std.f64.PI / ring_teeth.to_f64()
+    let frac = phi0 / zp_pitch - std.f64.floor(phi0 / zp_pitch)
+    let phase = pitch * frac
+    if phase < 0.0 { phase + pitch } else { phase }
+}
+
+/// Build the herringbone variant of `wolfrom_gearbox`.
+fn wolfrom_gearbox_herringbone(
+    params: WolfromParams, y_up: bool,
+) -> Result<step_common.Component, common.SpecError> {
+    let layout = wolfrom_layout(params)
+    let m1 = params.module_mm
+    let m2 = layout.output_ring_module_mm
+    let pa = params.pressure_angle_deg
+    let tol = params.tolerance_mm
+    let lf = params.fixed_ring_length_mm
+    let lo = params.output_ring_length_mm
+    let y_out = lf + params.ring_gap_mm
+    let n_elbows = params.num_elbows.to_u64()
+    let zs = params.sun_teeth
+    let zp = params.planet_teeth
+    let zr1 = layout.fixed_ring_teeth
+    let zr2 = layout.output_ring_teeth
+    let helix = wolfrom_helix(params, layout)
+    let name = "wolfrom-m${geom.fmt_num(m1)}-z${zs}-${zr1}-${zr2}"
+    // Outlines (unswept cross-sections; swept by hb_swept_gear_shape).
+    let sun_outline = herringbone.hb_gear_outline(
+        m1, pa, zs.to_u64(), WOLF_HB_RESOLUTION, tol,
+    )
+    let p1_outline = herringbone.hb_gear_outline(
+        m1, pa, zp.to_u64(), WOLF_HB_RESOLUTION, tol,
+    )
+    let p2_outline = herringbone.hb_gear_outline(
+        m2, pa, zp.to_u64(), WOLF_HB_RESOLUTION, tol,
+    )
+    let sun_holes: Vec<Vec<geom.Vec2>> = [herringbone.hb_circle_outline(
+        params.sun_bore_radius_mm, zs.to_u64() * WOLF_HB_RESOLUTION, false,
+    )]
+    let planet_holes: Vec<Vec<geom.Vec2>> = [herringbone.hb_circle_outline(
+        params.planet_bore_radius_mm, zp.to_u64() * WOLF_HB_RESOLUTION, false,
+    )]
+    // Sun gear (z = 0 .. fixed_ring_length).
+    let sun_shape = herringbone.hb_swept_gear_shape(
+        sun_outline, sun_holes, lf, n_elbows, helix.sun, 1.0, true, false, true,
+    )
+    // Planet tier 1 (module m1, sun side).
+    let p1_shape = herringbone.hb_swept_gear_shape(
+        p1_outline, planet_holes, lf, n_elbows, helix.planet1, -1.0, true, false, true,
+    )
+    // Planet tier 2 (module m2, output side).
+    let p2_shape = herringbone.hb_swept_gear_shape(
+        p2_outline, planet_holes, lo, n_elbows, helix.planet2, -1.0, true, false, true,
+    )
+    // Ring gears: swept outer circle with the phantom involute boundary as bore.
+    let ring1_shape = herringbone.hb_swept_gear_shape(
+        herringbone.hb_circle_outline(layout.ring_outer_radius_mm, 64, true),
+        [herringbone.hb_ring_bore(m1, pa, zr1.to_u64(), WOLF_HB_RESOLUTION, tol)],
+        lf, n_elbows, helix.ring1, -1.0, false, true, true,
+    )
+    let ring2_shape = herringbone.hb_swept_gear_shape(
+        herringbone.hb_circle_outline(layout.output_ring_outer_radius_mm, 64, true),
+        [herringbone.hb_ring_bore(m2, pa, zr2.to_u64(), WOLF_HB_RESOLUTION, tol)],
+        lo, n_elbows, helix.ring2, -1.0, false, true, true,
+    )
+    // Straight bearing-journal neck between the two planet tiers.
+    let min_m = if m1 < m2 { m1 } else { m2 }
+    let neck_outer_r = min_m * (zp.to_f64() / 2.0 - 1.25) - 0.05
+    let neck_shape = brep.ExtrudedArcProfile.new(
+        gears.arc_circle_segments(2.0 * neck_outer_r), params.ring_gap_mm, Option.None,
+        [gears.arc_circle_segments(2.0 * params.planet_bore_radius_mm)],
+    ).as_shape()
+    let zp_pitch = 2.0 * std.f64.PI / zp.to_f64()
+    let phi0 = std.f64.PI + std.f64.PI / zp.to_f64()
+    let r1_phase_deg = geom.rad_to_deg(wolfrom_ring_phase_rad(zr1, phi0, zp_pitch))
+    let r2_phase_deg = geom.rad_to_deg(wolfrom_ring_phase_rad(zr2, phi0, zp_pitch))
+    let zs_d = zs.to_f64()
+    let zp_d = zp.to_f64()
+    let features = step_common.FeatureRecord.new(
+        [
+            "sun-gear", "full-width-rigid-planets", "fixed-internal-ring",
+            "rotating-output-ring", "herringbone-true-helix",
+        ],
+        [
+            step_common.Approximation.new(
+                "tooth-outline", step_common.ApproximationKind.PolylineArc, 0.0,
+                "involute sampled at 20 points per flank with resolution=5 tip/root arcs",
+            ),
+            step_common.Approximation.new(
+                "helical-flank-sampling", step_common.ApproximationKind.SweptSpline,
+                step_common.chord_deviation(
+                    layout.output_ring_outer_radius_mm,
+                    (360.0 / herringbone.HB_MAX_SMOOTH_SWEEP_STEP_DEG).to_i64(),
+                ),
+                "cross-sections every ${geom.fmt_num(herringbone.HB_MAX_SMOOTH_SWEEP_STEP_DEG)} deg of profile rotation, sharp elbow creases",
+            ),
+        ],
+        [],
+    )
+    let comp = step_common.Component.new(
+        name,
+        step_common.Metadata.new(
+            "Wolfrom 3K planetary ${geom.fmt_num(layout.reduction_ratio)}:1 (Zs=${zs}, Zp=${zp}, Zr1=${zr1}, Zr2=${zr2}) herringbone x${n_elbows}",
+            "",
+            "wolfrom 3k planetary gearbox",
+            "m${geom.fmt_num(m1)}-${zs}t-${params.planet_count}p",
+            Option.Some(layout.total_length_mm),
+            Option.None,
+            "Parametric Wolfrom (3K) ultra-high-ratio rigid planetary gearbox.",
+        ),
+        "High-ratio 100% rigid Wolfrom (3K) planetary stage with herringbone gears: sun drives full-width planets spanning a fixed ring and a tooth-differing rotating output ring.",
+        Option.Some(features),
+    )
+    comp = comp.add_layer(sun_shape, "sun", geom.Rgb.orange(), geom.Transform.identity())
+    for i in 0..layout.planets.len() {
+        let (px, py) = layout.planets[i]
+        let orbit_rad = 2.0 * std.f64.PI * i.to_f64() / params.planet_count.to_f64()
+        let mesh_rad = orbit_rad * (1.0 + zs_d / zp_d) + std.f64.PI + std.f64.PI / zp_d
+        let mesh_deg = geom.rad_to_deg(mesh_rad)
+        comp = comp.add_layer(
+            p1_shape.clone(), "planet-${i + 1}-fixed", geom.Rgb.blue(),
+            geom.Transform.from_euler_deg(0.0, -mesh_deg, 0.0).with_translation(px, 0.0, py),
+        )
+        if params.ring_gap_mm > 0.0 {
+            let neck_placement = geom.Transform.from_translation(px, lf, py)
+                .compose(geom.Transform.from_rotation_x_deg(-90.0))
+            comp = comp.add_layer(
+                neck_shape.clone(), "planet-${i + 1}-neck", geom.Rgb.blue(), neck_placement,
+            )
+        }
+        comp = comp.add_layer(
+            p2_shape.clone(), "planet-${i + 1}-output", geom.Rgb.blue(),
+            geom.Transform.from_euler_deg(0.0, -mesh_deg, 0.0)
+                .with_translation(px, y_out, py),
+        )
+    }
+    comp = comp.add_layer(
+        ring1_shape, "ring-fixed", geom.Rgb.gray(),
+        geom.Transform.from_rotation_y_deg(-r1_phase_deg),
+    )
+    comp = comp.add_layer(
+        ring2_shape, "ring-output", geom.Rgb.new(0.18, 0.72, 0.45),
+        geom.Transform.from_euler_deg(0.0, -r2_phase_deg, 0.0).with_translation(0.0, y_out, 0.0),
+    )
+    comp = comp
+        .with_connector_unchecked(wolfrom_connector(
+            "ring-outer-seat", geom.Transform.identity(), geom.Vec3.unit_y(),
+            common.MateKind.CylindricalShaft, common.MateGender.Male,
+            2.0 * layout.ring_outer_radius_mm, params.fixed_ring_length_mm,
+            "fixed outer ring cylindrical seat",
+        ))
+        .with_connector_unchecked(wolfrom_connector(
+            "input-bore", geom.Transform.identity(), geom.Vec3.unit_y(),
+            common.MateKind.CylindricalBore, common.MateGender.Female,
+            2.0 * params.sun_bore_radius_mm, params.fixed_ring_length_mm,
+            "sun input shaft bore",
+        ))
+        .with_connector_unchecked(wolfrom_connector(
+            "output-ring-outer-seat", geom.Transform.from_translation(0.0, y_out, 0.0),
+            geom.Vec3.unit_y(), common.MateKind.CylindricalShaft, common.MateGender.Male,
+            2.0 * layout.output_ring_outer_radius_mm, params.output_ring_length_mm,
+            "rotating output ring cylindrical seat",
+        ))
+        .with_connector_unchecked(wolfrom_connector(
+            "output-face",
+            geom.Transform.from_translation(0.0, layout.total_length_mm, 0.0),
+            geom.Vec3.unit_y(), common.MateKind.PlaneFace, common.MateGender.Neutral,
+            2.0 * layout.output_ring_outer_radius_mm, 0.0,
+            "rotating output ring face",
+        ))
+    if y_up {
+        Result.Ok { value: comp }
+    } else {
+        Result.Ok { value: comp.rotate_x(90.0) }
+    }
+}

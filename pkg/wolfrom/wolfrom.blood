@@ -1,0 +1,399 @@
+namespace wolfrom
+
+/// Input parameters for a Wolfrom (3K) planetary stage. A single sun gear drives full-width
+/// rigid planets that simultaneously mesh with two coaxial internal ring gears differing by
+/// `ring_tooth_diff` teeth: the fixed ring `Z_r1 = Z_s + 2 * Z_p` and the output ring
+/// `Z_r2 = Z_r1 + ring_tooth_diff`. Exact Willis reduction ratio (sun input, fixed ring held,
+/// output ring driven): `R = ((Z_s + Z_r1) * Z_r2) / (Z_s * (Z_r2 - Z_r1))`.
+@derive(Copy, Show)
+pub struct WolfromParams {
+    pub module_mm: f64
+    pub sun_teeth: i64
+    pub planet_teeth: i64
+    pub ring_tooth_diff: i64
+    pub planet_count: i64
+    pub fixed_ring_length_mm: f64
+    pub output_ring_length_mm: f64
+    pub ring_gap_mm: f64
+    pub pressure_angle_deg: f64
+    pub sun_bore_radius_mm: f64
+    pub planet_bore_radius_mm: f64
+    pub outer_wall_mm: f64
+    pub tolerance_mm: f64
+    pub num_elbows: i64
+    pub helix_angle_deg: f64
+}
+
+/// Validate Wolfrom stage parameters.
+pub fn WolfromParams.new(
+    module_mm: f64 = 1.5, sun_teeth: i64 = 12, planet_teeth: i64 = 18,
+    ring_tooth_diff: i64 = 3, planet_count: i64 = 3,
+    fixed_ring_length_mm: f64 = 8.0, output_ring_length_mm: f64 = 8.0,
+    ring_gap_mm: f64 = 1.0, pressure_angle_deg: f64 = 20.0,
+    sun_bore_radius_mm: f64 = 4.1, planet_bore_radius_mm: f64 = 4.0,
+    outer_wall_mm: f64 = 6.0,
+    tolerance_mm: f64 = common.DEFAULT_GEAR_TOLERANCE_MM,
+    num_elbows: i64 = 0, helix_angle_deg: f64 = 30.0,
+) -> Result<WolfromParams, common.SpecError> {
+    if module_mm <= 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("module_mm must be positive")
+        }
+    }
+    if num_elbows < 0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("num_elbows must be >= 0")
+        }
+    }
+    if sun_teeth < 8 || planet_teeth < 8 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("sun_teeth and planet_teeth must be >= 8")
+        }
+    }
+    if planet_count < 2 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("planet_count must be >= 2")
+        }
+    }
+    if ring_tooth_diff == 0 || ring_tooth_diff % planet_count != 0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "ring_tooth_diff must be non-zero and divisible by planet_count",
+            )
+        }
+    }
+    if fixed_ring_length_mm <= 0.0 || output_ring_length_mm <= 0.0 || ring_gap_mm < 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "ring lengths must be positive and gap >= 0",
+            )
+        }
+    }
+    if outer_wall_mm <= 0.0 || tolerance_mm < 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "outer_wall_mm must be > 0 and tolerance >= 0",
+            )
+        }
+    }
+    let r1_teeth = sun_teeth + 2 * planet_teeth
+    let r2_teeth = r1_teeth + ring_tooth_diff
+    if r2_teeth <= planet_teeth + 4 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("output ring tooth count Z_r2 is too small")
+        }
+    }
+    if (sun_teeth + r1_teeth) % planet_count != 0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "(sun_teeth + fixed_ring_teeth) must be divisible by planet_count",
+            )
+        }
+    }
+    let m2 = module_mm * (r1_teeth - planet_teeth).to_f64() /
+        (r2_teeth - planet_teeth).to_f64()
+    let max_m = if module_mm > m2 { module_mm } else { m2 }
+    let min_m = if module_mm < m2 { module_mm } else { m2 }
+    let center_dist = module_mm * (sun_teeth + planet_teeth).to_f64() / 2.0
+    let p_outer = max_m * (planet_teeth.to_f64() / 2.0 + 1.0)
+    let chord = 2.0 * center_dist * std.f64.sin(std.f64.PI / planet_count.to_f64())
+    if 2.0 * p_outer >= chord - 0.5 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "adjacent planets collide; reduce planet_count or planet_teeth",
+            )
+        }
+    }
+    let sun_root = module_mm * (sun_teeth.to_f64() / 2.0 - 1.25)
+    if sun_bore_radius_mm <= 0.0 || sun_bore_radius_mm >= sun_root - 1.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "sun_bore_radius_mm does not fit inside sun root",
+            )
+        }
+    }
+    let planet_root = min_m * (planet_teeth.to_f64() / 2.0 - 1.25)
+    if planet_bore_radius_mm <= 0.0 || planet_bore_radius_mm >= planet_root - 1.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "planet_bore_radius_mm does not fit inside planet root",
+            )
+        }
+    }
+    Result.Ok {
+        value: WolfromParams {
+            module_mm
+            sun_teeth
+            planet_teeth
+            ring_tooth_diff
+            planet_count
+            fixed_ring_length_mm
+            output_ring_length_mm
+            ring_gap_mm
+            pressure_angle_deg
+            sun_bore_radius_mm
+            planet_bore_radius_mm
+            outer_wall_mm
+            tolerance_mm
+            num_elbows
+            helix_angle_deg
+        }
+    }
+}
+
+/// Derived geometry and kinematics for a Wolfrom (3K) stage.
+pub struct WolfromLayout {
+    pub params: WolfromParams
+    pub fixed_ring_teeth: i64
+    pub output_ring_teeth: i64
+    pub output_ring_module_mm: f64
+    pub signed_reduction: f64
+    pub reduction_ratio: f64
+    pub center_distance_mm: f64
+    pub fixed_ring_root_radius_mm: f64
+    pub output_ring_root_radius_mm: f64
+    pub ring_outer_radius_mm: f64
+    pub output_ring_outer_radius_mm: f64
+    pub total_length_mm: f64
+    pub planets: Vec<(f64, f64)>
+}
+
+/// Compute the derived layout of a Wolfrom (3K) stage.
+pub fn wolfrom_layout(params: WolfromParams) -> WolfromLayout {
+    let m1 = params.module_mm
+    let fixed_ring_teeth = params.sun_teeth + 2 * params.planet_teeth
+    let output_ring_teeth = fixed_ring_teeth + params.ring_tooth_diff
+    let output_ring_module_mm = m1 * (fixed_ring_teeth - params.planet_teeth).to_f64() /
+        (output_ring_teeth - params.planet_teeth).to_f64()
+    let zs = params.sun_teeth.to_f64()
+    let zr1 = fixed_ring_teeth.to_f64()
+    let zr2 = output_ring_teeth.to_f64()
+    let signed_reduction = (zs + zr1) * zr2 / (zs * (zr2 - zr1))
+    let reduction_ratio = std.f64.abs(signed_reduction)
+    let center_distance_mm = m1 * (params.sun_teeth + params.planet_teeth).to_f64() / 2.0
+    let fixed_ring_root_radius_mm = m1 * (zr1 / 2.0 + 1.25)
+    let output_ring_root_radius_mm = output_ring_module_mm * (zr2 / 2.0 + 1.25)
+    let output_ring_outer_radius_mm = output_ring_root_radius_mm + 4.0
+    let base_r = if fixed_ring_root_radius_mm > output_ring_outer_radius_mm + 1.0 {
+        fixed_ring_root_radius_mm
+    } else {
+        output_ring_outer_radius_mm + 1.0
+    }
+    let ring_outer_radius_mm = base_r + params.outer_wall_mm
+    let total_length_mm = params.fixed_ring_length_mm + params.ring_gap_mm +
+        params.output_ring_length_mm
+    let planets: Vec<(f64, f64)> = []
+    for i in 0..params.planet_count {
+        let a = 2.0 * std.f64.PI * i.to_f64() / params.planet_count.to_f64()
+        planets.push((center_distance_mm * std.f64.cos(a), center_distance_mm * std.f64.sin(a)))
+    }
+    WolfromLayout {
+        params
+        fixed_ring_teeth
+        output_ring_teeth
+        output_ring_module_mm
+        signed_reduction
+        reduction_ratio
+        center_distance_mm
+        fixed_ring_root_radius_mm
+        output_ring_root_radius_mm
+        ring_outer_radius_mm
+        output_ring_outer_radius_mm
+        total_length_mm
+        planets
+    }
+}
+
+/// Flank backlash (mm) of the straight Wolfrom build: at least `0.05 * module_mm` or the
+/// requested tolerance, whichever is larger.
+fn wolfrom_straight_backlash_mm(params: WolfromParams) -> f64 {
+    let floor = 0.05 * params.module_mm
+    if floor > params.tolerance_mm { floor } else { params.tolerance_mm }
+}
+
+fn wolfrom_connector(
+    move name: str, placement: geom.Transform, axis: geom.Vec3, kind: common.MateKind,
+    gender: common.MateGender, diameter_mm: f64, depth_mm: f64, move description: str,
+) -> common.MateConnector {
+    common.MateConnector.new(name)
+        .with_placement(placement)
+        .with_axis(axis)
+        .with_kind(kind)
+        .with_gender(gender)
+        .with_diameter(diameter_mm)
+        .with_depth(depth_mm)
+        .with_description(description)
+}
+
+/// Build a complete parametric Wolfrom (3K) planetary gearbox stage as a
+/// `step_common.Component` along `+Z` (or `+Y` when `y_up = true`). When `num_elbows > 0`
+/// every gear is a true-helix herringbone gear; otherwise exact straight extrusions are
+/// emitted.
+pub fn wolfrom_gearbox(
+    params: WolfromParams, y_up: bool = false,
+) -> Result<step_common.Component, common.SpecError> {
+    if params.num_elbows > 0 {
+        return wolfrom_gearbox_herringbone(params, y_up)
+    }
+    let layout = wolfrom_layout(params)
+    let mesh_backlash = wolfrom_straight_backlash_mm(params)
+    let name = "wolfrom-m${geom.fmt_num(params.module_mm)}-z${params.sun_teeth}-${layout.fixed_ring_teeth}-${layout.output_ring_teeth}"
+    let features = step_common.FeatureRecord.new(
+        [
+            "sun-gear", "full-width-rigid-planets", "fixed-internal-ring",
+            "rotating-output-ring",
+        ],
+        [
+            step_common.Approximation.new(
+                "profile-shifted-output-ring", step_common.ApproximationKind.PolylineArc,
+                0.0, "effective module matched to identical center distance",
+            ),
+        ],
+        [],
+    )
+    let comp = step_common.Component.new(
+        name,
+        step_common.Metadata.new(
+            "Wolfrom 3K planetary ${geom.fmt_num(layout.reduction_ratio)}:1 (Zs=${params.sun_teeth}, Zp=${params.planet_teeth}, Zr1=${layout.fixed_ring_teeth}, Zr2=${layout.output_ring_teeth})",
+            "",
+            "wolfrom 3k planetary gearbox",
+            "m${geom.fmt_num(params.module_mm)}-${params.sun_teeth}t-${params.planet_count}p",
+            Option.Some(layout.total_length_mm),
+            Option.None,
+            "Parametric Wolfrom (3K) ultra-high-ratio rigid planetary gearbox.",
+        ),
+        "High-ratio 100% rigid Wolfrom (3K) planetary stage: sun drives full-width planets spanning a fixed ring and a tooth-differing rotating output ring.",
+        Option.Some(features),
+    )
+    // 1. Sun gear (z = 0..fixed_ring_length).
+    let sun_outline = gears.external_involute_outline(
+        params.module_mm, params.sun_teeth.to_u64(), params.pressure_angle_deg, mesh_backlash,
+    )
+    let sun_shape = brep.ExtrudedArcProfile.new(
+        gears.arc_outline_runs(sun_outline), params.fixed_ring_length_mm, Option.None,
+        [gears.arc_circle_segments(2.0 * params.sun_bore_radius_mm)],
+    ).as_shape()
+    comp = comp.add_layer(sun_shape, "sun", geom.Rgb.orange(), geom.Transform.identity())
+    // 2. Compound rigid planets: fixed-stage half, connecting neck, and output-stage half.
+    let zp = params.planet_teeth.to_u64()
+    let p1_outline = gears.external_involute_outline(
+        params.module_mm, zp, params.pressure_angle_deg, mesh_backlash,
+    )
+    let p1_shape = brep.ExtrudedArcProfile.new(
+        gears.arc_outline_runs(p1_outline), params.fixed_ring_length_mm, Option.None,
+        [gears.arc_circle_segments(2.0 * params.planet_bore_radius_mm)],
+    ).as_shape()
+    let p2_outline = gears.external_involute_outline(
+        layout.output_ring_module_mm, zp, params.pressure_angle_deg, mesh_backlash,
+    )
+    let p2_shape = brep.ExtrudedArcProfile.new(
+        gears.arc_outline_runs(p2_outline), params.output_ring_length_mm, Option.None,
+        [gears.arc_circle_segments(2.0 * params.planet_bore_radius_mm)],
+    ).as_shape()
+    let min_m = if params.module_mm < layout.output_ring_module_mm {
+        params.module_mm
+    } else {
+        layout.output_ring_module_mm
+    }
+    let neck_outer_r = min_m * (params.planet_teeth.to_f64() / 2.0 - 1.25) - 0.05
+    let neck_shape = brep.ExtrudedArcProfile.new(
+        gears.arc_circle_segments(2.0 * neck_outer_r), params.ring_gap_mm, Option.None,
+        [gears.arc_circle_segments(2.0 * params.planet_bore_radius_mm)],
+    ).as_shape()
+    let z_out = params.fixed_ring_length_mm + params.ring_gap_mm
+    let zs_d = params.sun_teeth.to_f64()
+    let zp_d = params.planet_teeth.to_f64()
+    let n_d = params.planet_count.to_f64()
+    for i in 0..layout.planets.len() {
+        let (px, py) = layout.planets[i]
+        let orbit_rad = 2.0 * std.f64.PI * i.to_f64() / n_d
+        let mesh_rad = orbit_rad * (1.0 + zs_d / zp_d) + std.f64.PI + std.f64.PI / zp_d
+        let mesh_deg = geom.rad_to_deg(mesh_rad)
+        comp = comp.add_layer(
+            p1_shape.clone(), "planet-${i + 1}-fixed", geom.Rgb.blue(),
+            geom.Transform.from_euler_deg(0.0, 0.0, mesh_deg).with_translation(px, py, 0.0),
+        )
+        if params.ring_gap_mm > 0.0 {
+            comp = comp.add_layer(
+                neck_shape.clone(), "planet-${i + 1}-neck", geom.Rgb.blue(),
+                geom.Transform.from_translation(px, py, params.fixed_ring_length_mm),
+            )
+        }
+        comp = comp.add_layer(
+            p2_shape.clone(), "planet-${i + 1}-output", geom.Rgb.blue(),
+            geom.Transform.from_euler_deg(0.0, 0.0, mesh_deg)
+                .with_translation(px, py, z_out),
+        )
+    }
+    // 3. Fixed ring gear (z = 0..fixed_ring_length).
+    let r1_phase_deg = if params.planet_teeth % 2 == 0 {
+        0.0
+    } else {
+        180.0 / layout.fixed_ring_teeth.to_f64()
+    }
+    let r1_inner = match gears.internal_involute_ring_profile(
+        params.module_mm, layout.fixed_ring_teeth.to_u64(), params.pressure_angle_deg,
+        mesh_backlash,
+    ) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let r1_shape = brep.ExtrudedArcProfile.new(
+        gears.arc_circle_segments(2.0 * layout.ring_outer_radius_mm),
+        params.fixed_ring_length_mm, Option.None, [gears.arc_outline_runs(r1_inner)],
+    ).as_shape()
+    comp = comp.add_layer(
+        r1_shape, "ring-fixed", geom.Rgb.gray(),
+        geom.Transform.from_rotation_z_deg(r1_phase_deg),
+    )
+    // 4. Rotating output ring gear (z = fixed_ring_length + ring_gap .. total_length).
+    let r2_phase_deg = if params.planet_teeth % 2 == 0 {
+        0.0
+    } else {
+        180.0 / layout.output_ring_teeth.to_f64()
+    }
+    let r2_inner = match gears.internal_involute_ring_profile(
+        layout.output_ring_module_mm, layout.output_ring_teeth.to_u64(),
+        params.pressure_angle_deg, mesh_backlash,
+    ) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let r2_shape = brep.ExtrudedArcProfile.new(
+        gears.arc_circle_segments(2.0 * layout.output_ring_outer_radius_mm),
+        params.output_ring_length_mm, Option.None, [gears.arc_outline_runs(r2_inner)],
+    ).as_shape()
+    comp = comp.add_layer(
+        r2_shape, "ring-output", geom.Rgb.new(0.18, 0.72, 0.45),
+        geom.Transform.from_euler_deg(0.0, 0.0, r2_phase_deg).with_translation(0.0, 0.0, z_out),
+    )
+    comp = comp
+        .with_connector_unchecked(wolfrom_connector(
+            "ring-outer-seat", geom.Transform.identity(), geom.Vec3.unit_z(),
+            common.MateKind.CylindricalShaft, common.MateGender.Male,
+            2.0 * layout.ring_outer_radius_mm, params.fixed_ring_length_mm,
+            "fixed outer ring cylindrical seat",
+        ))
+        .with_connector_unchecked(wolfrom_connector(
+            "input-bore", geom.Transform.identity(), geom.Vec3.unit_z(),
+            common.MateKind.CylindricalBore, common.MateGender.Female,
+            2.0 * params.sun_bore_radius_mm, params.fixed_ring_length_mm,
+            "sun input shaft bore",
+        ))
+        .with_connector_unchecked(wolfrom_connector(
+            "output-ring-outer-seat", geom.Transform.from_translation(0.0, 0.0, z_out),
+            geom.Vec3.unit_z(), common.MateKind.CylindricalShaft, common.MateGender.Male,
+            2.0 * layout.output_ring_outer_radius_mm, params.output_ring_length_mm,
+            "rotating output ring cylindrical seat",
+        ))
+        .with_connector_unchecked(wolfrom_connector(
+            "output-face",
+            geom.Transform.from_translation(0.0, 0.0, layout.total_length_mm),
+            geom.Vec3.unit_z(), common.MateKind.PlaneFace, common.MateGender.Neutral,
+            2.0 * layout.output_ring_outer_radius_mm, 0.0, "rotating output ring face",
+        ))
+    if y_up {
+        comp = comp.rotate_x(-90.0)
+    }
+    Result.Ok { value: comp }
+}

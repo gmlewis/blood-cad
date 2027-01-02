@@ -43,7 +43,8 @@ fn audit_num(value: f64) -> str {
     let tenths = std.f64.round(std.f64.abs(v) * 10.0)
     let whole = std.f64.floor(tenths / 10.0).to_i64()
     let digit = (tenths % 10.0).to_i64()
-    let sign = if v < 0.0 { "-" } else { "" }
+    // Suppress -0.0 when a tiny negative value rounds to zero.
+    let sign = if v < 0.0 && tenths != 0.0 { "-" } else { "" }
     "${sign}${whole}.${digit}"
 }
 

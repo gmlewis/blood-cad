@@ -1,0 +1,173 @@
+namespace assemblies
+
+fn assem_close(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 1.0e-9 }
+
+fn assem_box_component(name: str, sx: f64, sy: f64, sz: f64) -> step_common.Component {
+    step_common.Component.new(name.clone(), step_common.Metadata.new(name.clone(), "TEST", "box", "test"))
+        .add_layer(brep.Shape.box(sx, sy, sz), "body")
+}
+
+test "assembly instance names stay unique and keep insertion order" {
+    let comp = assem_box_component("part", 2.0, 2.0, 2.0)
+    let a = Assembly.new("a")
+        .add(comp.clone(), geom.Transform.identity(), "x")
+        .add(comp.clone(), geom.Transform.identity(), "x")
+        .add(comp.clone(), geom.Transform.identity(), "")
+    assert a.count() == 3
+    assert a.component_names() == ["x", "x-2", "part"]
+    assert a.name() == "a"
+}
+
+test "linear pattern repeats a component with increasing offsets" {
+    provide { kernel.Solidcore } {
+        let comp = assem_box_component("block", 5.5, 5.5, 4.0)
+        let assembly = Assembly.new("row").linear_pattern(comp, 4, 10.0, 0.0, 0.0, "", geom.Transform.identity())
+        assert assembly.count() == 4
+        let (x0, x1, _y0, _y1, _z0, _z1) = assembly.bounding_box()
+        assert assem_close(x0, -2.75)
+        assert assem_close(x1, 30.0 + 2.75)
+    }
+}
+
+test "circular pattern distributes instances around z" {
+    provide { kernel.Solidcore } {
+        let comp = assem_box_component("pin", 2.0, 2.0, 4.0)
+        let assembly = Assembly.new("ring").circular_pattern(comp, 4, 20.0, 0.0, 0.0, "", geom.Transform.identity())
+        assert assembly.count() == 4
+        let (x0, x1, y0, y1, _z0, _z1) = assembly.bounding_box()
+        assert x1 > 20.0
+        assert x0 < -20.0
+        assert y1 > 20.0
+        assert y0 < -20.0
+    }
+}
+
+test "assembly nodes are named instance/layer and honor placement" {
+    provide { kernel.Solidcore } {
+        let comp = assem_box_component("plate", 4.0, 6.0, 2.0)
+        let assembly = Assembly.new("stack")
+            .add(comp.clone(), geom.Transform.identity(), "bottom")
+            .add_at(comp.clone(), 0.0, 0.0, 5.0, 0.0, 0.0, 0.0, "top")
+        let nodes = assembly.nodes()
+        assert nodes.len() == 2
+        assert nodes[0].name == "bottom/plate/body"
+        assert nodes[1].name == "top/plate/body"
+        let (_x0, _x1, _y0, _y1, z0, z1) = assembly.bounding_box()
+        assert assem_close(z0, -1.0)
+        assert assem_close(z1, 6.0)
+    }
+}
+
+test "assembly step preserves one product per materialized solid" {
+    provide { kernel.Solidcore } {
+        let comp = assem_box_component("plate", 4.0, 6.0, 2.0)
+        let assembly = Assembly.new("stack")
+            .add(comp.clone(), geom.Transform.identity(), "bottom")
+            .add_at(comp.clone(), 0.0, 0.0, 5.0, 0.0, 0.0, 0.0, "top")
+        let step = assembly.to_assembly_step(Option.None)?
+        let usage = step.split("NEXT_ASSEMBLY_USAGE_OCCURRENCE(").len() - 1
+        let nodes = assembly.nodes().len()
+        assert usage == nodes
+        assert step.contains("ITEM_DEFINED_TRANSFORMATION")
+        assert step.contains("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION")
+    }
+}
+
+test "flat assembly step keeps separate solids" {
+    provide { kernel.Solidcore } {
+        let comp = assem_box_component("plate", 4.0, 6.0, 2.0)
+        let assembly = Assembly.new("stack")
+            .add(comp.clone(), geom.Transform.identity(), "bottom")
+            .add_at(comp.clone(), 0.0, 0.0, 5.0, 0.0, 0.0, 0.0, "top")
+        let step = assembly.to_step(true)?
+        assert step.contains("MANIFOLD_SOLID_BREP")
+        let solids = step.split("MANIFOLD_SOLID_BREP(").len() - 1
+        assert solids == assembly.nodes().len()
+    }
+}
+
+test "assembly feature aggregation keeps the largest deviation" {
+    let c_big = step_common.Component.new("big", step_common.Metadata.new("BIG"))
+        .add_layer(brep.Shape.box(2.0, 2.0, 2.0), "body")
+        .with_features(
+            step_common.FeatureRecord.new(
+                ["body"],
+                [
+                    step_common.Approximation.new(
+                        "flank", step_common.ApproximationKind.PolylineArc, 0.02, "big",
+                    ),
+                ],
+                [],
+            ),
+        )
+    let c_small = c_big.clone().with_name("small").with_features(
+        step_common.FeatureRecord.new(
+            ["body", "bore"],
+            [
+                step_common.Approximation.new(
+                    "flank", step_common.ApproximationKind.PolylineArc, 0.005, "small",
+                ),
+            ],
+            [],
+        ),
+    )
+    let assembly = Assembly.new("aggregate")
+        .add(c_big.clone(), geom.Transform.identity(), "big")
+        .add(c_small.clone(), geom.Transform.identity(), "small")
+    let features = assembly.features()
+    let found = -1.0
+    for i in 0..features.approximated.len() {
+        if features.approximated[i].feature == "flank" {
+            found = features.approximated[i].deviation_mm
+        }
+    }
+    assert assem_close(found, 0.02)
+    assert features.has_modeled("body")
+    assert features.has_modeled("bore")
+}
+
+test "assembly schedule groups identical parts" {
+    let plate = assem_box_component("plate", 4.0, 6.0, 2.0)
+    let pin = assem_box_component("pin", 1.0, 1.0, 3.0)
+    let assembly = Assembly.new("joint")
+        .add(plate.clone(), geom.Transform.identity(), "plate-a")
+        .add(pin.clone(), geom.Transform.identity(), "pin-a")
+        .add(plate.clone(), geom.Transform.identity(), "plate-b")
+    let schedule = assembly.schedule()
+    assert schedule.len() == 2
+    assert schedule[0].part_name == "plate"
+    assert schedule[0].quantity == 2
+    assert schedule[0].instances == ["plate-a", "plate-b"]
+    assert schedule[1].part_name == "pin"
+    assert schedule[1].quantity == 1
+    let text = assembly.schedule_text()
+    assert text.contains("2 x plate")
+    assert text.contains("plate-a, plate-b")
+}
+
+test "assembly connector sidecar prefixes instance names" {
+    let connector = common.MateConnector.new("bore")
+        .with_kind(common.MateKind.CylindricalBore)
+        .with_gender(common.MateGender.Female)
+        .with_diameter(4.0)
+        .with_depth(5.0)
+    let comp = assem_box_component("plate", 4.0, 6.0, 2.0)
+        .with_connector_unchecked(connector)
+    let assembly = Assembly.new("joint")
+        .add_at(comp.clone(), 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, "top")
+    let text = assembly.connector_sidecar()
+    assert text.contains("# blood-cad connector sidecar v1")
+    assert text.contains("top/bore\t0\t0\t3\t0\t0\t1\t1\t0\t0\tcylindrical-bore\tfemale\t4\t5")
+}
+
+test "assembly documentation lists instances and features" {
+    let comp = assem_box_component("plate", 4.0, 6.0, 2.0)
+    let assembly = Assembly.new("stack", "two plates", "")
+        .add(comp.clone(), geom.Transform.identity(), "bottom")
+        .add(comp.clone(), geom.Transform.identity(), "top")
+    let doc = assembly.documentation()
+    assert doc.contains("Assembly:   stack")
+    assert doc.contains("Instances:  2")
+    assert doc.contains("bottom = plate (TEST)")
+    assert doc.contains("top = plate (TEST)")
+}

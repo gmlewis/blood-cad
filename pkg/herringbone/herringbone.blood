@@ -1,0 +1,303 @@
+namespace herringbone
+
+/// Points along each involute flank in the swept outline.
+pub const HB_INVOLUTE_POINTS: u64 = 20
+
+/// Maximum profile rotation between adjacent swept cross-sections for the planar-facet
+/// representation.
+pub const HB_MAX_SWEEP_STEP_DEG: f64 = 24.0
+
+/// Maximum profile rotation between adjacent cross-sections for the smooth representation.
+pub const HB_MAX_SMOOTH_SWEEP_STEP_DEG: f64 = 6.0
+
+/// Degrees to radians.
+pub fn hb_deg2rad(d: f64) -> f64 { geom.deg_to_rad(d) }
+
+/// Clamp `value` to the inclusive range `[lo, hi]`.
+pub fn hb_clamp(value: f64, lo: f64, hi: f64) -> f64 {
+    if value < lo { lo } else if value > hi { hi } else { value }
+}
+
+/// Rotate a 2D point by `theta` radians counter-clockwise.
+pub fn hb_rotate_xz(pt: geom.Vec2, theta: f64) -> geom.Vec2 {
+    gears.rotate_xy(pt, theta)
+}
+
+/// Point on the involute of the base circle of `radius` at roll angle `theta`.
+pub fn hb_involute_xz(radius: f64, theta: f64) -> geom.Vec2 {
+    gears.involute_xy(radius, theta)
+}
+
+/// Roll angle at which the involute of the base circle of `radius` reaches `distance`.
+pub fn hb_involute_theta(radius: f64, distance: f64) -> f64 {
+    gears.involute_theta(radius, distance)
+}
+
+/// Remove consecutive duplicate points and a trailing duplicate of the first point.
+pub fn hb_clean_polygon(pts: Vec<geom.Vec2>, eps2: f64) -> Vec<geom.Vec2> {
+    gears.clean_polygon(pts, eps2)
+}
+
+/// Complete external-gear boundary in the XZ plane, clockwise.
+pub fn hb_gear_outline(
+    module_mm: f64, pressure_angle_deg: f64, num_teeth: u64, resolution: u64,
+    tolerance_mm: f64,
+) -> Vec<geom.Vec2> {
+    let pa = hb_deg2rad(pressure_angle_deg)
+    let n = num_teeth.to_f64()
+    let pitch_radius = module_mm * n / 2.0
+    let base_radius = pitch_radius * std.f64.cos(pa)
+    let tip_relief = hb_clamp(0.75 * tolerance_mm, 0.0, 0.45 * module_mm)
+    let root_radius = pitch_radius - 1.25 * module_mm
+    let outer_radius = pitch_radius + module_mm - tip_relief
+    let pitch_point = hb_involute_xz(base_radius, hb_involute_theta(base_radius, pitch_radius))
+    let face_angle = std.f64.atan2(pitch_point.y, pitch_point.x)
+    let stop_angle = hb_involute_theta(base_radius, outer_radius)
+    let tip_point = hb_involute_xz(base_radius, stop_angle)
+    let tip_face_angle = std.f64.atan2(tip_point.y, tip_point.x)
+    let max_backlash = std.f64.PI / (2.0 * n) + face_angle - tip_face_angle - 1.0e-3
+    let raw_backlash = if tolerance_mm > 0.0 {
+        (0.5 * tolerance_mm + 0.015 * module_mm) / base_radius
+    } else {
+        0.0
+    }
+    let backlash_angle = if max_backlash > 0.0 {
+        hb_clamp(raw_backlash, 0.0, max_backlash)
+    } else {
+        0.0
+    }
+    let center_angle = std.f64.PI / (2.0 * n) + face_angle - backlash_angle
+    let start_angle = hb_involute_theta(
+        base_radius, if root_radius > base_radius { root_radius } else { base_radius },
+    )
+    let d_theta = (stop_angle - start_angle) / HB_INVOLUTE_POINTS.to_f64()
+    // Sample one tooth flank, mirrored about the tooth centerline.
+    let inv: Vec<geom.Vec2> = []
+    if root_radius < base_radius {
+        inv.push(hb_rotate_xz(geom.Vec2 { x: root_radius, y: 0.0 }, -center_angle))
+    }
+    let angle = start_angle
+    for _ in 0..(HB_INVOLUTE_POINTS + 1) {
+        inv.push(hb_rotate_xz(hb_involute_xz(base_radius, angle), -center_angle))
+        angle = angle + d_theta
+    }
+    let num_facets = inv.len()
+    let arc_tip = inv[num_facets - 1]
+    let arc_tip_angle = std.f64.abs(std.f64.atan2(arc_tip.y, arc_tip.x))
+    for i in 1..resolution {
+        let phi = -arc_tip_angle + 2.0 * arc_tip_angle * i.to_f64() / resolution.to_f64()
+        inv.push(hb_rotate_xz(geom.Vec2 { x: outer_radius, y: 0.0 }, phi))
+    }
+    for i in 1..=num_facets {
+        let pt = inv[num_facets - i]
+        inv.push(geom.Vec2 { x: pt.x, y: -pt.y })
+    }
+    let first_angle = std.f64.atan2(inv[0].y, inv[0].x)
+    let last = inv[inv.len() - 1]
+    let last_angle = std.f64.atan2(last.y, last.x)
+    let involute_arc_angle = std.f64.abs(last_angle - first_angle)
+    let gap_arc_angle = 2.0 * std.f64.PI / n - involute_arc_angle
+    let gap_delta = gap_arc_angle / resolution.to_f64()
+    let outline: Vec<geom.Vec2> = []
+    let num_inv = inv.len()
+    for i in 0..num_teeth {
+        let theta = -i.to_f64() * 2.0 * std.f64.PI / n
+        for k in 0..num_inv {
+            outline.push(hb_rotate_xz(inv[num_inv - 1 - k], theta))
+        }
+        let lower_root = hb_rotate_xz(inv[0], theta)
+        for j in 1..resolution {
+            outline.push(hb_rotate_xz(lower_root, -j.to_f64() * gap_delta))
+        }
+    }
+    hb_clean_polygon(outline, 1.0e-4)
+}
+
+/// Clockwise outer boundary used for the ring envelope, without the tip arc.
+pub fn hb_external_boundary(
+    module_mm: f64, pressure_angle_deg: f64, num_teeth: u64, root_radius: f64,
+    outer_radius: f64, resolution: u64, tolerance_mm: f64,
+) -> Vec<geom.Vec2> {
+    let pa = hb_deg2rad(pressure_angle_deg)
+    let n = num_teeth.to_f64()
+    let pitch_radius = module_mm * n / 2.0
+    let base_radius = pitch_radius * std.f64.cos(pa)
+    let face_angle = std.f64.tan(pa) - pa
+    let nominal_center = std.f64.PI / (2.0 * n) + face_angle
+    let max_backlash = std.f64.PI / n - nominal_center - 1.0e-3
+    let raw_backlash = if tolerance_mm > 0.0 {
+        (0.5 * tolerance_mm + 0.015 * module_mm) / base_radius
+    } else {
+        0.0
+    }
+    let backlash_angle = if max_backlash > 0.0 {
+        hb_clamp(raw_backlash, 0.0, max_backlash)
+    } else {
+        0.0
+    }
+    let center_angle = nominal_center + backlash_angle
+    let start_angle = hb_involute_theta(
+        base_radius, if root_radius > base_radius { root_radius } else { base_radius },
+    )
+    let stop_angle = hb_involute_theta(base_radius, outer_radius)
+    let d_theta = (stop_angle - start_angle) / HB_INVOLUTE_POINTS.to_f64()
+    let inv: Vec<geom.Vec2> = []
+    if root_radius < base_radius {
+        inv.push(hb_rotate_xz(geom.Vec2 { x: root_radius, y: 0.0 }, -center_angle))
+    }
+    let angle = start_angle
+    for _ in 0..(HB_INVOLUTE_POINTS + 1) {
+        inv.push(hb_rotate_xz(hb_involute_xz(base_radius, angle), -center_angle))
+        angle = angle + d_theta
+    }
+    let num_facets = inv.len()
+    let arc_tip = inv[num_facets - 1]
+    let arc_tip_angle = std.f64.abs(std.f64.atan2(arc_tip.y, arc_tip.x))
+    for i in 1..resolution {
+        let phi = -arc_tip_angle + 2.0 * arc_tip_angle * i.to_f64() / resolution.to_f64()
+        inv.push(hb_rotate_xz(geom.Vec2 { x: outer_radius, y: 0.0 }, phi))
+    }
+    for i in 1..=num_facets {
+        let pt = inv[num_facets - i]
+        inv.push(geom.Vec2 { x: pt.x, y: -pt.y })
+    }
+    let first_angle = std.f64.atan2(inv[0].y, inv[0].x)
+    let last = inv[inv.len() - 1]
+    let last_angle = std.f64.atan2(last.y, last.x)
+    let involute_arc_angle = std.f64.abs(last_angle - first_angle)
+    let gap_arc_angle = 2.0 * std.f64.PI / n - involute_arc_angle
+    let gap_delta = gap_arc_angle / resolution.to_f64()
+    let profile: Vec<geom.Vec2> = []
+    let num_inv = inv.len()
+    for tooth in 0..num_teeth {
+        let tooth_angle = -2.0 * std.f64.PI * tooth.to_f64() / n
+        for k in 1..=num_inv {
+            profile.push(hb_rotate_xz(inv[num_inv - k], tooth_angle))
+        }
+        let lower_root = hb_rotate_xz(inv[0], tooth_angle)
+        for j in 1..resolution {
+            profile.push(hb_rotate_xz(lower_root, -j.to_f64() * gap_delta))
+        }
+    }
+    profile
+}
+
+/// Sampled circle outline with `segments` points, clockwise when `clockwise` is set.
+pub fn hb_circle_outline(radius: f64, segments: u64, clockwise: bool) -> Vec<geom.Vec2> {
+    let n = if segments < 3 { 3 } else { segments }
+    let pts: Vec<geom.Vec2> = []
+    for i in 0..n {
+        let a = 2.0 * std.f64.PI * i.to_f64() / n.to_f64()
+        let angle = if clockwise { -a } else { a }
+        pts.push(geom.Vec2 { x: radius * std.f64.cos(angle), y: radius * std.f64.sin(angle) })
+    }
+    pts
+}
+
+fn hb_sweep_steps(max_rotation: f64, max_step_deg: f64) -> u64 {
+    let max_step = max_step_deg * hb_deg2rad(1.0)
+    if max_rotation <= max_step {
+        1
+    } else {
+        let n = std.f64.ceil(max_rotation / max_step).to_i64()
+        if n < 1 { 1 } else { n.to_u64() }
+    }
+}
+
+fn hb_sweep_path(
+    gear_length: f64, num_elbows: u64, max_rotation: f64, direction: f64,
+    max_step_deg: f64,
+) -> brep.SweepPath {
+    let chunks = num_elbows + 1
+    let steps = hb_sweep_steps(max_rotation, max_step_deg)
+    let total = chunks * steps
+    let points: Vec<geom.Vec3> = []
+    let normals: Vec<geom.Vec3> = []
+    let tangents: Vec<geom.Vec3> = []
+    for i in 0..(total + 1) {
+        let y = gear_length * i.to_f64() / total.to_f64()
+        let chunk = if i == total { chunks - 1 } else { i / steps }
+        let within = if i == total {
+            1.0
+        } else {
+            (i % steps).to_f64() / steps.to_f64()
+        }
+        let start_rotation = if chunk % 2 == 0 { 0.0 } else { max_rotation }
+        let end_rotation = if chunk % 2 == 0 { max_rotation } else { 0.0 }
+        let helix_rotation = start_rotation + (end_rotation - start_rotation) * within
+        let angle = -direction * helix_rotation
+        points.push(geom.Vec3 { x: 0.0, y, z: 0.0 })
+        normals.push(geom.Vec3 { x: std.f64.cos(angle), y: 0.0, z: std.f64.sin(angle) })
+        tangents.push(geom.Vec3 { x: 0.0, y: 1.0, z: 0.0 })
+    }
+    brep.SweepPath.new(points, normals, tangents)
+}
+
+fn hb_profile_points(pts: Vec<geom.Vec2>) -> Vec<geom.Vec3> {
+    let out: Vec<geom.Vec3> = []
+    for i in 0..pts.len() {
+        out.push(geom.Vec3 { x: -pts[i].y, y: pts[i].x, z: 0.0 })
+    }
+    out
+}
+
+/// Build the herringbone gear by sweeping the outline through `num_elbows + 1` linearly
+/// twisted sections. The smooth representation samples each elbow finely enough to follow
+/// the true helix; the faceted representation keeps the coarse chordal path.
+pub fn hb_swept_gear_shape(
+    outline: Vec<geom.Vec2>, holes: Vec<Vec<geom.Vec2>>, gear_length: f64,
+    num_elbows: u64, max_rotation: f64, direction: f64,
+    straight_holes: bool = false, straight_outline: bool = true, smooth_sides: bool = false,
+) -> brep.Shape {
+    let max_step_deg = if smooth_sides {
+        HB_MAX_SMOOTH_SWEEP_STEP_DEG
+    } else {
+        HB_MAX_SWEEP_STEP_DEG
+    }
+    let path = hb_sweep_path(gear_length, num_elbows, max_rotation, direction, max_step_deg)
+    let hole_pts: Vec<Vec<geom.Vec3>> = []
+    for i in 0..holes.len() {
+        hole_pts.push(hb_profile_points(holes[i].clone()))
+    }
+    let profile = brep.SweepProfile.new(
+        hb_profile_points(outline),
+        geom.Vec3.zero(),
+        hole_pts,
+        geom.Vec3 { x: 0.0, y: 0.0, z: 1.0 },
+        geom.Vec3 { x: 1.0, y: 0.0, z: 0.0 },
+    )
+    // Every elbow boundary is a piecewise-linear crease: keep it sharp in the smooth-side
+    // B-rep instead of letting the B-spline round it into a wave.
+    let steps = hb_sweep_steps(max_rotation, max_step_deg)
+    let creases: Vec<i64> = []
+    for i in 0..=(num_elbows + 1) {
+        creases.push((i * steps).to_i64())
+    }
+    brep.SweptProfile.new(
+        path, profile, true, true, straight_holes, Vec.new(), straight_outline, false,
+        smooth_sides, false, creases, Option.None, Vec.new(), Vec.new(),
+    ).as_shape()
+}
+
+/// External boundary used as the bore of an internal ring gear: the outer boundary of the
+/// "tooth space" gear, root at the ring root and tips just past the ring's minor diameter.
+/// The result is wound in reverse order so it can be used directly as a sweep hole.
+pub fn hb_ring_bore(
+    module_mm: f64, pressure_angle_deg: f64, num_teeth: u64, resolution: u64,
+    tolerance_mm: f64,
+) -> Vec<geom.Vec2> {
+    let pitch = module_mm * num_teeth.to_f64() / 2.0
+    let tip_relief = hb_clamp(0.75 * tolerance_mm, 0.0, 0.45 * module_mm)
+    let phantom_root = pitch - module_mm + tip_relief
+    let phantom_tip = pitch + 1.25 * module_mm
+    let pts = hb_external_boundary(
+        module_mm, pressure_angle_deg, num_teeth, phantom_root, phantom_tip, resolution,
+        tolerance_mm,
+    )
+    let out: Vec<geom.Vec2> = []
+    let n = pts.len()
+    for i in 0..n {
+        out.push(pts[n - 1 - i])
+    }
+    out
+}

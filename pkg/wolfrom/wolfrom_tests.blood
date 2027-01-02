@@ -1,0 +1,485 @@
+namespace wolfrom
+
+fn wolf_names(connectors: Vec<common.MateConnector>) -> Vec<str> {
+    let names: Vec<str> = []
+    for i in 0..connectors.len() {
+        names.push(connectors[i].name.clone())
+    }
+    names
+}
+
+fn transform_poly(
+    pts: Vec<geom.Vec2>, tx: f64, ty: f64, rz_deg: f64,
+) -> Vec<geom.Vec2> {
+    let rad = geom.deg_to_rad(rz_deg)
+    let c = std.f64.cos(rad)
+    let s = std.f64.sin(rad)
+    let out: Vec<geom.Vec2> = []
+    for i in 0..pts.len() {
+        let p = pts[i]
+        out.push(geom.Vec2 { x: tx + p.x * c - p.y * s, y: ty + p.x * s + p.y * c })
+    }
+    out
+}
+
+fn point_in_poly(pt: geom.Vec2, poly: Vec<geom.Vec2>) -> bool {
+    let n = poly.len()
+    let inside = false
+    let j = n - 1
+    for i in 0..n {
+        let pi = poly[i]
+        let pj = poly[j]
+        let crosses = (pi.y > pt.y) != (pj.y > pt.y)
+        if crosses {
+            let x_int = (pj.x - pi.x) * (pt.y - pi.y) / (pj.y - pi.y) + pi.x
+            if pt.x < x_int {
+                inside = !inside
+            }
+        }
+        j = i
+    }
+    inside
+}
+
+fn orient2d(a: geom.Vec2, b: geom.Vec2, c: geom.Vec2) -> f64 {
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}
+
+fn segs_strictly_intersect(
+    a: geom.Vec2, b: geom.Vec2, c: geom.Vec2, d: geom.Vec2,
+) -> bool {
+    let eps = 1.0e-9
+    let o1 = orient2d(a, b, c)
+    let o2 = orient2d(a, b, d)
+    let o3 = orient2d(c, d, a)
+    let o4 = orient2d(c, d, b)
+    ((o1 > eps && o2 < -eps) || (o1 < -eps && o2 > eps)) &&
+        ((o3 > eps && o4 < -eps) || (o3 < -eps && o4 > eps))
+}
+
+fn poly_bbox(poly: Vec<geom.Vec2>) -> (f64, f64, f64, f64) {
+    let min_x = 1.0e30
+    let min_y = 1.0e30
+    let max_x = -1.0e30
+    let max_y = -1.0e30
+    for i in 0..poly.len() {
+        let p = poly[i]
+        if p.x < min_x { min_x = p.x }
+        if p.y < min_y { min_y = p.y }
+        if p.x > max_x { max_x = p.x }
+        if p.y > max_y { max_y = p.y }
+    }
+    (min_x, min_y, max_x, max_y)
+}
+
+fn polys_overlap(a: Vec<geom.Vec2>, b: Vec<geom.Vec2>) -> bool {
+    let (ax0, ay0, ax1, ay1) = poly_bbox(a)
+    let (bx0, by0, bx1, by1) = poly_bbox(b)
+    if ax1 < bx0 || bx1 < ax0 || ay1 < by0 || by1 < ay0 {
+        return false
+    }
+    let na = a.len()
+    let nb = b.len()
+    for i in 0..na {
+        let a0 = a[i]
+        let a1 = a[(i + 1) % na]
+        for j in 0..nb {
+            let b0 = b[j]
+            let b1 = b[(j + 1) % nb]
+            if segs_strictly_intersect(a0, a1, b0, b1) {
+                return true
+            }
+        }
+    }
+    for i in 0..na {
+        if point_in_poly(a[i], b) {
+            return true
+        }
+    }
+    for i in 0..nb {
+        if point_in_poly(b[i], a) {
+            return true
+        }
+    }
+    false
+}
+
+fn planet_penetrates_ring(
+    planet: Vec<geom.Vec2>, ring_bore: Vec<geom.Vec2>,
+) -> Option<str> {
+    let np = planet.len()
+    let nr = ring_bore.len()
+    for i in 0..np {
+        let p0 = planet[i]
+        let p1 = planet[(i + 1) % np]
+        for j in 0..nr {
+            let r0 = ring_bore[j]
+            let r1 = ring_bore[(j + 1) % nr]
+            if segs_strictly_intersect(p0, p1, r0, r1) {
+                return Option.Some(
+                    "edge crossing at planet seg ${i} (${p0.x}, ${p0.y}) vs ring seg ${j} (${r0.x}, ${r0.y})",
+                )
+            }
+        }
+    }
+    for i in 0..np {
+        let p = planet[i]
+        if !point_in_poly(p, ring_bore) {
+            return Option.Some("planet vertex ${i} (${p.x}, ${p.y}) outside ring bore")
+        }
+    }
+    for j in 0..nr {
+        let r = ring_bore[j]
+        if point_in_poly(r, planet) {
+            return Option.Some("ring vertex ${j} (${r.x}, ${r.y}) inside planet")
+        }
+    }
+    Option.None
+}
+
+/// Verifies that an external planet polygon sits strictly inside an internal ring's bore
+/// polygon with zero edge crossings and zero wall penetration.
+fn assert_no_wolfrom_interpenetration(
+    label: str, params: WolfromParams,
+) -> bool {
+    let layout = wolfrom_layout(params)
+    let sun_poly = gears.external_involute_outline(
+        params.module_mm, params.sun_teeth.to_u64(), params.pressure_angle_deg,
+        params.tolerance_mm,
+    )
+    let zp = params.planet_teeth.to_u64()
+    let p1_base = gears.external_involute_outline(
+        params.module_mm, zp, params.pressure_angle_deg, params.tolerance_mm,
+    )
+    let p2_base = gears.external_involute_outline(
+        layout.output_ring_module_mm, zp, params.pressure_angle_deg, params.tolerance_mm,
+    )
+    let r1_base = match gears.internal_involute_ring_profile(
+        params.module_mm, layout.fixed_ring_teeth.to_u64(), params.pressure_angle_deg,
+        params.tolerance_mm,
+    ) {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            return false
+        }
+    }
+    let r2_base = match gears.internal_involute_ring_profile(
+        layout.output_ring_module_mm, layout.output_ring_teeth.to_u64(),
+        params.pressure_angle_deg, params.tolerance_mm,
+    ) {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            return false
+        }
+    }
+    let r1_phase_deg = if params.planet_teeth % 2 == 0 {
+        0.0
+    } else {
+        180.0 / layout.fixed_ring_teeth.to_f64()
+    }
+    let r2_phase_deg = if params.planet_teeth % 2 == 0 {
+        0.0
+    } else {
+        180.0 / layout.output_ring_teeth.to_f64()
+    }
+    let r1_poly = transform_poly(r1_base, 0.0, 0.0, r1_phase_deg)
+    let r2_poly = transform_poly(r2_base, 0.0, 0.0, r2_phase_deg)
+    let zs_d = params.sun_teeth.to_f64()
+    let zp_d = params.planet_teeth.to_f64()
+    let n_d = params.planet_count.to_f64()
+    let p1_polys: Vec<Vec<geom.Vec2>> = []
+    let p2_polys: Vec<Vec<geom.Vec2>> = []
+    for i in 0..layout.planets.len() {
+        let (px, py) = layout.planets[i]
+        let orbit_rad = 2.0 * std.f64.PI * i.to_f64() / n_d
+        let mesh_rad = orbit_rad * (1.0 + zs_d / zp_d) + std.f64.PI + std.f64.PI / zp_d
+        let mesh_deg = geom.rad_to_deg(mesh_rad)
+        let p1 = transform_poly(p1_base, px, py, mesh_deg)
+        let p2 = transform_poly(p2_base, px, py, mesh_deg)
+        if polys_overlap(sun_poly, p1) {
+            assert false
+            return false
+        }
+        match planet_penetrates_ring(p1, r1_poly) {
+            Option.Some(_) => {
+                assert false
+                return false
+            }
+            Option.None => ()
+        }
+        match planet_penetrates_ring(p2, r2_poly) {
+            Option.Some(_) => {
+                assert false
+                return false
+            }
+            Option.None => ()
+        }
+        p1_polys.push(p1)
+        p2_polys.push(p2)
+    }
+    for i in 0..p1_polys.len() {
+        for j in (i + 1)..p1_polys.len() {
+            if polys_overlap(p1_polys[i], p1_polys[j]) {
+                assert false
+                return false
+            }
+            if polys_overlap(p2_polys[i], p2_polys[j]) {
+                assert false
+                return false
+            }
+        }
+    }
+    let _ = label
+    true
+}
+
+test "wolfrom 3K params validation and exact Willis reduction ratio" {
+    assert WolfromParams.new(1.5, 12, 18, 0).is_err()
+    assert WolfromParams.new(1.5, 12, 18, 2, 3).is_err()
+    // Default: Zs=12, Zp=18, Zr1=48, Zr2=51 => R = (60*51)/(12*3) = +85.0.
+    let params = match WolfromParams.new() {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            return
+        }
+    }
+    let layout = wolfrom_layout(params)
+    assert layout.fixed_ring_teeth == 48
+    assert layout.output_ring_teeth == 51
+    assert std.f64.abs(layout.signed_reduction - 85.0) < 1.0e-9
+    // Reversed tooth diff: Zr2=45 => R = (60*45)/(12*(-3)) = -75.0.
+    let rev_params = match WolfromParams.new(1.5, 12, 18, -3) {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            return
+        }
+    }
+    let rev_layout = wolfrom_layout(rev_params)
+    assert std.f64.abs(rev_layout.signed_reduction + 75.0) < 1.0e-9
+}
+
+test "wolfrom_gearbox compiles to valid STEP with expected connectors" {
+    provide { kernel.Solidcore } {
+        let params = match WolfromParams.new() {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let comp = match wolfrom_gearbox(params) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let names = wolf_names(comp.connectors())
+        assert names.contains("ring-outer-seat")
+        assert names.contains("input-bore")
+        assert names.contains("output-ring-outer-seat")
+        assert names.contains("output-face")
+        let step_text = comp.to_step(false)?
+        assert step_text.contains("ISO-10303-21;")
+        assert step_text.contains("ADVANCED_BREP_SHAPE_REPRESENTATION")
+    }
+}
+
+test "zero tooth inter-penetration for the default Wolfrom preset" {
+    let params = match WolfromParams.new(
+        1.5, 12, 18, 3, 3, 8.0, 8.0, 1.0, 20.0, 4.1, 4.0, 6.0, 0.12,
+    ) {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            return
+        }
+    }
+    assert assert_no_wolfrom_interpenetration("3P 85:1", params)
+}
+
+fn wolf_seg_dist(p: geom.Vec2, a: geom.Vec2, b: geom.Vec2) -> f64 {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let len2 = dx * dx + dy * dy
+    let t = if len2 < 1.0e-18 {
+        0.0
+    } else {
+        let raw = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2
+        if raw < 0.0 { 0.0 } else if raw > 1.0 { 1.0 } else { raw }
+    }
+    let ex = p.x - (a.x + t * dx)
+    let ey = p.y - (a.y + t * dy)
+    std.f64.sqrt(ex * ex + ey * ey)
+}
+
+fn wolf_loop_clearance(a: Vec<geom.Vec2>, b: Vec<geom.Vec2>) -> f64 {
+    let best = 1.0e30
+    let na = a.len()
+    let nb = b.len()
+    for i in 0..na {
+        let a0 = a[i]
+        let a1 = a[(i + 1) % na]
+        for j in 0..nb {
+            let b0 = b[j]
+            let b1 = b[(j + 1) % nb]
+            if segs_strictly_intersect(a0, a1, b0, b1) {
+                return 0.0
+            }
+            let d1 = wolf_seg_dist(a0, b0, b1)
+            let d2 = wolf_seg_dist(a1, b0, b1)
+            let d3 = wolf_seg_dist(b0, a0, a1)
+            let d4 = wolf_seg_dist(b1, a0, a1)
+            if d1 < best { best = d1 }
+            if d2 < best { best = d2 }
+            if d3 < best { best = d3 }
+            if d4 < best { best = d4 }
+        }
+    }
+    best
+}
+
+fn wolf_loops_clearance(a: Vec<Vec<geom.Vec2>>, b: Vec<Vec<geom.Vec2>>) -> f64 {
+    let best = 1.0e30
+    for i in 0..a.len() {
+        for j in 0..b.len() {
+            let d = wolf_loop_clearance(a[i], b[j])
+            if d < best { best = d }
+            if best <= 0.0 { return 0.0 }
+        }
+    }
+    best
+}
+
+fn wolf_slice_loops(
+    shape: brep.Shape, placement: geom.Transform, z: f64,
+) -> Option<Vec<Vec<geom.Vec2>>> needs { kernel.Solidcore } {
+    let local_z = z - placement.trans.z
+    match shape.section_loops(local_z, 0.01) {
+        Result.Ok { value } => {
+            let loops: Vec<Vec<geom.Vec2>> = []
+            let outer: Vec<geom.Vec2> = []
+            for i in 0..value.outer.len() {
+                let p = value.outer[i]
+                let q = placement.apply_point(geom.Vec3 { x: p.x, y: p.y, z: 0.0 })
+                outer.push(geom.Vec2 { x: q.x, y: q.y })
+            }
+            loops.push(outer)
+            for h in 0..value.holes.len() {
+                let hole: Vec<geom.Vec2> = []
+                for i in 0..value.holes[h].len() {
+                    let p = value.holes[h][i]
+                    let q = placement.apply_point(geom.Vec3 { x: p.x, y: p.y, z: 0.0 })
+                    hole.push(geom.Vec2 { x: q.x, y: q.y })
+                }
+                loops.push(hole)
+            }
+            Option.Some(loops)
+        }
+        Result.Err { .. } => Option.None
+    }
+}
+
+test "straight meshes clear at the default tolerance" {
+    provide { kernel.Solidcore } {
+        let params = match WolfromParams.new() {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let gearbox = match wolfrom_gearbox(params) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let layers = gearbox.layers()
+        let slices: Vec<f64> = [5.0, 14.5]
+        for si in 0..slices.len() {
+            let z = slices[si]
+            let names: Vec<str> = []
+            let cut: Vec<Vec<Vec<geom.Vec2>>> = []
+            for li in 0..layers.len() {
+                let layer = layers[li].clone()
+                match wolf_slice_loops(layer.shape, layer.placement, z) {
+                    Option.Some(loops) => {
+                        names.push(layer.name.clone())
+                        cut.push(loops)
+                    }
+                    Option.None => ()
+                }
+            }
+            for i in 0..cut.len() {
+                for j in (i + 1)..cut.len() {
+                    let clearance = wolf_loops_clearance(cut[i], cut[j])
+                    assert clearance > 0.0
+                }
+            }
+        }
+    }
+}
+
+test "wolfrom_check_undercutting matches theoretical 20 deg limit (~17.1 teeth)" {
+    let (u12, min20) = wolfrom_check_undercutting(12, 20.0)
+    assert u12
+    assert min20 > 17.0 && min20 < 17.2
+    let (u18, _) = wolfrom_check_undercutting(18, 20.0)
+    assert !u18
+}
+
+test "wolfrom_possible_planets enforces spacing and assembly divisibility" {
+    let counts = wolfrom_possible_planets(12, 12, 36)
+    assert counts == [2, 3, 4]
+    let big = wolfrom_possible_planets(40, 30, 100)
+    assert big.contains(5)
+    assert !big.contains(3)
+}
+
+test "wolfrom_planet_uniqueness identifies identical vs phased compound planets" {
+    let (u1, d1) = wolfrom_planet_uniqueness(3, 36, 12, 39, 12)
+    assert u1 == 1
+    assert d1 == "All identical"
+    let (u2, d2) = wolfrom_planet_uniqueness(4, 36, 12, 37, 12)
+    assert u2 == 4
+    assert d2 == "All unique"
+    let (u3, d3) = wolfrom_planet_uniqueness(4, 36, 12, 38, 12)
+    assert u3 == 2
+    assert d3 == "2 groups of 2"
+}
+
+test "num_elbows 0 keeps the straight extrusion path" {
+    provide { kernel.Solidcore } {
+        let params = match WolfromParams.new(1.5, 12, 18, 3, 3, 8.0, 8.0, 1.0, 20.0, 4.1, 4.0, 6.0, 0.002, 0) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let comp = match wolfrom_gearbox(params) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        assert comp.features().has_modeled("profile-shifted-output-ring") == false
+        assert comp.features().has_approximated("profile-shifted-output-ring")
+        let all_layers = comp.layers()
+        for i in 0..all_layers.len() {
+            let inventory = all_layers[i].shape.surface_inventory()
+            assert inventory.bspline == 0
+        }
+    }
+}
+
+test "negative num_elbows is rejected" {
+    assert WolfromParams.new(1.5, 12, 18, 3, 3, 8.0, 8.0, 1.0, 20.0, 4.1, 4.0, 6.0, 0.002, -1).is_err()
+}
