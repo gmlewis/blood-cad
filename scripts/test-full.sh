@@ -120,7 +120,7 @@ run_cli_a() {
     fi
     blood run templates/starter -- --audit > "$tmp/audit.txt" 2> "$tmp/audit.err"
     grep -q "=== audit ===" "$tmp/audit.txt"
-    grep -q "starter-plate/plate" "$tmp/audit.txt"
+    grep -Eq "starter-plate[[:space:]]+plate" "$tmp/audit.txt"
     ! grep -q "ISO-10303-21" "$tmp/audit.txt"
     grep -q "audit: 0 error(s)" "$tmp/audit.err"
     blood run templates/starter -- --holes > "$tmp/holes.txt" 2> "$tmp/holes.err"
