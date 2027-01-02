@@ -1,0 +1,150 @@
+namespace step
+
+/// STEP `APPLICATION_CONTEXT` entity.
+pub struct ApplicationContext {
+    pub application: str
+}
+
+pub fn ApplicationContext.new(move application: str) -> ApplicationContext {
+    ApplicationContext { application }
+}
+
+pub fn ApplicationContext.to_step(a: ApplicationContext) -> str {
+    "APPLICATION_CONTEXT(${step_str_or_dollar(a.application)})"
+}
+
+/// STEP `APPLICATION_PROTOCOL_DEFINITION` entity.
+pub struct ApplicationProtocolDefinition {
+    pub status: str
+    pub application_interpreted_model_schema_name: str
+    pub application_protocol_year: i64
+    pub application: Ref
+}
+
+pub fn ApplicationProtocolDefinition.new(
+    move status: str, move application_interpreted_model_schema_name: str,
+    application_protocol_year: i64, application: Ref,
+) -> ApplicationProtocolDefinition {
+    ApplicationProtocolDefinition {
+        status
+        application_interpreted_model_schema_name
+        application_protocol_year
+        application
+    }
+}
+
+pub fn ApplicationProtocolDefinition.to_step(a: ApplicationProtocolDefinition) -> str {
+    "APPLICATION_PROTOCOL_DEFINITION(${step_str_or_dollar(a.status)},${step_str_or_dollar(a.application_interpreted_model_schema_name)},${a.application_protocol_year},${ref_to_step(a.application)})"
+}
+
+/// STEP `PRODUCT_CONTEXT` entity.
+pub struct ProductContext {
+    pub name: str
+    pub frame_of_reference: Ref
+    pub discipline_type: str
+}
+
+pub fn ProductContext.new(
+    move name: str, frame_of_reference: Ref, move discipline_type: str,
+) -> ProductContext {
+    ProductContext { name, frame_of_reference, discipline_type }
+}
+
+pub fn ProductContext.to_step(p: ProductContext) -> str {
+    "PRODUCT_CONTEXT(${step_str_or_dollar(p.name)},${ref_to_step(p.frame_of_reference)},${step_str_or_dollar(p.discipline_type)})"
+}
+
+/// STEP `DERIVED_UNIT_ELEMENT` entity.
+@derive(Copy)
+pub struct DerivedUnitElement {
+    pub unit: Ref
+    pub exponent: f64
+}
+
+pub fn DerivedUnitElement.new(unit: Ref, exponent: f64) -> DerivedUnitElement {
+    DerivedUnitElement { unit, exponent }
+}
+
+pub fn DerivedUnitElement.to_step(d: DerivedUnitElement) -> str {
+    "DERIVED_UNIT_ELEMENT(${ref_to_step(d.unit)},${fmt_num(d.exponent)})"
+}
+
+/// STEP `DIMENSIONAL_EXPONENTS` entity: seven SI base-dimension exponents.
+@derive(Copy)
+pub struct DimensionalExponents {
+    pub length_exponent: f64
+    pub mass_exponent: f64
+    pub time_exponent: f64
+    pub electric_current_exponent: f64
+    pub thermodynamic_temperature_exponent: f64
+    pub amount_of_substance_exponent: f64
+    pub luminous_intensity_exponent: f64
+}
+
+pub fn DimensionalExponents.new(
+    length_exponent: f64, mass_exponent: f64, time_exponent: f64,
+    electric_current_exponent: f64, thermodynamic_temperature_exponent: f64,
+    amount_of_substance_exponent: f64, luminous_intensity_exponent: f64,
+) -> DimensionalExponents {
+    DimensionalExponents {
+        length_exponent
+        mass_exponent
+        time_exponent
+        electric_current_exponent
+        thermodynamic_temperature_exponent
+        amount_of_substance_exponent
+        luminous_intensity_exponent
+    }
+}
+
+pub fn DimensionalExponents.to_step(d: DimensionalExponents) -> str {
+    "DIMENSIONAL_EXPONENTS(${fmt_num(d.length_exponent)},${fmt_num(d.mass_exponent)},${fmt_num(d.time_exponent)},${fmt_num(d.electric_current_exponent)},${fmt_num(d.thermodynamic_temperature_exponent)},${fmt_num(d.amount_of_substance_exponent)},${fmt_num(d.luminous_intensity_exponent)})"
+}
+
+/// STEP `UNCERTAINTY_MEASURE_WITH_UNIT` entity; the length measure literal is emitted verbatim.
+pub struct UncertaintyMeasureWithUnit {
+    pub length_measure_literal: str
+    pub unit: Ref
+    pub name: str
+    pub description: str
+}
+
+pub fn UncertaintyMeasureWithUnit.new(
+    move length_measure_literal: str, unit: Ref, move name: str, move description: str,
+) -> UncertaintyMeasureWithUnit {
+    UncertaintyMeasureWithUnit { length_measure_literal, unit, name, description }
+}
+
+pub fn UncertaintyMeasureWithUnit.to_step(u: UncertaintyMeasureWithUnit) -> str {
+    "UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(${u.length_measure_literal}),${ref_to_step(u.unit)},${step_str(u.name)},${step_str(u.description)})"
+}
+
+/// STEP `PLANE_ANGLE_MEASURE_WITH_UNIT` entity; the angle measure literal is emitted verbatim.
+pub struct PlaneAngleMeasureWithUnit {
+    pub plane_angle_measure_literal: str
+    pub unit: Ref
+}
+
+pub fn PlaneAngleMeasureWithUnit.new(
+    move plane_angle_measure_literal: str, unit: Ref,
+) -> PlaneAngleMeasureWithUnit {
+    PlaneAngleMeasureWithUnit { plane_angle_measure_literal, unit }
+}
+
+pub fn PlaneAngleMeasureWithUnit.to_step(p: PlaneAngleMeasureWithUnit) -> str {
+    "PLANE_ANGLE_MEASURE_WITH_UNIT(PLANE_ANGLE_MEASURE(${p.plane_angle_measure_literal}),${ref_to_step(p.unit)})"
+}
+
+/// STEP `MEASURE_WITH_UNIT` entity; `value_component` is emitted verbatim.
+pub struct MeasureWithUnit {
+    pub value_component: str
+    pub unit_component: Ref
+}
+
+pub fn MeasureWithUnit.new(move value_component: str, unit_component: Ref) -> MeasureWithUnit {
+    MeasureWithUnit { value_component, unit_component }
+}
+
+pub fn MeasureWithUnit.to_step(m: MeasureWithUnit) -> str {
+    "MEASURE_WITH_UNIT(${m.value_component},${ref_to_step(m.unit_component)})"
+}

@@ -566,6 +566,25 @@ pub enum AnyEntity {
     OrientedEdge(OrientedEdge)
     EdgeCurve(EdgeCurve)
     VertexPoint(VertexPoint)
+    Block(Block)
+    Sphere(Sphere)
+    RightCircularCylinder(RightCircularCylinder)
+    RightCircularCone(RightCircularCone)
+    Torus(Torus)
+    RectangularPyramid(RectangularPyramid)
+    RightAngularWedge(RightAngularWedge)
+    HalfSpaceSolid(HalfSpaceSolid)
+    BooleanResult(BooleanResult)
+    CsgSolid(CsgSolid)
+    MeasureRepresentationItem(MeasureRepresentationItem)
+    ApplicationContext(ApplicationContext)
+    ApplicationProtocolDefinition(ApplicationProtocolDefinition)
+    ProductContext(ProductContext)
+    DerivedUnitElement(DerivedUnitElement)
+    DimensionalExponents(DimensionalExponents)
+    UncertaintyMeasureWithUnit(UncertaintyMeasureWithUnit)
+    PlaneAngleMeasureWithUnit(PlaneAngleMeasureWithUnit)
+    MeasureWithUnit(MeasureWithUnit)
 }
 
 pub fn any_entity_raw_entity(move e: RawEntity) -> AnyEntity { AnyEntity.RawEntity(e) }
@@ -652,6 +671,84 @@ pub fn any_entity_edge_curve(move e: EdgeCurve) -> AnyEntity { AnyEntity.EdgeCur
 
 pub fn any_entity_vertex_point(move v: VertexPoint) -> AnyEntity { AnyEntity.VertexPoint(v) }
 
+pub fn any_entity_block(move b: Block) -> AnyEntity { AnyEntity.Block(b) }
+
+pub fn any_entity_sphere(move s: Sphere) -> AnyEntity { AnyEntity.Sphere(s) }
+
+pub fn any_entity_right_circular_cylinder(
+    move c: RightCircularCylinder,
+) -> AnyEntity {
+    AnyEntity.RightCircularCylinder(c)
+}
+
+pub fn any_entity_right_circular_cone(move c: RightCircularCone) -> AnyEntity {
+    AnyEntity.RightCircularCone(c)
+}
+
+pub fn any_entity_torus(move t: Torus) -> AnyEntity { AnyEntity.Torus(t) }
+
+pub fn any_entity_rectangular_pyramid(move p: RectangularPyramid) -> AnyEntity {
+    AnyEntity.RectangularPyramid(p)
+}
+
+pub fn any_entity_right_angular_wedge(move w: RightAngularWedge) -> AnyEntity {
+    AnyEntity.RightAngularWedge(w)
+}
+
+pub fn any_entity_half_space_solid(move h: HalfSpaceSolid) -> AnyEntity {
+    AnyEntity.HalfSpaceSolid(h)
+}
+
+pub fn any_entity_boolean_result(move b: BooleanResult) -> AnyEntity {
+    AnyEntity.BooleanResult(b)
+}
+
+pub fn any_entity_csg_solid(move c: CsgSolid) -> AnyEntity { AnyEntity.CsgSolid(c) }
+
+pub fn any_entity_measure_representation_item(
+    move m: MeasureRepresentationItem,
+) -> AnyEntity {
+    AnyEntity.MeasureRepresentationItem(m)
+}
+
+pub fn any_entity_application_context(move a: ApplicationContext) -> AnyEntity {
+    AnyEntity.ApplicationContext(a)
+}
+
+pub fn any_entity_application_protocol_definition(
+    move a: ApplicationProtocolDefinition,
+) -> AnyEntity {
+    AnyEntity.ApplicationProtocolDefinition(a)
+}
+
+pub fn any_entity_product_context(move p: ProductContext) -> AnyEntity {
+    AnyEntity.ProductContext(p)
+}
+
+pub fn any_entity_derived_unit_element(move d: DerivedUnitElement) -> AnyEntity {
+    AnyEntity.DerivedUnitElement(d)
+}
+
+pub fn any_entity_dimensional_exponents(move d: DimensionalExponents) -> AnyEntity {
+    AnyEntity.DimensionalExponents(d)
+}
+
+pub fn any_entity_uncertainty_measure_with_unit(
+    move u: UncertaintyMeasureWithUnit,
+) -> AnyEntity {
+    AnyEntity.UncertaintyMeasureWithUnit(u)
+}
+
+pub fn any_entity_plane_angle_measure_with_unit(
+    move p: PlaneAngleMeasureWithUnit,
+) -> AnyEntity {
+    AnyEntity.PlaneAngleMeasureWithUnit(p)
+}
+
+pub fn any_entity_measure_with_unit(move m: MeasureWithUnit) -> AnyEntity {
+    AnyEntity.MeasureWithUnit(m)
+}
+
 /// Serialize an entity to its DATA-section text (name plus argument list).
 pub fn AnyEntity.to_step(e: AnyEntity) -> str {
     match e {
@@ -685,6 +782,25 @@ pub fn AnyEntity.to_step(e: AnyEntity) -> str {
         AnyEntity.OrientedEdge(v) => v.to_step()
         AnyEntity.EdgeCurve(v) => v.to_step()
         AnyEntity.VertexPoint(v) => v.to_step()
+        AnyEntity.Block(v) => v.to_step()
+        AnyEntity.Sphere(v) => v.to_step()
+        AnyEntity.RightCircularCylinder(v) => v.to_step()
+        AnyEntity.RightCircularCone(v) => v.to_step()
+        AnyEntity.Torus(v) => v.to_step()
+        AnyEntity.RectangularPyramid(v) => v.to_step()
+        AnyEntity.RightAngularWedge(v) => v.to_step()
+        AnyEntity.HalfSpaceSolid(v) => v.to_step()
+        AnyEntity.BooleanResult(v) => v.to_step()
+        AnyEntity.CsgSolid(v) => v.to_step()
+        AnyEntity.MeasureRepresentationItem(v) => v.to_step()
+        AnyEntity.ApplicationContext(v) => v.to_step()
+        AnyEntity.ApplicationProtocolDefinition(v) => v.to_step()
+        AnyEntity.ProductContext(v) => v.to_step()
+        AnyEntity.DerivedUnitElement(v) => v.to_step()
+        AnyEntity.DimensionalExponents(v) => v.to_step()
+        AnyEntity.UncertaintyMeasureWithUnit(v) => v.to_step()
+        AnyEntity.PlaneAngleMeasureWithUnit(v) => v.to_step()
+        AnyEntity.MeasureWithUnit(v) => v.to_step()
     }
 }
 

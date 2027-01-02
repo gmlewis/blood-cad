@@ -1,0 +1,110 @@
+namespace step
+
+/// Typed decoding of complex-instance parts (`#id=(PART(...) PART(...));`). Part payloads
+/// keep their raw argument text in `args`; marker parts carry no payload.
+pub enum TypedComplexPart {
+    GeomRepCtx { args: str }
+    RepCtx { args: str }
+    GlobUncCtx { args: str }
+    GlobUnitCtx { args: str }
+    ConversionBasedUnit { args: str }
+    NamedUnit { args: str }
+    SiUnit { args: str }
+    LengthUnit { args: str }
+    MassUnit { args: str }
+    PlaneAngleUnit { args: str }
+    SolidAngleUnit { args: str }
+    RepRel { args: str }
+    RepRelWT { args: str }
+    ShapeRepRel
+    RepresentationItem { arg: str }
+    GeometricRepresentationItem
+    Surface
+    BoundedSurface
+    RatBSpline { args: str }
+    BSplineSurf { args: str }
+    BSplineSurfKnots { args: str }
+    RatBSplineSurf { args: str }
+    Raw { name: str, args: str }
+}
+
+fn strip_outer_parens_text(s: str) -> str {
+    let t = s.trim()
+    if t.len() >= 2 && t.byte(0) == 40u8 && t.byte(t.len() - 1) == 41u8 {
+        t[1..t.len() - 1].trim().clone()
+    } else {
+        t.clone()
+    }
+}
+
+/// Decode one complex part by its STEP type name.
+pub fn ComplexPart.typed(c: ComplexPart) -> TypedComplexPart {
+    let name = c.name.clone()
+    let args = c.args.clone()
+    if name == "GEOMETRIC_REPRESENTATION_CONTEXT" {
+        TypedComplexPart.GeomRepCtx { args }
+    } else if name == "REPRESENTATION_CONTEXT" {
+        TypedComplexPart.RepCtx { args }
+    } else if name == "GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT" {
+        TypedComplexPart.GlobUncCtx { args }
+    } else if name == "GLOBAL_UNIT_ASSIGNED_CONTEXT" {
+        TypedComplexPart.GlobUnitCtx { args }
+    } else if name == "CONVERSION_BASED_UNIT" {
+        TypedComplexPart.ConversionBasedUnit { args }
+    } else if name == "NAMED_UNIT" {
+        TypedComplexPart.NamedUnit { args }
+    } else if name == "SI_UNIT" {
+        TypedComplexPart.SiUnit { args }
+    } else if name == "LENGTH_UNIT" {
+        TypedComplexPart.LengthUnit { args }
+    } else if name == "MASS_UNIT" {
+        TypedComplexPart.MassUnit { args }
+    } else if name == "PLANE_ANGLE_UNIT" {
+        TypedComplexPart.PlaneAngleUnit { args }
+    } else if name == "SOLID_ANGLE_UNIT" {
+        TypedComplexPart.SolidAngleUnit { args }
+    } else if name == "REPRESENTATION_RELATIONSHIP" {
+        TypedComplexPart.RepRel { args }
+    } else if name == "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION" {
+        TypedComplexPart.RepRelWT { args }
+    } else if name == "SHAPE_REPRESENTATION_RELATIONSHIP" {
+        TypedComplexPart.ShapeRepRel
+    } else if name == "REPRESENTATION_ITEM" {
+        TypedComplexPart.RepresentationItem { arg: strip_outer_parens_text(args) }
+    } else if name == "GEOMETRIC_REPRESENTATION_ITEM" {
+        TypedComplexPart.GeometricRepresentationItem
+    } else if name == "SURFACE" {
+        TypedComplexPart.Surface
+    } else if name == "BOUNDED_SURFACE" {
+        TypedComplexPart.BoundedSurface
+    } else if name == "RATIONAL_B_SPLINE_CURVE" {
+        TypedComplexPart.RatBSpline { args }
+    } else if name == "B_SPLINE_SURFACE" {
+        TypedComplexPart.BSplineSurf { args }
+    } else if name == "B_SPLINE_SURFACE_WITH_KNOTS" {
+        TypedComplexPart.BSplineSurfKnots { args }
+    } else if name == "RATIONAL_B_SPLINE_SURFACE" {
+        TypedComplexPart.RatBSplineSurf { args }
+    } else {
+        TypedComplexPart.Raw { name: name, args: args }
+    }
+}
+
+/// Decode every part of a complex instance in order.
+pub fn ComplexInstance.typed_parts(c: ComplexInstance) -> Vec<TypedComplexPart> {
+    let out: Vec<TypedComplexPart> = []
+    let n = c.parts.len()
+    for i in 0..n {
+        out.push(c.parts[i].typed())
+    }
+    out
+}
+
+/// Typed part at index `i`, if present.
+pub fn ComplexInstance.typed_part(c: ComplexInstance, i: u64) -> Option<TypedComplexPart> {
+    if i >= c.parts.len() {
+        Option.None
+    } else {
+        Option.Some(c.parts[i].typed())
+    }
+}

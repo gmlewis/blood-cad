@@ -1361,6 +1361,277 @@ fn parse_vertex_point(args: str) -> VertexPoint fails { StepParseErrorInfo } {
     VertexPoint.new(strip_quotes(parts[0]), Ref { id: parse_ref_int(parts[1])? })
 }
 
+fn parse_block(args: str) -> Block fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 5 {
+        fail parse_err_plain()
+    }
+    Block.new(
+        strip_quotes(parts[0].clone()), Ref { id: parse_ref_int(parts[1].clone())? },
+        parse_double(parts[2].clone())?, parse_double(parts[3].clone())?,
+        parse_double(parts[4].clone())?,
+    )
+}
+
+fn parse_sphere(args: str) -> Sphere fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    Sphere.new(
+        strip_quotes(parts[0].clone()), Ref { id: parse_ref_int(parts[1].clone())? },
+        parse_double(parts[2].clone())?,
+    )
+}
+
+fn parse_right_circular_cylinder(args: str) -> RightCircularCylinder fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 4 {
+        fail parse_err_plain()
+    }
+    RightCircularCylinder.new(
+        strip_quotes(parts[0].clone()), Ref { id: parse_ref_int(parts[1].clone())? },
+        parse_double(parts[2].clone())?, parse_double(parts[3].clone())?,
+    )
+}
+
+fn parse_right_circular_cone(args: str) -> RightCircularCone fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 5 {
+        fail parse_err_plain()
+    }
+    RightCircularCone.new(
+        strip_quotes(parts[0].clone()), Ref { id: parse_ref_int(parts[1].clone())? },
+        parse_double(parts[2].clone())?, parse_double(parts[3].clone())?,
+        parse_double(parts[4].clone())?,
+    )
+}
+
+fn parse_torus(args: str) -> Torus fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 4 {
+        fail parse_err_plain()
+    }
+    Torus.new(
+        strip_quotes(parts[0].clone()), Ref { id: parse_ref_int(parts[1].clone())? },
+        parse_double(parts[2].clone())?, parse_double(parts[3].clone())?,
+    )
+}
+
+fn parse_rectangular_pyramid(args: str) -> RectangularPyramid fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 5 {
+        fail parse_err_plain()
+    }
+    RectangularPyramid.new(
+        strip_quotes(parts[0].clone()), Ref { id: parse_ref_int(parts[1].clone())? },
+        parse_double(parts[2].clone())?, parse_double(parts[3].clone())?,
+        parse_double(parts[4].clone())?,
+    )
+}
+
+fn parse_right_angular_wedge(args: str) -> RightAngularWedge fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 6 {
+        fail parse_err_plain()
+    }
+    RightAngularWedge.new(
+        strip_quotes(parts[0].clone()), Ref { id: parse_ref_int(parts[1].clone())? },
+        parse_double(parts[2].clone())?, parse_double(parts[3].clone())?,
+        parse_double(parts[4].clone())?, parse_double(parts[5].clone())?,
+    )
+}
+
+fn parse_half_space_solid(args: str) -> HalfSpaceSolid fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    HalfSpaceSolid.new(
+        strip_quotes(parts[0].clone()), Ref { id: parse_ref_int(parts[1].clone())? },
+        parse_step_bool(parts[2].clone())?,
+    )
+}
+
+fn parse_boolean_result(args: str) -> BooleanResult fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 4 {
+        fail parse_err_plain()
+    }
+    let op = match BooleanOperator.from_string(parts[1].trim().clone()) {
+        Option.Some(v) => v
+        Option.None => {
+            fail parse_err_plain()
+            BooleanOperator.Union
+        }
+    }
+    BooleanResult.new(
+        strip_quotes(parts[0].clone()), op, Ref { id: parse_ref_int(parts[2].clone())? },
+        Ref { id: parse_ref_int(parts[3].clone())? },
+    )
+}
+
+fn parse_csg_solid(args: str) -> CsgSolid fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 2 {
+        fail parse_err_plain()
+    }
+    CsgSolid.new(strip_quotes(parts[0].clone()), Ref { id: parse_ref_int(parts[1].clone())? })
+}
+
+fn parse_measure_value_component(raw: str) -> MeasureValueComponent fails { StepParseErrorInfo } {
+    let t = raw.trim().clone()
+    match find_str(t, "(") {
+        Option.None => {
+            fail parse_err_plain()
+            MeasureValueComponent.Other { name: "", args: "" }
+        }
+        Option.Some(lp) => {
+            if !t.ends_with(")") {
+                fail parse_err_plain()
+            }
+            let name = t[..lp].trim().clone()
+            let inner = t[lp + 1..t.len() - 1].trim().clone()
+            let args = t[lp..].clone()
+            if name == "POSITIVE_RATIO_MEASURE" {
+                MeasureValueComponent.PositiveRatioMeasure { literal: inner }
+            } else if name == "LENGTH_MEASURE" {
+                MeasureValueComponent.LengthMeasure { literal: inner }
+            } else if name == "PLANE_ANGLE_MEASURE" {
+                MeasureValueComponent.PlaneAngleMeasure { literal: inner }
+            } else {
+                MeasureValueComponent.Other { name: name, args: args }
+            }
+        }
+    }
+}
+
+fn parse_measure_representation_item(args: str) -> MeasureRepresentationItem fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    MeasureRepresentationItem.new(
+        strip_quotes(parts[0].clone()),
+        parse_measure_value_component(parts[1].clone())?,
+        Ref { id: parse_ref_int(parts[2].clone())? },
+    )
+}
+
+fn parse_application_context(args: str) -> ApplicationContext fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 1 {
+        fail parse_err_plain()
+    }
+    ApplicationContext.new(strip_quotes(parts[0].clone()))
+}
+
+fn parse_application_protocol_definition(args: str) -> ApplicationProtocolDefinition fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 4 {
+        fail parse_err_plain()
+    }
+    let year: Option<i64> = try {
+        Option.Some(std.num.parse_i64(parts[2].trim().clone())?)
+    } catch {
+        std.Malformed { .. } => Option.None
+        std.Overflow { .. } => Option.None
+    }
+    let year_val = match year {
+        Option.Some(v) => v
+        Option.None => {
+            fail parse_err_plain()
+            let zero: i64 = 0
+            zero
+        }
+    }
+    ApplicationProtocolDefinition.new(
+        strip_quotes(parts[0].clone()), strip_quotes(parts[1].clone()), year_val,
+        Ref { id: parse_ref_int(parts[3].clone())? },
+    )
+}
+
+fn parse_product_context(args: str) -> ProductContext fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    ProductContext.new(
+        strip_quotes(parts[0].clone()), Ref { id: parse_ref_int(parts[1].clone())? },
+        strip_quotes(parts[2].clone()),
+    )
+}
+
+fn parse_derived_unit_element(args: str) -> DerivedUnitElement fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 2 {
+        fail parse_err_plain()
+    }
+    DerivedUnitElement.new(
+        Ref { id: parse_ref_int(parts[0].clone())? }, parse_double(parts[1].clone())?,
+    )
+}
+
+fn parse_dimensional_exponents(args: str) -> DimensionalExponents fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 7 {
+        fail parse_err_plain()
+    }
+    DimensionalExponents.new(
+        parse_double(parts[0].clone())?, parse_double(parts[1].clone())?,
+        parse_double(parts[2].clone())?, parse_double(parts[3].clone())?,
+        parse_double(parts[4].clone())?, parse_double(parts[5].clone())?,
+        parse_double(parts[6].clone())?,
+    )
+}
+
+fn typed_measure_inner(raw: str) -> str fails { StepParseErrorInfo } {
+    let t = raw.trim().clone()
+    match find_str(t, "(") {
+        Option.Some(lp) => {
+            if !t.ends_with(")") {
+                fail parse_err_plain()
+            }
+            t[lp + 1..t.len() - 1].trim().clone()
+        }
+        Option.None => {
+            fail parse_err_plain()
+            ""
+        }
+    }
+}
+
+fn parse_uncertainty_measure_with_unit(args: str) -> UncertaintyMeasureWithUnit fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 4 {
+        fail parse_err_plain()
+    }
+    UncertaintyMeasureWithUnit.new(
+        typed_measure_inner(parts[0].clone())?, Ref { id: parse_ref_int(parts[1].clone())? },
+        strip_quotes(parts[2].clone()), strip_quotes(parts[3].clone()),
+    )
+}
+
+fn parse_plane_angle_measure_with_unit(args: str) -> PlaneAngleMeasureWithUnit fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 2 {
+        fail parse_err_plain()
+    }
+    PlaneAngleMeasureWithUnit.new(
+        typed_measure_inner(parts[0].clone())?, Ref { id: parse_ref_int(parts[1].clone())? },
+    )
+}
+
+fn parse_measure_with_unit(args: str) -> MeasureWithUnit fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 2 {
+        fail parse_err_plain()
+    }
+    MeasureWithUnit.new(
+        parts[0].trim().clone(), Ref { id: parse_ref_int(parts[1].clone())? },
+    )
+}
+
 fn parse_typed_entity(name: str, args: str) -> Option<AnyEntity> fails { StepParseErrorInfo } {
     if name == "CARTESIAN_POINT" {
         Option.Some(any_entity_cartesian_point(parse_cartesian_point(args)?))
@@ -1422,6 +1693,50 @@ fn parse_typed_entity(name: str, args: str) -> Option<AnyEntity> fails { StepPar
         Option.Some(any_entity_edge_curve(parse_edge_curve(args)?))
     } else if name == "VERTEX_POINT" {
         Option.Some(any_entity_vertex_point(parse_vertex_point(args)?))
+    } else if name == "BLOCK" {
+        Option.Some(any_entity_block(parse_block(args)?))
+    } else if name == "SPHERE" {
+        Option.Some(any_entity_sphere(parse_sphere(args)?))
+    } else if name == "RIGHT_CIRCULAR_CYLINDER" {
+        Option.Some(any_entity_right_circular_cylinder(parse_right_circular_cylinder(args)?))
+    } else if name == "RIGHT_CIRCULAR_CONE" {
+        Option.Some(any_entity_right_circular_cone(parse_right_circular_cone(args)?))
+    } else if name == "TORUS" {
+        Option.Some(any_entity_torus(parse_torus(args)?))
+    } else if name == "RECTANGULAR_PYRAMID" {
+        Option.Some(any_entity_rectangular_pyramid(parse_rectangular_pyramid(args)?))
+    } else if name == "RIGHT_ANGULAR_WEDGE" {
+        Option.Some(any_entity_right_angular_wedge(parse_right_angular_wedge(args)?))
+    } else if name == "HALF_SPACE_SOLID" {
+        Option.Some(any_entity_half_space_solid(parse_half_space_solid(args)?))
+    } else if name == "BOOLEAN_RESULT" {
+        Option.Some(any_entity_boolean_result(parse_boolean_result(args)?))
+    } else if name == "CSG_SOLID" {
+        Option.Some(any_entity_csg_solid(parse_csg_solid(args)?))
+    } else if name == "MEASURE_REPRESENTATION_ITEM" {
+        Option.Some(any_entity_measure_representation_item(parse_measure_representation_item(args)?))
+    } else if name == "APPLICATION_CONTEXT" {
+        Option.Some(any_entity_application_context(parse_application_context(args)?))
+    } else if name == "APPLICATION_PROTOCOL_DEFINITION" {
+        Option.Some(any_entity_application_protocol_definition(
+            parse_application_protocol_definition(args)?
+        ))
+    } else if name == "PRODUCT_CONTEXT" {
+        Option.Some(any_entity_product_context(parse_product_context(args)?))
+    } else if name == "DERIVED_UNIT_ELEMENT" {
+        Option.Some(any_entity_derived_unit_element(parse_derived_unit_element(args)?))
+    } else if name == "DIMENSIONAL_EXPONENTS" {
+        Option.Some(any_entity_dimensional_exponents(parse_dimensional_exponents(args)?))
+    } else if name == "UNCERTAINTY_MEASURE_WITH_UNIT" {
+        Option.Some(any_entity_uncertainty_measure_with_unit(
+            parse_uncertainty_measure_with_unit(args)?
+        ))
+    } else if name == "PLANE_ANGLE_MEASURE_WITH_UNIT" {
+        Option.Some(any_entity_plane_angle_measure_with_unit(
+            parse_plane_angle_measure_with_unit(args)?
+        ))
+    } else if name == "MEASURE_WITH_UNIT" {
+        Option.Some(any_entity_measure_with_unit(parse_measure_with_unit(args)?))
     } else {
         Option.None
     }

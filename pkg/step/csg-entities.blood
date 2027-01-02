@@ -1,0 +1,237 @@
+namespace step
+
+/// STEP `BLOCK` CSG primitive: an axis-aligned box of edge lengths `x`, `y`, `z` at `position`.
+pub struct Block {
+    pub name: str
+    pub position: Ref
+    pub x: f64
+    pub y: f64
+    pub z: f64
+}
+
+pub fn Block.new(move name: str, position: Ref, x: f64, y: f64, z: f64) -> Block {
+    Block { name, position, x, y, z }
+}
+
+pub fn Block.to_step(b: Block) -> str {
+    "BLOCK(${step_str(b.name)},${ref_to_step(b.position)},${fmt_num(b.x)},${fmt_num(b.y)},${fmt_num(b.z)})"
+}
+
+/// STEP `SPHERE` CSG primitive.
+pub struct Sphere {
+    pub name: str
+    pub position: Ref
+    pub radius: f64
+}
+
+pub fn Sphere.new(move name: str, position: Ref, radius: f64) -> Sphere {
+    Sphere { name, position, radius }
+}
+
+pub fn Sphere.to_step(s: Sphere) -> str {
+    "SPHERE(${step_str(s.name)},${ref_to_step(s.position)},${fmt_num(s.radius)})"
+}
+
+/// STEP `RIGHT_CIRCULAR_CYLINDER` CSG primitive.
+pub struct RightCircularCylinder {
+    pub name: str
+    pub position: Ref
+    pub height: f64
+    pub radius: f64
+}
+
+pub fn RightCircularCylinder.new(
+    move name: str, position: Ref, height: f64, radius: f64,
+) -> RightCircularCylinder {
+    RightCircularCylinder { name, position, height, radius }
+}
+
+pub fn RightCircularCylinder.to_step(c: RightCircularCylinder) -> str {
+    "RIGHT_CIRCULAR_CYLINDER(${step_str(c.name)},${ref_to_step(c.position)},${fmt_num(c.height)},${fmt_num(c.radius)})"
+}
+
+/// STEP `RIGHT_CIRCULAR_CONE` CSG primitive.
+pub struct RightCircularCone {
+    pub name: str
+    pub position: Ref
+    pub height: f64
+    pub radius: f64
+    pub semi_angle: f64
+}
+
+pub fn RightCircularCone.new(
+    move name: str, position: Ref, height: f64, radius: f64, semi_angle: f64,
+) -> RightCircularCone {
+    RightCircularCone { name, position, height, radius, semi_angle }
+}
+
+pub fn RightCircularCone.to_step(c: RightCircularCone) -> str {
+    "RIGHT_CIRCULAR_CONE(${step_str(c.name)},${ref_to_step(c.position)},${fmt_num(c.height)},${fmt_num(c.radius)},${fmt_num(c.semi_angle)})"
+}
+
+/// STEP `TORUS` CSG solid primitive (distinct from `TOROIDAL_SURFACE`).
+pub struct Torus {
+    pub name: str
+    pub position: Ref
+    pub major_radius: f64
+    pub minor_radius: f64
+}
+
+pub fn Torus.new(
+    move name: str, position: Ref, major_radius: f64, minor_radius: f64,
+) -> Torus {
+    Torus { name, position, major_radius, minor_radius }
+}
+
+pub fn Torus.to_step(t: Torus) -> str {
+    "TORUS(${step_str(t.name)},${ref_to_step(t.position)},${fmt_num(t.major_radius)},${fmt_num(t.minor_radius)})"
+}
+
+/// STEP `RECTANGULAR_PYRAMID` CSG primitive.
+pub struct RectangularPyramid {
+    pub name: str
+    pub position: Ref
+    pub x: f64
+    pub y: f64
+    pub height: f64
+}
+
+pub fn RectangularPyramid.new(
+    move name: str, position: Ref, x: f64, y: f64, height: f64,
+) -> RectangularPyramid {
+    RectangularPyramid { name, position, x, y, height }
+}
+
+pub fn RectangularPyramid.to_step(p: RectangularPyramid) -> str {
+    "RECTANGULAR_PYRAMID(${step_str(p.name)},${ref_to_step(p.position)},${fmt_num(p.x)},${fmt_num(p.y)},${fmt_num(p.height)})"
+}
+
+/// STEP `RIGHT_ANGULAR_WEDGE` CSG primitive.
+pub struct RightAngularWedge {
+    pub name: str
+    pub position: Ref
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub ltx: f64
+}
+
+pub fn RightAngularWedge.new(
+    move name: str, position: Ref, x: f64, y: f64, z: f64, ltx: f64,
+) -> RightAngularWedge {
+    RightAngularWedge { name, position, x, y, z, ltx }
+}
+
+pub fn RightAngularWedge.to_step(w: RightAngularWedge) -> str {
+    "RIGHT_ANGULAR_WEDGE(${step_str(w.name)},${ref_to_step(w.position)},${fmt_num(w.x)},${fmt_num(w.y)},${fmt_num(w.z)},${fmt_num(w.ltx)})"
+}
+
+/// STEP `HALF_SPACE_SOLID` entity.
+pub struct HalfSpaceSolid {
+    pub name: str
+    pub base_surface: Ref
+    pub agreement_flag: bool
+}
+
+pub fn HalfSpaceSolid.new(
+    move name: str, base_surface: Ref, agreement_flag: bool,
+) -> HalfSpaceSolid {
+    HalfSpaceSolid { name, base_surface, agreement_flag }
+}
+
+pub fn HalfSpaceSolid.to_step(h: HalfSpaceSolid) -> str {
+    "HALF_SPACE_SOLID(${step_str(h.name)},${ref_to_step(h.base_surface)},${bool_to_step(h.agreement_flag)})"
+}
+
+/// STEP `BOOLEAN_OPERATOR` enumeration.
+@derive(Copy, Show, Eq)
+pub enum BooleanOperator {
+    Union
+    Intersection
+    Difference
+}
+
+pub fn BooleanOperator.from_string(s: str) -> Option<BooleanOperator> {
+    if s == ".UNION." { Option.Some(BooleanOperator.Union) }
+    else if s == ".INTERSECTION." { Option.Some(BooleanOperator.Intersection) }
+    else if s == ".DIFFERENCE." { Option.Some(BooleanOperator.Difference) }
+    else { Option.None }
+}
+
+pub fn BooleanOperator.to_step(o: BooleanOperator) -> str {
+    match o {
+        BooleanOperator.Union => ".UNION."
+        BooleanOperator.Intersection => ".INTERSECTION."
+        BooleanOperator.Difference => ".DIFFERENCE."
+    }
+}
+
+/// STEP `BOOLEAN_RESULT` entity.
+pub struct BooleanResult {
+    pub name: str
+    pub operator: BooleanOperator
+    pub first_operand: Ref
+    pub second_operand: Ref
+}
+
+pub fn BooleanResult.new(
+    move name: str, operator: BooleanOperator, first_operand: Ref, second_operand: Ref,
+) -> BooleanResult {
+    BooleanResult { name, operator, first_operand, second_operand }
+}
+
+pub fn BooleanResult.to_step(b: BooleanResult) -> str {
+    "BOOLEAN_RESULT(${step_str(b.name)},${b.operator.to_step()},${ref_to_step(b.first_operand)},${ref_to_step(b.second_operand)})"
+}
+
+/// STEP `CSG_SOLID` entity.
+pub struct CsgSolid {
+    pub name: str
+    pub tree_root_expression: Ref
+}
+
+pub fn CsgSolid.new(move name: str, tree_root_expression: Ref) -> CsgSolid {
+    CsgSolid { name, tree_root_expression }
+}
+
+pub fn CsgSolid.to_step(c: CsgSolid) -> str {
+    "CSG_SOLID(${step_str(c.name)},${ref_to_step(c.tree_root_expression)})"
+}
+
+/// Typed value component of a `MEASURE_REPRESENTATION_ITEM` (raw literal preserved).
+pub enum MeasureValueComponent {
+    PositiveRatioMeasure { literal: str }
+    LengthMeasure { literal: str }
+    PlaneAngleMeasure { literal: str }
+    Other { name: str, args: str }
+}
+
+pub fn MeasureValueComponent.to_step(m: MeasureValueComponent) -> str {
+    match m {
+        MeasureValueComponent.PositiveRatioMeasure { literal } => {
+            "POSITIVE_RATIO_MEASURE(${literal})"
+        }
+        MeasureValueComponent.LengthMeasure { literal } => "LENGTH_MEASURE(${literal})"
+        MeasureValueComponent.PlaneAngleMeasure { literal } => {
+            "PLANE_ANGLE_MEASURE(${literal})"
+        }
+        MeasureValueComponent.Other { name, args } => "${name}${args}"
+    }
+}
+
+/// STEP `MEASURE_REPRESENTATION_ITEM` entity.
+pub struct MeasureRepresentationItem {
+    pub name: str
+    pub value_component: MeasureValueComponent
+    pub representation: Ref
+}
+
+pub fn MeasureRepresentationItem.new(
+    move name: str, move value_component: MeasureValueComponent, representation: Ref,
+) -> MeasureRepresentationItem {
+    MeasureRepresentationItem { name, value_component, representation }
+}
+
+pub fn MeasureRepresentationItem.to_step(m: MeasureRepresentationItem) -> str {
+    "MEASURE_REPRESENTATION_ITEM(${step_str(m.name)},${m.value_component.to_step()},${ref_to_step(m.representation)})"
+}

@@ -307,8 +307,15 @@ test "parse typed step entities" {
     assert summary.points == 1
     assert summary.colors == 1
     assert summary.products == 1
-    assert summary.raw_entities == 1
+    assert summary.raw_entities == 0
     assert summary.dangling_references == 2
+    match repo.get(core_eid(18)) {
+        Option.Some(AnyEntity.ProductContext(pc)) => {
+            assert pc.name == " "
+            assert pc.discipline_type == "mechanical"
+        }
+        _ => core_fail("expected ProductContext")
+    }
     match repo.get(core_eid(16)) {
         Option.Some(AnyEntity.ColorRgb(c)) => {
             assert c.name == "Red"
@@ -743,7 +750,7 @@ test "imported step query and edits on a synthetic fixture" {
     )?
     assert new_id == 9
     assert added.to_step_file().contains("9=EXTRA_META(#1)")
-    assert added.summary().raw_entities == 2
+    assert added.summary().raw_entities == 1
 
     // Edited text re-parses and preserves entity count.
     let out = renamed.with_color_rgb(6, 0.25, 0.5, 0.75)?.to_step_file()
