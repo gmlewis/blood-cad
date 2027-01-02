@@ -28,37 +28,52 @@ pub fn ExplodeOffsetNode.with_color(move n: ExplodeOffsetNode, color: geom.Rgb) 
     ExplodeOffsetNode { color: Option.Some(color), ..n }
 }
 
-/// The single declared output of an explode: explicit per-node offsets plus the layout class.
+/// The single declared output of an explode: explicit per-node offsets, the layout class
+/// and optional declared layer placements.
 pub struct ExplodeOffsets {
     pub layout: str
     pub source: str
     pub nodes: Vec<ExplodeOffsetNode>
+    pub layers: Vec<LayerPlacement>
 }
 
 /// Collision-free coaxial stack.
-pub fn ExplodeOffsets.coaxial(move nodes: Vec<ExplodeOffsetNode>) -> ExplodeOffsets {
-    ExplodeOffsets { layout: "coaxial", source: "declared", nodes }
+pub fn ExplodeOffsets.coaxial(
+    move nodes: Vec<ExplodeOffsetNode>, move layers: Vec<LayerPlacement> = [],
+) -> ExplodeOffsets {
+    ExplodeOffsets { layout: "coaxial", source: "declared", nodes, layers }
 }
 
 /// Hand-tuned radial or mate-axis explosion.
-pub fn ExplodeOffsets.freeform(move nodes: Vec<ExplodeOffsetNode>) -> ExplodeOffsets {
-    ExplodeOffsets { layout: "freeform", source: "declared", nodes }
+pub fn ExplodeOffsets.freeform(
+    move nodes: Vec<ExplodeOffsetNode>, move layers: Vec<LayerPlacement> = [],
+) -> ExplodeOffsets {
+    ExplodeOffsets { layout: "freeform", source: "declared", nodes, layers }
 }
 
-fn explode_vec3_json(v: (f64, f64, f64)) -> str {
-    "[${geom.fmt_num(v.0)},${geom.fmt_num(v.1)},${geom.fmt_num(v.2)}]"
+fn explode_vec3_json(v: (f64, f64, f64)) -> jsondoc.JsonValue {
+    jsondoc.JsonValue.array([
+        jsondoc.JsonValue.number(v.0),
+        jsondoc.JsonValue.number(v.1),
+        jsondoc.JsonValue.number(v.2),
+    ])
 }
 
-fn offset_node_json(n: ExplodeOffsetNode) -> str {
+fn offset_node_json(n: ExplodeOffsetNode) -> jsondoc.JsonValue {
     let center = match n.assembled_center_mm {
         Option.Some(c) => explode_vec3_json(c)
-        Option.None => "null"
+        Option.None => jsondoc.JsonValue.null()
     }
     let color = match n.color {
         Option.Some(c) => explode_vec3_json((c.r, c.g, c.b))
-        Option.None => "null"
+        Option.None => jsondoc.JsonValue.null()
     }
-    "{\"name\":${geom.json_escape(n.name)},\"offset_mm\":${explode_vec3_json(n.offset_mm)},\"assembled_center_mm\":${center},\"color\":${color}}"
+    jsondoc.JsonValue.object([
+        ("name", jsondoc.JsonValue.string(n.name))
+        ("offset_mm", explode_vec3_json(n.offset_mm))
+        ("assembled_center_mm", center)
+        ("color", color)
+    ])
 }
 
 fn offset_is_finite(v: f64) -> bool {
@@ -104,11 +119,19 @@ pub fn ExplodeOffsets.to_json(o: ExplodeOffsets) -> str fails { ExplodeError } {
         }
         fail ExplodeError { message: msg }
     }
-    let s = "{\"schema\":\"gmlewis/cad/explode-offsets@1\",\"layout\":${geom.json_escape(o.layout)},\"source\":${geom.json_escape(o.source)},\"nodes\":["
+    let node_items: Vec<jsondoc.JsonValue> = []
     for i in 0..o.nodes.len() {
-        if i > 0 { s.push(",") }
-        s.push(offset_node_json(o.nodes[i].clone()))
+        node_items.push(offset_node_json(o.nodes[i].clone()))
     }
-    s.push("],\"layers\":[]}")
-    s
+    let layer_items: Vec<jsondoc.JsonValue> = []
+    for i in 0..o.layers.len() {
+        layer_items.push(placement_to_json(o.layers[i].clone()))
+    }
+    jsondoc.json_stringify(jsondoc.JsonValue.object([
+        ("schema", jsondoc.JsonValue.string("gmlewis/cad/explode-offsets@1"))
+        ("layout", jsondoc.JsonValue.string(o.layout))
+        ("source", jsondoc.JsonValue.string(o.source))
+        ("nodes", jsondoc.JsonValue.array(node_items))
+        ("layers", jsondoc.JsonValue.array(layer_items))
+    ]))
 }

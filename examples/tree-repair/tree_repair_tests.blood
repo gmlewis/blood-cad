@@ -1,0 +1,50 @@
+namespace tree_repair
+
+fn tr_near(a: f64, b: f64) -> bool {
+    std.f64.abs(a - b) < 1.0e-6
+}
+
+test "direction_deg and sweep_deg measure counter-clockwise arcs" {
+    assert tr_near(direction_deg(geom.Vec2 { x: 1.0, y: 0.0 }), 0.0)
+    assert tr_near(direction_deg(geom.Vec2 { x: 0.0, y: 1.0 }), 90.0)
+    assert tr_near(direction_deg(geom.Vec2 { x: -1.0, y: 0.0 }), 180.0)
+    let from = geom.Vec2 { x: 1.0, y: 0.0 }
+    let to = geom.Vec2 { x: 0.0, y: 1.0 }
+    assert tr_near(sweep_deg(from, to), 90.0)
+    assert tr_near(sweep_deg(to, from), 270.0)
+}
+
+test "cutout and insert profile have five holes and the expected outer radius" {
+    let cutout = cutout_loop()
+    assert cutout.segs.len() == 6
+    let lower = insert_profile(0.0)
+    assert lower.holes.len() == 5
+    let with_bore = insert_profile(38.0)
+    assert with_bore.holes.len() == 6
+    let arc: (f64, f64, f64) = match with_bore.outer.segs[0] {
+        sketch.Seg2.Arc { center, radius, .. } => (center.x, center.y, radius)
+        _ => (999.0, 999.0, 0.0)
+    }
+    let (cx, cy, r) = arc
+    assert tr_near(cx, 0.0) && tr_near(cy, 0.0)
+    assert tr_near(r, OUTER_DIAM_MM * 0.5)
+}
+
+test "tree repair design has a 128 mm disc with a 30 mm height" {
+    provide { kernel.Solidcore } {
+        let d = design()
+        assert d.name == "tree_repair"
+        assert d.nodes.len() == 1
+        assert d.nodes[0].name == "tree_repair_insert"
+        let (x0, x1, y0, y1, z0, z1) = d.bounding_box()?
+        assert tr_near(x0, -64.0)
+        assert tr_near(x1, 64.0)
+        assert tr_near(y0, -64.0)
+        assert tr_near(y1, 64.0)
+        assert tr_near(z0, 0.0)
+        assert tr_near(z1, HEIGHT_MM + TOP_LAYER_HEIGHT_MM)
+        let vol = d.total_volume_mm3()?
+        assert vol > 0.0
+        assert vol < std.f64.PI * 64.0 * 64.0 * 30.0
+    }
+}

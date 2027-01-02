@@ -74,12 +74,14 @@ pub fn Component.to_design_cap(c: Component, cap: Option<DetailLevel>) -> brep.D
 
 /// Compile the component tree into an exploded `brep.Design`; attachment explosion rules
 /// are scaled by `scale` (1.0 = as declared). `trace_lines` adds coaxial dashed guides and
-/// `cap` omits bodies tagged above that detail level.
+/// `cap` omits bodies tagged above that detail level. `joint_positions` poses links through
+/// URDF forward kinematics before applying offsets.
 pub fn Component.to_exploded_design(
     c: Component, scale: f64 = 1.0, trace_lines: bool = false,
     cap: Option<DetailLevel> = Option.None,
+    joint_positions: Map<str, f64> = Map.new(),
 ) -> brep.Design {
-    c.to_exploded_design_full(scale, trace_lines, cap)
+    c.to_exploded_design_full(scale, trace_lines, cap, joint_positions)
 }
 
 /// Exploded design with an assembly detail cap.

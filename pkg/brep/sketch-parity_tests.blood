@@ -33,3 +33,38 @@ test "extruded plate with a fitted hole has an inner cap bound" {
         assert step.contains("CLOSED_SHELL")
     }
 }
+
+test "sketch2d wheel and link export watertight step files" {
+    provide { std.sys.Host } {
+        provide { kernel.Solidcore } {
+            let wheel = Shape.extruded_sketch(
+                sketch.Sketch2D.spoked_wheel(60.0, 15.0, 4.0, 8, 6.0), geom.Plane.XY, 8.0)
+                .with_name("wheel")
+            let link = Shape.extruded_sketch(
+                sketch.Sketch2D.link_arc(geom.Vec2.new(0.0, 0.0), geom.Vec2.new(100.0, 0.0), 12.0, 10.0, 20.0),
+                geom.Plane.XZ, 6.0)
+                .with_name("link")
+            let yz = Shape.extruded_sketch(sketch.Sketch2D.rect(30.0, 20.0), geom.Plane.YZ, 5.0)
+                .with_name("yz")
+            let combined = Design.new("sketch2d-test").add(wheel.clone()).add(link.clone()).add(yz.clone())
+            let step = combined.to_step_text()?
+            assert step.contains("MANIFOLD_SOLID_BREP")
+            let combined_path = "/tmp/blood-cad-sketch2d-wheel-link.step"
+            assert combined.write_step(combined_path)? > 0
+            assert std.sys.Fs.exists(combined_path)?
+            let wheel_path = "/tmp/blood-cad-sketch2d-wheel.step"
+            assert Design.new("sketch2d-wheel").add(wheel).write_step(wheel_path)? > 0
+            assert std.sys.Fs.exists(wheel_path)?
+            let link_path = "/tmp/blood-cad-sketch2d-link.step"
+            assert Design.new("sketch2d-link").add(link).write_step(link_path)? > 0
+            assert std.sys.Fs.exists(link_path)?
+            let yz_path = "/tmp/blood-cad-sketch2d-yz.step"
+            assert Design.new("sketch2d-yz").add(yz).write_step(yz_path)? > 0
+            assert std.sys.Fs.exists(yz_path)?
+            for p in [combined_path, wheel_path, link_path, yz_path] {
+                let text = std.sys.Fs.read_text(p)?
+                assert text.contains("MANIFOLD_SOLID_BREP")
+            }
+        }
+    }
+}

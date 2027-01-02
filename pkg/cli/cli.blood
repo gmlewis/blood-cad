@@ -412,11 +412,44 @@ fn write_component_bundle(
     }
 }
 
+/// Canonical `gmlewis/cad/provenance@1` document for a component invocation.
+fn provenance_json(comp: cad.Component, args: Vec<str>, command: str) -> str {
+    let argv_parts: Vec<str> = []
+    for i in 0..args.len() {
+        argv_parts.push(geom.json_escape(args[i].clone()))
+    }
+    let params = "{"
+    let first = true
+    let keys = comp.parameters.keys_view()
+    for i in 0..keys.len() {
+        let k = keys[i].clone()
+        match comp.parameters.lookup(k.clone()) {
+            Option.Some(v) => {
+                if !first {
+                    params.push(", ")
+                }
+                first = false
+                params.push("${geom.json_escape(k)}: ${geom.json_escape(v)}")
+            }
+            Option.None => ()
+        }
+    }
+    params.push("}")
+    let s = "{\n  \"schema\": \"gmlewis/cad/provenance@1\",\n"
+    s.push("  \"component\": ${geom.json_escape(comp.display_name())},\n")
+    s.push("  \"command\": ${geom.json_escape(command)},\n")
+    s.push("  \"version\": ${geom.json_escape(cad.get_version())},\n")
+    s.push("  \"argv\": [${std.text.join(argv_parts, ", ")}],\n")
+    s.push("  \"elephant_foot_chamfer_mm\": ${geom.fmt_num(cad.DEFAULT_ELEPHANT_FOOT_CHAMFER_MM)},\n")
+    s.push("  \"parameters\": ${params}\n}\n")
+    s
+}
+
 fn write_component_package(
-    comp: cad.Component, dir: str, name: str, chord: f64,
+    comp: cad.Component, dir: str, name: str, chord: f64, args: Vec<str>, command: str,
 ) -> () needs { std.sys.Fs, std.sys.Stdio, kernel.Solidcore } fails { IoFail, std.sys.IoError, kernel.Error } {
     std.sys.Fs.make_dir_all(dir)?
-    let prov = "{\n  \"schema\": \"gmlewis/cad/provenance@1\",\n  \"component\": ${geom.json_escape(comp.display_name())},\n  \"version\": ${geom.json_escape(cad.get_version())}\n}\n"
+    let prov = provenance_json(comp, args, command)
     std.sys.Fs.write(std.path.join(dir, "provenance.json"), std.bytes.of_str(prov))?
     let files = comp.build_package_files(name, cad.PrintBedSpec.default(), Map.new<str, f64>())?
     for i in 0..files.len() {
@@ -730,15 +763,14 @@ fn run_inner(
         }
         let csv_path = std.path.join(plan.print_parts_dir, "print-list.csv")
         write_text_output(csv_path, comp.print_list_csv(cad.PrintBedSpec.default()))?
-        let prov = "{\n  \"schema\": \"gmlewis/cad/provenance@1\",\n  \"component\": ${geom.json_escape(comp.display_name())},\n  \"version\": ${geom.json_escape(cad.get_version())}\n}\n"
         let prov_path = std.path.join(plan.print_parts_dir, "provenance.json")
-        write_text_output(prov_path, prov)?
+        write_text_output(prov_path, provenance_json(comp, args, command))?
     }
     if plan.bundle_dir != "" {
         write_component_bundle(comp, plan.bundle_dir, plan.name)?
     }
     if plan.package_dir != "" {
-        write_component_package(comp, plan.package_dir, plan.name, chord)?
+        write_component_package(comp, plan.package_dir, plan.name, chord, args, command)?
     }
     if plan.view_requested {
         ensure_dir_for_file(plan.view_path)?

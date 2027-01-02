@@ -1,0 +1,577 @@
+namespace cad
+
+// Ported `ExplodeStack` / `ExplodeLayer` tests from `gmlewis/cad`
+// (`explode-stack_test.mbt`, `explode-stack_wbtest.mbt`, `explode-layer_wbtest.mbt`,
+// `explode-stack-bench_test.mbt` and the `to_offsets` offsets-test case).
+// `brep.Shape` primitives are origin-centered, so a sibling `Cylinder(d, h)`
+// placed at `translate(z)` corresponds to a Blood cylinder whose placement
+// translation is `z + h / 2`. Predicates therefore test the placement center
+// z rather than the sibling's base z (`tz`).
+
+fn es_t_cyl(d: f64, h: f64, move name: str, z_base: f64) -> brep.SceneNode {
+    brep.Shape.cylinder(d, h).with_name(name).translate(0.0, 0.0, z_base + h / 2.0)
+}
+
+fn es_t_box(sx: f64, sy: f64, sz: f64, move name: str, z_base: f64) -> brep.SceneNode {
+    brep.Shape.box(sx, sy, sz).with_name(name).translate(0.0, 0.0, z_base + sz / 2.0)
+}
+
+fn es_t_design() -> brep.Design {
+    brep.Design.new("es")
+        .add(es_t_cyl(10.0, 5.0, "base", 0.0))
+        .add(es_t_cyl(8.0, 4.0, "bearing", 7.0))
+        .add(es_t_cyl(6.0, 3.0, "screw", 14.0))
+        .add(es_t_cyl(2.0, 2.0, "orphan", 20.0))
+}
+
+fn es_t_layer_design() -> brep.Design {
+    brep.Design.new("layer")
+        .add(es_t_cyl(10.0, 5.0, "base", 0.0))
+        .add(es_t_cyl(8.0, 4.0, "bearing", 7.0))
+}
+
+fn es_t_pred_gt_10(n: brep.SceneNode) -> bool {
+    n.placement.trans.z > 10.0
+}
+
+fn es_t_pred_le_10(n: brep.SceneNode) -> bool {
+    n.placement.trans.z <= 10.0
+}
+
+fn es_t_pred_ge_10(n: brep.SceneNode) -> bool {
+    n.placement.trans.z >= 10.0
+}
+
+fn es_t_pred_lt_10(n: brep.SceneNode) -> bool {
+    n.placement.trans.z < 10.0
+}
+
+fn es_t_pred_not_cover(n: brep.SceneNode) -> bool {
+    !n.name.contains("cover")
+}
+
+fn es_t_pred_bearing(n: brep.SceneNode) -> bool {
+    n.name == "bearing"
+}
+
+fn es_t_sample_layer() -> ExplodeLayer {
+    ExplodeLayer.new("fan", ["krc_cover_fan"])
+        .exact()
+        .with_color(geom.Rgb.new(0.30, 0.30, 0.34))
+        .with_host("cover_body")
+        .with_reason("cooling fan lifted out of its pocket")
+}
+
+test "ExplodeStack separates coaxial layers with zero bounding-box overlap" {
+    provide { kernel.Solidcore } {
+        let design = brep.Design.new("actuator")
+            .add(es_t_cyl(35.0, 30.0, "ACT-HOUSING", 0.0))
+            .add(es_t_cyl(25.0, 14.0, "gearbox_stage1", 8.0))
+            .add(es_t_cyl(35.0, 8.0, "output_cover", 30.0))
+            .add(es_t_cyl(28.0, 20.0, "bldc_motor", -20.0))
+            .add(es_t_box(40.0, 40.0, 6.0, "moteus_c1", -34.0))
+        let exploded = ExplodeStack.z_axis("ACT-HOUSING", 20.0)
+            .group(ExplodeLayer.new("gear train", ["gearbox"]))
+            .group(ExplodeLayer.new("output cover", ["output_cover"]))
+            .group(
+                ExplodeLayer.new("motor", ["bldc_motor"]).with_side(ExplodeSide.Below),
+            )
+            .group(
+                ExplodeLayer.new("controller", ["moteus"]).with_side(ExplodeSide.Below),
+            )
+            .apply(design)?
+        let (_, _, _, _, h_z0, h_z1) = exploded.nodes[0].bounding_box()?
+        let (_, _, _, _, g_z0, g_z1) = exploded.nodes[1].bounding_box()?
+        let (_, _, _, _, c_z0, _c_z1) = exploded.nodes[2].bounding_box()?
+        let (_, _, _, _, m_z0, m_z1) = exploded.nodes[3].bounding_box()?
+        let (_, _, _, _, _b_z0, b_z1) = exploded.nodes[4].bounding_box()?
+        assert std.f64.abs(h_z0) < 1.0e-6
+        assert std.f64.abs(h_z1 - 30.0) < 1.0e-6
+        assert g_z0 >= h_z1 + 19.99
+        assert c_z0 >= g_z1 + 19.99
+        assert m_z1 <= h_z0 - 19.99
+        assert b_z1 <= m_z0 - 19.99
+    }
+}
+
+test "layer predicates separate upper and lower inserts" {
+    provide { kernel.Solidcore } {
+        let design = brep.Design.new("inserts")
+            .add(es_t_cyl(35.0, 30.0, "housing", 0.0))
+            .add(es_t_cyl(2.3, 5.7, "HEATSET_M3_0", 24.0))
+            .add(es_t_cyl(2.3, 5.7, "HEATSET_M3_1", -2.0))
+        let stack = ExplodeStack.z_axis("housing", 15.0)
+            .group(
+                ExplodeLayer.new("top inserts", ["HEATSET"]).with_predicate(es_t_pred_gt_10),
+            )
+            .group(
+                ExplodeLayer.new("bottom inserts", ["HEATSET"])
+                    .with_predicate(es_t_pred_le_10)
+                    .with_side(ExplodeSide.Below),
+            )
+        let offs = stack.offsets(design)?
+        assert offs.len() == 3
+        assert std.f64.abs(offs[0].1.2) < 1.0e-6
+        assert offs[1].1.2 > 10.0
+        assert offs[2].1.2 < -10.0
+    }
+}
+
+test "ExplodeLayer.new has safe defaults" {
+    let l = ExplodeLayer.new("fan", ["fan"])
+    assert l.label == "fan"
+    assert l.patterns.len() == 1
+    assert l.patterns[0] == "fan"
+    assert l.reason == ""
+    let above = match l.side {
+        ExplodeSide.Above => true
+        ExplodeSide.Below => false
+    }
+    assert above
+    let contains = match l.match_mode {
+        MatchMode.Contains => true
+        MatchMode.Exact => false
+        MatchMode.Glob => false
+    }
+    assert contains
+    let no_host = match l.host {
+        Option.None => true
+        Option.Some(_) => false
+    }
+    assert no_host
+    let no_color = match l.color {
+        Option.None => true
+        Option.Some(_) => false
+    }
+    assert no_color
+    assert std.f64.abs(l.slide_mm.2) < 1.0e-6
+}
+
+test "with_* builders set every declared option" {
+    let l = es_t_sample_layer()
+        .glob()
+        .with_side(ExplodeSide.Below)
+        .with_slide((0.0, -12.0, 0.0))
+        .with_gap(7.0)
+    let host_ok = match l.host {
+        Option.Some(h) => h == "cover_body"
+        Option.None => false
+    }
+    assert host_ok
+    assert l.reason == "cooling fan lifted out of its pocket"
+    let glob = match l.match_mode {
+        MatchMode.Glob => true
+        MatchMode.Contains => false
+        MatchMode.Exact => false
+    }
+    assert glob
+    let below = match l.side {
+        ExplodeSide.Below => true
+        ExplodeSide.Above => false
+    }
+    assert below
+    let gap = match l.gap_override_mm {
+        Option.Some(g) => std.f64.abs(g - 7.0) < 1.0e-6
+        Option.None => false
+    }
+    assert gap
+    assert std.f64.abs(l.slide_mm.1 + 12.0) < 1.0e-6
+    let rgb: (f64, f64, f64) = match l.color {
+        Option.Some(c) => (c.r, c.g, c.b)
+        Option.None => (-1.0, -1.0, -1.0)
+    }
+    let (r, g, b) = rgb
+    assert std.f64.abs(r - 0.30) < 1.0e-6 && std.f64.abs(g - 0.30) < 1.0e-6 &&
+        std.f64.abs(b - 0.34) < 1.0e-6
+}
+
+test "with_predicate keeps the filter callable" {
+    let l = ExplodeLayer.new("a", ["a"]).with_predicate(es_t_pred_bearing)
+    let ok = match l.predicate {
+        Option.Some(p) => p(es_t_layer_design().nodes[1].clone())
+        Option.None => false
+    }
+    assert ok
+}
+
+test "group takes exactly one layer value" {
+    provide { kernel.Solidcore } {
+        let stack = ExplodeStack.z_axis("base", 10.0)
+            .group(ExplodeLayer.new("bearing", ["bearing"]))
+        assert stack.placements(es_t_layer_design())?.len() == 1
+    }
+}
+
+test "a layer value carries color and side through apply" {
+    provide { kernel.Solidcore } {
+        let applied = ExplodeStack.z_axis("base", 10.0)
+            .group(
+                ExplodeLayer.new("bearing", ["bearing"])
+                    .with_color(geom.Rgb.new(0.1, 0.2, 0.3))
+                    .with_side(ExplodeSide.Below),
+            )
+            .apply(es_t_layer_design())?
+        let node = applied.nodes[1]
+        let (r, g, b) = (node.color.r, node.color.g, node.color.b)
+        assert std.f64.abs(r - 0.1) < 1.0e-6
+        assert std.f64.abs(g - 0.2) < 1.0e-6
+        assert std.f64.abs(b - 0.3) < 1.0e-6
+    }
+}
+
+test "placements reports assembled and final spans in millimeters" {
+    provide { kernel.Solidcore } {
+        let design = es_t_design()
+        let stack = ExplodeStack.z_axis("base", 10.0)
+            .group(ExplodeLayer.new("bearing", ["bearing"]))
+            .group(ExplodeLayer.new("screw", ["screw"]))
+        let ps = stack.placements(design)?
+        assert ps.len() == 2
+        assert ps[0].matched_names.len() == 1
+        assert ps[0].matched_names[0] == "bearing"
+        assert ps[1].matched_names.len() == 1
+        assert ps[1].matched_names[0] == "screw"
+        assert std.f64.abs(ps[0].assembled_span_mm.0 - 7.0) < 1.0e-6
+        assert std.f64.abs(ps[0].assembled_span_mm.1 - 11.0) < 1.0e-6
+        assert ps[0].final_span_mm.1 + 9.99 <= ps[1].final_span_mm.0
+        assert ps[0].declared_gap_mm == 10.0
+        let offs = stack.allow_unmatched(["orphan"]).offsets(design)?
+        assert offs.len() == 4
+        assert std.f64.abs(offs[1].1.2 - ps[0].offset_mm.2) < 1.0e-6
+        assert std.f64.abs(offs[2].1.2 - ps[1].offset_mm.2) < 1.0e-6
+    }
+}
+
+test "diagnostics reports unmatched nodes and empty layers" {
+    provide { kernel.Solidcore } {
+        let design = es_t_design()
+        let stack = ExplodeStack.z_axis("base", 10.0)
+            .group(ExplodeLayer.new("bearing", ["bearing"]))
+            .group(ExplodeLayer.new("missing", ["no_such_part"]))
+        let diag = stack.diagnostics(design)?
+        assert diag.unmatched.contains("orphan")
+        assert diag.unmatched.contains("screw")
+        assert diag.empty_layers.len() == 1
+        assert !diag.is_ok()
+    }
+}
+
+test "allow_unmatched clears the unmatched report" {
+    provide { kernel.Solidcore } {
+        let design = es_t_design()
+        let stack = ExplodeStack.z_axis("base", 10.0)
+            .group(ExplodeLayer.new("bearing", ["bearing"]))
+            .allow_unmatched(["orphan", "screw"])
+        let diag = stack.diagnostics(design)?
+        assert diag.unmatched.len() == 0
+    }
+}
+
+test "offsets is strict by default and raises on unmatched nodes" {
+    provide { kernel.Solidcore } {
+        let design = es_t_design()
+        let stack = ExplodeStack.z_axis("base", 10.0)
+            .group(ExplodeLayer.new("bearing", ["bearing"]))
+        let rejected = try {
+            let _ = stack.offsets(design)?
+            false
+        } catch {
+            ExplodeError { message } => message.contains("unmatched")
+            kernel.Error { .. } => false
+        }
+        assert rejected
+        let clean = ExplodeStack.z_axis("base", 10.0)
+            .group(ExplodeLayer.new("bearing", ["bearing"]))
+            .group(ExplodeLayer.new("screw", ["screw"]))
+            .group(ExplodeLayer.new("orphan", ["orphan"]))
+        assert clean.offsets(design)?.len() == 4
+    }
+}
+
+test "apply is strict by default and raises on unmatched nodes" {
+    provide { kernel.Solidcore } {
+        let design = es_t_design()
+        let stack = ExplodeStack.z_axis("base", 10.0)
+            .group(ExplodeLayer.new("bearing", ["bearing"]))
+        let rejected = try {
+            let _ = stack.apply(design)?
+            false
+        } catch {
+            ExplodeError { message } => message.contains("unmatched")
+            kernel.Error { .. } => false
+        }
+        assert rejected
+    }
+}
+
+test "allow_unmatched makes a partial stack strict-safe" {
+    provide { kernel.Solidcore } {
+        let design = es_t_design()
+        let stack = ExplodeStack.z_axis("base", 10.0)
+            .group(ExplodeLayer.new("bearing", ["bearing"]))
+            .allow_unmatched(["screw", "orphan"])
+        assert stack.offsets(design)?.len() == 4
+        assert stack.apply(design)?.nodes.len() == 4
+    }
+}
+
+test "a layer color is applied by apply" {
+    provide { kernel.Solidcore } {
+        let design = es_t_design()
+        let c = geom.Rgb.new(0.1, 0.2, 0.3)
+        let stack = ExplodeStack.z_axis("base", 10.0)
+            .group(ExplodeLayer.new("bearing layer", ["bearing"]).with_color(c))
+            .allow_unmatched(["screw", "orphan"])
+        let node = stack.apply(design)?.nodes[1]
+        assert std.f64.abs(node.color.r - 0.1) < 1.0e-6
+        assert std.f64.abs(node.color.g - 0.2) < 1.0e-6
+        assert std.f64.abs(node.color.b - 0.3) < 1.0e-6
+    }
+}
+
+test "exact and glob do not swallow longer names" {
+    provide { kernel.Solidcore } {
+        let design = brep.Design.new("es")
+            .add(es_t_cyl(10.0, 5.0, "base", 0.0))
+            .add(es_t_cyl(4.0, 2.0, "cap", 7.0))
+            .add(es_t_cyl(4.0, 2.0, "cap_cover", 10.0))
+            .add(es_t_cyl(4.0, 2.0, "bolt_a", 13.0))
+            .add(es_t_cyl(4.0, 2.0, "bolt_b", 16.0))
+        let exact = ExplodeStack.z_axis("base", 10.0)
+            .group(ExplodeLayer.new("cap", ["cap"]).exact())
+        let d_exact = exact.diagnostics(design)?
+        assert d_exact.unmatched.len() == 3
+        assert d_exact.unmatched[0] == "cap_cover"
+        assert d_exact.unmatched[1] == "bolt_a"
+        assert d_exact.unmatched[2] == "bolt_b"
+        let glob = ExplodeStack.z_axis("base", 10.0)
+            .group(ExplodeLayer.new("bolts", ["bolt_*"]).glob())
+        let d_glob = glob.diagnostics(design)?
+        assert d_glob.unmatched.len() == 2
+        assert d_glob.unmatched[0] == "cap"
+        assert d_glob.unmatched[1] == "cap_cover"
+    }
+}
+
+test "a layer declares slide, label and reason fluently" {
+    provide { kernel.Solidcore } {
+        let design = es_t_design()
+        let stack = ExplodeStack.z_axis("base", 10.0)
+            .group(
+                ExplodeLayer.new("controller", ["bearing", "screw"])
+                    .with_slide((0.0, -135.0, 0.0))
+                    .with_reason("side bay"),
+            )
+            .allow_unmatched(["orphan"])
+        let ps = stack.placements(design)?
+        assert ps.len() == 1
+        assert ps[0].label == "controller"
+        assert ps[0].reason == "side bay"
+        assert std.f64.abs(ps[0].offset_mm.1 + 135.0) < 1.0e-6
+        let exploded = stack.apply(design)?
+        let (_, _, y0, y1, _, _) = exploded.nodes[1].bounding_box()?
+        assert y0 < -100.0 && y1 < -100.0
+    }
+}
+
+test "host assertion flags a fastener in the wrong layer" {
+    provide { kernel.Solidcore } {
+        let design = es_t_design()
+        let bad = ExplodeStack.z_axis("base", 10.0)
+            .group(ExplodeLayer.new("screw", ["screw"]).with_host("bearing"))
+        assert bad.diagnostics(design)?.host_violations.len() > 0
+        let good = ExplodeStack.z_axis("base", 10.0)
+            .group(ExplodeLayer.new("bearing", ["bearing"]))
+            .group(ExplodeLayer.new("screw", ["screw"]).with_host("bearing"))
+        assert good.diagnostics(design)?.host_violations.len() == 0
+    }
+}
+
+test "layers replace a fastener schedule with host-checked values" {
+    provide { kernel.Solidcore } {
+        let stack = ExplodeStack.z_axis("base", 10.0)
+            .group(
+                ExplodeLayer.new("cover_m3x5_screws", ["cover_m3x5"]).with_host("fan_cover"),
+            )
+            .group(
+                ExplodeLayer.new("housing_m3x8_screws", ["housing_m3x8"])
+                    .with_host("custom_motor"),
+            )
+            .group(
+                ExplodeLayer.new("rotor_m3x30_screws", ["rotor_m3x30"])
+                    .with_host("custom_motor"),
+            )
+        let ps = stack.placements(es_t_design())?
+        assert ps.len() == 3
+        assert ps[0].label == "cover_m3x5_screws"
+        let h0 = match ps[0].host {
+            Option.Some(h) => h == "fan_cover"
+            Option.None => false
+        }
+        assert h0
+        let h1 = match ps[1].host {
+            Option.Some(h) => h == "custom_motor"
+            Option.None => false
+        }
+        assert h1
+        assert ps[2].label == "rotor_m3x30_screws"
+    }
+}
+
+test "with_side(Below) places a layer under the anchor" {
+    provide { kernel.Solidcore } {
+        let design = es_t_design()
+        let stack = ExplodeStack.z_axis("base", 10.0)
+            .group(
+                ExplodeLayer.new("rear plate", ["bearing"]).with_side(ExplodeSide.Below),
+            )
+            .allow_unmatched(["screw", "orphan"])
+        let ps = stack.placements(design)?
+        assert ps.len() == 1
+        assert ps[0].side == -1
+        assert ps[0].final_span_mm.1 < 0.0
+        let offs = stack.offsets(design)?
+        assert offs[1].1.2 < 0.0
+    }
+}
+
+test "with_predicate splits nodes sharing one name pattern" {
+    provide { kernel.Solidcore } {
+        let design = es_t_design()
+        let stack = ExplodeStack.z_axis("base", 10.0)
+            .group(
+                ExplodeLayer.new("high bearing", ["bearing", "screw", "orphan"])
+                    .with_predicate(es_t_pred_ge_10),
+            )
+            .group(
+                ExplodeLayer.new("low parts", ["bearing", "screw", "orphan"])
+                    .with_predicate(es_t_pred_lt_10),
+            )
+        let ps = stack.placements(design)?
+        assert ps.len() == 2
+        assert ps[0].matched_names.len() == 2
+        assert ps[0].matched_names[0] == "screw"
+        assert ps[0].matched_names[1] == "orphan"
+        assert ps[1].matched_names.len() == 1
+        assert ps[1].matched_names[0] == "bearing"
+        assert stack.diagnostics(design)?.unmatched.len() == 0
+    }
+}
+
+test "diagnostics explains a Contains pattern shadowing a longer name" {
+    provide { kernel.Solidcore } {
+        let design = brep.Design.new("es")
+            .add(es_t_cyl(10.0, 5.0, "base", 0.0))
+            .add(es_t_cyl(4.0, 2.0, "cap", 7.0))
+            .add(es_t_cyl(4.0, 2.0, "cap_cover", 10.0))
+        let stack = ExplodeStack.z_axis("base", 10.0)
+            .group(ExplodeLayer.new("cap", ["cap"]))
+            .group(ExplodeLayer.new("cap cover", ["cap_cover"]))
+        let diag = stack.diagnostics(design)?
+        assert diag.prefix_collisions.len() > 0
+        assert es_diagnostics_message(diag).contains("prefix")
+    }
+}
+
+test "diagnostics skips prefix collisions already handled by a predicate" {
+    provide { kernel.Solidcore } {
+        let design = brep.Design.new("es")
+            .add(es_t_cyl(10.0, 5.0, "base", 0.0))
+            .add(es_t_cyl(4.0, 2.0, "cap", 7.0))
+            .add(es_t_cyl(4.0, 2.0, "cap_cover", 10.0))
+        let stack = ExplodeStack.z_axis("base", 10.0)
+            .group(ExplodeLayer.new("cap", ["cap"]).with_predicate(es_t_pred_not_cover))
+            .group(ExplodeLayer.new("cap cover", ["cap_cover"]))
+        let diag = stack.diagnostics(design)?
+        assert diag.prefix_collisions.len() == 0
+    }
+}
+
+test "with_anchor keeps a second stationary part in place" {
+    provide { kernel.Solidcore } {
+        let design = brep.Design.new("es")
+            .add(es_t_cyl(10.0, 5.0, "base", 0.0))
+            .add(es_t_cyl(10.0, 5.0, "bracket", 12.0))
+            .add(es_t_cyl(4.0, 2.0, "screw", 20.0))
+        let offs = ExplodeStack.z_axis("base", 10.0)
+            .with_anchor("bracket")
+            .group(ExplodeLayer.new("screw", ["screw"]))
+            .offsets(design)?
+        assert offs.len() == 3
+        assert std.f64.abs(offs[0].1.2) < 1.0e-6
+        assert std.f64.abs(offs[1].1.2) < 1.0e-6
+        assert offs[2].1.2 > 0.0
+    }
+}
+
+test "plan JSON records the declared layer placement" {
+    provide { kernel.Solidcore } {
+        let design = es_t_design()
+        let stack = ExplodeStack.z_axis("base", 10.0)
+            .group(ExplodeLayer.new("bearing", ["bearing"]))
+            .group(ExplodeLayer.new("screw", ["screw"]))
+        let expected = "{\"schema\":\"gmlewis/cad/explode-plan@1\",\"example\":\"snapshot\",\"axis\":\"z\",\"layout\":\"coaxial\",\"source\":\"stack\",\"gap_mm\":10,\"anchor_names\":[\"base\"],\"anchor_assembled_span_mm\":[0,5],\"layers\":[{\"index\":0,\"side\":1,\"label\":\"bearing\",\"reason\":\"\",\"matched_names\":[\"bearing\"],\"assembled_span_mm\":[7,11],\"final_span_mm\":[15,19],\"offset_mm\":[0,0,8],\"declared_gap_mm\":10,\"host\":null,\"slide_mm\":[0,0,0],\"color\":null},{\"index\":1,\"side\":1,\"label\":\"screw\",\"reason\":\"\",\"matched_names\":[\"screw\"],\"assembled_span_mm\":[14,17],\"final_span_mm\":[29,32],\"offset_mm\":[0,0,15],\"declared_gap_mm\":10,\"host\":null,\"slide_mm\":[0,0,0],\"color\":null}],\"unmatched\":[\"orphan\"],\"empty_layers\":[],\"host_violations\":[],\"overlapped_layers\":[],\"out_of_order\":[],\"slide_undeclared\":[],\"prefix_collisions\":[]}"
+        assert stack.plan_json(design, "snapshot")? == expected
+    }
+}
+
+test "ExplodeStack.to_offsets declares coaxial offsets for every node" {
+    provide { kernel.Solidcore } {
+        let design = brep.Design.new("es")
+            .add(es_t_cyl(10.0, 5.0, "base", 0.0))
+            .add(es_t_cyl(8.0, 4.0, "bearing", 7.0))
+        let stack = ExplodeStack.z_axis("base", 10.0)
+            .group(ExplodeLayer.new("bearing", ["bearing"]))
+        let offs = stack.to_offsets(design)?
+        assert offs.layout == "coaxial"
+        assert offs.nodes.len() == 2
+        assert offs.nodes[0].offset_mm.2 == 0.0
+        assert offs.nodes[1].offset_mm.2 > 0.0
+        let json = offs.to_json()?
+        assert json.contains("bearing")
+        assert json.contains("\"layers\":[{")
+        assert offs.layers.len() == 1
+        assert offs.layers[0].label == "bearing"
+    }
+}
+
+fn es_t_bench_design(nodes_per_layer: i64) -> brep.Design {
+    let design = brep.Design.new("bench")
+        .add(es_t_cyl(40.0, 30.0, "housing", 0.0))
+    for i in 0..nodes_per_layer {
+        let z = 40.0 + i.to_f64() * 12.0
+        design = design
+            .add(es_t_cyl(30.0, 6.0, "gear_stage_${i}", z))
+            .add(es_t_cyl(3.0, 4.0, "heatset_${i}", z))
+            .add(es_t_cyl(44.0, 10.0, "bldc_motor_${i}", 0.0 - 40.0 - i.to_f64() * 12.0))
+            .add(
+                es_t_cyl(8.0, 12.0, "moteus_${i}", 0.0 - 40.0 - i.to_f64() * 12.0 - 20.0),
+            )
+    }
+    design
+}
+
+fn es_t_bench_stack() -> ExplodeStack {
+    ExplodeStack.z_axis("housing", 5.0)
+        .group(ExplodeLayer.new("gear stages", ["gear_stage"]))
+        .group(ExplodeLayer.new("heat set inserts", ["heatset"]))
+        .group(ExplodeLayer.new("motors", ["bldc_motor"]).with_side(ExplodeSide.Below))
+        .group(ExplodeLayer.new("controllers", ["moteus"]).with_side(ExplodeSide.Below))
+}
+
+test "explode stack handles repeated layer computations consistently" {
+    provide { kernel.Solidcore } {
+        let design = es_t_bench_design(3)
+        let stack = es_t_bench_stack()
+        let offs = stack.offsets(design)?
+        assert offs.len() == 13
+        assert stack.diagnostics(design)?.is_ok()
+        let ps = stack.placements(design)?
+        assert ps.len() == 4
+        let plan = stack.plan_json(design, "bench")?
+        assert plan.contains("\"source\":\"stack\"")
+        let declared = stack.to_offsets(design)?
+        assert declared.nodes.len() == 13
+        assert declared.layers.len() == 4
+    }
+}

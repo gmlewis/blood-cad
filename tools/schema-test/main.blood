@@ -18,8 +18,27 @@ fn example_path_for(schema_path: str, stem: str) -> str {
 }
 
 /// Validate `schemas/*.schema.json` contracts and examples: `schema-test <schema> [<schema>...]`.
+/// Use `schema-test --validate <schema.schema.json> <document.json>` to validate a generated
+/// artifact document against one schema.
 pub fn main() -> u8 needs { std.sys.Host } {
     let args = std.os.args()
+    if args.len() > 0 && args[0] == "--validate" {
+        if args.len() != 3 {
+            std.sys.Stdio.eprintln(
+                "usage: schema-test --validate <schema.schema.json> <document.json>",
+            )
+            return 2
+        }
+        let problems = check_document_paths(args[1].clone(), args[2].clone())
+        if problems.len() == 0 {
+            std.sys.Stdio.write_out("OK: document matches schema\n") ?? ()
+            return 0
+        }
+        for i in 0..problems.len() {
+            std.sys.Stdio.write_out("FAIL: ${problems[i]}\n") ?? ()
+        }
+        return 1
+    }
     let failures: Vec<str> = []
     let schema_count = 0u64
     for i in 0..args.len() {

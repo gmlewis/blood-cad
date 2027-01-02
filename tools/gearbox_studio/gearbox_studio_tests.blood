@@ -1,0 +1,225 @@
+namespace gearbox_studio
+
+fn gs_close(a: f64, b: f64) -> bool {
+    std.f64.abs(a - b) < 1.0e-6
+}
+
+test "norm_kind normalizes topology names and aliases" {
+    let p = norm_kind("  Planetary  ") ?? ""
+    assert p == "planetary"
+    for alias in ["stepped", "stepped-planetary", "stepped_planetary", " Stepped "] {
+        let k = norm_kind(alias) ?? ""
+        assert k == "stepped"
+    }
+    assert (norm_kind("wolfrom") ?? "") == "wolfrom"
+    assert (norm_kind("cycloidal") ?? "") == "cycloidal"
+    assert (norm_kind("harmonic") ?? "") == "harmonic"
+    for alias in ["flat-harmonic", "flat_harmonic", "flat"] {
+        let k = norm_kind(alias) ?? ""
+        assert k == "flat-harmonic"
+    }
+    assert norm_kind("bogus").is_none()
+    assert norm_kind("").is_none()
+}
+
+test "default_state selects a valid planetary stage" {
+    let st = default_state()
+    assert st.kind == "planetary"
+    let spec = state_spec(st)
+    assert spec.kind() == "planetary"
+    assert spec.display_name() == "Planetary"
+    assert spec.problems().is_empty()
+    assert spec.ratio().abs() > 1.0
+    assert spec.efficiency() > 0.0 && spec.efficiency() < 1.0
+    assert state_supports_elbows(st)
+    assert state_num_elbows(st) == st.planetary.num_elbows
+    assert params_outer_radius(st) > 0.0
+    assert params_length_mm(st) == st.planetary.gear_length_mm
+    assert volume_estimate_cm3(st) > 0.0
+    assert current_ratio_abs(st) > 1.0
+}
+
+test "state_spec maps every topology kind to its stage spec" {
+    let st = default_state()
+    let stepped = State { kind: "stepped", ..st.clone() }
+    assert state_spec(stepped).display_name() == "Stepped"
+    assert state_num_elbows(stepped) == stepped.stepped.num_elbows
+    let wolfrom = State { kind: "wolfrom", ..st.clone() }
+    assert state_spec(wolfrom).display_name() == "Wolfrom"
+    assert state_num_elbows(wolfrom) == wolfrom.wolfrom.num_elbows
+    let cycloidal = State { kind: "cycloidal", ..st.clone() }
+    assert state_spec(cycloidal).display_name() == "Cycloidal"
+    assert !state_supports_elbows(cycloidal)
+    assert state_num_elbows(cycloidal) == 0
+    let harmonic = State { kind: "harmonic", ..st.clone() }
+    assert state_spec(harmonic).display_name() == "Harmonic"
+    assert !state_supports_elbows(harmonic)
+    let flat = State { kind: "flat-harmonic", ..st }
+    assert state_spec(flat).display_name() == "Flat Harmonic"
+    assert !state_supports_elbows(flat)
+}
+
+test "kind_supports_elbows covers only multi-stage topologies" {
+    assert kind_supports_elbows("planetary")
+    assert kind_supports_elbows("stepped")
+    assert kind_supports_elbows("wolfrom")
+    assert !kind_supports_elbows("cycloidal")
+    assert !kind_supports_elbows("harmonic")
+    assert !kind_supports_elbows("flat-harmonic")
+}
+
+test "fit_planets finds nearest teeth permitting the target planet count" {
+    let p = components.PlanetaryParams.new()
+    let valid = valid_planets_planetary(p)
+    assert valid.contains(4)
+    let (zs, zp) = fit_planets(p.sun_teeth, p.planet_teeth, 5)
+    let zr = components.planetary_ring_teeth(p.with_sun_teeth(zs).with_planet_teeth(zp))
+    assert (zs + zr) % 5 == 0
+    assert components.wolfrom_possible_planets(zs, zp, zr).contains(5)
+    let unchanged = fit_planets(p.sun_teeth, p.planet_teeth, 4)
+    assert unchanged.0 == p.sun_teeth && unchanged.1 == p.planet_teeth
+    let stepped = valid_planets_stepped(components.SteppedParams.new())
+    assert stepped.len() > 0
+}
+
+test "set_planet_count auto-fits teeth when spacing is invalid" {
+    let app = default_gui_state()
+    set_planet_count(mut app, 5)
+    let p = app.st.planetary
+    assert p.planet_count == 5
+    let zr = components.planetary_ring_teeth(p)
+    assert (p.sun_teeth + zr) % 5 == 0
+    assert components.wolfrom_possible_planets(p.sun_teeth, p.planet_teeth, zr).contains(5)
+    assert app.status.contains("Auto-fitted")
+}
+
+test "step_u64 and step_f64 clamp to bounds" {
+    assert step_u64(12, 1, 8, 16, 2) == 14
+    assert step_u64(16, 1, 8, 16, 2) == 16
+    assert step_u64(9, -1, 8, 16, 2) == 8
+    assert step_u64(8, -1, 8, 16, 2) == 8
+    assert gs_close(step_f64(1.0, 1, 0.5, 2.0, 0.1), 1.1)
+    assert gs_close(step_f64(2.0, 1, 0.5, 2.0, 0.1), 2.0)
+    assert gs_close(step_f64(0.5, -1, 0.5, 2.0, 0.1), 0.5)
+    assert gs_close(step_f64(1.0, -1, 0.5, 2.0, 0.1), 0.9)
+}
+
+test "apply_recommendation switches topology while keeping other parameters" {
+    let recs = components.recommend_default(10.0)
+    assert recs.len() > 0
+    let rec = recs[0].clone()
+    let st = apply_recommendation(default_state(), rec.clone())
+    let spec = state_spec(st)
+    assert spec.kind() == rec.spec.kind()
+    assert spec.display_name() == rec.spec.display_name()
+    let app = default_gui_state()
+    apply_recommendation_to_app(mut app, rec.clone())
+    let app_spec = state_spec(app.st)
+    assert app_spec.kind() == rec.spec.kind()
+    assert app.status.contains("Loaded")
+}
+
+test "refresh_recommendations parses goal text and clears invalid goals" {
+    let app = default_gui_state()
+    refresh_recommendations(mut app)
+    assert app.recommendations.len() > 0
+    app.goal_text = "not a ratio"
+    refresh_recommendations(mut app)
+    assert app.recommendations.len() == 0
+    assert components.parse_goal_ratio("10:1").is_some()
+}
+
+test "telemetry metrics notes and problems summarize the active stage" {
+    let st = default_state()
+    let metrics = telemetry_metrics(st)
+    assert metrics.len() >= 8
+    let labels: Vec<str> = []
+    for m in metrics {
+        labels.push(m.label.clone())
+    }
+    assert labels.contains("Reduction Ratio")
+    assert labels.contains("Build Style")
+    assert labels.contains("Efficiency")
+    assert telemetry_problems(st).is_empty()
+    assert telemetry_notes(st).is_empty()
+    let wolfrom = State { kind: "wolfrom", ..default_state() }
+    let notes = telemetry_notes(wolfrom)
+    assert notes.len() == 1
+    let invalid = State { kind: "planetary", ..default_state() }
+    invalid.planetary = invalid.planetary.with_module(0.0)
+    assert telemetry_problems(invalid).len() > 0
+    assert telemetry_metrics(invalid).len() == 0
+}
+
+test "info_text and code_for_state reflect the selected topology" {
+    let st = default_state()
+    let info = info_text(st)
+    assert info.contains("kind: Planetary (planetary)")
+    assert info.contains("parameters: valid")
+    let code = code_for_state(st)
+    assert code.contains("components.PlanetaryParams.new()")
+    assert code.contains("components.planetary_gearbox(params)")
+    let stepped = State { kind: "stepped", ..default_state() }
+    assert code_for_state(stepped).contains("components.stepped_gearbox(params)")
+    assert info_text(stepped).contains("kind: Stepped (stepped)")
+    let flat = State { kind: "flat-harmonic", ..default_state() }
+    assert code_for_state(flat).contains("components.flat_harmonic_gearbox(params)")
+    assert info_text(flat).contains("kind: Flat Harmonic (flat-harmonic)")
+    let cycloidal = State { kind: "cycloidal", ..default_state() }
+    assert code_for_state(cycloidal).contains("components.cycloidal_gearbox(params)")
+    let harmonic = State { kind: "harmonic", ..default_state() }
+    assert code_for_state(harmonic).contains("components.harmonic_gearbox(params)")
+    let wolfrom = State { kind: "wolfrom", ..default_state() }
+    assert code_for_state(wolfrom).contains("components.wolfrom_gearbox(params)")
+}
+
+test "generated_program and package_manifest keep namespace and entry in sync" {
+    let st = default_state()
+    let program = generated_program(st, "my_gearbox")
+    assert program.contains("namespace my_gearbox")
+    assert program.contains("pub fn main() -> u8 needs { std.sys.Host }")
+    assert program.contains("provide { kernel.Solidcore }")
+    assert program.contains("cadcli.run_component(comp,")
+    assert program.contains("components.planetary_gearbox(params)")
+    let manifest = package_manifest("my_gearbox")
+    assert manifest.contains("name: \"my_gearbox\"")
+    assert manifest.contains("entry: \"my_gearbox.main\"")
+    assert manifest.contains("Dep { name: \"kernel\", allow_ffi: true }")
+    assert stem(st).starts_with("planetary-z")
+}
+
+test "sanitize_pkg_name and export_path_parent normalize paths" {
+    assert sanitize_pkg_name("/tmp/designs/my-gearbox") == "my_gearbox"
+    assert sanitize_pkg_name("  planetary ") == "planetary"
+    assert sanitize_pkg_name("/") == "design"
+    assert export_path_parent("/tmp/out/gear.step") == "/tmp/out"
+    assert export_path_parent("gear.step") == ""
+    assert export_path_parent("/gear.step") == "/"
+    let app = default_gui_state()
+    remember_export_path(mut app, "/tmp/out/gear.step")
+    assert app.export_dir == "/tmp/out"
+    remember_export_path(mut app, "gear.step")
+    assert app.export_dir == "/tmp/out"
+}
+
+test "export_blood writes a package directory with manifest and program" {
+    provide { std.sys.Host } {
+        let st = default_state()
+        let dir = "/tmp/blood-cad-gearbox-studio-test-pkg"
+        let err: Vec<str> = []
+        export_blood(st, dir, mut err)
+        assert err.len() == 0
+        let manifest = std.sys.Fs.read_text("${dir}/package.blood")?
+        assert manifest.contains("name: \"blood_cad_gearbox_studio_test_pkg\"")
+        assert manifest.contains("entry: \"blood_cad_gearbox_studio_test_pkg.main\"")
+        let program = std.sys.Fs.read_text("${dir}/main.blood")?
+        assert program.contains("namespace blood_cad_gearbox_studio_test_pkg")
+        assert program.contains("components.planetary_gearbox(params)")
+        let single = "/tmp/blood-cad-gearbox-studio-single.blood"
+        let err2: Vec<str> = []
+        export_blood(st, single, mut err2)
+        assert err2.len() == 0
+        let text = std.sys.Fs.read_text(single)?
+        assert text.contains("namespace blood_cad_gearbox_studio_single")
+    }
+}

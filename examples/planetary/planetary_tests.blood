@@ -1,0 +1,29 @@
+namespace planetary
+
+test "planetary example builds a valid planetary gearbox" {
+    provide { kernel.Solidcore } {
+        let c = build()
+        assert c.name == "planetary"
+        assert c.description.contains("sun 12T")
+        assert c.description.contains("ring 52T")
+        assert c.parameters.get_cloned("module_mm") == Option.Some("2")
+        assert c.parameters.get_cloned("sun_teeth") == Option.Some("12")
+        assert c.parameters.get_cloned("planet_teeth") == Option.Some("20")
+        assert c.parameters.get_cloned("planet_count") == Option.Some("4")
+        assert c.parameters.get_cloned("ring_teeth") == Option.Some("52")
+        assert c.bodies.len() > 0
+        let model = c.compile()
+        assert model.links.len() == 1
+        assert model.joints.len() == 0
+        assert model.warnings.len() == 0
+        let robot = model.to_robot()
+        assert robot.links.len() == 1
+        let d = c.to_design()
+        assert d.nodes.len() == c.bodies.len()
+        assert d.total_volume_mm3()? > 0.0
+        let (x0, x1, y0, y1, z0, z1) = d.bounding_box()?
+        assert x1 > x0 && y1 > y0 && z1 > z0
+        let offsets = c.explode_offsets(1.0)
+        assert offsets.len() == d.nodes.len()
+    }
+}

@@ -182,3 +182,40 @@ test "motion clip combining sequencing reversing and time scaling" {
     assert clip.with_tags(["x"]).tags() == ["x"]
     let _ = combined
 }
+
+fn mt_nod_joints(t: f64) -> Map<str, f64> {
+    let m = Map.new<str, f64>()
+    m.insert("shoulder", t)
+    m
+}
+
+test "bundle with_motions includes motions.json in files and write_to_dir" {
+    provide { std.sys.Host } {
+        let robot = mt_arm_robot()
+        let clip = motion.MotionClip.from_joints("nod", "", "", 1.0, 4, mt_nod_joints)
+        let part_clip = robot.motion_to_part_clip(
+            clip, Map.new<str, f64>(), Map.new<str, str>(), motion.MotionMatchMode.Contains)
+        let json = motion.motions_to_json(robot.name, [part_clip])
+        let expected = json.clone()
+        let bundle = UrdfBundle.new("arm_pkg", robot).with_motions(json)
+        match bundle.motions_json() {
+            Option.Some(got) => assert got == expected
+            Option.None => assert false
+        }
+        // In-memory files() includes motions.json.
+        let files = bundle.files(true)?
+        let found = false
+        for entry in files {
+            if entry.0 == "motions.json" {
+                found = true
+            }
+        }
+        assert found
+        // write_to_dir writes motions.json to disk.
+        let dir = "/tmp/blood-cad-urdf-motion-bundle-test"
+        bundle.write_to_dir(dir, true)?
+        assert std.sys.Fs.exists("${dir}/motions.json")?
+        let written = std.sys.Fs.read_text("${dir}/motions.json")?
+        assert written == expected
+    }
+}

@@ -81,3 +81,24 @@ test "repository schemas validate" {
         }
     }
 }
+
+test "check_document_paths validates generated documents against a schema" {
+    provide { std.sys.Host } {
+        assert check_document_paths(
+            "schemas/inspect.schema.json", "schemas/inspect.example.json",
+        ).len() == 0
+        let bad = "/tmp/blood-cad-schema-test-bad.json"
+        std.sys.Fs.write(bad, std.bytes.of_str("{\"component\":\"x\",\"schema\":\"gmlewis/cad/provenance@1\"}"))?
+        let problems = check_document_paths("schemas/provenance.schema.json", bad)
+        assert has_problem(problems, "first key must be 'schema'")
+        assert has_problem(problems, "missing required key")
+        let wrong_tag = "/tmp/blood-cad-schema-test-tag.json"
+        std.sys.Fs.write(wrong_tag, std.bytes.of_str("{\"schema\":\"gmlewis/cad/wrong@1\"}"))?
+        let tag_problems = check_document_paths("schemas/provenance.schema.json", wrong_tag)
+        assert has_problem(tag_problems, "expected the constant")
+        let missing = check_document_paths(
+            "schemas/provenance.schema.json", "/tmp/blood-cad-no-such-document.json",
+        )
+        assert has_problem(missing, "cannot read document")
+    }
+}

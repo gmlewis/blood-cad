@@ -1,0 +1,38 @@
+namespace robot_arm
+
+fn ra_near(a: f64, b: f64) -> bool {
+    std.f64.abs(a - b) < 1.0e-6
+}
+
+test "robot arm compiles to two revolute joints with limits and costs" {
+    let c = build()
+    assert c.name == "base"
+    let model = c.compile()
+    assert model.links.len() == 3
+    assert model.joints.len() == 2
+    let names: Vec<str> = []
+    for j in model.joints {
+        names.push(j.name.clone())
+    }
+    assert names.contains("shoulder_joint")
+    assert names.contains("elbow_joint")
+    for j in model.joints.clone() {
+        match j.joint_type {
+            urdf.JointType.Revolute => ()
+            _ => assert false
+        }
+        match j.limit {
+            Option.Some(l) => assert l.effort > 0.0 && l.velocity > 0.0
+            Option.None => assert false
+        }
+    }
+    let model_robot = model.to_robot()
+    assert model_robot.diagnostics().len() == 0
+    let bom = c.bom()
+    assert bom.lines.len() == 6
+    assert ra_near(bom.total_cost_usd, 20.0)
+    let report = c.analyze()
+    assert report.total_mass_kg > 0.0
+    assert report.text.contains("shoulder_joint")
+    assert report.warnings.len() == 0
+}

@@ -252,3 +252,44 @@ test "direct body whose name shares a prefix with a kinematic child keeps its ow
     assert ex_near(ex_offset_z_of(offsets, "wall_chassis_gear_web_boss_r"), 0.0)
     assert ex_near(ex_offset_z_of(offsets, "gear_web_gear_web_plate"), 50.0)
 }
+
+fn ex_hinge_assembly() -> Component {
+    let base = Component.new("base")
+        .add_body(BodyPart.box_mm("base_body", 20.0, 10.0, 5.0))
+        .add_mate_mm_deg("hinge", 0.0, 0.0, 5.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    let arm = Component.new("arm").add_body(
+        BodyPart.box_mm("arm_body", 30.0, 6.0, 4.0).at(15.0, 0.0, 0.0))
+    base.attach_exploded("hinge_joint", "hinge", arm, "origin",
+        JointSpec.revolute_deg(-180.0, 180.0, 10.0, 5.0),
+        ExplodeSpec.along_mate(10.0, 1))
+}
+
+test "to_exploded_design applies joint_positions poses before offsets" {
+    provide { kernel.Solidcore } {
+        let comp = ex_hinge_assembly()
+        let positions = Map.new<str, f64>()
+        positions.insert("hinge_joint", std.f64.PI / 2.0)
+        let rest = comp.to_design()
+        let posed = comp.to_design_posed(positions)
+        let exploded_rest = comp.to_exploded_design(1.0)
+        let exploded_posed = comp.to_exploded_design(1.0, false, Option.None, positions)
+        let zero: (f64, f64, f64, f64, f64, f64) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        let rest_arm = ex_find_node_box(rest, "arm_arm_body") ?? zero
+        let posed_arm = ex_find_node_box(posed, "arm_arm_body") ?? zero
+        let exp_rest_arm = ex_find_node_box(exploded_rest, "arm_arm_body") ?? zero
+        let exp_posed_arm = ex_find_node_box(exploded_posed, "arm_arm_body") ?? zero
+        // Posing rotates the arm about the hinge.
+        assert !ex_box_matches(rest_arm, posed_arm)
+        // Exploding translates the posed arm by the same offset as the unposed explosion.
+        assert ex_near(exp_posed_arm.0 - posed_arm.0, exp_rest_arm.0 - rest_arm.0)
+        assert ex_near(exp_posed_arm.1 - posed_arm.1, exp_rest_arm.1 - rest_arm.1)
+        assert ex_near(exp_posed_arm.2 - posed_arm.2, exp_rest_arm.2 - rest_arm.2)
+        assert ex_near(exp_posed_arm.3 - posed_arm.3, exp_rest_arm.3 - rest_arm.3)
+        assert ex_near(exp_posed_arm.4 - posed_arm.4, exp_rest_arm.4 - rest_arm.4)
+        assert ex_near(exp_posed_arm.5 - posed_arm.5, exp_rest_arm.5 - rest_arm.5)
+        // The anchor link keeps the posed pose with no offset.
+        let posed_base = ex_find_node_box(posed, "base_base_body") ?? zero
+        let exp_posed_base = ex_find_node_box(exploded_posed, "base_base_body") ?? zero
+        assert ex_box_matches(posed_base, exp_posed_base)
+    }
+}

@@ -534,6 +534,8 @@ pub fn main() -> u8 needs { std.sys.Host } {
             } else if a == "--export-png" && has_next {
                 export_png_path = args[i + 1]
                 i += 2
+            } else if a == "--design-args" && has_next {
+                i += 2
             } else {
                 err_say("unknown or incomplete option '$a' (try gearbox_studio --help)")
                 return 2

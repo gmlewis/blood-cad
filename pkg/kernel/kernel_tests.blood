@@ -1,0 +1,75 @@
+namespace kernel
+
+test "Error.new stores the message" {
+    let e = Error.new("boom")
+    assert e.message == "boom"
+}
+
+test "require_handle returns nonzero handles and rejects zero" {
+    provide { Solidcore } {
+        let h = require_handle(42, "value")?
+        assert h == 42
+        let h2 = Solidcore.bc_box(0.0, 0.0, 0.0, 1.0, 1.0, 1.0)
+        assert h2 != 0
+        // A successful kernel call clears the last error, so the wrapper reports its own label.
+        let failed = try {
+            let _ = require_handle(0, "box")?
+            false
+        } catch {
+            Error { message } => message == "box"
+        }
+        assert failed
+        assert Solidcore.bc_body_free(h2) > 0
+    }
+}
+
+test "require_ok accepts positive status and rejects zero" {
+    provide { Solidcore } {
+        require_ok(1, "ok")?
+        let h = Solidcore.bc_box(0.0, 0.0, 0.0, 2.0, 2.0, 2.0)
+        assert h != 0
+        let ok = try {
+            require_ok(0, "blend")?
+            false
+        } catch {
+            Error { message } => message == "blend"
+        }
+        assert ok
+        assert Solidcore.bc_body_free(h) > 0
+    }
+}
+
+test "kernel FFI bounds mass and last_error wiring" {
+    provide { Solidcore } {
+        let h = Solidcore.bc_box(-5.0, -10.0, -15.0, 10.0, 20.0, 30.0)
+        assert h != 0
+        let out: Vec<f64> = Vec.filled(6, 0.0)
+        assert Solidcore.bc_bounds(h, mut out) > 0
+        assert std.f64.abs(out[0] + 5.0) < 1.0e-6
+        assert std.f64.abs(out[1] + 10.0) < 1.0e-6
+        assert std.f64.abs(out[2] + 15.0) < 1.0e-6
+        assert std.f64.abs(out[3] - 5.0) < 1.0e-6
+        assert std.f64.abs(out[4] - 10.0) < 1.0e-6
+        assert std.f64.abs(out[5] - 15.0) < 1.0e-6
+        let mass_out: Vec<f64> = Vec.filled(14, 0.0)
+        assert Solidcore.bc_mass(h, mut mass_out) > 0
+        assert std.f64.abs(mass_out[0] - 6000.0) < 1.0e-3
+        assert std.f64.abs(mass_out[2]) < 1.0e-6
+        assert std.f64.abs(mass_out[3]) < 1.0e-6
+        assert std.f64.abs(mass_out[4]) < 1.0e-6
+
+        // A bogus handle returns zero status and records a diagnostic for require_handle.
+        let bad: Vec<f64> = Vec.filled(6, 0.0)
+        assert Solidcore.bc_bounds(0xffff_ffff_ffff, mut bad) < 0
+        assert last_error().contains("invalid body handle")
+        let failed = try {
+            let _ = require_handle(0, "bounds")?
+            ""
+        } catch {
+            Error { message } => message
+        }
+        assert failed.contains("bounds: invalid body handle")
+        assert Solidcore.bc_body_free(h) > 0
+        assert Solidcore.bc_body_free(h) == 0
+    }
+}

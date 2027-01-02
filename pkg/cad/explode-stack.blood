@@ -1,0 +1,1073 @@
+namespace cad
+
+// Declarative coaxial `ExplodeStack` builder for collision-free exploded views,
+// ported from `gmlewis/cad/explode-stack.mbt`. Layers are matched against design
+// node names; offsets space each layer by its real assembled bounding box.
+// Methods that query bounding boxes require `kernel.Solidcore`, and the strict
+// methods (`offsets`, `apply`, `to_offsets`) fail with `ExplodeError` on
+// unclassified nodes, empty layers, host violations or overlapping spans.
+
+/// Which side of the anchor a layer explodes toward.
+@derive(Copy)
+pub enum ExplodeSide {
+    Above
+    Below
+}
+
+/// How a layer's patterns are compared against a `SceneNode` name.
+@derive(Copy)
+pub enum MatchMode {
+    Contains
+    Exact
+    Glob
+}
+
+/// One layer in an `ExplodeStack`: a fluent value built with `new` and `with_*`.
+pub struct ExplodeLayer {
+    pub patterns: Vec<str>
+    pub gap_override_mm: Option<f64>
+    pub predicate: Option<fn(brep.SceneNode) -> bool>
+    pub match_mode: MatchMode
+    pub label: str
+    pub reason: str
+    pub slide_mm: (f64, f64, f64)
+    pub color: Option<geom.Rgb>
+    pub host: Option<str>
+    pub side: ExplodeSide
+}
+
+/// Starts a layer: a short `label` and the `patterns` that select its nodes.
+pub fn ExplodeLayer.new(move label: str, move patterns: Vec<str>) -> ExplodeLayer {
+    ExplodeLayer {
+        patterns,
+        gap_override_mm: Option.None,
+        predicate: Option.None,
+        match_mode: MatchMode.Contains,
+        label,
+        reason: "",
+        slide_mm: (0.0, 0.0, 0.0),
+        color: Option.None,
+        host: Option.None,
+        side: ExplodeSide.Above,
+    }
+}
+
+/// Compares node names with `match_mode`.
+pub fn ExplodeLayer.with_match_mode(
+    move layer: ExplodeLayer, mode: MatchMode,
+) -> ExplodeLayer {
+    ExplodeLayer { match_mode: mode, ..layer }
+}
+
+/// Matches node names exactly, so a short name cannot swallow a longer one.
+pub fn ExplodeLayer.exact(move layer: ExplodeLayer) -> ExplodeLayer {
+    layer.with_match_mode(MatchMode.Exact)
+}
+
+/// Matches node names with a shell-style `*` glob.
+pub fn ExplodeLayer.glob(move layer: ExplodeLayer) -> ExplodeLayer {
+    layer.with_match_mode(MatchMode.Glob)
+}
+
+/// Filters nodes that share a pattern (e.g. upper vs. lower inserts).
+pub fn ExplodeLayer.with_predicate(
+    move layer: ExplodeLayer, predicate: fn(brep.SceneNode) -> bool,
+) -> ExplodeLayer {
+    ExplodeLayer { predicate: Option.Some(predicate), ..layer }
+}
+
+/// Why this layer sits where it does; emitted by `plan_json()`.
+pub fn ExplodeLayer.with_reason(move layer: ExplodeLayer, move reason: str) -> ExplodeLayer {
+    ExplodeLayer { reason, ..layer }
+}
+
+/// The part this fastener group clamps; `diagnostics()` validates it.
+pub fn ExplodeLayer.with_host(move layer: ExplodeLayer, move host: str) -> ExplodeLayer {
+    ExplodeLayer { host: Option.Some(host), ..layer }
+}
+
+/// Applies a role color to every node in the layer via `apply()`.
+pub fn ExplodeLayer.with_color(move layer: ExplodeLayer, color: geom.Rgb) -> ExplodeLayer {
+    ExplodeLayer { color: Option.Some(color), ..layer }
+}
+
+/// Slides the whole subassembly off the main axis, in millimeters.
+pub fn ExplodeLayer.with_slide(
+    move layer: ExplodeLayer, slide_mm: (f64, f64, f64),
+) -> ExplodeLayer {
+    ExplodeLayer { slide_mm, ..layer }
+}
+
+/// Overrides the stack's default inter-layer gap for this layer only.
+pub fn ExplodeLayer.with_gap(move layer: ExplodeLayer, gap_mm: f64) -> ExplodeLayer {
+    ExplodeLayer { gap_override_mm: Option.Some(gap_mm), ..layer }
+}
+
+/// Puts the layer below the anchor (`-Z`) instead of above (`+Z`).
+pub fn ExplodeLayer.with_side(move layer: ExplodeLayer, side: ExplodeSide) -> ExplodeLayer {
+    ExplodeLayer { side, ..layer }
+}
+
+/// Declarative Z-axis explode layout anchored at one or more stationary parts.
+pub struct ExplodeStack {
+    pub anchor_patterns: Vec<str>
+    pub anchor_exact: Vec<str>
+    pub above_layers: Vec<ExplodeLayer>
+    pub below_layers: Vec<ExplodeLayer>
+    pub default_gap_mm: f64
+    pub allowed_unmatched: Vec<str>
+}
+
+/// Starts a Z-axis coaxial `ExplodeStack` anchored on parts whose name contains
+/// `anchor`, with default inter-layer clearance `gap_mm`.
+pub fn ExplodeStack.z_axis(move anchor: str, gap_mm: f64 = 20.0) -> ExplodeStack {
+    ExplodeStack {
+        anchor_patterns: [anchor],
+        anchor_exact: [],
+        above_layers: [],
+        below_layers: [],
+        default_gap_mm: gap_mm,
+        allowed_unmatched: [],
+    }
+}
+
+/// Adds an additional stationary anchor substring to this stack.
+pub fn ExplodeStack.with_anchor(move stack: ExplodeStack, move pattern: str) -> ExplodeStack {
+    let anchors = stack.anchor_patterns.clone()
+    anchors.push(pattern)
+    ExplodeStack { anchor_patterns: anchors, ..stack }
+}
+
+/// Adds an additional stationary anchor matched by exact node name.
+pub fn ExplodeStack.with_anchor_exact(
+    move stack: ExplodeStack, move name: str,
+) -> ExplodeStack {
+    let exact = stack.anchor_exact.clone()
+    exact.push(name)
+    ExplodeStack { anchor_exact: exact, ..stack }
+}
+
+/// Marks node substrings that are intentionally left in the assembled position.
+pub fn ExplodeStack.allow_unmatched(
+    move stack: ExplodeStack, patterns: Vec<str>,
+) -> ExplodeStack {
+    let allowed = stack.allowed_unmatched.clone()
+    for pat in patterns {
+        allowed.push(pat.clone())
+    }
+    ExplodeStack { allowed_unmatched: allowed, ..stack }
+}
+
+fn es_push_above(move stack: ExplodeStack, move layer: ExplodeLayer) -> ExplodeStack {
+    let layers = stack.above_layers.clone()
+    layers.push(move layer)
+    ExplodeStack { above_layers: layers, ..stack }
+}
+
+fn es_push_below(move stack: ExplodeStack, move layer: ExplodeLayer) -> ExplodeStack {
+    let layers = stack.below_layers.clone()
+    layers.push(move layer)
+    ExplodeStack { below_layers: layers, ..stack }
+}
+
+/// Appends one declared layer. The layer value carries its own match mode,
+/// side, slide, color, host and reason.
+pub fn ExplodeStack.group(move stack: ExplodeStack, move layer: ExplodeLayer) -> ExplodeStack {
+    match layer.side {
+        ExplodeSide.Above => es_push_above(stack, layer)
+        ExplodeSide.Below => es_push_below(stack, layer)
+    }
+}
+
+/// A node's full bounding box in the assembled design.
+@derive(Copy)
+struct EsNodeBounds {
+    lo: f64
+    hi: f64
+    center: (f64, f64, f64)
+}
+
+fn es_node_bounds(
+    node: brep.SceneNode,
+) -> EsNodeBounds needs { kernel.Solidcore } fails { kernel.Error } {
+    let (x0, x1, y0, y1, z0, z1) = node.bounding_box()?
+    EsNodeBounds {
+        lo: z0,
+        hi: z1,
+        center: ((x0 + x1) / 2.0, (y0 + y1) / 2.0, (z0 + z1) / 2.0),
+    }
+}
+
+fn es_find_from(hay: str, needle: str, start: u64) -> Option<u64> {
+    if start > hay.len() {
+        return Option.None
+    }
+    let rest = hay[start..].clone()
+    try {
+        Option.Some(start + rest.find(needle)?)
+    } catch {
+        std.NotFound { .. } => Option.None
+    }
+}
+
+/// Shell-style glob with `*` as the only metacharacter.
+fn es_glob_match(pattern: str, name: str) -> bool {
+    let parts: Vec<str> = []
+    let n = pattern.len()
+    let start = 0u64
+    for i in 0..n {
+        if pattern[i..i + 1] == "*" {
+            parts.push(pattern[start..i].clone())
+            start = i + 1
+        }
+    }
+    parts.push(pattern[start..n].clone())
+    let leading_star = parts.len() > 0 && parts[0] == ""
+    let trailing_star = parts.len() > 0 && parts[parts.len() - 1] == ""
+    let pos = 0u64
+    for part in parts {
+        if part != "" {
+            match es_find_from(name, part, pos) {
+                Option.Some(i) => {
+                    if pos == 0u64 && !leading_star && i != 0u64 {
+                        return false
+                    }
+                    pos = i + part.len()
+                }
+                Option.None => return false
+            }
+        }
+    }
+    trailing_star || pos == name.len()
+}
+
+fn es_pattern_matches(mode: MatchMode, pattern: str, name: str) -> bool {
+    match mode {
+        MatchMode.Contains => name.contains(pattern)
+        MatchMode.Exact => name == pattern
+        MatchMode.Glob => es_glob_match(pattern, name)
+    }
+}
+
+fn es_layer_matches(layer: ExplodeLayer, node: brep.SceneNode) -> bool {
+    let name_ok = false
+    for pat in layer.patterns {
+        if es_pattern_matches(layer.match_mode, pat, node.name) {
+            name_ok = true
+        }
+    }
+    if !name_ok {
+        return false
+    }
+    match layer.predicate {
+        Option.Some(pred) => pred(node)
+        Option.None => true
+    }
+}
+
+fn es_z_vector(offset: f64) -> (f64, f64, f64) {
+    (0.0, 0.0, offset)
+}
+
+fn es_add_vec(
+    a: (f64, f64, f64), b: (f64, f64, f64),
+) -> (f64, f64, f64) {
+    (a.0 + b.0, a.1 + b.1, a.2 + b.2)
+}
+
+fn es_slide_z(slide: (f64, f64, f64)) -> f64 {
+    slide.2
+}
+
+/// Computed geometry for one declared layer.
+struct EsLayerComputation {
+    side: i64
+    index: u64
+    layer: ExplodeLayer
+    has: bool
+    min_mm: f64
+    max_mm: f64
+    names: Vec<str>
+    scalar_off: f64
+    final_min_mm: f64
+    final_max_mm: f64
+}
+
+/// Classification + offset pass shared by offset, placement, diagnostic and
+/// plan queries.
+struct EsExplodeComputation {
+    above: Vec<EsLayerComputation>
+    below: Vec<EsLayerComputation>
+    buckets: Vec<i64>
+    is_anchor: Vec<bool>
+    anchor_names: Vec<str>
+    anchor_min: f64
+    anchor_max: f64
+    centers: Vec<(f64, f64, f64)>
+}
+
+fn es_vec_push_str(mut list: Vec<Vec<str>>, index: u64, move value: str) {
+    let inner = list[index].clone()
+    inner.push(move value)
+    list[index] = inner
+}
+
+fn es_stack_compute(
+    stack: ExplodeStack, design: brep.Design,
+) -> EsExplodeComputation needs { kernel.Solidcore } fails { kernel.Error } {
+    let n_above = stack.above_layers.len()
+    let n_below = stack.below_layers.len()
+    let above_has: Vec<bool> = []
+    let above_min: Vec<f64> = []
+    let above_max: Vec<f64> = []
+    let below_has: Vec<bool> = []
+    let below_min: Vec<f64> = []
+    let below_max: Vec<f64> = []
+    let above_names: Vec<Vec<str>> = []
+    let below_names: Vec<Vec<str>> = []
+    for _ in 0..n_above {
+        above_has.push(false)
+        above_min.push(0.0)
+        above_max.push(0.0)
+        above_names.push([])
+    }
+    for _ in 0..n_below {
+        below_has.push(false)
+        below_min.push(0.0)
+        below_max.push(0.0)
+        below_names.push([])
+    }
+
+    let buckets: Vec<i64> = []
+    let is_anchor: Vec<bool> = []
+    let anchor_names: Vec<str> = []
+    let centers: Vec<(f64, f64, f64)> = []
+    let anchor_has = false
+    let anchor_min = 0.0
+    let anchor_max = 0.0
+
+    for ni in 0..design.nodes.len() {
+        let node = design.nodes[ni].clone()
+        let bounds = es_node_bounds(node)?
+        centers.push(bounds.center)
+        let lo = bounds.lo
+        let hi = bounds.hi
+        let anchor = false
+        for pat in stack.anchor_patterns {
+            if node.name.contains(pat) {
+                anchor = true
+            }
+        }
+        if !anchor {
+            for exact in stack.anchor_exact {
+                if node.name == exact {
+                    anchor = true
+                }
+            }
+        }
+        if anchor {
+            buckets.push(0)
+            is_anchor.push(true)
+            anchor_names.push(node.name.clone())
+            if !anchor_has {
+                anchor_has = true
+                anchor_min = lo
+                anchor_max = hi
+            } else {
+                if lo < anchor_min {
+                    anchor_min = lo
+                }
+                if hi > anchor_max {
+                    anchor_max = hi
+                }
+            }
+            continue
+        }
+        is_anchor.push(false)
+        let matched: i64 = 0
+        for k in 0..n_above {
+            if matched == 0 && es_layer_matches(stack.above_layers[k], node) {
+                matched = (k + 1).to_i64()
+                if !above_has[k] {
+                    above_has[k] = true
+                    above_min[k] = lo
+                    above_max[k] = hi
+                } else {
+                    if lo < above_min[k] {
+                        above_min[k] = lo
+                    }
+                    if hi > above_max[k] {
+                        above_max[k] = hi
+                    }
+                }
+                es_vec_push_str(mut above_names, k, node.name.clone())
+            }
+        }
+        if matched == 0 {
+            for k in 0..n_below {
+                if matched == 0 && es_layer_matches(stack.below_layers[k], node) {
+                    matched = (0 - (k + 1).to_i64())
+                    if !below_has[k] {
+                        below_has[k] = true
+                        below_min[k] = lo
+                        below_max[k] = hi
+                    } else {
+                        if lo < below_min[k] {
+                            below_min[k] = lo
+                        }
+                        if hi > below_max[k] {
+                            below_max[k] = hi
+                        }
+                    }
+                    es_vec_push_str(mut below_names, k, node.name.clone())
+                }
+            }
+        }
+        buckets.push(matched)
+    }
+
+    // Above: walk upward from the anchor's top, spacing each layer by its gap.
+    let above_off: Vec<f64> = []
+    let above_final_min: Vec<f64> = []
+    let above_final_max: Vec<f64> = []
+    for _ in 0..n_above {
+        above_off.push(0.0)
+        above_final_min.push(0.0)
+        above_final_max.push(0.0)
+    }
+    let cursor_up = anchor_max
+    for k in 0..n_above {
+        if above_has[k] {
+            let gap = match stack.above_layers[k].gap_override_mm {
+                Option.Some(g) => g
+                Option.None => stack.default_gap_mm
+            }
+            let target_lo = cursor_up + gap
+            let delta = target_lo - above_min[k]
+            let off = if delta > 0.0 { delta } else { 0.0 }
+            above_off[k] = off
+            let shift = off + es_slide_z(stack.above_layers[k].slide_mm)
+            above_final_min[k] = above_min[k] + shift
+            above_final_max[k] = above_max[k] + shift
+            cursor_up = above_final_max[k]
+        }
+    }
+
+    // Below: walk downward from the anchor's bottom.
+    let below_off: Vec<f64> = []
+    let below_final_min: Vec<f64> = []
+    let below_final_max: Vec<f64> = []
+    for _ in 0..n_below {
+        below_off.push(0.0)
+        below_final_min.push(0.0)
+        below_final_max.push(0.0)
+    }
+    let cursor_dn = anchor_min
+    for k in 0..n_below {
+        if below_has[k] {
+            let gap = match stack.below_layers[k].gap_override_mm {
+                Option.Some(g) => g
+                Option.None => stack.default_gap_mm
+            }
+            let target_hi = cursor_dn - gap
+            let delta = target_hi - below_max[k]
+            let off = if delta < 0.0 { delta } else { 0.0 }
+            below_off[k] = off
+            let shift = off + es_slide_z(stack.below_layers[k].slide_mm)
+            below_final_min[k] = below_min[k] + shift
+            below_final_max[k] = below_max[k] + shift
+            cursor_dn = below_final_min[k]
+        }
+    }
+
+    let above: Vec<EsLayerComputation> = []
+    for k in 0..n_above {
+        above.push(EsLayerComputation {
+            side: 1
+            index: k
+            layer: stack.above_layers[k].clone()
+            has: above_has[k]
+            min_mm: above_min[k]
+            max_mm: above_max[k]
+            names: above_names[k].clone()
+            scalar_off: above_off[k]
+            final_min_mm: above_final_min[k]
+            final_max_mm: above_final_max[k]
+        })
+    }
+    let below: Vec<EsLayerComputation> = []
+    for k in 0..n_below {
+        below.push(EsLayerComputation {
+            side: -1
+            index: k
+            layer: stack.below_layers[k].clone()
+            has: below_has[k]
+            min_mm: below_min[k]
+            max_mm: below_max[k]
+            names: below_names[k].clone()
+            scalar_off: below_off[k]
+            final_min_mm: below_final_min[k]
+            final_max_mm: below_final_max[k]
+        })
+    }
+
+    EsExplodeComputation {
+        above,
+        below,
+        buckets,
+        is_anchor,
+        anchor_names,
+        anchor_min,
+        anchor_max,
+        centers,
+    }
+}
+
+fn es_layer_offset(comp: EsLayerComputation) -> (f64, f64, f64) {
+    es_add_vec(es_z_vector(comp.scalar_off), comp.layer.slide_mm)
+}
+
+fn es_offsets_from(
+    comp: EsExplodeComputation, design: brep.Design,
+) -> Vec<(str, (f64, f64, f64))> {
+    let out: Vec<(str, (f64, f64, f64))> = []
+    for i in 0..design.nodes.len() {
+        let bucket = comp.buckets[i]
+        let vector: (f64, f64, f64) = if bucket > 0 {
+            es_layer_offset(comp.above[(bucket - 1).to_u64()].clone())
+        } else if bucket < 0 {
+            es_layer_offset(comp.below[(0 - bucket - 1).to_u64()].clone())
+        } else {
+            (0.0, 0.0, 0.0)
+        }
+        out.push((design.nodes[i].name.clone(), vector))
+    }
+    out
+}
+
+/// One declared layer's final placement, in millimeters.
+pub struct LayerPlacement {
+    pub index: u64
+    pub side: i64
+    pub label: str
+    pub reason: str
+    pub matched_names: Vec<str>
+    pub assembled_span_mm: (f64, f64)
+    pub final_span_mm: (f64, f64)
+    pub offset_mm: (f64, f64, f64)
+    pub declared_gap_mm: f64
+    pub host: Option<str>
+    pub slide_mm: (f64, f64, f64)
+    pub color: Option<geom.Rgb>
+}
+
+fn es_to_placement(default_gap: f64, comp: EsLayerComputation) -> LayerPlacement {
+    let gap = match comp.layer.gap_override_mm {
+        Option.Some(g) => g
+        Option.None => default_gap
+    }
+    LayerPlacement {
+        index: comp.index
+        side: comp.side
+        label: comp.layer.label.clone()
+        reason: comp.layer.reason.clone()
+        matched_names: comp.names.clone()
+        assembled_span_mm: (comp.min_mm, comp.max_mm)
+        final_span_mm: (comp.final_min_mm, comp.final_max_mm)
+        offset_mm: es_layer_offset(comp)
+        declared_gap_mm: gap
+        host: comp.layer.host.clone()
+        slide_mm: comp.layer.slide_mm
+        color: comp.layer.color
+    }
+}
+
+fn es_placements_from(
+    stack: ExplodeStack, comp: EsExplodeComputation,
+) -> Vec<LayerPlacement> {
+    let out: Vec<LayerPlacement> = []
+    let b = comp.below.len()
+    while b > 0 {
+        b -= 1
+        out.push(es_to_placement(stack.default_gap_mm, comp.below[b]))
+    }
+    for k in 0..comp.above.len() {
+        out.push(es_to_placement(stack.default_gap_mm, comp.above[k]))
+    }
+    out
+}
+
+/// Every declared layer's computed placement, below layers first then above.
+pub fn ExplodeStack.placements(
+    stack: ExplodeStack, design: brep.Design,
+) -> Vec<LayerPlacement> needs { kernel.Solidcore } fails { kernel.Error } {
+    let comp = es_stack_compute(stack, design)?
+    es_placements_from(stack, comp)
+}
+
+/// A failed `host` assertion.
+pub struct HostViolation {
+    pub layer_index: u64
+    pub label: str
+    pub host: str
+    pub message: str
+}
+
+/// Everything the strict `offsets()` refuses to accept.
+pub struct ExplodeDiagnostics {
+    pub unmatched: Vec<str>
+    pub empty_layers: Vec<(u64, str)>
+    pub host_violations: Vec<HostViolation>
+    pub overlapped_layers: Vec<(u64, u64, f64)>
+    pub out_of_order: Vec<(u64, u64)>
+    pub slide_undeclared: Vec<str>
+    pub prefix_collisions: Vec<(str, str, str)>
+}
+
+/// True when no errors were found. Prefix collisions are advisory only.
+pub fn ExplodeDiagnostics.is_ok(diag: ExplodeDiagnostics) -> bool {
+    diag.unmatched.len() == 0 && diag.empty_layers.len() == 0 &&
+    diag.host_violations.len() == 0 && diag.overlapped_layers.len() == 0 &&
+    diag.out_of_order.len() == 0 && diag.slide_undeclared.len() == 0
+}
+
+fn es_layer_name(comp: EsLayerComputation) -> str {
+    if comp.layer.label != "" {
+        comp.layer.label.clone()
+    } else if comp.layer.patterns.len() > 0 {
+        comp.layer.patterns[0].clone()
+    } else {
+        "layer ${comp.index}"
+    }
+}
+
+fn es_find_prefix_collisions(
+    move above: Vec<EsLayerComputation>, move below: Vec<EsLayerComputation>,
+) -> Vec<(str, str, str)> {
+    let ordered: Vec<EsLayerComputation> = []
+    for c in move above {
+        ordered.push(c)
+    }
+    for c in move below {
+        ordered.push(c)
+    }
+    let out: Vec<(str, str, str)> = []
+    for i in 0..ordered.len() {
+        let a = ordered[i].clone()
+        let has_pred = match a.layer.predicate {
+            Option.Some(_) => true
+            Option.None => false
+        }
+        if !has_pred {
+            match a.layer.match_mode {
+                MatchMode.Contains => {
+                    for pa in a.layer.patterns {
+                        for j in (i + 1)..ordered.len() {
+                            let b = ordered[j]
+                            for pb in b.layer.patterns {
+                                if pb != pa && pb.starts_with(pa) {
+                                    out.push((es_layer_name(a), pa.clone(), pb.clone()))
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => ()
+            }
+        }
+    }
+    out
+}
+
+fn es_is_allowed(stack: ExplodeStack, name: str) -> bool {
+    let allowed = false
+    for pat in stack.allowed_unmatched {
+        if name.contains(pat) {
+            allowed = true
+        }
+    }
+    allowed
+}
+
+/// Verifies the stack against a design without raising.
+pub fn ExplodeStack.diagnostics(
+    stack: ExplodeStack, design: brep.Design,
+) -> ExplodeDiagnostics needs { kernel.Solidcore } fails { kernel.Error } {
+    let comp = es_stack_compute(stack, design)?
+    es_diagnostics_from(stack, design, comp)
+}
+
+fn es_diagnostics_from(
+    stack: ExplodeStack, design: brep.Design, comp: EsExplodeComputation,
+) -> ExplodeDiagnostics {
+    let unmatched: Vec<str> = []
+    for i in 0..design.nodes.len() {
+        if !comp.is_anchor[i] && comp.buckets[i] == 0 &&
+            !es_is_allowed(stack, design.nodes[i].name.clone()) {
+            unmatched.push(design.nodes[i].name.clone())
+        }
+    }
+
+    let empty_layers: Vec<(u64, str)> = []
+    let slide_undeclared: Vec<str> = []
+    let prefix_collisions = es_find_prefix_collisions(comp.above.clone(), comp.below.clone())
+    for c in comp.above {
+        if !c.has {
+            empty_layers.push((c.index, es_layer_name(c)))
+        }
+        let (sx, sy, sz) = c.layer.slide_mm
+        if c.layer.label == "" && (sx != 0.0 || sy != 0.0 || sz != 0.0) {
+            slide_undeclared.push(es_layer_name(c))
+        }
+    }
+    for c in comp.below {
+        if !c.has {
+            empty_layers.push((c.index, es_layer_name(c)))
+        }
+    }
+
+    // Ordered bottom-to-top: reversed below layers, then above layers.
+    let ordered: Vec<EsLayerComputation> = []
+    let b = comp.below.len()
+    while b > 0 {
+        b -= 1
+        ordered.push(comp.below[b].clone())
+    }
+    for i in 0..comp.above.len() {
+        ordered.push(comp.above[i].clone())
+    }
+
+    let overlapped_layers: Vec<(u64, u64, f64)> = []
+    let out_of_order: Vec<(u64, u64)> = []
+    let host_violations: Vec<HostViolation> = []
+    for k in 0..ordered.len() {
+        let cur = ordered[k].clone()
+        if cur.has {
+            // Find the previous non-empty layer for overlap / host checks.
+            let prev_index: i64 = -1
+            let j = k
+            let scanning = true
+            while scanning {
+                if j == 0 {
+                    scanning = false
+                } else {
+                    j -= 1
+                    if ordered[j].has {
+                        prev_index = j.to_i64()
+                        scanning = false
+                    }
+                }
+            }
+            if prev_index >= 0 {
+                let p = ordered[prev_index.to_u64()].clone()
+                if cur.final_min_mm + 1.0e-6 < p.final_max_mm {
+                    overlapped_layers.push(
+                        (p.index, cur.index, p.final_max_mm - cur.final_min_mm),
+                    )
+                }
+                if cur.final_min_mm + 1.0e-6 < p.final_min_mm {
+                    out_of_order.push((p.index, cur.index))
+                }
+            }
+            match cur.layer.host {
+                Option.Some(host) => {
+                    let found = false
+                    let above_host = false
+                    for n in comp.anchor_names {
+                        if n.contains(host) {
+                            found = true
+                            above_host = cur.final_min_mm + 1.0e-6 >= comp.anchor_max
+                        }
+                    }
+                    if !found {
+                        let h = k
+                        let stop = false
+                        while !stop {
+                            for n in ordered[h].names {
+                                if !found && n.contains(host) {
+                                    found = true
+                                    above_host = h == k ||
+                                        cur.final_min_mm + 1.0e-6 >= ordered[h].final_max_mm
+                                }
+                            }
+                            if found || h == 0 {
+                                stop = true
+                            } else {
+                                h -= 1
+                            }
+                        }
+                    }
+                    // Finally allow a host that only exists in a higher layer.
+                    if !found {
+                        for jj in (k + 1)..ordered.len() {
+                            for n in ordered[jj].names {
+                                if !found && n.contains(host) {
+                                    found = true
+                                    above_host = true
+                                }
+                            }
+                        }
+                    }
+                    if !found {
+                        host_violations.push(HostViolation {
+                            layer_index: cur.index
+                            label: es_layer_name(cur)
+                            host: host.clone()
+                            message: "host '${host}' is not in the design"
+                        })
+                    } else if !above_host {
+                        host_violations.push(HostViolation {
+                            layer_index: cur.index
+                            label: es_layer_name(cur)
+                            host: host.clone()
+                            message: "layer does not sit above host '${host}'"
+                        })
+                    }
+                }
+                Option.None => ()
+            }
+        }
+    }
+
+    ExplodeDiagnostics {
+        unmatched,
+        empty_layers,
+        host_violations,
+        overlapped_layers,
+        out_of_order,
+        slide_undeclared,
+        prefix_collisions,
+    }
+}
+
+fn es_diagnostics_message(diag: ExplodeDiagnostics) -> str {
+    let msg = "explode stack diagnostics:"
+    for n in diag.unmatched {
+        msg.push("\n  unmatched node: ${n}")
+    }
+    for e in diag.empty_layers {
+        msg.push("\n  empty layer ${e.0}: ${e.1}")
+    }
+    for v in diag.host_violations {
+        msg.push("\n  host violation in '${v.label}': ${v.message}")
+    }
+    for o in diag.overlapped_layers {
+        msg.push("\n  overlapping layers ${o.0}/${o.1} by ${o.2} mm")
+    }
+    for o in diag.out_of_order {
+        msg.push("\n  out-of-order layers ${o.0}/${o.1}")
+    }
+    for label in diag.slide_undeclared {
+        msg.push("\n  slide without a group label: ${label}")
+    }
+    for e in diag.prefix_collisions {
+        msg.push(
+            "\n  prefix collision: '${e.0}' pattern '${e.1}' can shadow '${e.2}'; use exact()/glob() or declare the specific pattern first",
+        )
+    }
+    msg
+}
+
+/// Computes collision-free `(dx, dy, dz)` explode offsets (mm) for every node
+/// in `design` (in the same order as `design.nodes`). Strict by default.
+pub fn ExplodeStack.offsets(
+    stack: ExplodeStack, design: brep.Design,
+) -> Vec<(str, (f64, f64, f64))> needs { kernel.Solidcore } fails { kernel.Error, ExplodeError } {
+    let comp = es_stack_compute(stack, design)?
+    let diag = es_diagnostics_from(stack, design, comp)
+    if !diag.is_ok() {
+        fail ExplodeError { message: es_diagnostics_message(diag) }
+    }
+    es_offsets_from(comp, design)
+}
+
+fn es_json_vec3(v: (f64, f64, f64)) -> jsondoc.JsonValue {
+    jsondoc.JsonValue.array([
+        jsondoc.JsonValue.number(v.0),
+        jsondoc.JsonValue.number(v.1),
+        jsondoc.JsonValue.number(v.2),
+    ])
+}
+
+fn es_json_span(v: (f64, f64)) -> jsondoc.JsonValue {
+    jsondoc.JsonValue.array([jsondoc.JsonValue.number(v.0), jsondoc.JsonValue.number(v.1)])
+}
+
+fn es_json_strings(v: Vec<str>) -> jsondoc.JsonValue {
+    let items: Vec<jsondoc.JsonValue> = []
+    for i in 0..v.len() {
+        items.push(jsondoc.JsonValue.string(v[i].clone()))
+    }
+    jsondoc.JsonValue.array(items)
+}
+
+/// JSON object for one `LayerPlacement`, matching the sibling plan contract.
+pub fn placement_to_json(p: LayerPlacement) -> jsondoc.JsonValue {
+    let host = match p.host {
+        Option.Some(h) => jsondoc.JsonValue.string(h)
+        Option.None => jsondoc.JsonValue.null()
+    }
+    let color = match p.color {
+        Option.Some(c) => es_json_vec3((c.r, c.g, c.b))
+        Option.None => jsondoc.JsonValue.null()
+    }
+    jsondoc.JsonValue.object([
+        ("index", jsondoc.JsonValue.number(p.index.to_f64()))
+        ("side", jsondoc.JsonValue.number(p.side.to_f64()))
+        ("label", jsondoc.JsonValue.string(p.label))
+        ("reason", jsondoc.JsonValue.string(p.reason))
+        ("matched_names", es_json_strings(p.matched_names))
+        ("assembled_span_mm", es_json_span(p.assembled_span_mm))
+        ("final_span_mm", es_json_span(p.final_span_mm))
+        ("offset_mm", es_json_vec3(p.offset_mm))
+        ("declared_gap_mm", jsondoc.JsonValue.number(p.declared_gap_mm))
+        ("host", host)
+        ("slide_mm", es_json_vec3(p.slide_mm))
+        ("color", color)
+    ])
+}
+
+/// Machine-readable layer plan in millimeters.
+pub fn ExplodeStack.plan_json(
+    stack: ExplodeStack, design: brep.Design, example: str = "",
+) -> str needs { kernel.Solidcore } fails { kernel.Error } {
+    let comp = es_stack_compute(stack, design)?
+    let diag = es_diagnostics_from(stack, design, comp)
+    let ps = es_placements_from(stack, comp)
+
+    let layer_items: Vec<jsondoc.JsonValue> = []
+    for i in 0..ps.len() {
+        layer_items.push(placement_to_json(ps[i].clone()))
+    }
+    let empty_items: Vec<jsondoc.JsonValue> = []
+    for i in 0..diag.empty_layers.len() {
+        let e = diag.empty_layers[i]
+        empty_items.push(jsondoc.JsonValue.object([
+            ("index", jsondoc.JsonValue.number(e.0.to_f64()))
+            ("label", jsondoc.JsonValue.string(e.1))
+        ]))
+    }
+    let host_items: Vec<jsondoc.JsonValue> = []
+    for i in 0..diag.host_violations.len() {
+        let v = diag.host_violations[i].clone()
+        host_items.push(jsondoc.JsonValue.object([
+            ("layer_index", jsondoc.JsonValue.number(v.layer_index.to_f64()))
+            ("label", jsondoc.JsonValue.string(v.label))
+            ("host", jsondoc.JsonValue.string(v.host))
+            ("message", jsondoc.JsonValue.string(v.message))
+        ]))
+    }
+    let overlap_items: Vec<jsondoc.JsonValue> = []
+    for i in 0..diag.overlapped_layers.len() {
+        let o = diag.overlapped_layers[i]
+        overlap_items.push(es_json_vec3((o.0.to_f64(), o.1.to_f64(), o.2)))
+    }
+    let order_items: Vec<jsondoc.JsonValue> = []
+    for i in 0..diag.out_of_order.len() {
+        let o = diag.out_of_order[i]
+        order_items.push(jsondoc.JsonValue.array([
+            jsondoc.JsonValue.number(o.0.to_f64()),
+            jsondoc.JsonValue.number(o.1.to_f64()),
+        ]))
+    }
+    let prefix_items: Vec<jsondoc.JsonValue> = []
+    for i in 0..diag.prefix_collisions.len() {
+        let e = diag.prefix_collisions[i]
+        prefix_items.push(jsondoc.JsonValue.array([
+            jsondoc.JsonValue.string(e.0)
+            jsondoc.JsonValue.string(e.1)
+            jsondoc.JsonValue.string(e.2)
+        ]))
+    }
+    jsondoc.json_stringify(jsondoc.JsonValue.object([
+        ("schema", jsondoc.JsonValue.string("gmlewis/cad/explode-plan@1"))
+        ("example", jsondoc.JsonValue.string(example))
+        ("axis", jsondoc.JsonValue.string("z"))
+        ("layout", jsondoc.JsonValue.string("coaxial"))
+        ("source", jsondoc.JsonValue.string("stack"))
+        ("gap_mm", jsondoc.JsonValue.number(stack.default_gap_mm))
+        ("anchor_names", es_json_strings(comp.anchor_names))
+        ("anchor_assembled_span_mm", es_json_span((comp.anchor_min, comp.anchor_max)))
+        ("layers", jsondoc.JsonValue.array(layer_items))
+        ("unmatched", es_json_strings(diag.unmatched))
+        ("empty_layers", jsondoc.JsonValue.array(empty_items))
+        ("host_violations", jsondoc.JsonValue.array(host_items))
+        ("overlapped_layers", jsondoc.JsonValue.array(overlap_items))
+        ("out_of_order", jsondoc.JsonValue.array(order_items))
+        ("slide_undeclared", es_json_strings(diag.slide_undeclared))
+        ("prefix_collisions", jsondoc.JsonValue.array(prefix_items))
+    ]))
+}
+
+/// Returns a new `brep.Design` with every matched node translated by its
+/// collision-free coaxial explode offset, slide, and optional role color.
+pub fn ExplodeStack.apply(
+    stack: ExplodeStack, design: brep.Design,
+) -> brep.Design needs { kernel.Solidcore } fails { kernel.Error, ExplodeError } {
+    let comp = es_stack_compute(stack, design)?
+    let diag = es_diagnostics_from(stack, design, comp)
+    if !diag.is_ok() {
+        fail ExplodeError { message: es_diagnostics_message(diag) }
+    }
+    let out = brep.Design.new(design.name.clone())
+        .with_description(design.description.clone())
+    for i in 0..design.nodes.len() {
+        let bucket = comp.buckets[i]
+        let vector: (f64, f64, f64) = if bucket > 0 {
+            es_layer_offset(comp.above[(bucket - 1).to_u64()].clone())
+        } else if bucket < 0 {
+            es_layer_offset(comp.below[(0 - bucket - 1).to_u64()].clone())
+        } else {
+            (0.0, 0.0, 0.0)
+        }
+        let color: Option<geom.Rgb> = if bucket > 0 {
+            comp.above[(bucket - 1).to_u64()].layer.color
+        } else if bucket < 0 {
+            comp.below[(0 - bucket - 1).to_u64()].layer.color
+        } else {
+            Option.None
+        }
+        let node = design.nodes[i].clone()
+        let colored = match color {
+            Option.Some(c) => node.with_color(c)
+            Option.None => node
+        }
+        out = out.add(colored.translate(vector.0, vector.1, vector.2))
+    }
+    out
+}
+
+/// Canonical declared offsets for this stack: one entry per design node with
+/// its exact offset, role color, assembled center and declared layer placements.
+pub fn ExplodeStack.to_offsets(
+    stack: ExplodeStack, design: brep.Design,
+) -> ExplodeOffsets needs { kernel.Solidcore } fails { kernel.Error, ExplodeError } {
+    let comp = es_stack_compute(stack, design)?
+    let diag = es_diagnostics_from(stack, design, comp)
+    if !diag.is_ok() {
+        fail ExplodeError { message: es_diagnostics_message(diag) }
+    }
+    let offsets = es_offsets_from(comp, design)
+    let out: Vec<ExplodeOffsetNode> = []
+    for i in 0..design.nodes.len() {
+        let bucket = comp.buckets[i]
+        let color: Option<geom.Rgb> = if bucket > 0 {
+            comp.above[(bucket - 1).to_u64()].layer.color
+        } else if bucket < 0 {
+            comp.below[(0 - bucket - 1).to_u64()].layer.color
+        } else {
+            Option.None
+        }
+        let center = comp.centers[i]
+        let node = match color {
+            Option.Some(c) => ExplodeOffsetNode.new(
+                design.nodes[i].name.clone(), offsets[i].1,
+            ).with_assembled_center_mm(center).with_color(c)
+            Option.None => ExplodeOffsetNode.new(
+                design.nodes[i].name.clone(), offsets[i].1,
+            ).with_assembled_center_mm(center)
+        }
+        out.push(node)
+    }
+    ExplodeOffsets.coaxial(out, es_placements_from(stack, comp))
+}

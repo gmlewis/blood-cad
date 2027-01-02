@@ -1,0 +1,47 @@
+namespace flange
+
+fn fl_near(a: f64, b: f64) -> bool {
+    std.f64.abs(a - b) < 1.0e-6
+}
+
+test "flange component has three bodies two mates and purchasing metadata" {
+    let c = build()
+    assert c.name == "flange"
+    assert c.bodies.len() == 3
+    assert c.bodies[0].name == "flange_plate"
+    assert c.bodies[1].name == "hub"
+    assert c.bodies[2].name == "spigot"
+    assert c.mates.len() == 3
+    assert c.mates.contains("origin")
+    assert c.mates.contains("mount")
+    assert c.mates.contains("spigot_mate")
+    assert c.parameters.get_cloned("outer_diameter_mm") == Option.Some("90")
+    assert c.parameters.get_cloned("thickness_mm") == Option.Some("12")
+    assert c.bodies[0].part.is_some()
+    assert c.bodies[1].part.is_some()
+    assert c.bodies[2].part.is_none()
+    let bom = c.bom()
+    assert fl_near(bom.total_cost_usd, 20.5)
+    let csv = c.to_bom_csv()
+    assert csv.contains("FLANGE-90")
+    assert csv.contains("HUB-50")
+    let model = c.compile()
+    assert model.links.len() == 1
+    assert model.joints.len() == 0
+    let robot = model.to_robot()
+    assert robot.links.len() == 1
+    let design = c.to_design()
+    assert design.name == "flange"
+    assert design.nodes.len() == 3
+}
+
+test "flange plate is a 90 mm diameter disc 12 mm thick" {
+    provide { kernel.Solidcore } {
+        let c = build()
+        let d = c.to_design()
+        let plate = d.nodes[0].bounding_box()?
+        assert fl_near(plate.1 - plate.0, 90.0)
+        assert fl_near(plate.3 - plate.2, 90.0)
+        assert fl_near(plate.5 - plate.4, 12.0)
+    }
+}

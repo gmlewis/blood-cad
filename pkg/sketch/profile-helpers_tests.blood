@@ -258,6 +258,38 @@ test "offset_2d drops holes that collapse, and emptying the outer loop" {
     assert vanished.outer.segs.len() == 0
 }
 
+test "offset_2d miter joins hold on rectangles, arc joins on sharp spikes" {
+    let spike = Sketch2D.polygon([
+        geom.Vec2.new(0.0, 0.0), geom.Vec2.new(6.0, 0.0), geom.Vec2.new(3.0, 50.0),
+    ])
+    let mitered = spike.clone().offset_2d(1.0, 100.0, 8)
+    let rounded = spike.clone().offset_2d(1.0, 1.1, 8)
+    let a_miter = ph_loop_area(mitered.outer)
+    let a_round = ph_loop_area(rounded.outer)
+    assert a_miter > 0.0
+    assert a_round > 0.0
+    assert a_round < a_miter + 1.0
+    assert rounded.outer.polyline(4).len() > mitered.outer.polyline(4).len()
+    let rect_grown = Sketch2D.rect(20.0, 10.0).offset_2d(1.0, 100.0, 8)
+    assert std.f64.abs(ph_loop_area(rect_grown.outer) - 22.0 * 12.0) < 1.0e-6
+}
+
+test "offset_2d on truss pockets shrinks each pocket" {
+    let panel = Sketch2D.rect(120.0, 40.0).with_holes(truss_cutout(120.0, 40.0, 2))
+    let offset = panel.clone().offset_2d(1.5, 4.0, 8)
+    let total_hole_area = 0.0
+    for i in 0..panel.holes.len() {
+        total_hole_area += std.f64.abs(ph_loop_area(panel.holes[i]))
+    }
+    let offset_hole_area = 0.0
+    for i in 0..offset.holes.len() {
+        offset_hole_area += std.f64.abs(ph_loop_area(offset.holes[i]))
+    }
+    assert offset_hole_area < total_hole_area
+    assert offset_hole_area > 0.0
+    assert ph_loop_area(offset.outer) > ph_loop_area(panel.outer)
+}
+
 test "point pattern converts to clockwise arc holes" {
     let pattern = PointPattern2D.ring(4, 20.0, 0.0, 0.0, 0.0)
     let holes = pattern.to_arc_holes(5.0)

@@ -1,0 +1,36 @@
+namespace bracket
+
+fn br_near(a: f64, b: f64) -> bool {
+    std.f64.abs(a - b) < 1.0e-6
+}
+
+test "bracket design has plate and pin with expected geometry and colors" {
+    provide { kernel.Solidcore } {
+        let d = design()
+        assert d.name == "bracket"
+        assert d.description == "Rounded mounting bracket with boss"
+        assert d.nodes.len() == 2
+        assert d.nodes[0].name == "plate"
+        assert d.nodes[1].name == "pin"
+        assert br_near(d.nodes[0].color.r, 0.2)
+        assert br_near(d.nodes[0].color.g, 0.6)
+        assert br_near(d.nodes[0].color.b, 1.0)
+        assert br_near(d.nodes[1].color.r, 0.5)
+        let (x0, x1, y0, y1, z0, z1) = d.bounding_box()?
+        assert br_near(x0, -40.0)
+        assert br_near(x1, 40.0)
+        assert br_near(y0, -25.0)
+        assert br_near(y1, 25.0)
+        assert br_near(z0, -3.0)
+        assert br_near(z1, 15.0)
+        assert d.total_volume_mm3()? > 1000.0
+        let (px0, px1, py0, py1, pz0, pz1) = d.nodes[1].bounding_box()?
+        assert br_near(px0, 16.0)
+        assert br_near(px1, 24.0)
+        assert br_near(py0, 8.0)
+        assert br_near(py1, 16.0)
+        assert br_near(pz0, 1.0)
+        assert br_near(pz1, 11.0)
+        assert d.diagnostics().len() == 0
+    }
+}

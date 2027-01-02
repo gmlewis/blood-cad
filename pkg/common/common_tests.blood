@@ -1,0 +1,253 @@
+namespace common
+
+fn cm_near(a: f64, b: f64) -> bool {
+    std.f64.abs(a - b) < 1.0e-9
+}
+
+fn cm_near_v(v: geom.Vec3, x: f64, y: f64, z: f64) -> bool {
+    cm_near(v.x, x) && cm_near(v.y, y) && cm_near(v.z, z)
+}
+
+test "MateKind and MateGender string names and gender requirements" {
+    assert MateKind.to_string(MateKind.PlaneFace) == "plane-face"
+    assert MateKind.to_string(MateKind.CylindricalBore) == "cylindrical-bore"
+    assert MateKind.to_string(MateKind.CylindricalShaft) == "cylindrical-shaft"
+    assert MateKind.to_string(MateKind.Threaded) == "threaded"
+    assert MateKind.to_string(MateKind.ProfileSlot) == "profile-slot"
+    assert MateKind.to_string(MateKind.Datum) == "datum"
+    assert MateKind.requires_gender(MateKind.CylindricalBore)
+    assert MateKind.requires_gender(MateKind.CylindricalShaft)
+    assert MateKind.requires_gender(MateKind.Threaded)
+    assert !MateKind.requires_gender(MateKind.PlaneFace)
+    assert !MateKind.requires_gender(MateKind.ProfileSlot)
+    assert !MateKind.requires_gender(MateKind.Datum)
+    assert MateGender.to_string(MateGender.Neutral) == "neutral"
+    assert MateGender.to_string(MateGender.Male) == "male"
+    assert MateGender.to_string(MateGender.Female) == "female"
+}
+
+test "MateError messages format the connector name and reason" {
+    let unknown = MateError.UnknownConnector { name: "mount" }
+    assert unknown.message() == "unknown mate connector: mount"
+    assert unknown.to_string() == "unknown mate connector: mount"
+    let dup = MateError.DuplicateConnector { name: "mount" }
+    assert dup.message() == "duplicate mate connector: mount"
+    let invalid = MateError.InvalidConnector { reason: "zero axis" }
+    assert invalid.message() == "invalid mate connector: zero axis"
+}
+
+test "normalize_dir returns unit vectors and zero for degenerate input" {
+    let unit = normalize_dir(geom.Vec3 { x: 0.0, y: 3.0, z: 4.0 })
+    assert cm_near_v(unit, 0.0, 0.6, 0.8)
+    assert cm_near(unit.length(), 1.0)
+    assert cm_near_v(normalize_dir(geom.Vec3.zero()), 0.0, 0.0, 0.0)
+    assert cm_near_v(normalize_dir(geom.Vec3 { x: 1.0e-15, y: 0.0, z: 0.0 }), 0.0, 0.0, 0.0)
+}
+
+test "MateConnector.new defaults and fluent builders set every field" {
+    let m = MateConnector.new("mount")
+    assert m.name == "mount"
+    assert cm_near_v(m.axis, 0.0, 0.0, 1.0)
+    assert m.kind == MateKind.Datum
+    assert m.gender == MateGender.Neutral
+    assert m.diameter_mm == 0.0
+    assert m.depth_mm == 0.0
+    assert m.description == ""
+    let built = m
+        .at(1.0, 2.0, 3.0)
+        .with_axis(geom.Vec3.unit_x())
+        .with_kind(MateKind.CylindricalBore)
+        .with_gender(MateGender.Female)
+        .with_diameter(6.0)
+        .with_depth(8.0)
+        .with_fit(sketch.Fit.Press)
+        .with_description("bearing seat")
+        .with_hole_pattern(sketch.HolePattern.single_bore(6.0))
+    assert cm_near_v(built.origin(), 1.0, 2.0, 3.0)
+    assert cm_near_v(built.axis, 1.0, 0.0, 0.0)
+    assert cm_near_v(built.direction(), 1.0, 0.0, 0.0)
+    assert built.kind == MateKind.CylindricalBore
+    assert built.gender == MateGender.Female
+    assert built.diameter_mm == 6.0
+    assert built.depth_mm == 8.0
+    let fit_ok = match built.fit {
+        sketch.Fit.Press => true
+        _ => false
+    }
+    assert fit_ok
+    assert built.description == "bearing seat"
+    let pattern_ok = match built.hole_pattern {
+        sketch.HolePattern.SingleBore { diam_mm } => cm_near(diam_mm, 6.0)
+        _ => false
+    }
+    assert pattern_ok
+    assert built.validate().is_ok()
+}
+
+test "MateConnector.from_mm_deg places the frame and normalizes the axis" {
+    let m = MateConnector.from_mm_deg(
+        "m", 10.0, -2.5, 3.0, 0.0, 0.0, 90.0, geom.Vec3 { x: 0.0, y: 0.0, z: 5.0 })
+    assert cm_near_v(m.origin(), 10.0, -2.5, 3.0)
+    assert cm_near_v(m.axis, 0.0, 0.0, 1.0)
+    let dir = m.direction()
+    assert cm_near_v(dir, 0.0, 0.0, 1.0)
+    let x_axis = m.placement.rot.mul_vec(geom.Vec3.unit_x())
+    assert cm_near_v(x_axis, 0.0, 1.0, 0.0)
+    assert m.kind == MateKind.Datum
+    assert m.gender == MateGender.Neutral
+}
+
+test "MateConnector millimeter and meter round-trips" {
+    let mm = MateConnector.from_mm_deg(
+        "a", 10.0, -2.5, 3.0, 10.0, -20.0, 30.0, geom.Vec3.unit_y())
+        .with_kind(MateKind.CylindricalBore)
+        .with_gender(MateGender.Female)
+        .with_diameter(6.0)
+        .with_depth(8.0)
+    let (xyz_m, rpy_rad) = mm.to_m_rad()
+    assert cm_near_v(xyz_m, 0.01, -0.0025, 0.003)
+    assert cm_near(rpy_rad.x, geom.deg_to_rad(10.0))
+    assert cm_near(rpy_rad.y, geom.deg_to_rad(-20.0))
+    assert cm_near(rpy_rad.z, geom.deg_to_rad(30.0))
+    let back = MateConnector.from_m_rad("a", xyz_m, rpy_rad, geom.Vec3.unit_y())
+        .with_kind(MateKind.CylindricalBore)
+        .with_gender(MateGender.Female)
+        .with_diameter(6.0)
+        .with_depth(8.0)
+    assert cm_near_v(back.origin(), 10.0, -2.5, 3.0)
+    assert cm_near_v(back.axis, 0.0, 1.0, 0.0)
+    let euler_back = back.placement.rot.to_euler_deg()
+    assert cm_near(euler_back.x, 10.0)
+    assert cm_near(euler_back.y, -20.0)
+    assert cm_near(euler_back.z, 30.0)
+}
+
+test "MateConnector.validate rejects structural defects" {
+    let huge: f64 = 1.0e300 * 1.0e300
+    let empty = MateConnector.new("")
+    assert empty.validate().is_err()
+    let whitespace = MateConnector.new("bad name")
+    assert whitespace.validate().is_err()
+    let zero_axis = MateConnector.new("c").with_axis(geom.Vec3.zero())
+    assert zero_axis.validate().is_err()
+    let non_unit = MateConnector.new("c").with_axis(geom.Vec3 { x: 0.0, y: 0.0, z: 2.0 })
+    assert non_unit.validate().is_err()
+    let bad_frame = MateConnector.new("c").with_placement(geom.Transform {
+        rot: geom.Mat3.identity()
+        trans: geom.Vec3 { x: huge, y: 0.0, z: 0.0 }
+    })
+    assert bad_frame.validate().is_err()
+    let bad_axis = MateConnector.new("c").with_axis(geom.Vec3 { x: huge, y: 0.0, z: 1.0 })
+    assert bad_axis.validate().is_err()
+    let negative_diameter = MateConnector.new("c").with_diameter(-1.0)
+    assert negative_diameter.validate().is_err()
+    let negative_depth = MateConnector.new("c").with_depth(-1.0)
+    assert negative_depth.validate().is_err()
+    let bad_pattern = MateConnector.new("c")
+        .with_hole_pattern(sketch.HolePattern.bolt_circle(4, -1.0, 4.4, 12.7, 0.0))
+    assert bad_pattern.validate().is_err()
+    let good_pattern = MateConnector.new("c")
+        .with_hole_pattern(sketch.HolePattern.bolt_circle(4, 40.0, 4.4, 12.7, 0.0))
+    assert good_pattern.validate().is_ok()
+}
+
+test "MateConnector.validate enforces kind and gender coherence" {
+    let bore_male = MateConnector.new("bore")
+        .with_kind(MateKind.CylindricalBore).with_gender(MateGender.Male).with_diameter(5.0)
+    assert bore_male.validate().is_err()
+    let shaft_female = MateConnector.new("shaft")
+        .with_kind(MateKind.CylindricalShaft).with_gender(MateGender.Female).with_diameter(5.0)
+    assert shaft_female.validate().is_err()
+    let bore_female = MateConnector.new("bore")
+        .with_kind(MateKind.CylindricalBore).with_gender(MateGender.Female).with_diameter(5.0)
+    assert bore_female.validate().is_ok()
+    let shaft_male = MateConnector.new("shaft")
+        .with_kind(MateKind.CylindricalShaft).with_gender(MateGender.Male).with_diameter(5.0)
+    assert shaft_male.validate().is_ok()
+    let plane_male = MateConnector.new("face")
+        .with_kind(MateKind.PlaneFace).with_gender(MateGender.Male)
+    assert plane_male.validate().is_err()
+    let plane_female = MateConnector.new("face")
+        .with_kind(MateKind.PlaneFace).with_gender(MateGender.Female)
+    assert plane_female.validate().is_err()
+    let slot_male = MateConnector.new("slot")
+        .with_kind(MateKind.ProfileSlot).with_gender(MateGender.Male)
+    assert slot_male.validate().is_err()
+    let datum_female = MateConnector.new("datum").with_gender(MateGender.Female)
+    assert datum_female.validate().is_err()
+    let threaded_male = MateConnector.new("thr")
+        .with_kind(MateKind.Threaded).with_gender(MateGender.Male).with_diameter(5.0)
+    assert threaded_male.validate().is_ok()
+}
+
+test "snap_mates composes offset twist and the inverse child frame" {
+    let parent = MateConnector.new("p")
+    let child = MateConnector.new("c")
+    let placed = snap_mates(parent, child, 2.0, 90.0, false)
+    assert cm_near_v(placed.trans, 0.0, 0.0, 2.0)
+    let x_point = placed.apply_point(geom.Vec3.unit_x())
+    assert cm_near_v(x_point, 0.0, 1.0, 2.0)
+    let child_at_z = MateConnector.from_mm_deg(
+        "c", 0.0, 2.0, 100.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+    let inverted = snap_mates(parent, child_at_z, 0.0, 0.0, false)
+    assert cm_near_v(inverted.trans, 0.0, -2.0, -100.0)
+    let origin_point = inverted.apply_point(geom.Vec3.zero())
+    assert cm_near_v(origin_point, 0.0, -2.0, -100.0)
+}
+
+test "interface_anti_parallel classifies shaft bore and plane pairs" {
+    assert interface_anti_parallel(MateKind.CylindricalShaft, MateKind.CylindricalBore)
+    assert interface_anti_parallel(MateKind.CylindricalBore, MateKind.CylindricalShaft)
+    assert interface_anti_parallel(MateKind.PlaneFace, MateKind.PlaneFace)
+    assert !interface_anti_parallel(MateKind.Datum, MateKind.Datum)
+    assert !interface_anti_parallel(MateKind.CylindricalBore, MateKind.CylindricalBore)
+    assert !interface_anti_parallel(MateKind.Threaded, MateKind.Threaded)
+}
+
+test "snap_mates_axis follows shaft-into-bore and plane-face conventions" {
+    let bore = MateConnector.new("bore")
+        .with_kind(MateKind.CylindricalBore).with_gender(MateGender.Female)
+    let shaft = MateConnector.new("shaft")
+        .with_kind(MateKind.CylindricalShaft).with_gender(MateGender.Male)
+    let (placement, axis) = snap_mates_axis(bore, shaft, 0.0, 0.0, false)
+    assert cm_near_v(placement.trans, 0.0, 0.0, 0.0)
+    assert cm_near_v(axis, 0.0, 0.0, -1.0)
+    let (_, flipped) = snap_mates_axis(bore, shaft, 0.0, 0.0, true)
+    assert cm_near_v(flipped, 0.0, 0.0, -1.0)
+    let top = MateConnector.from_mm_deg(
+        "top", 0.0, 0.0, 30.0, 0.0, 0.0, 0.0, geom.Vec3.unit_z())
+        .with_kind(MateKind.PlaneFace)
+    let bottom = MateConnector.new("bottom").with_axis(geom.Vec3.unit_z().neg())
+        .with_kind(MateKind.PlaneFace)
+    let (face_placement, face_axis) = snap_mates_axis(top, bottom, 0.0, 0.0, false)
+    assert cm_near(face_placement.trans.z, 30.0)
+    assert cm_near_v(face_axis, 0.0, 0.0, 1.0)
+    let (offset_placement, offset_axis) = snap_mates_axis(
+        MateConnector.new("p"), MateConnector.new("c"), 100.0, 0.0, false)
+    assert cm_near(offset_placement.trans.z, 100.0)
+    assert cm_near_v(offset_axis, 0.0, 0.0, 1.0)
+}
+
+test "MateConnector.transformed composes a component move onto the mate" {
+    let m = MateConnector.new("m").with_axis(geom.Vec3.unit_x())
+    let shift = geom.Transform.from_euler_deg(0.0, 0.0, 90.0).with_translation(5.0, 0.0, 0.0)
+    let moved = m.transformed(shift)
+    assert cm_near_v(moved.origin(), 5.0, 0.0, 0.0)
+    assert cm_near_v(moved.direction(), 0.0, 1.0, 0.0)
+    assert moved.validate().is_ok()
+    let at = MateConnector.new("m").with_placement(
+        geom.Transform.from_euler_deg(0.0, 0.0, 90.0).with_translation(1.0, 2.0, 3.0))
+    let origin = at.origin()
+    assert cm_near_v(origin, 1.0, 2.0, 3.0)
+}
+
+test "MatePair stores the mate pair record" {
+    let pair = MatePair.new("hub", "shaft", 2.5, 45.0, true)
+    assert pair.parent == "hub"
+    assert pair.child == "shaft"
+    assert pair.offset_mm == 2.5
+    assert pair.twist_deg == 45.0
+    assert pair.flip_axis
+    let plain = MatePair.new("a", "b", 0.0, 0.0, false)
+    assert !plain.flip_axis
+}

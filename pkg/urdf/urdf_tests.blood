@@ -1469,6 +1469,31 @@ test "mjcf demo fixture export carries model structure" {
     assert xml.contains("<gyro name=\"imu_link_imu_gyro\" site=\"imu_link_imu\"/>")
 }
 
+test "mjcf is well formed and keeps the robot valid" {
+    // The sibling runs Python ElementTree, `scripts/validate-urdf` and (when installed) MuJoCo.
+    // The Blood equivalent parses the exported MJCF as XML, validates the URDF round-trip and
+    // reports no structural diagnostics; MuJoCo loading is an optional external check.
+    let robot = mjcf_demo_robot_fixture()
+    let xml = robot.to_mjcf_with_options(MjcfOptions.default().with_mesh_dir("../meshes"))
+    let root = parse_xml_node(xml)?
+    assert root.tag == "mujoco"
+    let model = ""
+    for a in root.attrs {
+        if a.0 == "model" {
+            model = a.1.clone()
+        }
+    }
+    assert model == "mjcf-demo"
+    let urdf_xml = robot.to_urdf_xml()
+    match parse_urdf_from_string_result(urdf_xml) {
+        ParseUrdfResult.Ok { robot: parsed } => {
+            assert parsed.diagnostics().len() == 0
+            assert parsed.to_urdf_xml().contains("<robot name=\"mjcf-demo\">")
+        }
+        ParseUrdfResult.Err { info } => { dbg(format_urdf_parse_error(info)); assert false }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // ROS 2 bundle
 

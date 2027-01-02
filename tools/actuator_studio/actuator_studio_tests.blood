@@ -1,0 +1,169 @@
+namespace actuator_studio
+
+test "norm_kind normalizes topology names and aliases" {
+    assert (norm_kind(" Planetary ") ?? "") == "planetary"
+    for alias in ["stepped", "stepped-planetary", "stepped_planetary"] {
+        assert (norm_kind(alias) ?? "") == "stepped"
+    }
+    assert (norm_kind("wolfrom") ?? "") == "wolfrom"
+    assert (norm_kind("cycloidal") ?? "") == "cycloidal"
+    assert (norm_kind("harmonic") ?? "") == "harmonic"
+    for alias in ["flat-harmonic", "flat_harmonic", "flat"] {
+        assert (norm_kind(alias) ?? "") == "flat-harmonic"
+    }
+    assert norm_kind("bogus").is_none()
+}
+
+test "parse_bool accepts truthy and falsy spellings and rejects others" {
+    for text in ["on", "true", "yes", "1", "enable", " TRUE "] {
+        match parse_bool(text) {
+            Option.Some(v) => assert v
+            Option.None => assert false
+        }
+    }
+    for text in ["off", "false", "no", "0", "disable", " FALSE "] {
+        match parse_bool(text) {
+            Option.Some(v) => assert !v
+            Option.None => assert false
+        }
+    }
+    assert parse_bool("maybe").is_none()
+    assert parse_bool("").is_none()
+}
+
+test "default_state selects a valid planetary actuator with default options" {
+    let st = default_state()
+    assert st.kind == "planetary"
+    assert st.stages == 1
+    assert st.output_hub
+    assert st.hub_thickness_mm == 10.0
+    assert st.free_length_mm == 0.0
+    assert st.heat_set_inserts
+    assert !st.moteus_shroud
+    assert st.motor_enclosure
+    assert st.flush
+    assert st.motor.name != ""
+    let spec = state_spec(st)
+    assert spec.kind() == "planetary"
+    assert spec.problems().is_empty()
+    let act = state_actuator(st)
+    assert act.stages == 1
+    assert act.output_hub
+    assert std.f64.abs(act.total_ratio() - spec.ratio()) < 1.0e-9
+    assert stem(st).starts_with("actuator-${st.motor.name}-planetary-z")
+    assert stem(st).ends_with("-s1")
+}
+
+test "state_actuator forwards every option and combines stage ratios" {
+    let st = default_state()
+    let two = State { stages: 2, output_hub: false, hub_thickness_mm: 7.5,
+        free_length_mm: 3.0, heat_set_inserts: false, moteus_shroud: true,
+        motor_enclosure: false, flush: false, ..st.clone() }
+    let act = state_actuator(two)
+    assert act.stages == 2
+    assert !act.output_hub
+    assert std.f64.abs(act.output_hub_thickness_mm - 7.5) < 1.0e-9
+    assert std.f64.abs(act.output_free_length_mm - 3.0) < 1.0e-9
+    assert !act.heat_set_inserts
+    assert act.moteus_shroud
+    assert !act.motor_enclosure
+    assert !act.tire_mount_flush
+    let r = state_spec(two).ratio()
+    assert std.f64.abs(act.total_ratio() - r * r) < 1.0e-9
+    assert stem(two).ends_with("-s2")
+}
+
+test "info_text reports motor topology ratio and validity" {
+    let st = default_state()
+    let info = info_text(st)
+    assert info.contains("motor: ${st.motor.name}")
+    assert info.contains("kind: Planetary (planetary), stages: 1")
+    assert info.contains("efficiency:")
+    assert info.contains("parameters: valid")
+    let stepped = State { kind: "stepped", ..default_state() }
+    assert info_text(stepped).contains("kind: Stepped (stepped)")
+}
+
+test "code_for_stage emits the constructor for every topology" {
+    let st = default_state()
+    assert code_for_stage(st).contains("components.StageSpec.Planetary(components.PlanetaryParams.new()")
+    let stepped = State { kind: "stepped", ..st.clone() }
+    assert code_for_stage(stepped).contains("components.StageSpec.Stepped(components.SteppedParams.new()")
+    let wolfrom = State { kind: "wolfrom", ..st.clone() }
+    assert code_for_stage(wolfrom).contains("components.StageSpec.Wolfrom(components.WolfromParams.new()")
+    let cycloidal = State { kind: "cycloidal", ..st.clone() }
+    assert code_for_stage(cycloidal).contains("components.StageSpec.Cycloidal(components.CycloidalParams.new()")
+    let harmonic = State { kind: "harmonic", ..st.clone() }
+    assert code_for_stage(harmonic).contains("components.StageSpec.Harmonic(components.HarmonicParams.new()")
+    let flat = State { kind: "flat-harmonic", ..st }
+    assert code_for_stage(flat).contains("components.StageSpec.FlatHarmonic(components.FlatHarmonicParams.new()")
+}
+
+test "generated_program and package_manifest keep namespace and entry in sync" {
+    let st = default_state()
+    let program = generated_program(st, "my_actuator")
+    assert program.contains("namespace my_actuator")
+    assert program.contains("pub fn main() -> u8 needs { std.sys.Host }")
+    assert program.contains("provide { kernel.Solidcore }")
+    assert program.contains("let motor = components.motor_preset(\"${st.motor.name}\")")
+    assert program.contains("let spec = components.ActuatorSpec.new(stage, motor)")
+    assert program.contains(".with_stages(1)")
+    assert program.contains(".with_output_hub(true)")
+    assert program.contains(".with_hub_thickness(10.0)")
+    assert program.contains(".with_heat_set_inserts(true)")
+    assert program.contains(".with_moteus_shroud(false)")
+    assert program.contains(".with_motor_enclosure(true)")
+    assert program.contains(".with_tire_mount_flush(true)")
+    assert program.contains("components.motorized_gearbox(\"${stem(st)}\", spec)")
+    assert program.contains("cadcli.run_component(comp,")
+    let manifest = package_manifest("my_actuator")
+    assert manifest.contains("name: \"my_actuator\"")
+    assert manifest.contains("entry: \"my_actuator.main\"")
+    assert manifest.contains("Dep { name: \"kernel\", allow_ffi: true }")
+}
+
+test "motors_text lists the built-in motor presets" {
+    let text = motors_text()
+    assert text.contains("Motor presets:")
+    assert text.contains("A12-8318-100KV")
+    for m in components.motor_presets() {
+        assert text.contains("${m.name}:")
+    }
+}
+
+test "apply_recommendation switches topology" {
+    let recs = components.recommend_default(10.0)
+    assert recs.len() > 0
+    let rec = recs[0].clone()
+    let st = apply_recommendation(default_state(), rec.clone())
+    assert state_spec(st).kind() == rec.spec.kind()
+    assert state_spec(st).display_name() == rec.spec.display_name()
+}
+
+test "sanitize_pkg_name normalizes paths" {
+    assert sanitize_pkg_name("/tmp/designs/my-actuator") == "my_actuator"
+    assert sanitize_pkg_name("  actuator ") == "actuator"
+    assert sanitize_pkg_name("/") == "design"
+}
+
+test "export_blood writes a package directory with manifest and program" {
+    provide { std.sys.Host } {
+        let st = default_state()
+        let dir = "/tmp/blood-cad-actuator-studio-test-pkg"
+        let err: Vec<str> = []
+        export_blood(st, dir, mut err)
+        assert err.len() == 0
+        let manifest = std.sys.Fs.read_text("${dir}/package.blood")?
+        assert manifest.contains("name: \"blood_cad_actuator_studio_test_pkg\"")
+        assert manifest.contains("entry: \"blood_cad_actuator_studio_test_pkg.main\"")
+        let program = std.sys.Fs.read_text("${dir}/main.blood")?
+        assert program.contains("namespace blood_cad_actuator_studio_test_pkg")
+        assert program.contains("components.motorized_gearbox(")
+        let single = "/tmp/blood-cad-actuator-studio-single.blood"
+        let err2: Vec<str> = []
+        export_blood(st, single, mut err2)
+        assert err2.len() == 0
+        let text = std.sys.Fs.read_text(single)?
+        assert text.contains("namespace blood_cad_actuator_studio_single")
+    }
+}

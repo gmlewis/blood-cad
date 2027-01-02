@@ -86,7 +86,10 @@ Key rules (see `blood-cad-debugging` when something lands at the origin):
   `.with_mimic(mimic)`, `.with_dynamics(d)`, `.with_reduction(r)` as needed.
 - Attach grandchildren to the child component *before* attaching that child to its parent.
 - `attach_exploded(..., spec, ExplodeSpec.along_mate(distance_mm, order))` controls exploded
-  views; `attach_internal` keeps a part out of the BOM.
+  views (`Component.to_exploded_design(scale, trace_lines, cap, joint_positions)` applies URDF
+  forward kinematics before offsets, and `cad.ExplodeStack`/`cad.ExplodeLayer` compute
+  collision-free coaxial layer offsets for any `brep.Design`); `attach_internal` keeps a part
+  out of the BOM.
 - `Component.to_design()` poses links at zero joint angles; `.to_design_posed(positions)` uses
   URDF forward kinematics (`Map<str, f64>` in radians/meters); `.compile().links[i].world` gives
   world transforms (mm/degrees).

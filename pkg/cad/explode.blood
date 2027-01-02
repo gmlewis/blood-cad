@@ -72,15 +72,20 @@ fn explode_add_trace(move d: brep.Design, from: geom.Vec3, to: geom.Vec3) -> bre
 
 fn explode_collect_traces(
     c: Component, comp_world: geom.Transform, parent_offset: geom.Vec3, scale: f64,
+    fk: Map<str, geom.Transform>,
     mut traces: Vec<(geom.Vec3, geom.Vec3)>,
 ) {
     for att in c.attachments.clone() {
         let parent_mate = mate_of(c, att.parent_mate)
         let child_mate = mate_of(att.child, att.child_mate)
         let t_child = snap_mates(parent_mate, child_mate, att.spec.offset_mm, att.spec.angle_deg, att.spec.flip_axis)
-        let child_world = geom.Transform {
+        let snap_world = geom.Transform {
             rot: comp_world.rot.mul(t_child.rot)
             trans: comp_world.apply_point(t_child.trans)
+        }
+        let child_world = match fk.lookup(att.child.name.clone()) {
+            Option.Some(t) => t
+            Option.None => snap_world
         }
         let d = explode_displacement(att, parent_mate, comp_world, scale)
         let child_offset = parent_offset.add(d)
@@ -89,7 +94,7 @@ fn explode_collect_traces(
             let to = child_world.trans.add(child_offset)
             traces.push((from, to))
         }
-        explode_collect_traces(att.child, child_world, child_offset, scale, mut traces)
+        explode_collect_traces(att.child, child_world, child_offset, scale, fk, mut traces)
     }
 }
 
@@ -111,6 +116,7 @@ pub fn design_node_name(link_name: str, body: BodyPart) -> str {
 
 fn explode_component_offsets(
     c: Component, comp_world: geom.Transform, parent_offset: geom.Vec3, scale: f64,
+    fk: Map<str, geom.Transform>,
     mut offsets: Map<str, (f64, f64, f64)>,
     mut merged_offsets: Map<str, (f64, f64, f64)>,
 ) {
@@ -119,9 +125,13 @@ fn explode_component_offsets(
         let parent_mate = mate_of(c, att.parent_mate)
         let child_mate = mate_of(att.child, att.child_mate)
         let t_child = snap_mates(parent_mate, child_mate, att.spec.offset_mm, att.spec.angle_deg, att.spec.flip_axis)
-        let child_world = geom.Transform {
+        let snap_world = geom.Transform {
             rot: comp_world.rot.mul(t_child.rot)
             trans: comp_world.apply_point(t_child.trans)
+        }
+        let child_world = match fk.lookup(att.child.name.clone()) {
+            Option.Some(t) => t
+            Option.None => snap_world
         }
         let d = explode_displacement(att, parent_mate, comp_world, scale)
         let child_offset = parent_offset.add(d)
@@ -133,18 +143,49 @@ fn explode_component_offsets(
             merged_offsets.insert(att.child.name.clone(),
                 (child_offset.x, child_offset.y, child_offset.z))
         }
-        explode_component_offsets(att.child, child_world, child_offset, scale, mut offsets, mut merged_offsets)
+        explode_component_offsets(att.child, child_world, child_offset, scale, fk,
+            mut offsets, mut merged_offsets)
     }
+}
+
+fn explode_urdf_to_geom(t: geom.Transform) -> geom.Transform {
+    geom.Transform {
+        rot: t.rot
+        trans: geom.Vec3 { x: t.trans.x * 1000.0, y: t.trans.y * 1000.0, z: t.trans.z * 1000.0 }
+    }
+}
+
+fn explode_fk_map(
+    model: CompiledModel, joint_positions: Map<str, f64>,
+) -> Map<str, geom.Transform> {
+    let fk_raw = model.to_robot().forward_kinematics(joint_positions)
+    let fk = Map.new<str, geom.Transform>()
+    let keys = fk_raw.keys_view()
+    for i in 0..keys.len() {
+        let k = keys[i].clone()
+        match fk_raw.lookup(k.clone()) {
+            Option.Some(t) => fk.insert(k, explode_urdf_to_geom(t))
+            Option.None => ()
+        }
+    }
+    fk
+}
+
+fn explode_offset_maps_with_fk(
+    c: Component, scale: f64, fk: Map<str, geom.Transform>,
+) -> (Map<str, (f64, f64, f64)>, Map<str, (f64, f64, f64)>) {
+    let offsets = Map.new<str, (f64, f64, f64)>()
+    let merged_offsets = Map.new<str, (f64, f64, f64)>()
+    let root_world = fk.lookup(c.name.clone()) ?? geom.Transform.identity()
+    explode_component_offsets(c, root_world, geom.Vec3.zero(), scale, fk,
+        mut offsets, mut merged_offsets)
+    (offsets, merged_offsets)
 }
 
 fn explode_offset_maps(
     c: Component, scale: f64,
 ) -> (Map<str, (f64, f64, f64)>, Map<str, (f64, f64, f64)>) {
-    let offsets = Map.new<str, (f64, f64, f64)>()
-    let merged_offsets = Map.new<str, (f64, f64, f64)>()
-    explode_component_offsets(c, geom.Transform.identity(), geom.Vec3.zero(), scale,
-        mut offsets, mut merged_offsets)
-    (offsets, merged_offsets)
+    explode_offset_maps_with_fk(c, scale, Map.new<str, geom.Transform>())
 }
 
 fn body_explode_offset(
@@ -166,22 +207,27 @@ fn body_explode_offset(
     best
 }
 
-/// Exploded, role-colored design with opt-in dashed coaxial trace guides.
+/// Exploded, role-colored design with opt-in dashed coaxial trace guides. `joint_positions`
+/// poses the assembled links through URDF forward kinematics before applying offsets
+/// (radians for revolute/continuous joints, meters for prismatic joints).
 pub fn Component.to_exploded_design_full(
     c: Component, scale: f64, trace_lines: bool, cap: Option<DetailLevel>,
+    joint_positions: Map<str, f64> = Map.new(),
 ) -> brep.Design {
     let model = c.compile_exploded(scale)
-    let (offsets, merged_offsets) = explode_offset_maps(c, scale)
+    let fk = explode_fk_map(model, joint_positions)
+    let (offsets, merged_offsets) = explode_offset_maps_with_fk(c, scale, fk)
     let nodes: Vec<brep.SceneNode> = []
     for link in model.links.clone() {
+        let link_world = fk.lookup(link.name.clone()) ?? link.world
         for b in link.bodies.clone() {
             if !body_passes_detail_cap(b, cap) {
                 continue
             }
             let off = body_explode_offset(link.component_name, b, offsets, merged_offsets)
             let world = geom.Transform {
-                rot: link.world.rot
-                trans: link.world.trans.add(geom.Vec3 { x: off.0, y: off.1, z: off.2 })
+                rot: link_world.rot
+                trans: link_world.trans.add(geom.Vec3 { x: off.0, y: off.1, z: off.2 })
             }
             let name = design_node_name(link.name, b)
             let old = b.body.placement
@@ -200,7 +246,8 @@ pub fn Component.to_exploded_design_full(
         return design
     }
     let traces: Vec<(geom.Vec3, geom.Vec3)> = []
-    explode_collect_traces(c, geom.Transform.identity(), geom.Vec3.zero(), scale, mut traces)
+    let root_world = fk.lookup(c.name.clone()) ?? geom.Transform.identity()
+    explode_collect_traces(c, root_world, geom.Vec3.zero(), scale, fk, mut traces)
     let out = design
     for trace in traces {
         out = explode_add_trace(out, trace.0, trace.1)

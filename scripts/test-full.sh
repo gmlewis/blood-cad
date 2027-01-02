@@ -47,7 +47,7 @@ run_packages() {
     echo "== packages"
     blood check
     blood lint
-    blood test pkg/geom pkg/sketch pkg/step pkg/collision pkg/motion pkg/common pkg/step_common pkg/jsondoc pkg/mechanisms pkg/urdf pkg/brep pkg/cad pkg/components pkg/view pkg/cli templates/starter tools/step-stats tools/validate-step tools/schema-test
+    blood test pkg/geom pkg/sketch pkg/step pkg/collision pkg/motion pkg/common pkg/step_common pkg/jsondoc pkg/mechanisms pkg/urdf pkg/brep pkg/cad pkg/components pkg/view pkg/cli pkg/kernel templates/starter tools/step-stats tools/validate-step tools/schema-test tools/gearbox_studio tools/actuator_studio examples/bracket examples/flange examples/planetary examples/robot_arm examples/tree-repair
 }
 
 run_examples() {
@@ -73,6 +73,8 @@ run_examples() {
         unzip -t "$tmp/tree.3mf" > /dev/null
         unzip -p "$tmp/tree.3mf" 3D/3dmodel.model | grep -q "<metadata name=\"Title\">"
         unzip -p "$tmp/tree.3mf" Metadata/provenance.json | grep -q "mesh-provenance@1"
+        unzip -p "$tmp/tree.3mf" Metadata/provenance.json > "$tmp/tree-prov.json"
+        blood run tools/schema-test -- --validate schemas/mesh-provenance.schema.json "$tmp/tree-prov.json" > /dev/null
     fi
 }
 
@@ -219,11 +221,18 @@ run_cli_b() {
     test -f "$tmp/bundle/mjcf/flange.xml"
     test -f "$tmp/bundle/CMakeLists.txt"
     test -f "$tmp/bundle/meshes/flange.gltf"
+    # Generated artifacts validate against their JSON Schemas.
+    blood run flange.main -- --inspect-json > "$tmp/inspect.json" 2>/dev/null
+    blood run tools/schema-test -- --validate schemas/inspect.schema.json "$tmp/inspect.json" > /dev/null
+    blood run tools/schema-test -- --validate schemas/motions.schema.json "$tmp/motions.json" > /dev/null
+    blood run tools/schema-test -- --validate schemas/provenance.schema.json "$tmp/printable/provenance.json" > /dev/null
+    blood run tools/schema-test -- --validate schemas/provenance.schema.json "$tmp/pkg/provenance.json" > /dev/null
 }
 
 run_gearbox_a() {
     echo "== gearbox studio (a)"
     blood run gearbox_studio.main -- --info
+    blood run gearbox_studio.main -- --design-args "--info" --info | grep -q "ratio:"
     blood run gearbox_studio.main -- --goal 85
     for kind in planetary stepped wolfrom; do
         blood run gearbox_studio.main -- --kind "$kind" --export-step "$tmp/gb-$kind.step"

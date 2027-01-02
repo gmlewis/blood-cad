@@ -515,3 +515,65 @@ pub fn check_schema_paths(
     let stem = if file.len() > 12 { file[0..file.len() - 12].clone() } else { file.clone() }
     check_schema(stem, schema_read, example_read)
 }
+
+/// Validate an arbitrary generated document against a schema: type constraints, required keys,
+/// `schema` first-key ordering, and the schema tag constant.
+pub fn check_document_paths(
+    schema_path: str, document_path: str,
+) -> Vec<str> needs { std.sys.Fs } {
+    let errors: Vec<str> = []
+    let schema_text = match read_text_opt(schema_path) {
+        Option.Some(t) => t
+        Option.None => {
+            errors.push("${schema_path}: cannot read schema")
+            return errors
+        }
+    }
+    let doc_text = match read_text_opt(document_path) {
+        Option.Some(t) => t
+        Option.None => {
+            errors.push("${document_path}: cannot read document")
+            return errors
+        }
+    }
+    let schema = match parse_json(schema_text) {
+        .Ok(v) => v
+        .Err(e) => {
+            errors.push("${schema_path}: invalid schema JSON: ${e.message}")
+            return errors
+        }
+    }
+    let doc = match parse_json(doc_text) {
+        .Ok(v) => v
+        .Err(e) => {
+            errors.push("${document_path}: invalid document JSON: ${e.message}")
+            return errors
+        }
+    }
+    let problems = validate_value(doc, schema, document_path)
+    for i in 0..problems.len() {
+        errors.push(problems[i].clone())
+    }
+    let keys = obj_keys(doc)
+    if keys.len() == 0 || keys[0] != "schema" {
+        errors.push("${document_path}: first key must be 'schema'")
+    }
+    match obj_get(schema, "properties") {
+        Option.Some(props) => match obj_get(props, "schema") {
+            Option.Some(prop) => match obj_get(prop, "const") {
+                Option.Some(expected) => match obj_get(doc, "schema") {
+                    Option.Some(actual) => if !json_equal(actual, expected) {
+                        errors.push(
+                            "${document_path}: schema tag does not match the schema constant",
+                        )
+                    }
+                    Option.None => ()
+                }
+                Option.None => ()
+            }
+            Option.None => ()
+        }
+        Option.None => ()
+    }
+    errors
+}
