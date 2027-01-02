@@ -1,0 +1,301 @@
+namespace components
+
+/// Parametric 90-degree right-angle worm gear drive: an involute worm wheel on +Z and an
+/// orthogonal helical worm shaft along +X with a bored core and one true-helix swept thread
+/// per start.
+@derive(Copy, Show)
+pub struct WormGearParams {
+    /// Axial module `m` in mm.
+    pub module_mm: f64
+    /// Number of worm thread starts (1..=6; one is typically self-locking).
+    pub worm_starts: u64
+    /// Number of teeth on the worm wheel (>= 12).
+    pub wheel_teeth: u64
+    /// Worm pitch radius `r1` in mm.
+    pub worm_pitch_radius_mm: f64
+    /// Axial length of the threaded worm shaft in mm.
+    pub worm_length_mm: f64
+    /// Axial face width of the worm wheel in mm.
+    pub wheel_width_mm: f64
+    /// Pressure angle in degrees.
+    pub pressure_angle_deg: f64
+    /// Sliding friction coefficient `mu`.
+    pub friction_coeff: f64
+    /// Input bore radius of the worm shaft in mm.
+    pub worm_bore_radius_mm: f64
+    /// Output bore radius of the worm wheel in mm.
+    pub wheel_bore_radius_mm: f64
+    /// Radial backlash / clearance in mm.
+    pub tolerance_mm: f64
+}
+
+/// Build and validate worm gear parameters.
+pub fn WormGearParams.new(
+    module_mm: f64 = 2.0,
+    worm_starts: u64 = 1,
+    wheel_teeth: u64 = 30,
+    worm_pitch_radius_mm: f64 = 10.0,
+    worm_length_mm: f64 = 36.0,
+    wheel_width_mm: f64 = 14.0,
+    pressure_angle_deg: f64 = 20.0,
+    friction_coeff: f64 = 0.15,
+    worm_bore_radius_mm: f64 = 4.0,
+    wheel_bore_radius_mm: f64 = 6.35,
+    tolerance_mm: f64 = common.DEFAULT_GEAR_TOLERANCE_MM,
+) -> Result<WormGearParams, common.SpecError> {
+    if module_mm <= 0.0 {
+        return Result.Err { error: common.SpecError.InvalidParameter("module_mm must be positive") }
+    }
+    if worm_starts < 1 || worm_starts > 6 {
+        return Result.Err { error: common.SpecError.InvalidParameter("worm_starts must be in [1, 6]") }
+    }
+    if wheel_teeth < 12 {
+        return Result.Err { error: common.SpecError.InvalidParameter("wheel_teeth must be >= 12") }
+    }
+    if worm_pitch_radius_mm <= 1.25 * module_mm + 1.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("worm_pitch_radius_mm too small for module")
+        }
+    }
+    if worm_length_mm <= 0.0 || wheel_width_mm <= 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("worm_length_mm and wheel_width_mm must be > 0")
+        }
+    }
+    if friction_coeff < 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("friction_coeff must be >= 0")
+        }
+    }
+    let worm_root = worm_pitch_radius_mm - 1.25 * module_mm
+    if worm_bore_radius_mm <= 0.0 || worm_bore_radius_mm >= worm_root - 1.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("worm_bore_radius_mm does not fit worm root")
+        }
+    }
+    let wheel_root = module_mm * (wheel_teeth.to_f64() / 2.0 - 1.25)
+    if wheel_bore_radius_mm <= 0.0 || wheel_bore_radius_mm >= wheel_root - 1.5 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("wheel_bore_radius_mm does not fit wheel root")
+        }
+    }
+    Result.Ok {
+        value: WormGearParams {
+            module_mm
+            worm_starts
+            wheel_teeth
+            worm_pitch_radius_mm
+            worm_length_mm
+            wheel_width_mm
+            pressure_angle_deg
+            friction_coeff
+            worm_bore_radius_mm
+            wheel_bore_radius_mm
+            tolerance_mm
+        }
+    }
+}
+
+/// Derived geometry, kinematics, and self-locking analysis for a worm drive.
+@derive(Copy, Show)
+pub struct WormGearLayout {
+    pub params: WormGearParams
+    /// Reduction ratio `wheel_teeth / worm_starts`.
+    pub reduction_ratio: f64
+    /// Worm wheel pitch radius `r2 = m * z2 / 2`.
+    pub wheel_pitch_radius_mm: f64
+    /// Crossed-axis center distance `a = r1 + r2`.
+    pub center_distance_mm: f64
+    /// Axial pitch `p_x = pi * m`.
+    pub axial_pitch_mm: f64
+    /// Lead `L = pi * m * z1`.
+    pub lead_mm: f64
+    /// Lead angle `gamma` in degrees.
+    pub lead_angle_deg: f64
+    /// `true` when `tan(gamma) < friction_coeff`.
+    pub is_self_locking: bool
+    /// Forward driving efficiency `tan(gamma) / tan(gamma + atan(mu))`.
+    pub efficiency: f64
+}
+
+/// Compute the derived layout and self-locking physics of a worm gear drive.
+pub fn worm_gear_layout(params: WormGearParams) -> WormGearLayout {
+    let reduction_ratio = params.wheel_teeth.to_f64() / params.worm_starts.to_f64()
+    let wheel_pitch_radius_mm = params.module_mm * params.wheel_teeth.to_f64() / 2.0
+    let center_distance_mm = params.worm_pitch_radius_mm + wheel_pitch_radius_mm
+    let axial_pitch_mm = std.f64.PI * params.module_mm
+    let lead_mm = axial_pitch_mm * params.worm_starts.to_f64()
+    let tan_gamma = lead_mm / (2.0 * std.f64.PI * params.worm_pitch_radius_mm)
+    let gamma = std.f64.atan(tan_gamma)
+    let lead_angle_deg = geom.rad_to_deg(gamma)
+    let is_self_locking = tan_gamma < params.friction_coeff
+    let rho = std.f64.atan(params.friction_coeff)
+    let efficiency = tan_gamma / std.f64.tan(gamma + rho)
+    WormGearLayout {
+        params
+        reduction_ratio
+        wheel_pitch_radius_mm
+        center_distance_mm
+        axial_pitch_mm
+        lead_mm
+        lead_angle_deg
+        is_self_locking
+        efficiency
+    }
+}
+
+fn worm_connector(
+    name: str, placement: geom.Transform, axis: geom.Vec3, kind: common.MateKind,
+    gender: common.MateGender, diameter_mm: f64, depth_mm: f64, description: str,
+) -> common.MateConnector {
+    common.MateConnector.new(name.clone())
+        .with_placement(placement)
+        .with_axis(axis)
+        .with_kind(kind)
+        .with_gender(gender)
+        .with_diameter(diameter_mm)
+        .with_depth(depth_mm)
+        .with_description(description.clone())
+}
+
+/// Build a parametric 90-degree right-angle worm gear drive as a `step_common.Component`.
+pub fn worm_gear_drive(
+    params: WormGearParams, y_up: bool = false,
+) -> Result<step_common.Component, common.SpecError> {
+    let layout = worm_gear_layout(params)
+    let name = "worm-m${geom.fmt_num(params.module_mm)}-z${params.worm_starts}-${params.wheel_teeth}"
+    let features = step_common.FeatureRecord.new(
+        ["worm-wheel-involute", "worm-shaft-core", "worm-helical-thread"],
+        [
+            step_common.Approximation.new(
+                "worm-thread-helix",
+                step_common.ApproximationKind.SweptSpline,
+                1.0e-3,
+                "cubic B-spline ruled sweep, 36 spans per turn",
+            ),
+        ],
+        Vec.new(),
+    )
+    let comp = step_common.Component.new(
+        name,
+        step_common.Metadata.new(
+            "Worm drive ${geom.fmt_num(layout.reduction_ratio)}:1 (m=${geom.fmt_num(params.module_mm)}, z1=${params.worm_starts}, z2=${params.wheel_teeth})",
+            "",
+            "worm gear drive",
+            "m${geom.fmt_num(params.module_mm)}-z${params.worm_starts}-${params.wheel_teeth}",
+            Option.Some(params.wheel_width_mm),
+            Option.None,
+            "Parametric 90-deg right-angle worm gear drive.",
+        ),
+        "90-degree right-angle worm gear drive with an orthogonal helical input worm shaft and output worm wheel.",
+        Option.Some(features),
+    )
+    // 1. Worm wheel along +Z, rotated so a tooth valley sits centered at -Y.
+    let wheel_outline = external_involute_outline(
+        params.module_mm, params.wheel_teeth, params.pressure_angle_deg,
+        params.tolerance_mm, 12, 8,
+    )
+    let wheel_shape = brep.ExtrudedArcProfile.new(
+        arc_outline_runs(wheel_outline),
+        params.wheel_width_mm,
+        Option.None,
+        [arc_circle_segments(2.0 * params.wheel_bore_radius_mm)],
+    ).as_shape()
+    let z2_d = params.wheel_teeth.to_f64()
+    let valley_k = std.f64.round(0.75 * z2_d - 0.5)
+    let wheel_rz_deg = 270.0 - (valley_k + 0.5) * 360.0 / z2_d
+    let comp = comp.add_layer(
+        wheel_shape, "wheel", geom.Rgb.blue(),
+        placement_at(0.0, 0.0, 0.0, 0.0, 0.0, wheel_rz_deg),
+    )
+    // 2. Worm shaft along +X at y = -center_distance_mm, z = wheel_width / 2:
+    //    a bored cylindrical core plus one true-helix swept thread per start.
+    let clearance = std.f64.max(params.tolerance_mm, 0.1 * params.module_mm)
+    let worm_root_r = params.worm_pitch_radius_mm - 1.25 * params.module_mm - clearance
+    let worm_tip_r = params.worm_pitch_radius_mm + params.module_mm - clearance
+    let alpha_rad = geom.deg_to_rad(params.pressure_angle_deg)
+    let tan_a = std.f64.tan(alpha_rad)
+    let s_pitch = 0.5 * layout.axial_pitch_mm - 2.0 * clearance
+    let half_tip = std.f64.max(s_pitch / 2.0 - params.module_mm * tan_a, 0.15 * params.module_mm)
+    let half_root = std.f64.min(
+        s_pitch / 2.0 + (params.worm_pitch_radius_mm - worm_root_r) * tan_a,
+        0.49 * layout.axial_pitch_mm,
+    )
+    let worm_x0 = -params.worm_length_mm / 2.0
+    let worm_y = -layout.center_distance_mm
+    let worm_z = params.wheel_width_mm / 2.0
+    let worm_placement = placement_at(worm_x0, worm_y, worm_z, 0.0, 90.0, 0.0)
+    let worm_core_shape = brep.RevolvedProfile.polyline(
+        [
+            geom.Vec2 { x: params.worm_bore_radius_mm, y: 0.0 }
+            geom.Vec2 { x: worm_root_r, y: 0.0 }
+            geom.Vec2 { x: worm_root_r, y: params.worm_length_mm }
+            geom.Vec2 { x: params.worm_bore_radius_mm, y: params.worm_length_mm }
+        ],
+        true,
+    ).as_shape()
+    let comp = comp.add_layer(worm_core_shape, "worm-core", geom.Rgb.orange(), worm_placement)
+    let thread_overlap = 0.25 * params.module_mm
+    let thread_inner_r = std.f64.min(
+        std.f64.max(worm_root_r - thread_overlap, params.worm_bore_radius_mm + 0.25),
+        worm_root_r,
+    )
+    let path_r = params.worm_pitch_radius_mm
+    let thread_profile = brep.SweepProfile.new(
+        [
+            geom.Vec3 { x: thread_inner_r - path_r, y: 0.0, z: half_root }
+            geom.Vec3 { x: thread_inner_r - path_r, y: 0.0, z: -half_root }
+            geom.Vec3 { x: worm_tip_r - path_r, y: 0.0, z: -half_tip }
+            geom.Vec3 { x: worm_tip_r - path_r, y: 0.0, z: half_tip }
+        ],
+    )
+    let thread_margin = half_root + 0.25 * params.module_mm
+    let thread_span = params.worm_length_mm - 2.0 * thread_margin
+    let thread_turns = if layout.lead_mm > 0.0 && thread_span > 0.0 {
+        thread_span / layout.lead_mm
+    } else {
+        0.0
+    }
+    let comp = if thread_turns > 0.05 {
+        let out = comp
+        for start in 0..params.worm_starts {
+            let start_angle_deg = 360.0 * start.to_f64() / params.worm_starts.to_f64()
+            let helix = brep.helix_path(
+                geom.Vec3 { x: 0.0, y: 0.0, z: thread_margin },
+                geom.Vec3 { x: path_r, y: path_r, z: layout.lead_mm },
+                thread_turns,
+                36,
+                start_angle_deg,
+                true,
+            )
+            let path = brep.SweepPath.from_helix(helix)
+            let thread_shape = brep.SweptProfile.new(
+                path, thread_profile, true, true, false, Vec.new(), false, false, true,
+            ).as_shape()
+            let layer_name = "worm-thread-${start}"
+            out = out.add_layer(thread_shape, layer_name, geom.Rgb.orange(), worm_placement)
+        }
+        out
+    } else {
+        comp
+    }
+    let comp = comp
+        .with_connector_unchecked(worm_connector(
+            "worm-input", placement_translation(worm_x0, worm_y, worm_z), geom.Vec3.unit_x(),
+            common.MateKind.CylindricalBore, common.MateGender.Female,
+            2.0 * params.worm_bore_radius_mm, params.worm_length_mm,
+            "orthogonal worm input shaft bore (+X axis)",
+        ))
+        .with_connector_unchecked(worm_connector(
+            "wheel-output", placement_identity(), geom.Vec3.unit_z(),
+            common.MateKind.CylindricalBore, common.MateGender.Female,
+            2.0 * params.wheel_bore_radius_mm, params.wheel_width_mm,
+            "worm wheel output bore (+Z axis)",
+        ))
+    let comp = if y_up {
+        comp.rotate_x(-90.0)
+    } else {
+        comp
+    }
+    Result.Ok { value: comp }
+}

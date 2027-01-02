@@ -1,0 +1,65 @@
+namespace components
+
+test "worm gear layout computes ratio, lead angle, and self-locking threshold" {
+    assert WormGearParams.new(2.0, 0).is_err()
+    assert WormGearParams.new(2.0, 1, 6).is_err()
+    // Single-start m=2, r1=10 => tan(gamma) = 2/(20) = 0.10 < mu=0.15 => self-locking.
+    let lock_p = match WormGearParams.new(2.0, 1, 30, 10.0, 36.0, 14.0, 20.0, 0.15) {
+        Result.Ok(p) => p
+        Result.Err(_) => {
+            assert false
+            return
+        }
+    }
+    let lock_l = worm_gear_layout(lock_p)
+    assert std.f64.abs(lock_l.reduction_ratio - 30.0) < 1.0e-12
+    assert std.f64.abs(lock_l.center_distance_mm - 40.0) < 1.0e-12
+    assert lock_l.is_self_locking
+    assert lock_l.efficiency > 0.3 && lock_l.efficiency < 0.5
+    // 4-start worm: tan(gamma) = 0.40 > mu=0.15 => not self-locking (backdrivable).
+    let fast_p = match WormGearParams.new(2.0, 4) {
+        Result.Ok(p) => p
+        Result.Err(_) => {
+            assert false
+            return
+        }
+    }
+    let fast_l = worm_gear_layout(fast_p)
+    assert !fast_l.is_self_locking
+    assert fast_l.efficiency > 0.65
+}
+
+test "worm_gear_drive compiles to valid STEP with orthogonal connectors" {
+    provide { kernel.Solidcore } {
+        let params = match WormGearParams.new() {
+            Result.Ok(p) => p
+            Result.Err(_) => {
+                assert false
+                return
+            }
+        }
+        let comp = match worm_gear_drive(params) {
+            Result.Ok(c) => c
+            Result.Err(_) => {
+                assert false
+                return
+            }
+        }
+        let names: Vec<str> = []
+        for c in comp.connectors() {
+            names.push(c.name.clone())
+        }
+        assert names.contains("worm-input")
+        assert names.contains("wheel-output")
+        let layer_names: Vec<str> = []
+        for layer in comp.layers() {
+            layer_names.push(layer.name.clone())
+        }
+        assert layer_names.contains("worm-m2-z1-30/worm-core")
+        assert layer_names.contains("worm-m2-z1-30/worm-thread-0")
+        let step_text = comp.to_step()?
+        assert step_text.contains("ISO-10303-21;")
+        assert step_text.contains("ADVANCED_BREP_SHAPE_REPRESENTATION")
+        assert step_text.contains("B_SPLINE_SURFACE")
+    }
+}

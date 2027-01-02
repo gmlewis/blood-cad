@@ -49,6 +49,8 @@ Shape constructors (all centered unless noted):
 | `brep.SweptProfile.new(path, profile, ...)` | profile swept along a `SweepPath` (`SweepPath.from_helix(helix_path(...))`); flags for caps, straight outline/holes, smooth sides, scales and sections (`.as_shape()`, `.volume()`, `.bounding_box()`) |
 | `brep.BevelGearBody.new(back, front, teeth, root_z, front_z, bore_r, apex_z, tan_half)` | front-to-back bevel tooth loft with analytic bore (`.with_tips/.with_smooth/.with_chamfer`, `.validate()`, `.as_shape()`, `.volume()`) |
 | `brep.text_at(text, x, y, z, font, ...)` | embossed text nodes from a `brep.Font`; `brep.load_font("baloo")` loads the bundled gzip JSON font, `Design.add_text_on_face(target, text, Face.Top, font)` places text on a bounding-box face |
+| `components.CapstanParams.new(...)` / `capstan_layout` / `capstan_drive(params)` | capstan/cable drive `step_common.Component` with drums, tangent strands and mate connectors |
+| `components.WormGearParams.new(...)` / `worm_gear_layout` / `worm_gear_drive(params)` | 90° worm gear drive `step_common.Component` with involute wheel and swept helical threads |
 
 `brep.SceneNode` methods: `.with_name`, `.with_color(geom.Rgb)`, `.translate(x,y,z)`,
 `.translate_vec`, `.rotate_x/y/z(deg)`, `.rotate_axis(axis, deg)`, `.transform(t)`,

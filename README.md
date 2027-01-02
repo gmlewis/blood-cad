@@ -318,6 +318,12 @@ let report = comp.analyze()
 - `ActuatorSpec.new(stage_spec, motor_preset).with_stages(...).with_output_hub(...)…` and
   `motorized_gearbox(name, spec)` build the motor, cap, enclosure/skirt and hub around one or
   two gearbox stages.
+- Hardware packages built as `step_common.Component` with `common.MateConnector` frames:
+  `CapstanParams.new` / `capstan_layout` / `capstan_drive` (open or crossed cable drive) and
+  `WormGearParams.new` / `worm_gear_layout` / `worm_gear_drive` (analytic involute worm wheel
+  with helix-swept worm threads). Gear outline helpers: `InvoluteGearGeometry`,
+  `involute_gear_geometry`, `external_involute_outline`, `arc_outline_runs`,
+  `arc_outline_segments`, `arc_circle_segments`.
 
 ## Native kernel bridge
 

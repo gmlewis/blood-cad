@@ -1,0 +1,276 @@
+namespace components
+
+// Exact line-plus-arc outline helpers for external involute gears.
+
+/// Dimensional description of an external involute gear at one module and tooth count.
+@derive(Copy, Show)
+pub struct InvoluteGearGeometry {
+    pub module_mm: f64
+    pub teeth: u64
+    pub pressure_angle_deg: f64
+    pub pitch_radius_mm: f64
+    pub base_radius_mm: f64
+    pub root_radius_mm: f64
+    pub outer_radius_mm: f64
+}
+
+/// Standard radii of an external involute gear: pitch = module * teeth / 2,
+/// base = pitch * cos(pressure angle), root = pitch - 1.25 * module,
+/// outer = pitch + module.
+pub fn involute_gear_geometry(
+    module_mm: f64, teeth: u64, pressure_angle_deg: f64,
+) -> InvoluteGearGeometry {
+    let pitch = module_mm * teeth.to_f64() / 2.0
+    let pa = geom.deg_to_rad(pressure_angle_deg)
+    InvoluteGearGeometry {
+        module_mm
+        teeth
+        pressure_angle_deg
+        pitch_radius_mm: pitch
+        base_radius_mm: pitch * std.f64.cos(pa)
+        root_radius_mm: pitch - 1.25 * module_mm
+        outer_radius_mm: pitch + module_mm
+    }
+}
+
+/// Rotate `pt` counter-clockwise around the origin by `theta` radians.
+pub fn rotate_xy(pt: geom.Vec2, theta: f64) -> geom.Vec2 {
+    let c = std.f64.cos(theta)
+    let s = std.f64.sin(theta)
+    geom.Vec2 { x: c * pt.x - s * pt.y, y: s * pt.x + c * pt.y }
+}
+
+/// Point on the involute of a base circle of radius `radius` at roll angle `theta` radians.
+pub fn involute_xy(radius: f64, theta: f64) -> geom.Vec2 {
+    let c = std.f64.cos(theta)
+    let s = std.f64.sin(theta)
+    geom.Vec2 { x: radius * (c + theta * s), y: radius * (s - theta * c) }
+}
+
+/// Roll angle (radians) of the involute of a base circle of `radius` at distance `distance`
+/// from the axis: `sqrt((distance / radius)^2 - 1)`.
+pub fn involute_theta(radius: f64, distance: f64) -> f64 {
+    let x = distance / radius
+    std.f64.sqrt(x * x - 1.0)
+}
+
+/// Squared distance between two points.
+pub fn sq_dist(a: geom.Vec2, b: geom.Vec2) -> f64 {
+    let dx = a.x - b.x
+    let dy = a.y - b.y
+    dx * dx + dy * dy
+}
+
+/// Remove consecutive points closer than `eps2` (squared distance) and a duplicated seam
+/// point.
+pub fn clean_polygon(pts: Vec<geom.Vec2>, eps2: f64) -> Vec<geom.Vec2> {
+    let out: Vec<geom.Vec2> = []
+    for pt in pts {
+        let keep = out.len() == 0 || sq_dist(out[out.len() - 1], pt) > eps2
+        if keep {
+            out.push(pt)
+        }
+    }
+    let n = out.len()
+    let end = n
+    while end > 1 && sq_dist(out[0], out[end - 1]) <= eps2 {
+        end -= 1
+    }
+    if end == n {
+        return out
+    }
+    let trimmed: Vec<geom.Vec2> = []
+    for i in 0..end {
+        trimmed.push(out[i])
+    }
+    trimmed
+}
+
+/// Complete external involute gear boundary in the XY plane with one tooth centered on +X.
+/// `backlash_mm` is a per-gear tooth-thickness reduction at the pitch circle; `involute_points`
+/// controls points along each flank and `arc_points` the tip and root arcs.
+pub fn external_involute_outline(
+    module_mm: f64, teeth: u64, pressure_angle_deg: f64,
+    backlash_mm: f64 = 0.0, involute_points: u64 = 12, arc_points: u64 = 8,
+) -> Vec<geom.Vec2> {
+    let g = involute_gear_geometry(module_mm, teeth, pressure_angle_deg)
+    let n = teeth.to_f64()
+    let rb = g.base_radius_mm
+    let rp = g.pitch_radius_mm
+    let rr = g.root_radius_mm
+    let ra = g.outer_radius_mm
+    let inv_points: u64 = if involute_points < 2 { 2 } else { involute_points }
+    let arcs: u64 = if arc_points < 2 { 2 } else { arc_points }
+    let two_pi = 2.0 * std.f64.PI
+    let backlash_angle = backlash_mm / (2.0 * rp)
+    let pitch_point = involute_xy(rb, involute_theta(rb, rp))
+    let face_angle = std.f64.atan2(pitch_point.y, pitch_point.x)
+    let center_angle = std.f64.PI / (2.0 * n) + face_angle - backlash_angle
+    let start_angle = involute_theta(rb, if rr > rb { rr } else { rb })
+    let stop_angle = involute_theta(rb, ra)
+    let d_theta = (stop_angle - start_angle) / inv_points.to_f64()
+    // Sample one tooth flank, mirrored about the tooth centerline.
+    let inv: Vec<geom.Vec2> = []
+    if rr < rb {
+        inv.push(rotate_xy(geom.Vec2 { x: rr, y: 0.0 }, -center_angle))
+    }
+    let angle = start_angle
+    for _ in 0..(inv_points + 1) {
+        inv.push(rotate_xy(involute_xy(rb, angle), -center_angle))
+        angle = angle + d_theta
+    }
+    let num_facets = inv.len()
+    let arc_tip = inv[num_facets - 1]
+    let arc_tip_angle = std.f64.abs(std.f64.atan2(arc_tip.y, arc_tip.x))
+    for i in 1..arcs {
+        let phi = -arc_tip_angle + 2.0 * arc_tip_angle * i.to_f64() / arcs.to_f64()
+        inv.push(rotate_xy(geom.Vec2 { x: ra, y: 0.0 }, phi))
+    }
+    for i in 1..=num_facets {
+        let pt = inv[num_facets - i]
+        inv.push(geom.Vec2 { x: pt.x, y: -pt.y })
+    }
+    // Root-gap arc angle between teeth.
+    let first_angle = std.f64.atan2(inv[0].y, inv[0].x)
+    let last = inv[inv.len() - 1]
+    let last_angle = std.f64.atan2(last.y, last.x)
+    let involute_arc_angle = std.f64.abs(last_angle - first_angle)
+    let gap_arc_angle = two_pi / n - involute_arc_angle
+    let gap_delta = gap_arc_angle / arcs.to_f64()
+    let outline: Vec<geom.Vec2> = []
+    let num_inv = inv.len()
+    for i in 0..teeth {
+        let theta = -i.to_f64() * two_pi / n
+        for k in 0..num_inv {
+            outline.push(rotate_xy(inv[num_inv - 1 - k], theta))
+        }
+        let lower_root = rotate_xy(inv[0], theta)
+        for j in 1..arcs {
+            outline.push(rotate_xy(lower_root, -j.to_f64() * gap_delta))
+        }
+    }
+    clean_polygon(outline, 1.0e-16)
+}
+
+/// Circumcenter of three points, or `None` when they are collinear.
+fn arc_center_xy(a: geom.Vec2, b: geom.Vec2, c: geom.Vec2) -> Option<geom.Vec2> {
+    let d = 2.0 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y))
+    if std.f64.abs(d) < 1.0e-12 {
+        Option.None
+    } else {
+        let aa = a.x * a.x + a.y * a.y
+        let bb = b.x * b.x + b.y * b.y
+        let cc = c.x * c.x + c.y * c.y
+        Option.Some(geom.Vec2 {
+            x: (aa * (b.y - c.y) + bb * (c.y - a.y) + cc * (a.y - b.y)) / d
+            y: (aa * (c.x - b.x) + bb * (a.x - c.x) + cc * (b.x - a.x)) / d
+        })
+    }
+}
+
+fn arc_signed_sweep(a: f64) -> f64 {
+    let two_pi = 2.0 * std.f64.PI
+    let x = a
+    while x > std.f64.PI {
+        x = x - two_pi
+    }
+    while x <= -std.f64.PI {
+        x = x + two_pi
+    }
+    x
+}
+
+/// Minor line-or-arc segment from `a` to `b` about `center` (or `None` when collinear or the
+/// sweep is degenerate).
+fn arc_seg_or_line(a: geom.Vec2, b: geom.Vec2, center: Option<geom.Vec2>) -> sketch.Seg2 {
+    match center {
+        Option.Some(c) => {
+            let r = std.f64.sqrt(sq_dist(a, c))
+            let r2 = std.f64.sqrt(sq_dist(b, c))
+            let a0 = std.f64.atan2(a.y - c.y, a.x - c.x)
+            let a1 = std.f64.atan2(b.y - c.y, b.x - c.x)
+            let delta = arc_signed_sweep(a1 - a0)
+            if r < 1.0e-9 || std.f64.abs(r - r2) > 1.0e-6 || std.f64.abs(delta) < 1.0e-9 {
+                sketch.Seg2.Line { a, b }
+            } else {
+                sketch.Seg2.Arc {
+                    center: c
+                    radius: r
+                    start_deg: geom.rad_to_deg(a0)
+                    sweep_deg: geom.rad_to_deg(delta)
+                }
+            }
+        }
+        Option.None => sketch.Seg2.Line { a, b }
+    }
+}
+
+/// Closed counter-clockwise loop of minor arcs (one per edge) for an outline with no corners.
+pub fn arc_outline_segments(outline: Vec<geom.Vec2>) -> Vec<sketch.Seg2> {
+    let n = outline.len()
+    let pts = if sketch.polygon_area_2d(outline) < 0.0 {
+        sketch.force_ccw(outline)
+    } else {
+        outline.clone()
+    }
+    let segments: Vec<sketch.Seg2> = []
+    for i in 0..n {
+        let a = pts[i]
+        let b = pts[(i + 1) % n]
+        let c = pts[(i + 2) % n]
+        segments.push(arc_seg_or_line(a, b, arc_center_xy(a, b, c)))
+    }
+    segments
+}
+
+/// Split a closed outline at its sharp corners (tooth tips and root junctions) and fit one
+/// minor arc through each smooth run, producing a closed counter-clockwise line-plus-arc loop.
+pub fn arc_outline_runs(outline: Vec<geom.Vec2>) -> Vec<sketch.Seg2> {
+    let n = outline.len()
+    let pts = if sketch.polygon_area_2d(outline) < 0.0 {
+        sketch.force_ccw(outline)
+    } else {
+        outline.clone()
+    }
+    let corner_cos = std.f64.cos(geom.deg_to_rad(25.0))
+    let corners: Vec<u64> = []
+    for k in 0..n {
+        let p = pts[k]
+        let a = pts[(k + n - 1) % n]
+        let b = pts[(k + 1) % n]
+        let ax = p.x - a.x
+        let ay = p.y - a.y
+        let bx = b.x - p.x
+        let by = b.y - p.y
+        let alen = std.f64.sqrt(ax * ax + ay * ay)
+        let blen = std.f64.sqrt(bx * bx + by * by)
+        let sharp = if alen < 1.0e-12 || blen < 1.0e-12 {
+            true
+        } else {
+            (ax * bx + ay * by) / (alen * blen) < corner_cos
+        }
+        if sharp {
+            corners.push(k)
+        }
+    }
+    if corners.len() < 2 {
+        return arc_outline_segments(outline)
+    }
+    let segments: Vec<sketch.Seg2> = []
+    let c = corners.len()
+    for j in 0..c {
+        let i0 = corners[j]
+        let i1 = corners[(j + 1) % c]
+        let run_len = if i1 > i0 { i1 - i0 } else { n - i0 + i1 }
+        let im = (i0 + run_len / 2) % n
+        let a = pts[i0]
+        let b = pts[i1]
+        let m = pts[im]
+        if run_len <= 1 {
+            segments.push(sketch.Seg2.Line { a, b })
+        } else {
+            segments.push(arc_seg_or_line(a, b, arc_center_xy(a, m, b)))
+        }
+    }
+    segments
+}

@@ -93,9 +93,9 @@ suppress default STEP stdout and exit 1 on errors (`design checks found N error(
    ```
 3. **Components library** — `components`: involute spur/helical/herringbone and ring gears,
    cycloidal disks, six full gearbox topologies, snap cartridges, BLDC/A12/NEMA motor presets,
-   stage recommendations, motorized actuators, and the capstan/cable drive (`.blood` modules
-   under `pkg/components` build `step_common.Component` hardware with `common.MateConnector`
-   frames).
+   stage recommendations, motorized actuators, and the capstan/cable drive and worm gear
+   drive (`.blood` modules under `pkg/components` build `step_common.Component` hardware with
+   `common.MateConnector` frames).
 4. **Studios** — native GPUI desktop apps (no args or `--gui`) plus CLI generators for gearbox /
    actuator configurations; export STEP/STL/SVG/PNG, cartridges, or runnable Blood packages.
    The GPUI app code uses the public `gmlewis/blood-gpui` dependency (`gpui.Shim`, pinned in
