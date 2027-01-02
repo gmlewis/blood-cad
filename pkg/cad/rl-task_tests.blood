@@ -234,3 +234,14 @@ test "an untagged body survives any cap" {
     assert survives
     assert body_passes_detail_cap(BodyPart.box_mm("x", 1.0, 1.0, 1.0), Option.Some(DetailLevel.Simplified))
 }
+
+test "to_design_posed_cap omits bodies above the cap" {
+    let comp = detail_cap_fixture()
+    let posed = comp.to_design_posed(Map.new())
+    assert posed.nodes.len() == 2
+    let capped = comp.to_design_posed_cap(Map.new(), Option.Some(DetailLevel.Simplified))
+    assert capped.nodes.len() == 1
+    assert capped.nodes[0].name.contains("plain_body")
+    let fully = comp.to_design_posed_cap(Map.new(), Option.Some(DetailLevel.FullyModeled))
+    assert fully.nodes.len() == 2
+}

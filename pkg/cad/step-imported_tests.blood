@@ -245,3 +245,48 @@ test "component edit imported step updates a named body" {
         }
     }
 }
+
+/// Imported STEP product names are renamed to design node names across exploded, link,
+/// assembly, and URDF bundle export paths.
+test "imported STEP product names are renamed across export paths" {
+    provide { std.sys.Host } {
+        let text = si_vendor_cuboid_step()
+        let comp = Component.new("assembly")
+            .add_body(BodyPart.box_mm("base", 40.0, 30.0, 10.0))
+            .add_body(BodyPart.imported_step_sourced(
+                "board", text, "test", geom.Density.fr4_pcb(),
+            )?)
+        provide { kernel.Solidcore } {
+            // Link design uses the body node name.
+            match comp.link_design("assembly") {
+                Option.Some(design) => {
+                    let link_step = design.to_step_text()?
+                    assert link_step.contains("PRODUCT('board'")
+                    assert !link_step.contains("PRODUCT('cube'")
+                }
+                Option.None => assert false
+            }
+            // Exploded design renames the imported product to the design node name.
+            let exploded = comp.to_exploded_design(1.0)
+            let exploded_step = exploded.to_step_text()?
+            assert exploded_step.contains("PRODUCT('assembly_board'")
+            assert !exploded_step.contains("PRODUCT('cube'")
+            // Assembly STEP evaluates imported solids through the kernel and never leaks the
+            // vendor product name.
+            let asm = comp.to_assembly_step()?
+            assert asm.contains("PRODUCT(")
+            assert !asm.contains("PRODUCT('cube'")
+            let bundle = comp.to_urdf_bundle("pkg", true, Map.new())?
+            let files = bundle.files(false)?
+            let part_step = for f in files {
+                if f.0 == "parts/assembly.step" {
+                    break (std.text.from_utf8(f.1) ?? "")
+                }
+            } else {
+                ""
+            }
+            assert part_step.contains("PRODUCT('board'")
+            assert !part_step.contains("PRODUCT('cube'")
+        }
+    }
+}

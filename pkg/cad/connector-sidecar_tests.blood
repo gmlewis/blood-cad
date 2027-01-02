@@ -1,0 +1,110 @@
+namespace cad
+
+fn cs_rows(text: str) -> Vec<Vec<str>> {
+    let rows: Vec<Vec<str>> = []
+    for line in text.split("\n") {
+        if line == "" || line.contains("#") {
+            continue
+        }
+        rows.push(line.split("\t"))
+    }
+    rows
+}
+
+test "connector sidecar lists every connector origin and axis" {
+    let bore = common.MateConnector.new("bore")
+        .with_placement(geom.Transform.identity().with_translation(1.0, 2.0, 3.0))
+        .with_kind(common.MateKind.CylindricalBore)
+        .with_gender(common.MateGender.Female)
+        .with_diameter(5.0)
+        .with_depth(4.0)
+    let face = common.MateConnector.new("face")
+        .with_placement(geom.Transform.identity().with_translation(-1.0, 0.0, 2.0))
+        .with_axis(geom.Vec3 { x: 1.0, y: 0.0, z: 0.0 })
+        .with_kind(common.MateKind.PlaneFace)
+        .with_diameter(10.0)
+    let component = Component.new("sidecar-demo")
+        .add_body(BodyPart.box_mm("body", 10.0, 10.0, 4.0))
+        .add_mate(bore)
+        .add_mate(face)
+    let text = component.connector_sidecar()
+    assert text.starts_with("# gmlewis/step connector sidecar v1")
+    let rows = cs_rows(text)
+    assert rows.len() == 2
+    let bore_row = rows[0].clone()
+    assert bore_row[0] == "bore"
+    assert bore_row[1] == "1"
+    assert bore_row[2] == "2"
+    assert bore_row[3] == "3"
+    assert bore_row[4] == "0"
+    assert bore_row[5] == "0"
+    assert bore_row[6] == "1"
+    assert bore_row[7] == "1"
+    assert bore_row[8] == "0"
+    assert bore_row[9] == "0"
+    assert bore_row[10] == "cylindrical-bore"
+    assert bore_row[11] == "female"
+    assert bore_row[12] == "5"
+    assert bore_row[13] == "4"
+    let face_row = rows[1].clone()
+    assert face_row[0] == "face"
+    assert face_row[4] == "1"
+    assert face_row[7] == "0"
+    assert face_row[8] == "1"
+    assert face_row[9] == "0"
+    assert face_row[10] == "plane-face"
+    assert face_row[13] == ""
+}
+
+test "connector sidecar does not change exported geometry" {
+    provide { kernel.Solidcore } {
+        let base = Component.new("sidecar-geometry")
+            .add_body(BodyPart.box_mm("body", 8.0, 6.0, 2.0))
+        let with_connector = base.clone().add_mate(
+            common.MateConnector.new("face-top")
+                .with_placement(geom.Transform.identity().with_translation(0.0, 0.0, 2.0))
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(8.0),
+        )
+        let a = base.to_design().bounding_box()?
+        let b = with_connector.to_design().bounding_box()?
+        assert a.0 == b.0 && a.1 == b.1
+        assert a.2 == b.2 && a.3 == b.3
+        assert a.4 == b.4 && a.5 == b.5
+        assert base.bodies.len() == with_connector.bodies.len()
+        assert with_connector.connector_sidecar().contains("face-top")
+    }
+}
+
+test "connector sidecar preserves an intentional twist" {
+    let keyed = common.MateConnector.new("keyed")
+        .with_placement(geom.Transform {
+            rot: geom.Mat3.rotation_z_deg(45.0)
+            trans: geom.Vec3.zero()
+        })
+        .with_kind(common.MateKind.Datum)
+    let component = Component.new("twisted").add_mate(keyed)
+    let rows = cs_rows(component.connector_sidecar())
+    assert rows.len() == 1
+    let cols = rows[0].clone()
+    let xx = std.num.parse_f64(cols[7].clone()) ?? 0.0
+    let xy = std.num.parse_f64(cols[8].clone()) ?? 0.0
+    assert std.f64.abs(xx - 0.7071067811865476) < 1.0e-9
+    assert std.f64.abs(xy - 0.7071067811865476) < 1.0e-9
+}
+
+test "write_connector_sidecar writes the sidecar file" {
+    provide { std.sys.Host } {
+        let component = Component.new("write-sc").add_mate(
+            common.MateConnector.new("top-face")
+                .with_placement(geom.Transform.identity().with_translation(0.0, 0.0, 2.0))
+                .with_kind(common.MateKind.PlaneFace),
+        )
+        let path = "/tmp/blood-cad-connector-sidecar-test.tsv"
+        let n = component.write_connector_sidecar(path)?
+        assert n > 0
+        let text = std.sys.Fs.read_text(path)?
+        assert text.contains("top-face")
+        assert text.contains("plane-face")
+    }
+}

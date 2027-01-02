@@ -1,4 +1,4 @@
 {
-  "allow": ["large_copy_struct", "lex_stutter_type", "bool_param_flag"],
+  "allow": ["large_copy_struct", "lex_stutter_type", "bool_param_flag", "swappable_str_params"],
   "affine": ["gpui.InputOptions"]
 }

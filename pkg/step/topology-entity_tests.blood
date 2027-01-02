@@ -1,0 +1,74 @@
+namespace step
+
+test "ConnectedFaceSet::to_step" {
+    let cfs = ConnectedFaceSet.new("test", [geo_ref(10), geo_ref(20)])
+    assert cfs.to_step() == "CONNECTED_FACE_SET('test',(#10,#20))"
+}
+
+test "ShellBasedSurfaceModel::to_step" {
+    let model = ShellBasedSurfaceModel.new("test", [geo_ref(10), geo_ref(20)])
+    assert model.to_step() == "SHELL_BASED_SURFACE_MODEL('test',(#10,#20))"
+}
+
+test "Subface::to_step" {
+    let face = Subface.new("test", [geo_ref(10)], geo_ref(20))
+    assert face.to_step() == "SUBFACE('test',(#10),#20)"
+}
+
+test "vertex_point to_step" {
+    let entity = VertexPoint.new("", geo_ref(161))
+    assert entity.to_step() == "VERTEX_POINT('',#161)"
+}
+
+test "edge_curve to_step" {
+    let entity = EdgeCurve.new("", geo_ref(82), geo_ref(83), geo_ref(102), true)
+    assert entity.to_step() == "EDGE_CURVE('',#82,#83,#102,.T.)"
+}
+
+test "face_bound to_step" {
+    let entity = FaceBound.new("", geo_ref(158), true)
+    assert entity.to_step() == "FACE_BOUND('',#158,.T.)"
+}
+
+test "face_outer_bound to_step" {
+    let entity = FaceOuterBound.new("", geo_ref(52), true)
+    assert entity.to_step() == "FACE_OUTER_BOUND('',#52,.T.)"
+}
+
+test "parse_repository_from_string_edge_curve" {
+    let content = "ISO-10303-21;\nDATA;\n#90=EDGE_CURVE('',#82,#83,#102,.T.);\nENDSEC;\nEND-ISO-10303-21;\n"
+    let repo = parse_repository_from_string(content)?
+    assert repo.len() == 1
+    assert repo.to_step_data_section().contains("#90=EDGE_CURVE('',#82,#83,#102,.T.);")
+}
+
+test "parse_repository_from_string_face_bound" {
+    let content = "ISO-10303-21;\nDATA;\n#125=FACE_BOUND('',#158,.T.);\nENDSEC;\nEND-ISO-10303-21;\n"
+    let repo = parse_repository_from_string(content)?
+    assert repo.len() == 1
+    assert repo.to_step_data_section().contains("#125=FACE_BOUND('',#158,.T.);")
+}
+
+test "parse_repository_from_string_vertex_point" {
+    let content = "ISO-10303-21;\nDATA;\n#82=VERTEX_POINT('',#161);\nENDSEC;\nEND-ISO-10303-21;\n"
+    let repo = parse_repository_from_string(content)?
+    assert repo.len() == 1
+    assert repo.to_step_data_section().contains("#82=VERTEX_POINT('',#161);")
+}
+
+test "parse typed topology entities" {
+    let content = "ISO-10303-21;\nDATA;\n#1=CONNECTED_FACE_SET('cfs',(#10,#20));\n#2=SHELL_BASED_SURFACE_MODEL('s',(#10));\n#3=SUBFACE('sub',(#10),#30);\nENDSEC;\nEND-ISO-10303-21;\n"
+    let repo = parse_repository_from_string(content)?
+    match repo.get(EntityId { value: 1 }) {
+        Option.Some(AnyEntity.ConnectedFaceSet(c)) => assert c.cfs_faces.len() == 2
+        _ => assert false
+    }
+    match repo.get(EntityId { value: 2 }) {
+        Option.Some(AnyEntity.ShellBasedSurfaceModel(m)) => assert m.sbsm_boundary.len() == 1
+        _ => assert false
+    }
+    match repo.get(EntityId { value: 3 }) {
+        Option.Some(AnyEntity.Subface(s)) => assert s.parent_face.id.value == 30
+        _ => assert false
+    }
+}

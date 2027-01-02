@@ -283,6 +283,20 @@ test "parse_repository_from_string_complex_rel_parts" {
             assert ci.parts[1].name == "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION"
             assert ci.parts[2].name == "SHAPE_REPRESENTATION_RELATIONSHIP"
             assert ci.parts[2].args == "()"
+            match ci.typed_part(0) {
+                Option.Some(TypedComplexPart.RepRel(r)) => assert r.rep_1.id.value == 40
+                _ => core_fail("expected typed RepRel")
+            }
+            match ci.typed_part(1) {
+                Option.Some(TypedComplexPart.RepRelWT(t)) => {
+                    assert t.transformation.id.value == 435
+                }
+                _ => core_fail("expected typed RepRelWT")
+            }
+            match ci.typed_part(2) {
+                Option.Some(TypedComplexPart.ShapeRepRel) => ()
+                _ => core_fail("expected typed ShapeRepRel")
+            }
         }
         _ => core_fail("expected ComplexInstance")
     }

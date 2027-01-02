@@ -1,0 +1,644 @@
+namespace step
+
+pub fn ShapeRepresentation.items_view(r: ShapeRepresentation) -> Vec<Ref> {
+    r.items.clone()
+}
+
+pub fn ShapeRepresentation.with_items(
+    r: ShapeRepresentation, move items: Vec<Ref>,
+) -> ShapeRepresentation {
+    ShapeRepresentation { name: r.name.clone(), items, context_of_items: r.context_of_items }
+}
+
+pub fn AdvancedBrepShapeRepresentation.items_view(
+    r: AdvancedBrepShapeRepresentation,
+) -> Vec<Ref> {
+    r.items.clone()
+}
+
+pub fn AdvancedBrepShapeRepresentation.with_items(
+    r: AdvancedBrepShapeRepresentation, move items: Vec<Ref>,
+) -> AdvancedBrepShapeRepresentation {
+    AdvancedBrepShapeRepresentation {
+        name: r.name.clone()
+        items
+        context_of_items: r.context_of_items
+    }
+}
+
+pub fn CsgShapeRepresentation.items_view(r: CsgShapeRepresentation) -> Vec<Ref> {
+    r.items.clone()
+}
+
+pub fn CsgShapeRepresentation.with_items(
+    r: CsgShapeRepresentation, move items: Vec<Ref>,
+) -> CsgShapeRepresentation {
+    CsgShapeRepresentation { name: r.name.clone(), items, context_of_items: r.context_of_items }
+}
+
+/// STEP `PRODUCT_DEFINITION` entity: a definition of a product within a formation and a frame
+/// of reference.
+pub struct ProductDefinition {
+    pub id: str
+    pub description: str
+    pub formation: Ref
+    pub frame_of_reference: Ref
+}
+
+pub fn ProductDefinition.new(
+    move id: str, move description: str, formation: Ref, frame_of_reference: Ref,
+) -> ProductDefinition {
+    ProductDefinition { id, description, formation, frame_of_reference }
+}
+
+pub fn ProductDefinition.to_step(p: ProductDefinition) -> str {
+    "PRODUCT_DEFINITION(${step_str_or_dollar(p.id)},${step_str_or_dollar(p.description)},${ref_to_step(p.formation)},${ref_to_step(p.frame_of_reference)})"
+}
+
+/// STEP `PRODUCT_DEFINITION_CONTEXT` entity: the context in which product definitions are made.
+pub struct ProductDefinitionContext {
+    pub name: str
+    pub application: Ref
+    pub life_cycle_stage: str
+}
+
+pub fn ProductDefinitionContext.new(
+    move name: str, application: Ref, move life_cycle_stage: str,
+) -> ProductDefinitionContext {
+    ProductDefinitionContext { name, application, life_cycle_stage }
+}
+
+pub fn ProductDefinitionContext.to_step(p: ProductDefinitionContext) -> str {
+    "PRODUCT_DEFINITION_CONTEXT(${step_str_or_dollar(p.name)},${ref_to_step(p.application)},${step_str_or_dollar(p.life_cycle_stage)})"
+}
+
+/// STEP `PRODUCT_DEFINITION_FORMATION` entity: binds a product to the way it was formed.
+pub struct ProductDefinitionFormation {
+    pub id: str
+    pub description: str
+    pub of_product: Ref
+}
+
+pub fn ProductDefinitionFormation.new(
+    move id: str, move description: str, of_product: Ref,
+) -> ProductDefinitionFormation {
+    ProductDefinitionFormation { id, description, of_product }
+}
+
+pub fn ProductDefinitionFormation.to_step(p: ProductDefinitionFormation) -> str {
+    "PRODUCT_DEFINITION_FORMATION(${step_str_or_dollar(p.id)},${step_str_or_dollar(p.description)},${ref_to_step(p.of_product)})"
+}
+
+/// STEP `PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE` entity: a product definition
+/// formation that also records a make-or-buy sourcing decision.
+pub struct ProductDefinitionFormationWithSpecifiedSource {
+    pub id: str
+    pub description: str
+    pub of_product: Ref
+    pub make_or_buy: str
+}
+
+pub fn ProductDefinitionFormationWithSpecifiedSource.new(
+    move id: str, move description: str, of_product: Ref, move make_or_buy: str,
+) -> ProductDefinitionFormationWithSpecifiedSource {
+    ProductDefinitionFormationWithSpecifiedSource { id, description, of_product, make_or_buy }
+}
+
+pub fn ProductDefinitionFormationWithSpecifiedSource.to_step(
+    p: ProductDefinitionFormationWithSpecifiedSource,
+) -> str {
+    "PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE(${step_str_or_dollar(p.id)},${step_str_or_dollar(p.description)},${ref_to_step(p.of_product)},${p.make_or_buy})"
+}
+
+/// STEP `PRODUCT_DEFINITION_SHAPE` entity: the shape aspect of a product definition.
+pub struct ProductDefinitionShape {
+    pub name: str
+    pub description: str
+    pub definition: Ref
+}
+
+pub fn ProductDefinitionShape.new(
+    move name: str, move description: str, definition: Ref,
+) -> ProductDefinitionShape {
+    ProductDefinitionShape { name, description, definition }
+}
+
+pub fn ProductDefinitionShape.to_step(p: ProductDefinitionShape) -> str {
+    "PRODUCT_DEFINITION_SHAPE(${step_str_or_dollar(p.name)},${step_str_or_dollar(p.description)},${ref_to_step(p.definition)})"
+}
+
+/// STEP `PRODUCT_RELATED_PRODUCT_CATEGORY` entity: groups related products under a category.
+pub struct ProductRelatedProductCategory {
+    pub name: str
+    pub description: str
+    pub products: Vec<Ref>
+}
+
+pub fn ProductRelatedProductCategory.new(
+    move name: str, move description: str, move products: Vec<Ref>,
+) -> ProductRelatedProductCategory {
+    ProductRelatedProductCategory { name, description, products }
+}
+
+pub fn ProductRelatedProductCategory.to_step(p: ProductRelatedProductCategory) -> str {
+    "PRODUCT_RELATED_PRODUCT_CATEGORY(${step_str_or_dollar(p.name)},${step_str_or_dollar(p.description)},(${refs_to_step(p.products)}))"
+}
+
+/// STEP `DESCRIPTIVE_REPRESENTATION_ITEM` entity: free-text descriptive string in a
+/// representation.
+pub struct DescriptiveRepresentationItem {
+    pub name: str
+    pub description: str
+}
+
+pub fn DescriptiveRepresentationItem.new(
+    move name: str, move description: str,
+) -> DescriptiveRepresentationItem {
+    DescriptiveRepresentationItem { name, description }
+}
+
+pub fn DescriptiveRepresentationItem.to_step(d: DescriptiveRepresentationItem) -> str {
+    "DESCRIPTIVE_REPRESENTATION_ITEM(${step_str(d.name)},${step_str(d.description)})"
+}
+
+/// STEP `REPRESENTATION_RELATIONSHIP` entity: relates two representations.
+pub struct RepresentationRelationship {
+    pub name: str
+    pub description: str
+    pub rep_1: Ref
+    pub rep_2: Ref
+}
+
+pub fn RepresentationRelationship.new(
+    move name: str, move description: str, rep_1: Ref, rep_2: Ref,
+) -> RepresentationRelationship {
+    RepresentationRelationship { name, description, rep_1, rep_2 }
+}
+
+pub fn RepresentationRelationship.to_step(r: RepresentationRelationship) -> str {
+    "REPRESENTATION_RELATIONSHIP(${step_str_or_dollar(r.name)},${step_str_or_dollar(r.description)},${ref_to_step(r.rep_1)},${ref_to_step(r.rep_2)})"
+}
+
+/// STEP `REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION` entity: a representation relationship
+/// whose item mapping is given by a geometric transformation.
+@derive(Copy)
+pub struct RepresentationRelationshipWithTransformation {
+    pub transformation: Ref
+}
+
+pub fn RepresentationRelationshipWithTransformation.new(
+    transformation: Ref,
+) -> RepresentationRelationshipWithTransformation {
+    RepresentationRelationshipWithTransformation { transformation }
+}
+
+pub fn RepresentationRelationshipWithTransformation.to_step(
+    r: RepresentationRelationshipWithTransformation,
+) -> str {
+    "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(${ref_to_step(r.transformation)})"
+}
+
+/// STEP `SHAPE_REPRESENTATION_RELATIONSHIP` entity: relates two shape representations.
+pub struct ShapeRepresentationRelationship {
+    pub name: str
+    pub description: str
+    pub rep_1: Ref
+    pub rep_2: Ref
+}
+
+pub fn ShapeRepresentationRelationship.new(
+    move name: str, move description: str, rep_1: Ref, rep_2: Ref,
+) -> ShapeRepresentationRelationship {
+    ShapeRepresentationRelationship { name, description, rep_1, rep_2 }
+}
+
+pub fn ShapeRepresentationRelationship.to_step(r: ShapeRepresentationRelationship) -> str {
+    "SHAPE_REPRESENTATION_RELATIONSHIP(${step_str_or_dollar(r.name)},${step_str_or_dollar(r.description)},${ref_to_step(r.rep_1)},${ref_to_step(r.rep_2)})"
+}
+
+/// STEP `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` entity: ties a representation relationship to
+/// the product-definition relationship it supports.
+@derive(Copy)
+pub struct ContextDependentShapeRepresentation {
+    pub representation_relation: Ref
+    pub represented_product_relation: Ref
+}
+
+pub fn ContextDependentShapeRepresentation.new(
+    representation_relation: Ref, represented_product_relation: Ref,
+) -> ContextDependentShapeRepresentation {
+    ContextDependentShapeRepresentation { representation_relation, represented_product_relation }
+}
+
+pub fn ContextDependentShapeRepresentation.to_step(
+    c: ContextDependentShapeRepresentation,
+) -> str {
+    "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(${ref_to_step(c.representation_relation)},${ref_to_step(c.represented_product_relation)})"
+}
+
+/// STEP `ITEM_DEFINED_TRANSFORMATION` entity: a transformation defined by relating two items.
+pub struct ItemDefinedTransformation {
+    pub name: str
+    pub description: str
+    pub transform_item_1: Ref
+    pub transform_item_2: Ref
+}
+
+pub fn ItemDefinedTransformation.new(
+    move name: str, move description: str, transform_item_1: Ref, transform_item_2: Ref,
+) -> ItemDefinedTransformation {
+    ItemDefinedTransformation { name, description, transform_item_1, transform_item_2 }
+}
+
+pub fn ItemDefinedTransformation.to_step(i: ItemDefinedTransformation) -> str {
+    "ITEM_DEFINED_TRANSFORMATION(${step_str_or_dollar(i.name)},${step_str_or_dollar(i.description)},${ref_to_step(i.transform_item_1)},${ref_to_step(i.transform_item_2)})"
+}
+
+/// STEP `NEXT_ASSEMBLY_USAGE_OCCURRENCE` entity: declares that one product definition uses
+/// another at a specific occurrence.
+pub struct NextAssemblyUsageOccurrence {
+    pub id: str
+    pub name: str
+    pub description: str
+    pub relating_product_definition: Ref
+    pub related_product_definition: Ref
+    pub reference_designator: str
+}
+
+pub fn NextAssemblyUsageOccurrence.new(
+    move id: str, move name: str, move description: str,
+    relating_product_definition: Ref, related_product_definition: Ref,
+    move reference_designator: str,
+) -> NextAssemblyUsageOccurrence {
+    NextAssemblyUsageOccurrence {
+        id,
+        name,
+        description,
+        relating_product_definition,
+        related_product_definition,
+        reference_designator,
+    }
+}
+
+pub fn NextAssemblyUsageOccurrence.to_step(n: NextAssemblyUsageOccurrence) -> str {
+    "NEXT_ASSEMBLY_USAGE_OCCURRENCE(${step_str(n.id)},${step_str(n.name)},${step_str_or_dollar(n.description)},${ref_to_step(n.relating_product_definition)},${ref_to_step(n.related_product_definition)},${step_str_or_dollar(n.reference_designator)})"
+}
+
+/// STEP `PROPERTY_DEFINITION` entity: defines a measurable property of a product or shape
+/// aspect.
+pub struct PropertyDefinition {
+    pub name: str
+    pub description: str
+    pub definition: Ref
+}
+
+pub fn PropertyDefinition.new(
+    move name: str, move description: str, definition: Ref,
+) -> PropertyDefinition {
+    PropertyDefinition { name, description, definition }
+}
+
+pub fn PropertyDefinition.to_step(p: PropertyDefinition) -> str {
+    "PROPERTY_DEFINITION(${step_str_or_dollar(p.name)},${step_str_or_dollar(p.description)},${ref_to_step(p.definition)})"
+}
+
+/// STEP `PROPERTY_DEFINITION_REPRESENTATION` entity: binds a property definition to the
+/// representation expressing its value.
+@derive(Copy)
+pub struct PropertyDefinitionRepresentation {
+    pub definition: Ref
+    pub used_representation: Ref
+}
+
+pub fn PropertyDefinitionRepresentation.new(
+    definition: Ref, used_representation: Ref,
+) -> PropertyDefinitionRepresentation {
+    PropertyDefinitionRepresentation { definition, used_representation }
+}
+
+pub fn PropertyDefinitionRepresentation.to_step(
+    p: PropertyDefinitionRepresentation,
+) -> str {
+    "PROPERTY_DEFINITION_REPRESENTATION(${ref_to_step(p.definition)},${ref_to_step(p.used_representation)})"
+}
+
+/// STEP `SHAPE_ASPECT` entity: identifies a feature of a product definition's shape.
+pub struct ShapeAspect {
+    pub name: str
+    pub description: str
+    pub of_shape: Ref
+    pub product_definitional: str
+}
+
+pub fn ShapeAspect.new(
+    move name: str, move description: str, of_shape: Ref,
+    move product_definitional: str,
+) -> ShapeAspect {
+    ShapeAspect { name, description, of_shape, product_definitional }
+}
+
+pub fn ShapeAspect.to_step(s: ShapeAspect) -> str {
+    "SHAPE_ASPECT(${step_str(s.name)},${step_str(s.description)},${ref_to_step(s.of_shape)},${s.product_definitional})"
+}
+
+/// STEP `APPROVAL` entity: an approval carrying its status and a level classifier.
+pub struct Approval {
+    pub status: Ref
+    pub level: str
+}
+
+pub fn Approval.new(status: Ref, move level: str) -> Approval {
+    Approval { status, level }
+}
+
+pub fn Approval.to_step(a: Approval) -> str {
+    "APPROVAL(${ref_to_step(a.status)},${step_str(a.level)})"
+}
+
+/// STEP `APPROVAL_STATUS` entity: names the outcome state of an approval.
+pub struct ApprovalStatus {
+    pub name: str
+}
+
+pub fn ApprovalStatus.new(move name: str) -> ApprovalStatus {
+    ApprovalStatus { name }
+}
+
+pub fn ApprovalStatus.to_step(s: ApprovalStatus) -> str {
+    "APPROVAL_STATUS(${step_str(s.name)})"
+}
+
+/// STEP `APPROVAL_ROLE` entity: names the role held in an approval.
+pub struct ApprovalRole {
+    pub role: str
+}
+
+pub fn ApprovalRole.new(move role: str) -> ApprovalRole {
+    ApprovalRole { role }
+}
+
+pub fn ApprovalRole.to_step(r: ApprovalRole) -> str {
+    "APPROVAL_ROLE(${step_str(r.role)})"
+}
+
+/// STEP `APPROVAL_PERSON_ORGANIZATION` entity: links a person or organization behind an
+/// approval to the role they filled.
+@derive(Copy)
+pub struct ApprovalPersonOrganization {
+    pub person_organization: Ref
+    pub approval: Ref
+    pub role: Ref
+}
+
+pub fn ApprovalPersonOrganization.new(
+    person_organization: Ref, approval: Ref, role: Ref,
+) -> ApprovalPersonOrganization {
+    ApprovalPersonOrganization { person_organization, approval, role }
+}
+
+pub fn ApprovalPersonOrganization.to_step(a: ApprovalPersonOrganization) -> str {
+    "APPROVAL_PERSON_ORGANIZATION(${ref_to_step(a.person_organization)},${ref_to_step(a.approval)},${ref_to_step(a.role)})"
+}
+
+/// STEP `PERSON` entity: a person identified by id, names and title lists.
+pub struct Person {
+    pub id: str
+    pub last_name: str
+    pub first_name: str
+    pub middle_names: Vec<str>
+    pub prefix_titles: Vec<str>
+    pub suffix_titles: Vec<str>
+}
+
+pub fn Person.new(
+    move id: str, move last_name: str, move first_name: str,
+    move middle_names: Vec<str>, move prefix_titles: Vec<str>,
+    move suffix_titles: Vec<str>,
+) -> Person {
+    Person { id, last_name, first_name, middle_names, prefix_titles, suffix_titles }
+}
+
+fn quoted_list_to_step(values: Vec<str>) -> str {
+    let out = "("
+    let n = values.len()
+    for i in 0..n {
+        if i > 0 {
+            out.push(",")
+        }
+        out.push(step_str(values[i]))
+    }
+    out.push(")")
+    out
+}
+
+pub fn Person.to_step(p: Person) -> str {
+    "PERSON(${step_str(p.id)},${step_str(p.last_name)},${step_str(p.first_name)},${quoted_list_to_step(p.middle_names)},${quoted_list_to_step(p.prefix_titles)},${quoted_list_to_step(p.suffix_titles)})"
+}
+
+/// STEP `ORGANIZATION` entity: an organization identified by id, name and description.
+pub struct Organization {
+    pub id: str
+    pub name: str
+    pub description: str
+}
+
+pub fn Organization.new(move id: str, move name: str, move description: str) -> Organization {
+    Organization { id, name, description }
+}
+
+pub fn Organization.to_step(o: Organization) -> str {
+    "ORGANIZATION(${step_str(o.id)},${step_str(o.name)},${step_str(o.description)})"
+}
+
+/// STEP `PERSON_AND_ORGANIZATION` entity: pairs a person with an organization.
+@derive(Copy)
+pub struct PersonAndOrganization {
+    pub the_person: Ref
+    pub the_organization: Ref
+}
+
+pub fn PersonAndOrganization.new(
+    the_person: Ref, the_organization: Ref,
+) -> PersonAndOrganization {
+    PersonAndOrganization { the_person, the_organization }
+}
+
+pub fn PersonAndOrganization.to_step(p: PersonAndOrganization) -> str {
+    "PERSON_AND_ORGANIZATION(${ref_to_step(p.the_person)},${ref_to_step(p.the_organization)})"
+}
+
+/// STEP `DATE_AND_TIME` entity: combines a calendar date and a local time.
+@derive(Copy)
+pub struct DateAndTime {
+    pub date_component: Ref
+    pub time_component: Ref
+}
+
+pub fn DateAndTime.new(date_component: Ref, time_component: Ref) -> DateAndTime {
+    DateAndTime { date_component, time_component }
+}
+
+pub fn DateAndTime.to_step(d: DateAndTime) -> str {
+    "DATE_AND_TIME(${ref_to_step(d.date_component)},${ref_to_step(d.time_component)})"
+}
+
+/// STEP `LOCAL_TIME` entity: a wall-clock time of day tied to a time-zone offset.
+@derive(Copy)
+pub struct LocalTime {
+    pub hour_component: i64
+    pub minute_component: i64
+    pub second_component: f64
+    pub zone: Ref
+}
+
+pub fn LocalTime.new(
+    hour_component: i64, minute_component: i64, second_component: f64, zone: Ref,
+) -> LocalTime {
+    LocalTime { hour_component, minute_component, second_component, zone }
+}
+
+pub fn LocalTime.to_step(t: LocalTime) -> str {
+    "LOCAL_TIME(${t.hour_component},${t.minute_component},${fmt_num(t.second_component)},${ref_to_step(t.zone)})"
+}
+
+/// STEP `CALENDAR_DATE` entity: a calendar date as year, day and month.
+@derive(Copy)
+pub struct CalendarDate {
+    pub year_component: i64
+    pub day_component: i64
+    pub month_component: i64
+}
+
+pub fn CalendarDate.new(
+    year_component: i64, day_component: i64, month_component: i64,
+) -> CalendarDate {
+    CalendarDate { year_component, day_component, month_component }
+}
+
+pub fn CalendarDate.to_step(d: CalendarDate) -> str {
+    "CALENDAR_DATE(${d.year_component},${d.day_component},${d.month_component})"
+}
+
+/// STEP `COORDINATED_UNIVERSAL_TIME_OFFSET` entity: an offset from UTC.
+pub struct CoordinatedUniversalTimeOffset {
+    pub hour_offset: i64
+    pub minute_offset: i64
+    pub sense: str
+}
+
+pub fn CoordinatedUniversalTimeOffset.new(
+    hour_offset: i64, minute_offset: i64, move sense: str,
+) -> CoordinatedUniversalTimeOffset {
+    CoordinatedUniversalTimeOffset { hour_offset, minute_offset, sense }
+}
+
+pub fn CoordinatedUniversalTimeOffset.to_step(o: CoordinatedUniversalTimeOffset) -> str {
+    "COORDINATED_UNIVERSAL_TIME_OFFSET(${o.hour_offset},${o.minute_offset},${o.sense})"
+}
+
+/// STEP `SECURITY_CLASSIFICATION` entity: assigns a security classification to an entity.
+pub struct SecurityClassification {
+    pub name: str
+    pub purpose: str
+    pub security_level: Ref
+}
+
+pub fn SecurityClassification.new(
+    move name: str, move purpose: str, security_level: Ref,
+) -> SecurityClassification {
+    SecurityClassification { name, purpose, security_level }
+}
+
+pub fn SecurityClassification.to_step(s: SecurityClassification) -> str {
+    "SECURITY_CLASSIFICATION(${step_str(s.name)},${step_str(s.purpose)},${ref_to_step(s.security_level)})"
+}
+
+/// STEP `SECURITY_CLASSIFICATION_LEVEL` entity: a named security classification level.
+pub struct SecurityClassificationLevel {
+    pub name: str
+}
+
+pub fn SecurityClassificationLevel.new(move name: str) -> SecurityClassificationLevel {
+    SecurityClassificationLevel { name }
+}
+
+pub fn SecurityClassificationLevel.to_step(s: SecurityClassificationLevel) -> str {
+    "SECURITY_CLASSIFICATION_LEVEL(${step_str(s.name)})"
+}
+
+/// STEP `CERTIFICATION` entity: a certification held for a product.
+pub struct Certification {
+    pub name: str
+    pub purpose: str
+    pub kind: Ref
+}
+
+pub fn Certification.new(move name: str, move purpose: str, kind: Ref) -> Certification {
+    Certification { name, purpose, kind }
+}
+
+pub fn Certification.to_step(c: Certification) -> str {
+    "CERTIFICATION(${step_str(c.name)},${step_str(c.purpose)},${ref_to_step(c.kind)})"
+}
+
+/// STEP `CERTIFICATION_TYPE` entity: describes the kind of certification.
+pub struct CertificationType {
+    pub description: str
+}
+
+pub fn CertificationType.new(move description: str) -> CertificationType {
+    CertificationType { description }
+}
+
+pub fn CertificationType.to_step(c: CertificationType) -> str {
+    "CERTIFICATION_TYPE(${step_str(c.description)})"
+}
+
+/// STEP `DOCUMENT` entity: a referenced document with an id, name, description and type.
+pub struct Document {
+    pub id: str
+    pub name: str
+    pub description: str
+    pub kind: Ref
+}
+
+pub fn Document.new(
+    move id: str, move name: str, move description: str, kind: Ref,
+) -> Document {
+    Document { id, name, description, kind }
+}
+
+pub fn Document.to_step(d: Document) -> str {
+    "DOCUMENT(${step_str(d.id)},${step_str(d.name)},${step_str(d.description)},${ref_to_step(d.kind)})"
+}
+
+/// STEP `DOCUMENT_TYPE` entity: classifies a document by product data type.
+pub struct DocumentType {
+    pub product_data_type: str
+}
+
+pub fn DocumentType.new(move product_data_type: str) -> DocumentType {
+    DocumentType { product_data_type }
+}
+
+pub fn DocumentType.to_step(d: DocumentType) -> str {
+    "DOCUMENT_TYPE(${step_str(d.product_data_type)})"
+}
+
+/// STEP `DOCUMENT_REFERENCE` entity: a reference to a document.
+pub struct DocumentReference {
+    pub id: str
+    pub name: str
+    pub description: str
+    pub assigned_document: Ref
+}
+
+pub fn DocumentReference.new(
+    move id: str, move name: str, move description: str, assigned_document: Ref,
+) -> DocumentReference {
+    DocumentReference { id, name, description, assigned_document }
+}
+
+pub fn DocumentReference.to_step(r: DocumentReference) -> str {
+    "DOCUMENT_REFERENCE(${step_str(r.id)},${step_str(r.name)},${step_str(r.description)},${ref_to_step(r.assigned_document)})"
+}

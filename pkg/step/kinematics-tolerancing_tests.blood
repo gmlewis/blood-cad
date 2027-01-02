@@ -1,0 +1,62 @@
+namespace step
+
+test "KinematicLink::to_step" {
+    let link = KinematicLink.new("test link")
+    assert link.to_step() == "KINEMATIC_LINK('test link')"
+}
+
+test "KinematicJoint::to_step" {
+    let joint = KinematicJoint.new("test joint", geo_ref(10), geo_ref(20))
+    assert joint.to_step() == "KINEMATIC_JOINT('test joint',#10,#20)"
+}
+
+test "KinematicPair::to_step" {
+    let pair = KinematicPair.new("test pair", "desc", geo_ref(10))
+    assert pair.to_step() == "KINEMATIC_PAIR('test pair','desc',#10)"
+}
+
+test "Datum::to_step" {
+    let d = Datum.new("name", "desc", geo_ref(10), ".T.", "A")
+    assert d.to_step() == "DATUM('name','desc',#10,.T.,'A')"
+}
+
+test "DatumFeature::to_step" {
+    let df = DatumFeature.new("name", "desc", geo_ref(10), ".T.")
+    assert df.to_step() == "DATUM_FEATURE('name','desc',#10,.T.)"
+}
+
+test "DimensionalSize::to_step" {
+    let ds = DimensionalSize.new(geo_ref(10), "test")
+    assert ds.to_step() == "DIMENSIONAL_SIZE(#10,'test')"
+}
+
+test "GeometricTolerance::to_step" {
+    let gt = GeometricTolerance.new("name", "desc", geo_ref(10), geo_ref(20))
+    assert gt.to_step() == "GEOMETRIC_TOLERANCE('name','desc',#10,#20)"
+}
+
+test "parse typed kinematics and tolerancing entities" {
+    let content = "ISO-10303-21;\nDATA;\n#1=KINEMATIC_LINK('link');\n#2=KINEMATIC_JOINT('joint',#1,#1);\n#3=KINEMATIC_PAIR('pair','revolute',#2);\n#4=GEOMETRIC_TOLERANCE('gt','desc',#10,#20);\n#5=DATUM('d','desc',#10,.T.,'A');\n#6=DATUM_FEATURE('df','desc',#10,.U.);\n#7=DIMENSIONAL_SIZE(#20,'size');\nENDSEC;\nEND-ISO-10303-21;\n"
+    let repo = parse_repository_from_string(content)?
+    assert repo.entity_type_name(1) == Option.Some("KINEMATIC_LINK")
+    assert repo.entity_type_name(2) == Option.Some("KINEMATIC_JOINT")
+    assert repo.entity_type_name(3) == Option.Some("KINEMATIC_PAIR")
+    assert repo.entity_type_name(4) == Option.Some("GEOMETRIC_TOLERANCE")
+    assert repo.entity_type_name(5) == Option.Some("DATUM")
+    assert repo.entity_type_name(6) == Option.Some("DATUM_FEATURE")
+    assert repo.entity_type_name(7) == Option.Some("DIMENSIONAL_SIZE")
+    match repo.get(EntityId { value: 5 }) {
+        Option.Some(AnyEntity.Datum(d)) => {
+            assert d.identification == "A"
+            assert d.product_definitional == ".T."
+        }
+        _ => assert false
+    }
+    match repo.get(EntityId { value: 6 }) {
+        Option.Some(AnyEntity.DatumFeature(d)) => assert d.product_definitional == ".U."
+        _ => assert false
+    }
+    let out = repo.to_step_data_section()
+    assert out.contains("#6=DATUM_FEATURE('df','desc',#10,.U.);")
+    assert out.contains("#7=DIMENSIONAL_SIZE(#20,'size');")
+}

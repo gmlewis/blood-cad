@@ -342,6 +342,7 @@ pub fn TransitionCode.from_string(s: str) -> Option<TransitionCode> {
 }
 
 /// STEP `COMPOSITE_CURVE_SEGMENT` entity: one segment of a composite curve.
+@derive(Copy)
 pub struct CompositeCurveSegment {
     pub transition: TransitionCode
     pub same_sense: bool

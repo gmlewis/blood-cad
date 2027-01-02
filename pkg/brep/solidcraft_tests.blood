@@ -1,0 +1,124 @@
+namespace brep
+
+test "Design.to_solidcraft_script emits native box/cylinder/combine commands" {
+    provide { kernel.Solidcore } {
+        let bolts = sketch.PointPattern2D.ring(4, 24.0, 0.0, 0.0, 0.0)
+        let part = Shape.cylinder(18.0, 6.0)
+            .with_name("plate")
+            .with_color(geom.Rgb.blue())
+            .drill(bolts, 3.4, -10.0, 8.0)
+        let sc = Design.new("bolt_plate")
+            .add(part)
+            .to_solidcraft_script_checked("/tmp/sc-test-leaves", true)?
+        assert sc.leaf_files.len() == 0
+        assert sc.script_json.contains("\"file.new\"")
+        assert sc.script_json.contains("\"solid.cylinder\"")
+        assert sc.script_json.contains("\"solid.combine\"")
+        assert sc.script_json.contains("\"cut\"")
+        assert sc.script_json.contains("\"appearance.assign\"")
+        let last_piece = sc.script_json.find("\"solid.cylinder\"") ?? 0
+        let first_combine = sc.script_json.find("\"solid.combine\"") ?? 0
+        assert last_piece > 0
+        assert first_combine > last_piece
+        let _ = std.json.format_pretty(sc.script_json)?
+    }
+}
+
+test "Design.to_solidcraft_script emits leaf STEP for complex shapes" {
+    provide { kernel.Solidcore } {
+        let ball = Shape.sphere(10.0).with_name("ball")
+        let sc = Design.new("leaf_design")
+            .add(ball)
+            .to_solidcraft_script_checked("/tmp/sc-leaf-leaves", true)?
+        assert sc.leaf_files.len() == 1
+        assert sc.script_json.contains("\"file.insert_step\"")
+        assert sc.script_json.contains("\"reader\": \"cadmpeg\"")
+        let _ = std.json.format_pretty(sc.script_json)?
+    }
+}
+
+test "Design.to_solidcraft_script pins leaf timestamp and renames imports" {
+    provide { kernel.Solidcore } {
+        let source = Design.new("source")
+            .add(Shape.box(5.0, 5.0, 5.0).with_name("vendor-block"))
+            .to_step_text()?
+        let design = try {
+            let imported = step.ImportedStep.from_string(source, "test")?
+            Design.new("imported_view")
+                .with_timestamp("2025-01-01T00:00:00")
+                .add(Shape.ImportedStep { text: imported.to_step_file() }.with_name("board"))
+        } catch {
+            step.StepParseErrorInfo { .. } => {
+                assert false
+                Design.new("fallback")
+            }
+        }
+        let sc = design.to_solidcraft_script_checked("/tmp/sc-import-leaves", true)?
+        assert sc.leaf_files.len() == 1
+        let leaf_path = sc.leaf_files[0].0
+        let leaf_text = sc.leaf_files[0].1
+        assert leaf_path.ends_with("/board_1.step")
+        assert leaf_text.contains("'2025-01-01T00:00:00'")
+        assert leaf_text.contains("Command:    view")
+        assert leaf_text.contains("PRODUCT('board_1','board_1'")
+        assert !leaf_text.contains("PRODUCT('vendor-block'")
+        assert sc.script_json.contains("\"name\": \"board_1\"")
+    }
+}
+
+test "leaf names avoid SolidCraft's Body/Solid placeholder rename" {
+    provide { kernel.Solidcore } {
+        let ball = Shape.sphere(10.0).with_name("body")
+        let sc = Design.new("placeholder_test")
+            .add(ball)
+            .to_solidcraft_script_checked("/tmp/sc-placeholder-leaves", true)?
+        assert sc.leaf_files.len() == 1
+        let leaf_path = sc.leaf_files[0].0
+        let leaf_text = sc.leaf_files[0].1
+        assert leaf_path.ends_with("/part_body_1.step")
+        assert leaf_text.contains("PRODUCT('','part_body_1'")
+        assert leaf_text.contains("MANIFOLD_SOLID_BREP('part_body_1'")
+        assert sc.script_json.contains("\"name\": \"part_body_1\"")
+        assert sc.script_json.contains("\"bodies\": [\"part_body_1\"]")
+        assert sc.script_json.contains("\"names\": \"product\"")
+    }
+}
+
+test "Design.to_solidcraft_script_checked raises ExportError on Fillet and Chamfer" {
+    provide { kernel.Solidcore } {
+        let fillet_design = Design.new("fillet-sc")
+            .add(Shape.box(10.0, 10.0, 10.0).with_name("rounded-block").fillet(1.0, EdgeSelector.all()))
+        let fillet_msg = try {
+            let _ = fillet_design.to_solidcraft_script_checked("/tmp/sc-fillet-leaves", true)?
+            ""
+        } catch {
+            ExportError { message } => message
+        }
+        assert fillet_msg.contains("rounded-block")
+        assert fillet_msg.contains("to_step_text")
+        let chamfer_design = Design.new("chamfer-sc")
+            .add(Shape.box(10.0, 10.0, 10.0).with_name("beveled-block").chamfer(0.5, EdgeSelector.all()))
+        let chamfer_msg = try {
+            let _ = chamfer_design.to_solidcraft_script_checked("/tmp/sc-chamfer-leaves", true)?
+            ""
+        } catch {
+            ExportError { message } => message
+        }
+        assert chamfer_msg.contains("beveled-block")
+        assert chamfer_msg.contains("to_step_text")
+    }
+}
+
+test "Design.write_solidcraft_script writes script and leaf files" {
+    provide { std.sys.Host } {
+        provide { kernel.Solidcore } {
+            let dir = "/tmp/sc-write-test-leaves"
+            let script_path = "/tmp/sc-write-test.json"
+            let design = Design.new("write_test").add(Shape.box(4.0, 4.0, 4.0).with_name("block"))
+            let _ = design.write_solidcraft_script(script_path, dir, true)?
+            let script_text = std.sys.Fs.read_text(script_path)?
+            assert script_text.contains("\"command\": \"file.new\"")
+            assert script_text.contains("\"solid.box\"")
+        }
+    }
+}

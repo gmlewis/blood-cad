@@ -1,0 +1,53 @@
+namespace step
+
+pub fn VertexPoint.vertex_geometry_ref(v: VertexPoint) -> Ref {
+    v.vertex_geometry
+}
+
+/// STEP `CONNECTED_FACE_SET` entity: a set of faces connected along shared edges.
+pub struct ConnectedFaceSet {
+    pub name: str
+    pub cfs_faces: Vec<Ref>
+}
+
+pub fn ConnectedFaceSet.new(move name: str, move cfs_faces: Vec<Ref>) -> ConnectedFaceSet {
+    ConnectedFaceSet { name, cfs_faces }
+}
+
+pub fn ConnectedFaceSet.to_step(c: ConnectedFaceSet) -> str {
+    "CONNECTED_FACE_SET(${step_str(c.name)},(${refs_to_step(c.cfs_faces)}))"
+}
+
+/// STEP `SHELL_BASED_SURFACE_MODEL` entity: a surface model composed of open and/or closed
+/// shells.
+pub struct ShellBasedSurfaceModel {
+    pub name: str
+    pub sbsm_boundary: Vec<Ref>
+}
+
+pub fn ShellBasedSurfaceModel.new(
+    move name: str, move sbsm_boundary: Vec<Ref>,
+) -> ShellBasedSurfaceModel {
+    ShellBasedSurfaceModel { name, sbsm_boundary }
+}
+
+pub fn ShellBasedSurfaceModel.to_step(m: ShellBasedSurfaceModel) -> str {
+    "SHELL_BASED_SURFACE_MODEL(${step_str(m.name)},(${refs_to_step(m.sbsm_boundary)}))"
+}
+
+/// STEP `SUBFACE` entity: a portion of a parent face bounded by its own bounds.
+pub struct Subface {
+    pub name: str
+    pub bounds: Vec<Ref>
+    pub parent_face: Ref
+}
+
+pub fn Subface.new(
+    move name: str, move bounds: Vec<Ref>, parent_face: Ref,
+) -> Subface {
+    Subface { name, bounds, parent_face }
+}
+
+pub fn Subface.to_step(s: Subface) -> str {
+    "SUBFACE(${step_str(s.name)},(${refs_to_step(s.bounds)}),${ref_to_step(s.parent_face)})"
+}

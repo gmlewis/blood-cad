@@ -18,6 +18,39 @@ pub enum MateGender {
     Female
 }
 
+/// Kebab-case name of a mate kind (e.g. `cylindrical-bore`).
+pub fn MateKind.to_string(k: MateKind) -> str {
+    match k {
+        MateKind.PlaneFace => "plane-face"
+        MateKind.CylindricalBore => "cylindrical-bore"
+        MateKind.CylindricalShaft => "cylindrical-shaft"
+        MateKind.Threaded => "threaded"
+        MateKind.ProfileSlot => "profile-slot"
+        MateKind.Datum => "datum"
+    }
+}
+
+/// Whether the kind describes geometric engagement that should be declared male or female.
+pub fn MateKind.requires_gender(k: MateKind) -> bool {
+    match k {
+        MateKind.CylindricalBore => true
+        MateKind.CylindricalShaft => true
+        MateKind.Threaded => true
+        MateKind.PlaneFace => false
+        MateKind.ProfileSlot => false
+        MateKind.Datum => false
+    }
+}
+
+/// Lower-case name of a mate gender (e.g. `female`).
+pub fn MateGender.to_string(g: MateGender) -> str {
+    match g {
+        MateGender.Neutral => "neutral"
+        MateGender.Male => "male"
+        MateGender.Female => "female"
+    }
+}
+
 /// A named mating frame in a component's local coordinates (mm/degrees). The placement's
 /// rotation maps the mate's local frame; `axis` is the mating direction expressed in the
 /// mate's local frame (default +Z).

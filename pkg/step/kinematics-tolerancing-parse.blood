@@ -1,0 +1,84 @@
+namespace step
+
+fn parse_kinematic_link(args: str) -> KinematicLink fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 1 {
+        fail parse_err_plain()
+    }
+    KinematicLink.new(strip_quotes(parts[0]))
+}
+
+fn parse_kinematic_joint(args: str) -> KinematicJoint fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    KinematicJoint.new(
+        strip_quotes(parts[0]),
+        Ref { id: parse_ref_int(parts[1])? },
+        Ref { id: parse_ref_int(parts[2])? },
+    )
+}
+
+fn parse_kinematic_pair(args: str) -> KinematicPair fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    KinematicPair.new(
+        strip_quotes(parts[0]),
+        strip_quotes(parts[1]),
+        Ref { id: parse_ref_int(parts[2])? },
+    )
+}
+
+fn parse_geometric_tolerance(args: str) -> GeometricTolerance fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 4 {
+        fail parse_err_plain()
+    }
+    GeometricTolerance.new(
+        strip_quotes(parts[0]),
+        strip_quotes(parts[1]),
+        Ref { id: parse_ref_int(parts[2])? },
+        Ref { id: parse_ref_int(parts[3])? },
+    )
+}
+
+fn parse_datum(args: str) -> Datum fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 5 {
+        fail parse_err_plain()
+    }
+    Datum.new(
+        strip_quotes(parts[0]),
+        strip_quotes(parts[1]),
+        Ref { id: parse_ref_int(parts[2])? },
+        parts[3].trim().clone(),
+        strip_quotes(parts[4]),
+    )
+}
+
+fn parse_datum_feature(args: str) -> DatumFeature fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 4 {
+        fail parse_err_plain()
+    }
+    DatumFeature.new(
+        strip_quotes(parts[0]),
+        strip_quotes(parts[1]),
+        Ref { id: parse_ref_int(parts[2])? },
+        parts[3].trim().clone(),
+    )
+}
+
+fn parse_dimensional_size(args: str) -> DimensionalSize fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 2 {
+        fail parse_err_plain()
+    }
+    DimensionalSize.new(
+        Ref { id: parse_ref_int(parts[0])? },
+        strip_quotes(parts[1]),
+    )
+}

@@ -1,0 +1,110 @@
+namespace step
+
+test "color_rgb_to_step" {
+    let c = ColorRgb.new("Orange", 1.0, 0.6, 0.0)
+    assert c.to_step() == "COLOUR_RGB('Orange',1.0,0.6,0.0)"
+}
+
+test "drafting_pre_defined_color_to_step" {
+    let c = DraftingPreDefinedColor.new("red")
+    assert c.to_step() == "DRAUGHTING_PRE_DEFINED_COLOUR('red')"
+}
+
+test "fill_area_style_color_to_step" {
+    let c = FillAreaStyleColor.new("", geo_ref(31))
+    assert c.to_step() == "FILL_AREA_STYLE_COLOUR('',#31)"
+}
+
+test "fill_area_style_to_step" {
+    let s = FillAreaStyle.new("", [geo_ref(30)])
+    assert s.to_step() == "FILL_AREA_STYLE('',(#30))"
+}
+
+test "surface_style_fill_area_to_step" {
+    let s = SurfaceStyleFillArea.new(geo_ref(29))
+    assert s.to_step() == "SURFACE_STYLE_FILL_AREA(#29)"
+}
+
+test "surface_side_style_to_step" {
+    let s = SurfaceSideStyle.new("", [geo_ref(28)])
+    assert s.to_step() == "SURFACE_SIDE_STYLE('',(#28))"
+}
+
+test "surface_style_usage_to_step" {
+    let s = SurfaceStyleUsage.new(".BOTH.", geo_ref(27))
+    assert s.to_step() == "SURFACE_STYLE_USAGE(.BOTH.,#27)"
+}
+
+test "presentation_style_assignment_to_step" {
+    let p = PresentationStyleAssignment.new([geo_ref(26)])
+    assert p.to_step() == "PRESENTATION_STYLE_ASSIGNMENT((#26))"
+}
+
+test "styled_item_to_step" {
+    let s = StyledItem.new("", [geo_ref(25)], geo_ref(32))
+    assert s.to_step() == "STYLED_ITEM('',(#25),#32)"
+}
+
+test "over_riding_styled_item_to_step" {
+    let s = OverRidingStyledItem.new("", [geo_ref(25)], geo_ref(32), geo_ref(33))
+    assert s.to_step() == "OVER_RIDING_STYLED_ITEM('',(#25),#32,#33)"
+}
+
+test "hidden_element_over_riding_styled_item_to_step" {
+    let s = HiddenElementOverRidingStyledItem.new(
+        "", [geo_ref(25)], geo_ref(32), geo_ref(33),
+    )
+    assert s.to_step() == "HIDDEN_ELEMENT_OVER_RIDING_STYLED_ITEM('',(#25),#32,#33)"
+}
+
+test "annotation_occurrence_to_step" {
+    let s = AnnotationOccurrence.new("", [geo_ref(25)], geo_ref(32))
+    assert s.to_step() == "ANNOTATION_OCCURRENCE('',(#25),#32)"
+}
+
+test "presentation_layer_assignment_to_step" {
+    let p = PresentationLayerAssignment.new("1", "Layer 1", [geo_ref(32)])
+    assert p.to_step() == "PRESENTATION_LAYER_ASSIGNMENT('1','Layer 1',(#32))"
+}
+
+test "md_geom_presrep_to_step" {
+    let r = MechanicalDesignGeometricPresentationRepresentation.new(
+        "", [geo_ref(24)], geo_ref(187),
+    )
+    assert r.to_step() == "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',(#24),#187)"
+}
+
+test "TextLiteral::to_step" {
+    let tl = TextLiteral.new("name", "literal", geo_ref(10), "alignment", TextPath.Right, geo_ref(20))
+    assert tl.to_step() == "TEXT_LITERAL('name','literal',#10,'alignment',.RIGHT.,#20)"
+}
+
+test "TextPath::to_step" {
+    assert TextPath.to_step(TextPath.Left) == ".LEFT."
+    assert TextPath.to_step(TextPath.Right) == ".RIGHT."
+    assert TextPath.to_step(TextPath.Up) == ".UP."
+    assert TextPath.to_step(TextPath.Down) == ".DOWN."
+}
+
+test "parse typed presentation entities" {
+    let content = "ISO-10303-21;\nDATA;\n#31=COLOUR_RGB('Orange',1.0,0.6,0.0);\n#30=FILL_AREA_STYLE_COLOUR('',#31);\n#29=FILL_AREA_STYLE('',(#30));\n#28=SURFACE_STYLE_FILL_AREA(#29);\n#27=SURFACE_SIDE_STYLE('',(#28));\n#26=SURFACE_STYLE_USAGE(.BOTH.,#27);\n#25=PRESENTATION_STYLE_ASSIGNMENT((#26));\n#24=STYLED_ITEM('',(#25),#32);\n#23=PRESENTATION_LAYER_ASSIGNMENT('1','Layer 1',(#32));\n#22=OVER_RIDING_STYLED_ITEM('',(#25),#32,#33);\n#21=HIDDEN_ELEMENT_OVER_RIDING_STYLED_ITEM('',(#25),#32,#33);\n#20=ANNOTATION_OCCURRENCE('',(#25),#32);\n#19=TEXT_LITERAL('name','literal',#10,'alignment',.RIGHT.,#20);\n#18=DRAUGHTING_PRE_DEFINED_COLOUR('red');\n#17=MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',(#24),#187);\nENDSEC;\nEND-ISO-10303-21;\n"
+    let repo = parse_repository_from_string(content)?
+    assert repo.entity_type_name(24) == Option.Some("STYLED_ITEM")
+    assert repo.entity_type_name(26) == Option.Some("SURFACE_STYLE_USAGE")
+    assert repo.entity_type_name(17) == Option.Some("MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION")
+    match repo.get(EntityId { value: 19 }) {
+        Option.Some(AnyEntity.TextLiteral(t)) => {
+            assert t.path == TextPath.Right
+            assert t.alignment == "alignment"
+        }
+        _ => assert false
+    }
+    match repo.get(EntityId { value: 26 }) {
+        Option.Some(AnyEntity.SurfaceStyleUsage(u)) => assert u.side == ".BOTH."
+        _ => assert false
+    }
+    let out = repo.to_step_data_section()
+    assert out.contains("#19=TEXT_LITERAL('name','literal',#10,'alignment',.RIGHT.,#20);")
+    assert out.contains("#28=SURFACE_STYLE_FILL_AREA(#29);")
+    assert out.contains("#26=SURFACE_STYLE_USAGE(.BOTH.,#27);")
+}

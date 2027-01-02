@@ -1,0 +1,120 @@
+namespace step
+
+/// STEP `KINEMATIC_LINK` entity: a rigid link in a kinematic mechanism.
+pub struct KinematicLink {
+    pub name: str
+}
+
+pub fn KinematicLink.new(move name: str) -> KinematicLink {
+    KinematicLink { name }
+}
+
+pub fn KinematicLink.to_step(l: KinematicLink) -> str {
+    "KINEMATIC_LINK(${step_str(l.name)})"
+}
+
+/// STEP `KINEMATIC_JOINT` entity: a joint connecting two links of a kinematic mechanism.
+pub struct KinematicJoint {
+    pub name: str
+    pub first_link: Ref
+    pub second_link: Ref
+}
+
+pub fn KinematicJoint.new(
+    move name: str, first_link: Ref, second_link: Ref,
+) -> KinematicJoint {
+    KinematicJoint { name, first_link, second_link }
+}
+
+pub fn KinematicJoint.to_step(j: KinematicJoint) -> str {
+    "KINEMATIC_JOINT(${step_str(j.name)},${ref_to_step(j.first_link)},${ref_to_step(j.second_link)})"
+}
+
+/// STEP `KINEMATIC_PAIR` entity: pairs a KINEMATIC_JOINT with a description.
+pub struct KinematicPair {
+    pub name: str
+    pub description: str
+    pub joint: Ref
+}
+
+pub fn KinematicPair.new(
+    move name: str, move description: str, joint: Ref,
+) -> KinematicPair {
+    KinematicPair { name, description, joint }
+}
+
+pub fn KinematicPair.to_step(p: KinematicPair) -> str {
+    "KINEMATIC_PAIR(${step_str(p.name)},${step_str(p.description)},${ref_to_step(p.joint)})"
+}
+
+/// STEP `DATUM` entity: a datum reference frame member attached to a product shape.
+pub struct Datum {
+    pub name: str
+    pub description: str
+    pub of_shape: Ref
+    pub product_definitional: str
+    pub identification: str
+}
+
+pub fn Datum.new(
+    move name: str, move description: str, of_shape: Ref,
+    move product_definitional: str, move identification: str,
+) -> Datum {
+    Datum { name, description, of_shape, product_definitional, identification }
+}
+
+pub fn Datum.to_step(d: Datum) -> str {
+    "DATUM(${step_str(d.name)},${step_str(d.description)},${ref_to_step(d.of_shape)},${d.product_definitional},${step_str(d.identification)})"
+}
+
+/// STEP `DATUM_FEATURE` entity: a feature of a product used as a datum.
+pub struct DatumFeature {
+    pub name: str
+    pub description: str
+    pub of_shape: Ref
+    pub product_definitional: str
+}
+
+pub fn DatumFeature.new(
+    move name: str, move description: str, of_shape: Ref,
+    move product_definitional: str,
+) -> DatumFeature {
+    DatumFeature { name, description, of_shape, product_definitional }
+}
+
+pub fn DatumFeature.to_step(d: DatumFeature) -> str {
+    "DATUM_FEATURE(${step_str(d.name)},${step_str(d.description)},${ref_to_step(d.of_shape)},${d.product_definitional})"
+}
+
+/// STEP `DIMENSIONAL_SIZE` entity: a size dimension applied to a feature of size.
+pub struct DimensionalSize {
+    pub applies_to: Ref
+    pub name: str
+}
+
+pub fn DimensionalSize.new(applies_to: Ref, move name: str) -> DimensionalSize {
+    DimensionalSize { applies_to, name }
+}
+
+pub fn DimensionalSize.to_step(d: DimensionalSize) -> str {
+    "DIMENSIONAL_SIZE(${ref_to_step(d.applies_to)},${step_str(d.name)})"
+}
+
+/// STEP `GEOMETRIC_TOLERANCE` entity: a geometric tolerance applied to a feature.
+pub struct GeometricTolerance {
+    pub name: str
+    pub description: str
+    pub magnitude: Ref
+    pub toleranced_shape_aspect: Ref
+}
+
+pub fn GeometricTolerance.new(
+    move name: str, move description: str, magnitude: Ref,
+    toleranced_shape_aspect: Ref,
+) -> GeometricTolerance {
+    GeometricTolerance { name, description, magnitude, toleranced_shape_aspect }
+}
+
+pub fn GeometricTolerance.to_step(g: GeometricTolerance) -> str {
+    "GEOMETRIC_TOLERANCE(${step_str(g.name)},${step_str(g.description)},${ref_to_step(g.magnitude)},${ref_to_step(g.toleranced_shape_aspect)})"
+}

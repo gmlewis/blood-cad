@@ -1,0 +1,368 @@
+namespace brep
+
+/// A compiled SolidCraft command script plus any leaf STEP files that complex shapes require
+/// `file.insert_step` to load.
+pub struct SolidCraftScript {
+    pub script_json: str
+    pub leaf_files: Vec<(str, str)>
+}
+
+fn sc_json_str(s: str) -> str {
+    geom.json_escape(s)
+}
+
+fn sc_num(v: f64) -> str {
+    geom.fmt_num(v)
+}
+
+fn sc_is_identity(t: geom.Transform) -> bool {
+    let r = t.rot
+    let eps = 1.0e-9
+    std.f64.abs(r.m00 - 1.0) < eps && std.f64.abs(r.m01) < eps && std.f64.abs(r.m02) < eps &&
+        std.f64.abs(r.m10) < eps && std.f64.abs(r.m11 - 1.0) < eps && std.f64.abs(r.m12) < eps &&
+        std.f64.abs(r.m20) < eps && std.f64.abs(r.m21) < eps && std.f64.abs(r.m22 - 1.0) < eps &&
+        std.f64.abs(t.trans.x) < eps && std.f64.abs(t.trans.y) < eps &&
+        std.f64.abs(t.trans.z) < eps
+}
+
+fn sc_is_pure_translation(t: geom.Transform) -> bool {
+    let r = t.rot
+    let eps = 1.0e-9
+    std.f64.abs(r.m00 - 1.0) < eps && std.f64.abs(r.m01) < eps && std.f64.abs(r.m02) < eps &&
+        std.f64.abs(r.m10) < eps && std.f64.abs(r.m11 - 1.0) < eps && std.f64.abs(r.m12) < eps &&
+        std.f64.abs(r.m20) < eps && std.f64.abs(r.m21) < eps && std.f64.abs(r.m22 - 1.0) < eps
+}
+
+fn sc_matrix3x4_json(t: geom.Transform) -> str {
+    let r = t.rot
+    "[${sc_num(r.m00)},${sc_num(r.m01)},${sc_num(r.m02)},${sc_num(t.trans.x)},${sc_num(r.m10)},${sc_num(r.m11)},${sc_num(r.m12)},${sc_num(t.trans.y)},${sc_num(r.m20)},${sc_num(r.m21)},${sc_num(r.m22)},${sc_num(t.trans.z)}]"
+}
+
+fn sc_sanitize_ident(s: str) -> str {
+    let buf = ""
+    for c in s.chars() {
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+            c == '_' || c == '-' {
+            buf.push_scalar(c)
+        } else {
+            buf.push("_")
+        }
+    }
+    if buf.is_empty() {
+        "body"
+    } else {
+        buf
+    }
+}
+
+fn sc_solid_names(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    match step.parse_repository_from_string_result(text) {
+        step.ParseRepositoryResult.Ok { repo } => {
+            for entry in repo.entries {
+                match entry.entity {
+                    step.AnyEntity.ManifoldSolidBrep(b) => out.push(b.name.clone())
+                    _ => ()
+                }
+            }
+        }
+        step.ParseRepositoryResult.Err { .. } => ()
+    }
+    out
+}
+
+struct ScEmitter {
+    leaves_dir: str
+    commands: Vec<str>
+    leaf_files: Vec<(str, str)>
+    timestamp: Option<str>
+    next_id: i64
+}
+
+fn sc_fresh_name(mut em: ScEmitter, hint: str) -> str {
+    let id = em.next_id
+    em.next_id = id + 1
+    let clean = sc_sanitize_ident(hint)
+    let lower = std.text.ascii_lower_str(clean)
+    let safe = if lower.starts_with("body") || lower.starts_with("solid") {
+        "part_${clean}"
+    } else {
+        clean
+    }
+    "${safe}_${id}"
+}
+
+fn sc_appearance_command(bodies: Vec<str>, color: geom.Rgb) -> str {
+    let list = ""
+    let n = bodies.len()
+    for i in 0..n {
+        if i > 0 {
+            list.push(", ")
+        }
+        list.push(sc_json_str(bodies[i]))
+    }
+    "  {\"command\": \"appearance.assign\", \"params\": {\"bodies\": [${list}], \"color\": ${sc_json_str(geom.Rgb.to_hex(color))}}}"
+}
+
+fn sc_emit_node(
+    mut em: ScEmitter, node: SceneNode, parent: Option<geom.Transform>, top_level: bool,
+) -> Option<str> needs { kernel.Solidcore } fails { ExportError } {
+    let xf = match parent {
+        Option.Some(p) => p.compose(node.placement)
+        Option.None => node.placement
+    }
+    let shape = node.shape.clone()
+    let top_name = if top_level && !node.name.is_empty() {
+        node.name.clone()
+    } else {
+        ""
+    }
+    match shape {
+        Shape.Box { size } => {
+            let bname = if top_name != "" { top_name } else { sc_fresh_name(mut em, node.name) }
+            let sx = size.x
+            let sy = size.y
+            let sz = size.z
+            if sc_is_pure_translation(xf) {
+                let cx = xf.trans.x - sx * 0.5
+                let cy = xf.trans.y - sy * 0.5
+                let cz = xf.trans.z - sz * 0.5
+                em.commands.push("  {\"command\": \"solid.box\", \"params\": {\"length\": ${sc_num(sx)}, \"width\": ${sc_num(sy)}, \"height\": ${sc_num(sz)}, \"corner\": [${sc_num(cx)}, ${sc_num(cy)}, ${sc_num(cz)}], \"body_name\": ${sc_json_str(bname)}}}")
+            } else {
+                em.commands.push("  {\"command\": \"solid.box\", \"params\": {\"length\": ${sc_num(sx)}, \"width\": ${sc_num(sy)}, \"height\": ${sc_num(sz)}, \"corner\": [0, 0, 0], \"body_name\": ${sc_json_str(bname)}}}")
+                let off = xf.rot.mul_vec(geom.Vec3 { x: -sx * 0.5, y: -sy * 0.5, z: -sz * 0.5 })
+                let moved = geom.Transform {
+                    rot: xf.rot
+                    trans: geom.Vec3 {
+                        x: xf.trans.x + off.x
+                        y: xf.trans.y + off.y
+                        z: xf.trans.z + off.z
+                    }
+                }
+                em.commands.push("  {\"command\": \"solid.move\", \"params\": {\"bodies\": [${sc_json_str(bname)}], \"matrix\": ${sc_matrix3x4_json(moved)}}}")
+            }
+            if top_level {
+                em.commands.push(sc_appearance_command([bname.clone()], node.color))
+            }
+            Option.Some(bname)
+        }
+        Shape.Cylinder { diameter, height } => {
+            let bname = if top_name != "" { top_name } else { sc_fresh_name(mut em, node.name) }
+            let off = geom.Vec3 { x: 0.0, y: 0.0, z: -height * 0.5 }
+            if sc_is_pure_translation(xf) {
+                em.commands.push("  {\"command\": \"solid.cylinder\", \"params\": {\"diameter\": ${sc_num(diameter)}, \"height\": ${sc_num(height)}, \"base\": [${sc_num(xf.trans.x + off.x)}, ${sc_num(xf.trans.y + off.y)}, ${sc_num(xf.trans.z + off.z)}], \"body_name\": ${sc_json_str(bname)}}}")
+            } else {
+                em.commands.push("  {\"command\": \"solid.cylinder\", \"params\": {\"diameter\": ${sc_num(diameter)}, \"height\": ${sc_num(height)}, \"base\": [0, 0, 0], \"body_name\": ${sc_json_str(bname)}}}")
+                let roff = xf.rot.mul_vec(off)
+                let moved = geom.Transform {
+                    rot: xf.rot
+                    trans: geom.Vec3 {
+                        x: xf.trans.x + roff.x
+                        y: xf.trans.y + roff.y
+                        z: xf.trans.z + roff.z
+                    }
+                }
+                em.commands.push("  {\"command\": \"solid.move\", \"params\": {\"bodies\": [${sc_json_str(bname)}], \"matrix\": ${sc_matrix3x4_json(moved)}}}")
+            }
+            if top_level {
+                em.commands.push(sc_appearance_command([bname.clone()], node.color))
+            }
+            Option.Some(bname)
+        }
+        Shape.Union { nodes } => {
+            if nodes.len() == 0 {
+                return Option.None
+            }
+            let emitted: Vec<str> = []
+            for child in nodes {
+                match sc_emit_node(mut em, child, Option.Some(xf), false)? {
+                    Option.Some(b) => emitted.push(b)
+                    Option.None => ()
+                }
+            }
+            if emitted.len() == 0 {
+                return Option.None
+            }
+            let target = emitted[0].clone()
+            if emitted.len() > 1 {
+                let tools = ""
+                for i in 1..emitted.len() {
+                    if i > 1 {
+                        tools.push(", ")
+                    }
+                    tools.push(sc_json_str(emitted[i]))
+                }
+                em.commands.push("  {\"command\": \"solid.combine\", \"params\": {\"target\": ${sc_json_str(target)}, \"tools\": [${tools}], \"operation\": \"join\"}}")
+            }
+            if top_level {
+                em.commands.push(sc_appearance_command([target.clone()], node.color))
+            }
+            Option.Some(target)
+        }
+        Shape.Difference { base, cutters } => {
+            let b = base.take()
+            let target = match sc_emit_node(mut em, b, Option.Some(xf), false)? {
+                Option.Some(bn) => bn
+                Option.None => return Option.None
+            }
+            let tools: Vec<str> = []
+            for cutter in cutters {
+                match sc_emit_node(mut em, cutter, Option.Some(xf), false)? {
+                    Option.Some(b) => tools.push(b)
+                    Option.None => ()
+                }
+            }
+            if tools.len() > 0 {
+                let list = ""
+                for i in 0..tools.len() {
+                    if i > 0 {
+                        list.push(", ")
+                    }
+                    list.push(sc_json_str(tools[i]))
+                }
+                em.commands.push("  {\"command\": \"solid.combine\", \"params\": {\"target\": ${sc_json_str(target)}, \"tools\": [${list}], \"operation\": \"cut\"}}")
+            }
+            if top_level {
+                em.commands.push(sc_appearance_command([target.clone()], node.color))
+            }
+            Option.Some(target)
+        }
+        Shape.Fillet { .. } => {
+            fail ExportError {
+                message: "SolidCraft script exporter: edge feature '${node.name}' cannot be emitted as a native SolidCraft command; evaluate with Design.to_step_text() (SolidCore) and open the resulting STEP file"
+            }
+            Option.None
+        }
+        Shape.Chamfer { .. } => {
+            fail ExportError {
+                message: "SolidCraft script exporter: edge feature '${node.name}' cannot be emitted as a native SolidCraft command; evaluate with Design.to_step_text() (SolidCore) and open the resulting STEP file"
+            }
+            Option.None
+        }
+        _ => {
+            let bname = sc_fresh_name(mut em, node.name)
+            let leaf_rel = "${bname}.step"
+            let leaf_path = if em.leaves_dir.ends_with("/") {
+                "${em.leaves_dir}${leaf_rel}"
+            } else {
+                "${em.leaves_dir}/${leaf_rel}"
+            }
+            let raw_node = SceneNode {
+                shape: node.shape.clone()
+                name: bname.clone()
+                color: node.color
+                placement: geom.Transform.identity()
+            }
+            let leaf_design0 = Design.new(bname.clone())
+                .with_command("view")
+                .add(raw_node)
+            let leaf_design = match em.timestamp.clone() {
+                Option.Some(ts) => leaf_design0.with_timestamp(ts)
+                Option.None => leaf_design0
+            }
+            let step_text = leaf_design.to_step_file_checked()?
+            em.leaf_files.push((leaf_path.clone(), step_text.clone()))
+            let solid_names = sc_solid_names(step_text)
+            let multi_body = solid_names.len() > 1
+            let body_names: Vec<str> = if multi_body {
+                solid_names
+            } else {
+                [bname.clone()]
+            }
+            let reader_opts = if multi_body {
+                "\"flatten\": false, \"reader\": \"cadmpeg\", \"names\": \"solid\", \"name\": "
+            } else {
+                "\"flatten\": true, \"reader\": \"cadmpeg\", \"names\": \"product\", \"name\": "
+            }
+            if sc_is_identity(xf) {
+                em.commands.push("  {\"command\": \"file.insert_step\", \"params\": {\"path\": ${sc_json_str(leaf_path)}, ${reader_opts}${sc_json_str(bname)}}}")
+            } else {
+                em.commands.push("  {\"command\": \"file.insert_step\", \"params\": {\"path\": ${sc_json_str(leaf_path)}, ${reader_opts}${sc_json_str(bname)}, \"matrix\": ${sc_matrix3x4_json(xf)}}}")
+            }
+            if top_level {
+                for body in body_names.clone() {
+                    em.commands.push(sc_appearance_command([body.clone()], node.color))
+                }
+            }
+            Option.Some(body_names[0].clone())
+        }
+    }
+}
+
+/// Compiles this `Design` into a native SolidCraft JSON command script plus any complex leaf
+/// STEP files (stored under `leaves_dir`), failing with `ExportError` when a shape (such as
+/// `Fillet` or `Chamfer`) cannot be emitted as a native SolidCraft script command.
+pub fn Design.to_solidcraft_script_checked(
+    d: Design, leaves_dir: str, include_file_new: bool,
+) -> SolidCraftScript needs { kernel.Solidcore } fails { ExportError } {
+    let em = ScEmitter {
+        leaves_dir: leaves_dir.clone()
+        commands: []
+        leaf_files: []
+        timestamp: d.timestamp.clone()
+        next_id: 1
+    }
+    if include_file_new {
+        let title = if d.name.is_empty() { "design" } else { d.name.clone() }
+        em.commands.push("  {\"command\": \"file.new\", \"params\": {\"name\": ${sc_json_str(title)}}}")
+    }
+    for node in d.nodes.clone() {
+        let _ = sc_emit_node(mut em, node, Option.None, true)?
+    }
+    // Keep body-creating/transforming commands and appearances first, then boolean combines.
+    let creation: Vec<str> = []
+    let appearance: Vec<str> = []
+    let combines: Vec<str> = []
+    for command in em.commands.clone() {
+        if command.contains("\"command\": \"solid.combine\"") {
+            combines.push(command.clone())
+        } else if command.contains("\"command\": \"appearance.assign\"") {
+            appearance.push(command.clone())
+        } else {
+            creation.push(command.clone())
+        }
+    }
+    let ordered: Vec<str> = []
+    for c in creation {
+        ordered.push(c.clone())
+    }
+    for c in appearance {
+        ordered.push(c.clone())
+    }
+    for c in combines {
+        ordered.push(c.clone())
+    }
+    let buf = "[\n"
+    for i in 0..ordered.len() {
+        buf.push(ordered[i].clone())
+        if i + 1 < ordered.len() {
+            buf.push(",")
+        }
+        buf.push("\n")
+    }
+    buf.push("]\n")
+    SolidCraftScript { script_json: buf, leaf_files: em.leaf_files }
+}
+
+/// Compiles this `Design` into a native SolidCraft JSON command script plus leaf STEP files.
+pub fn Design.to_solidcraft_script(
+    d: Design, leaves_dir: str, include_file_new: bool,
+) -> SolidCraftScript needs { kernel.Solidcore } fails { ExportError } {
+    d.to_solidcraft_script_checked(leaves_dir, include_file_new)?
+}
+
+/// Writes the SolidCraft JSON command script to `script_path` and any required leaf STEP files
+/// into `leaves_dir`.
+pub fn Design.write_solidcraft_script(
+    d: Design, script_path: str, leaves_dir: str, include_file_new: bool,
+) -> i32 needs { kernel.Solidcore, std.sys.Fs } fails { ExportError, std.sys.IoError } {
+    let built = d.to_solidcraft_script_checked(leaves_dir, include_file_new)?
+    if built.leaf_files.len() > 0 {
+        std.sys.Fs.make_dir_all(leaves_dir)?
+        for pair in built.leaf_files.clone() {
+            std.sys.Fs.write(pair.0, std.bytes.of_str(pair.1))?
+        }
+    }
+    std.sys.Fs.write(script_path, std.bytes.of_str(built.script_json))?
+    built.script_json.len().to_i32()
+}

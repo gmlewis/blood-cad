@@ -1,0 +1,258 @@
+namespace step
+
+/// STEP `DRAUGHTING_PRE_DEFINED_COLOUR` entity: references a predefined drafting color by name.
+pub struct DraftingPreDefinedColor {
+    pub name: str
+}
+
+pub fn DraftingPreDefinedColor.new(move name: str) -> DraftingPreDefinedColor {
+    DraftingPreDefinedColor { name }
+}
+
+pub fn DraftingPreDefinedColor.to_step(c: DraftingPreDefinedColor) -> str {
+    "DRAUGHTING_PRE_DEFINED_COLOUR(${step_str(c.name)})"
+}
+
+/// STEP `FILL_AREA_STYLE_COLOUR` entity: a fill-area-style element filling with a single color.
+pub struct FillAreaStyleColor {
+    pub name: str
+    pub color: Ref
+}
+
+pub fn FillAreaStyleColor.new(move name: str, color: Ref) -> FillAreaStyleColor {
+    FillAreaStyleColor { name, color }
+}
+
+pub fn FillAreaStyleColor.to_step(c: FillAreaStyleColor) -> str {
+    "FILL_AREA_STYLE_COLOUR(${step_str(c.name)},${ref_to_step(c.color)})"
+}
+
+/// STEP `FILL_AREA_STYLE` entity: a named fill style composed of fill-area-style elements.
+pub struct FillAreaStyle {
+    pub name: str
+    pub styles: Vec<Ref>
+}
+
+pub fn FillAreaStyle.new(move name: str, move styles: Vec<Ref>) -> FillAreaStyle {
+    FillAreaStyle { name, styles }
+}
+
+pub fn FillAreaStyle.to_step(s: FillAreaStyle) -> str {
+    "FILL_AREA_STYLE(${step_str(s.name)},(${refs_to_step(s.styles)}))"
+}
+
+/// STEP `SURFACE_STYLE_FILL_AREA` entity: fills the surface area with a fill-area style.
+@derive(Copy)
+pub struct SurfaceStyleFillArea {
+    pub fill_area: Ref
+}
+
+pub fn SurfaceStyleFillArea.new(fill_area: Ref) -> SurfaceStyleFillArea {
+    SurfaceStyleFillArea { fill_area }
+}
+
+pub fn SurfaceStyleFillArea.to_step(s: SurfaceStyleFillArea) -> str {
+    "SURFACE_STYLE_FILL_AREA(${ref_to_step(s.fill_area)})"
+}
+
+/// STEP `SURFACE_SIDE_STYLE` entity: the style for one side of a surface.
+pub struct SurfaceSideStyle {
+    pub name: str
+    pub styles: Vec<Ref>
+}
+
+pub fn SurfaceSideStyle.new(move name: str, move styles: Vec<Ref>) -> SurfaceSideStyle {
+    SurfaceSideStyle { name, styles }
+}
+
+pub fn SurfaceSideStyle.to_step(s: SurfaceSideStyle) -> str {
+    "SURFACE_SIDE_STYLE(${step_str(s.name)},(${refs_to_step(s.styles)}))"
+}
+
+/// STEP `SURFACE_STYLE_USAGE` entity: binds a surface-side style to the side of the surface it
+/// applies to (`side` is an enumeration literal such as `.BOTH.`).
+pub struct SurfaceStyleUsage {
+    pub side: str
+    pub style: Ref
+}
+
+pub fn SurfaceStyleUsage.new(move side: str, style: Ref) -> SurfaceStyleUsage {
+    SurfaceStyleUsage { side, style }
+}
+
+pub fn SurfaceStyleUsage.to_step(s: SurfaceStyleUsage) -> str {
+    "SURFACE_STYLE_USAGE(${s.side},${ref_to_step(s.style)})"
+}
+
+/// STEP `PRESENTATION_STYLE_ASSIGNMENT` entity: bundles presentation styles.
+pub struct PresentationStyleAssignment {
+    pub styles: Vec<Ref>
+}
+
+pub fn PresentationStyleAssignment.new(move styles: Vec<Ref>) -> PresentationStyleAssignment {
+    PresentationStyleAssignment { styles }
+}
+
+pub fn PresentationStyleAssignment.to_step(p: PresentationStyleAssignment) -> str {
+    "PRESENTATION_STYLE_ASSIGNMENT((${refs_to_step(p.styles)}))"
+}
+
+/// STEP `STYLED_ITEM` entity: associates presentation styles with an item.
+pub struct StyledItem {
+    pub name: str
+    pub styles: Vec<Ref>
+    pub item: Ref
+}
+
+pub fn StyledItem.new(move name: str, move styles: Vec<Ref>, item: Ref) -> StyledItem {
+    StyledItem { name, styles, item }
+}
+
+pub fn StyledItem.to_step(s: StyledItem) -> str {
+    "STYLED_ITEM(${step_str(s.name)},(${refs_to_step(s.styles)}),${ref_to_step(s.item)})"
+}
+
+/// STEP `OVER_RIDING_STYLED_ITEM` entity: a styled item overriding another styled item.
+pub struct OverRidingStyledItem {
+    pub name: str
+    pub styles: Vec<Ref>
+    pub item: Ref
+    pub over_ridden_styled_item: Ref
+}
+
+pub fn OverRidingStyledItem.new(
+    move name: str, move styles: Vec<Ref>, item: Ref, over_ridden_styled_item: Ref,
+) -> OverRidingStyledItem {
+    OverRidingStyledItem { name, styles, item, over_ridden_styled_item }
+}
+
+pub fn OverRidingStyledItem.to_step(s: OverRidingStyledItem) -> str {
+    "OVER_RIDING_STYLED_ITEM(${step_str(s.name)},(${refs_to_step(s.styles)}),${ref_to_step(s.item)},${ref_to_step(s.over_ridden_styled_item)})"
+}
+
+/// STEP `HIDDEN_ELEMENT_OVER_RIDING_STYLED_ITEM` entity: a styled item hiding the over-ridden
+/// styled item it references.
+pub struct HiddenElementOverRidingStyledItem {
+    pub name: str
+    pub styles: Vec<Ref>
+    pub item: Ref
+    pub over_ridden_styled_item: Ref
+}
+
+pub fn HiddenElementOverRidingStyledItem.new(
+    move name: str, move styles: Vec<Ref>, item: Ref, over_ridden_styled_item: Ref,
+) -> HiddenElementOverRidingStyledItem {
+    HiddenElementOverRidingStyledItem { name, styles, item, over_ridden_styled_item }
+}
+
+pub fn HiddenElementOverRidingStyledItem.to_step(
+    s: HiddenElementOverRidingStyledItem,
+) -> str {
+    "HIDDEN_ELEMENT_OVER_RIDING_STYLED_ITEM(${step_str(s.name)},(${refs_to_step(s.styles)}),${ref_to_step(s.item)},${ref_to_step(s.over_ridden_styled_item)})"
+}
+
+/// STEP `ANNOTATION_OCCURRENCE` entity: places styled annotation geometry for presentation.
+pub struct AnnotationOccurrence {
+    pub name: str
+    pub styles: Vec<Ref>
+    pub item: Ref
+}
+
+pub fn AnnotationOccurrence.new(
+    move name: str, move styles: Vec<Ref>, item: Ref,
+) -> AnnotationOccurrence {
+    AnnotationOccurrence { name, styles, item }
+}
+
+pub fn AnnotationOccurrence.to_step(s: AnnotationOccurrence) -> str {
+    "ANNOTATION_OCCURRENCE(${step_str(s.name)},(${refs_to_step(s.styles)}),${ref_to_step(s.item)})"
+}
+
+/// STEP `PRESENTATION_LAYER_ASSIGNMENT` entity: assigns items to a named presentation layer.
+pub struct PresentationLayerAssignment {
+    pub name: str
+    pub description: str
+    pub items: Vec<Ref>
+}
+
+pub fn PresentationLayerAssignment.new(
+    move name: str, move description: str, move items: Vec<Ref>,
+) -> PresentationLayerAssignment {
+    PresentationLayerAssignment { name, description, items }
+}
+
+pub fn PresentationLayerAssignment.to_step(p: PresentationLayerAssignment) -> str {
+    "PRESENTATION_LAYER_ASSIGNMENT(${step_str(p.name)},${step_str(p.description)},(${refs_to_step(p.items)}))"
+}
+
+/// STEP `MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION` entity.
+pub struct MechanicalDesignGeometricPresentationRepresentation {
+    pub name: str
+    pub items: Vec<Ref>
+    pub context: Ref
+}
+
+pub fn MechanicalDesignGeometricPresentationRepresentation.new(
+    move name: str, move items: Vec<Ref>, context: Ref,
+) -> MechanicalDesignGeometricPresentationRepresentation {
+    MechanicalDesignGeometricPresentationRepresentation { name, items, context }
+}
+
+pub fn MechanicalDesignGeometricPresentationRepresentation.to_step(
+    r: MechanicalDesignGeometricPresentationRepresentation,
+) -> str {
+    "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION(${step_str(r.name)},(${refs_to_step(r.items)}),${ref_to_step(r.context)})"
+}
+
+/// STEP text path enumeration (`.LEFT.`, `.RIGHT.`, `.UP.`, `.DOWN.`).
+@derive(Copy, Show, Eq)
+pub enum TextPath {
+    Left
+    Right
+    Up
+    Down
+}
+
+pub fn TextPath.to_step(p: TextPath) -> str {
+    match p {
+        TextPath.Left => ".LEFT."
+        TextPath.Right => ".RIGHT."
+        TextPath.Up => ".UP."
+        TextPath.Down => ".DOWN."
+    }
+}
+
+pub fn TextPath.from_string(s: str) -> Option<TextPath> {
+    if s == ".LEFT." {
+        Option.Some(TextPath.Left)
+    } else if s == ".RIGHT." {
+        Option.Some(TextPath.Right)
+    } else if s == ".UP." {
+        Option.Some(TextPath.Up)
+    } else if s == ".DOWN." {
+        Option.Some(TextPath.Down)
+    } else {
+        Option.None
+    }
+}
+
+/// STEP `TEXT_LITERAL` entity: literal text with placement, alignment, path direction and font.
+pub struct TextLiteral {
+    pub name: str
+    pub literal: str
+    pub placement: Ref
+    pub alignment: str
+    pub path: TextPath
+    pub font: Ref
+}
+
+pub fn TextLiteral.new(
+    move name: str, move literal: str, placement: Ref, move alignment: str,
+    move path: TextPath, font: Ref,
+) -> TextLiteral {
+    TextLiteral { name, literal, placement, alignment, path, font }
+}
+
+pub fn TextLiteral.to_step(t: TextLiteral) -> str {
+    "TEXT_LITERAL(${step_str(t.name)},${step_str(t.literal)},${ref_to_step(t.placement)},${step_str(t.alignment)},${TextPath.to_step(t.path)},${ref_to_step(t.font)})"
+}

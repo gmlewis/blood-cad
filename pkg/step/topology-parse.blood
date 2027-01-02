@@ -1,0 +1,31 @@
+namespace step
+
+fn parse_connected_face_set(args: str) -> ConnectedFaceSet fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 2 {
+        fail parse_err_plain()
+    }
+    ConnectedFaceSet.new(strip_quotes(parts[0]), parse_refs(parts[1])?)
+}
+
+fn parse_shell_based_surface_model(
+    args: str,
+) -> ShellBasedSurfaceModel fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 2 {
+        fail parse_err_plain()
+    }
+    ShellBasedSurfaceModel.new(strip_quotes(parts[0]), parse_refs(parts[1])?)
+}
+
+fn parse_subface(args: str) -> Subface fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    Subface.new(
+        strip_quotes(parts[0]),
+        parse_refs(parts[1])?,
+        Ref { id: parse_ref_int(parts[2])? },
+    )
+}

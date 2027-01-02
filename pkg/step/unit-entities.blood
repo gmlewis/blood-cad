@@ -42,6 +42,7 @@ pub fn SiUnit.to_step(u: SiUnit) -> str {
 }
 
 /// STEP `LENGTH_UNIT` marker used inside complex unit instances.
+@derive(Copy)
 pub struct LengthUnit {}
 
 pub fn LengthUnit.new() -> LengthUnit {
@@ -53,6 +54,7 @@ pub fn LengthUnit.to_step(_: LengthUnit) -> str {
 }
 
 /// STEP `MASS_UNIT` marker used inside complex unit instances.
+@derive(Copy)
 pub struct MassUnit {}
 
 pub fn MassUnit.new() -> MassUnit {
@@ -64,6 +66,7 @@ pub fn MassUnit.to_step(_: MassUnit) -> str {
 }
 
 /// STEP `PLANE_ANGLE_UNIT` marker used inside complex unit instances.
+@derive(Copy)
 pub struct PlaneAngleUnit {}
 
 pub fn PlaneAngleUnit.new() -> PlaneAngleUnit {
@@ -75,6 +78,7 @@ pub fn PlaneAngleUnit.to_step(_: PlaneAngleUnit) -> str {
 }
 
 /// STEP `SOLID_ANGLE_UNIT` marker used inside complex unit instances.
+@derive(Copy)
 pub struct SolidAngleUnit {}
 
 pub fn SolidAngleUnit.new() -> SolidAngleUnit {

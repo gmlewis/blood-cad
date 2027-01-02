@@ -1,0 +1,200 @@
+namespace step
+
+test "derived_unit to_step" {
+    let entity = DerivedUnit.new([geo_ref(586), geo_ref(587)])
+    assert entity.to_step() == "DERIVED_UNIT((#586,#587))"
+}
+
+test "dimensional_exponents_to_step" {
+    let d = DimensionalExponents.new(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    assert d.to_step() == "DIMENSIONAL_EXPONENTS(0.0,0.0,0.0,0.0,0.0,0.0,0.0)"
+}
+
+test "derived_unit_element to_step" {
+    let entity = DerivedUnitElement.new(geo_ref(588), 1.0)
+    assert entity.to_step() == "DERIVED_UNIT_ELEMENT(#588,1.0)"
+}
+
+test "MeasureWithUnit::to_step" {
+    let m = MeasureWithUnit.new("LENGTH_MEASURE(5.0)", geo_ref(10))
+    assert m.to_step() == "MEASURE_WITH_UNIT(LENGTH_MEASURE(5.0),#10)"
+}
+
+test "plane_angle_measure_with_unit_to_step" {
+    let p = PlaneAngleMeasureWithUnit.new("0.0174532925", geo_ref(193))
+    assert p.to_step() == "PLANE_ANGLE_MEASURE_WITH_UNIT(PLANE_ANGLE_MEASURE(0.0174532925),#193)"
+}
+
+test "uncertainty_measure_with_unit_to_step" {
+    let u = UncertaintyMeasureWithUnit.new(
+        "2.E-005",
+        geo_ref(194),
+        "DISTANCE_ACCURACY_VALUE",
+        "Maximum Tolerance applied to model",
+    )
+    assert u.to_step() == "UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(2.E-005),#194,'DISTANCE_ACCURACY_VALUE','Maximum Tolerance applied to model')"
+}
+
+test "NamedUnit to_step" {
+    let u = NamedUnit.new("*")
+    assert u.to_step() == "NAMED_UNIT(*)"
+}
+
+test "SiUnit to_step" {
+    let u = SiUnit.new("$", ".RADIAN.")
+    assert u.to_step() == "SI_UNIT($,.RADIAN.)"
+}
+
+test "LengthUnit to_step" {
+    let u = LengthUnit.new()
+    assert u.to_step() == "LENGTH_UNIT()"
+}
+
+test "PlaneAngleUnit to_step" {
+    let u = PlaneAngleUnit.new()
+    assert u.to_step() == "PLANE_ANGLE_UNIT()"
+}
+
+test "SolidAngleUnit to_step" {
+    let u = SolidAngleUnit.new()
+    assert u.to_step() == "SOLID_ANGLE_UNIT()"
+}
+
+test "MassUnit to_step" {
+    let u = MassUnit.new()
+    assert u.to_step() == "MASS_UNIT()"
+}
+
+test "ConversionBasedUnit to_step" {
+    let u = ConversionBasedUnit.new("DEGREE", geo_ref(192))
+    assert u.to_step() == "CONVERSION_BASED_UNIT('DEGREE',#192)"
+}
+
+test "PositiveRatioMeasure to_step" {
+    let m = PositiveRatioMeasure.new(" 7850. ")
+    assert m.to_step() == "POSITIVE_RATIO_MEASURE(7850.)"
+}
+
+test "GlobalUncertaintyAssignedContext to_step" {
+    let e = GlobalUncertaintyAssignedContext.new([EntityId { value: 188 }])
+    assert e.to_step() == "GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#188))"
+}
+
+test "GlobalUnitAssignedContext to_step" {
+    let e = GlobalUnitAssignedContext.new([
+        EntityId { value: 194 },
+        EntityId { value: 190 },
+        EntityId { value: 189 },
+    ])
+    assert e.to_step() == "GLOBAL_UNIT_ASSIGNED_CONTEXT((#194,#190,#189))"
+}
+
+test "GeometricRepresentationContext to_step" {
+    let c = GeometricRepresentationContext.new(3)
+    assert c.to_step() == "GEOMETRIC_REPRESENTATION_CONTEXT(3)"
+}
+
+test "RepresentationContext to_step" {
+    let c = RepresentationContext.new("cube", "TOP_LEVEL_ASSEMBLY_PART")
+    assert c.to_step() == "REPRESENTATION_CONTEXT('cube','TOP_LEVEL_ASSEMBLY_PART')"
+}
+
+test "ctx_wrap_to_step_preserves_raw" {
+    let raw = "(\nGEOMETRIC_REPRESENTATION_CONTEXT(3)\nREPRESENTATION_CONTEXT('cube','TOP_LEVEL_ASSEMBLY_PART')\n)"
+    let w = CtxWrap.new(raw.clone())
+    assert w.to_step() == raw
+}
+
+test "parse DERIVED_UNIT as typed entity" {
+    let content = "ISO-10303-21;\nDATA;\n#589=DERIVED_UNIT((#586,#587));\nENDSEC;\nEND-ISO-10303-21;\n"
+    let repo = parse_repository_from_string(content)?
+    match repo.get(EntityId { value: 589 }) {
+        Option.Some(AnyEntity.DerivedUnit(u)) => assert u.elements.len() == 2
+        _ => assert false
+    }
+}
+
+test "complex unit instance decodes typed parts" {
+    let content = "ISO-10303-21;\nDATA;\n#190=(\nLENGTH_UNIT()\nNAMED_UNIT(*)\nSI_UNIT(.MILLI.,.METRE.)\n);\n#191=(\nNAMED_UNIT(#193)\nSOLID_ANGLE_UNIT()\nSI_UNIT($,.STERADIAN.)\n);\n#192=(\nCONVERSION_BASED_UNIT('DEGREE',#195)\nNAMED_UNIT(#194)\nPLANE_ANGLE_UNIT()\n);\nENDSEC;\nEND-ISO-10303-21;\n"
+    let repo = parse_repository_from_string(content)?
+    match repo.get(EntityId { value: 190 }) {
+        Option.Some(AnyEntity.ComplexInstance(ci)) => {
+            match ci.typed_part(0) {
+                Option.Some(TypedComplexPart.LengthUnit(_)) => ()
+                _ => assert false
+            }
+            match ci.typed_part(1) {
+                Option.Some(TypedComplexPart.NamedUnit(u)) => assert u.dimensions == "*"
+                _ => assert false
+            }
+            match ci.typed_part(2) {
+                Option.Some(TypedComplexPart.SiUnit(u)) => {
+                    assert u.prefix == ".MILLI."
+                    assert u.name == ".METRE."
+                }
+                _ => assert false
+            }
+        }
+        _ => assert false
+    }
+    match repo.get(EntityId { value: 191 }) {
+        Option.Some(AnyEntity.ComplexInstance(ci)) => {
+            match ci.typed_part(0) {
+                Option.Some(TypedComplexPart.NamedUnit(u)) => assert u.dimensions == "#193"
+                _ => assert false
+            }
+            match ci.typed_part(1) {
+                Option.Some(TypedComplexPart.SolidAngleUnit(_)) => ()
+                _ => assert false
+            }
+        }
+        _ => assert false
+    }
+    match repo.get(EntityId { value: 192 }) {
+        Option.Some(AnyEntity.ComplexInstance(ci)) => {
+            match ci.typed_part(0) {
+                Option.Some(TypedComplexPart.ConversionBasedUnit(u)) => {
+                    assert u.name == "DEGREE"
+                    assert u.conversion_factor.id.value == 195
+                }
+                _ => assert false
+            }
+        }
+        _ => assert false
+    }
+    let out = repo.to_step_data_section()
+    assert out.contains("SI_UNIT(.MILLI.,.METRE.)")
+    assert out.contains("CONVERSION_BASED_UNIT('DEGREE',#195)")
+}
+
+test "complex context instance decodes typed parts" {
+    let content = "ISO-10303-21;\nDATA;\n#187=(\nGEOMETRIC_REPRESENTATION_CONTEXT(3)\nGLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#188))\nGLOBAL_UNIT_ASSIGNED_CONTEXT((#194,#190,#189))\nREPRESENTATION_CONTEXT('cube','TOP_LEVEL_ASSEMBLY_PART')\n);\nENDSEC;\nEND-ISO-10303-21;\n"
+    let repo = parse_repository_from_string(content)?
+    match repo.get(EntityId { value: 187 }) {
+        Option.Some(AnyEntity.ComplexInstance(ci)) => {
+            match ci.typed_part(0) {
+                Option.Some(TypedComplexPart.GeomRepCtx(g)) => assert g.dimension == 3
+                _ => assert false
+            }
+            match ci.typed_part(1) {
+                Option.Some(TypedComplexPart.GlobUncCtx(g)) => {
+                    assert g.uncertainties.len() == 1
+                    assert g.uncertainties[0].value == 188
+                }
+                _ => assert false
+            }
+            match ci.typed_part(2) {
+                Option.Some(TypedComplexPart.GlobUnitCtx(g)) => assert g.units.len() == 3
+                _ => assert false
+            }
+            match ci.typed_part(3) {
+                Option.Some(TypedComplexPart.RepCtx(c)) => {
+                    assert c.context_identifier == "cube"
+                    assert c.context_type == "TOP_LEVEL_ASSEMBLY_PART"
+                }
+                _ => assert false
+            }
+        }
+        _ => assert false
+    }
+}

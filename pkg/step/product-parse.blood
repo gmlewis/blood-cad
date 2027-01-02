@@ -1,0 +1,424 @@
+namespace step
+
+fn parse_representation_relationship(
+    args: str,
+) -> RepresentationRelationship fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 4 {
+        fail parse_err_plain()
+    }
+    RepresentationRelationship.new(
+        strip_quotes(parts[0]),
+        strip_quotes(parts[1]),
+        Ref { id: parse_ref_int(parts[2])? },
+        Ref { id: parse_ref_int(parts[3])? },
+    )
+}
+
+fn parse_representation_relationship_with_transformation(
+    args: str,
+) -> RepresentationRelationshipWithTransformation fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 1 {
+        fail parse_err_plain()
+    }
+    RepresentationRelationshipWithTransformation.new(Ref { id: parse_ref_int(parts[0])? })
+}
+
+fn parse_shape_representation_relationship(
+    args: str,
+) -> ShapeRepresentationRelationship fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 4 {
+        fail parse_err_plain()
+    }
+    ShapeRepresentationRelationship.new(
+        strip_quotes(parts[0]),
+        strip_quotes(parts[1]),
+        Ref { id: parse_ref_int(parts[2])? },
+        Ref { id: parse_ref_int(parts[3])? },
+    )
+}
+
+fn parse_descriptive_representation_item(
+    args: str,
+) -> DescriptiveRepresentationItem fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 2 {
+        fail parse_err_msg("DESCRIPTIVE_REPRESENTATION_ITEM expected 2 args")
+    }
+    DescriptiveRepresentationItem.new(strip_quotes(parts[0]), strip_quotes(parts[1]))
+}
+
+fn parse_context_dependent_shape_representation(
+    args: str,
+) -> ContextDependentShapeRepresentation fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 2 {
+        fail parse_err_plain()
+    }
+    ContextDependentShapeRepresentation.new(
+        Ref { id: parse_ref_int(parts[0])? },
+        Ref { id: parse_ref_int(parts[1])? },
+    )
+}
+
+fn parse_item_defined_transformation(
+    args: str,
+) -> ItemDefinedTransformation fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 4 {
+        fail parse_err_plain()
+    }
+    ItemDefinedTransformation.new(
+        strip_quotes(parts[0]),
+        strip_quotes(parts[1]),
+        Ref { id: parse_ref_int(parts[2])? },
+        Ref { id: parse_ref_int(parts[3])? },
+    )
+}
+
+fn parse_next_assembly_usage_occurrence(
+    args: str,
+) -> NextAssemblyUsageOccurrence fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 6 {
+        fail parse_err_plain()
+    }
+    NextAssemblyUsageOccurrence.new(
+        strip_quotes(parts[0]),
+        strip_quotes(parts[1]),
+        strip_quotes(parts[2]),
+        Ref { id: parse_ref_int(parts[3])? },
+        Ref { id: parse_ref_int(parts[4])? },
+        strip_quotes(parts[5]),
+    )
+}
+
+fn parse_product_definition_shape(
+    args: str,
+) -> ProductDefinitionShape fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    ProductDefinitionShape.new(
+        strip_quotes(parts[0]),
+        strip_quotes(parts[1]),
+        Ref { id: parse_ref_int(parts[2])? },
+    )
+}
+
+fn parse_product_definition(args: str) -> ProductDefinition fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 4 {
+        fail parse_err_plain()
+    }
+    ProductDefinition.new(
+        strip_quotes(parts[0]),
+        strip_quotes(parts[1]),
+        Ref { id: parse_ref_int(parts[2])? },
+        Ref { id: parse_ref_int(parts[3])? },
+    )
+}
+
+fn parse_product_definition_context(
+    args: str,
+) -> ProductDefinitionContext fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    ProductDefinitionContext.new(
+        strip_quotes(parts[0]),
+        Ref { id: parse_ref_int(parts[1])? },
+        strip_quotes(parts[2]),
+    )
+}
+
+fn parse_product_definition_formation(
+    args: str,
+) -> ProductDefinitionFormation fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    ProductDefinitionFormation.new(
+        strip_quotes(parts[0]),
+        strip_quotes(parts[1]),
+        Ref { id: parse_ref_int(parts[2])? },
+    )
+}
+
+fn parse_property_definition(args: str) -> PropertyDefinition fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    PropertyDefinition.new(
+        strip_quotes(parts[0]),
+        strip_quotes(parts[1]),
+        Ref { id: parse_ref_int(parts[2])? },
+    )
+}
+
+fn parse_property_definition_representation(
+    args: str,
+) -> PropertyDefinitionRepresentation fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 2 {
+        fail parse_err_plain()
+    }
+    PropertyDefinitionRepresentation.new(
+        Ref { id: parse_ref_int(parts[0])? },
+        Ref { id: parse_ref_int(parts[1])? },
+    )
+}
+
+fn parse_product_definition_formation_with_specified_source(
+    args: str,
+) -> ProductDefinitionFormationWithSpecifiedSource fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 4 {
+        fail parse_err_plain()
+    }
+    let make_or_buy = parts[3].trim().clone()
+    if make_or_buy != ".NOT_KNOWN." && make_or_buy != ".MAKE." && make_or_buy != ".BUY." {
+        fail parse_err_plain()
+    }
+    ProductDefinitionFormationWithSpecifiedSource.new(
+        strip_quotes(parts[0]),
+        strip_quotes(parts[1]),
+        Ref { id: parse_ref_int(parts[2])? },
+        make_or_buy,
+    )
+}
+
+fn parse_product_related_product_category(
+    args: str,
+) -> ProductRelatedProductCategory fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    ProductRelatedProductCategory.new(
+        strip_quotes(parts[0]),
+        strip_quotes(parts[1]),
+        parse_refs(parts[2])?,
+    )
+}
+
+fn parse_approval(args: str) -> Approval fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 2 {
+        fail parse_err_plain()
+    }
+    Approval.new(Ref { id: parse_ref_int(parts[0])? }, strip_quotes(parts[1]))
+}
+
+fn parse_approval_status(args: str) -> ApprovalStatus fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 1 {
+        fail parse_err_plain()
+    }
+    ApprovalStatus.new(strip_quotes(parts[0]))
+}
+
+fn parse_approval_role(args: str) -> ApprovalRole fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 1 {
+        fail parse_err_plain()
+    }
+    ApprovalRole.new(strip_quotes(parts[0]))
+}
+
+fn parse_approval_person_organization(
+    args: str,
+) -> ApprovalPersonOrganization fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    ApprovalPersonOrganization.new(
+        Ref { id: parse_ref_int(parts[0])? },
+        Ref { id: parse_ref_int(parts[1])? },
+        Ref { id: parse_ref_int(parts[2])? },
+    )
+}
+
+fn parse_person(args: str) -> Person fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 6 {
+        fail parse_err_plain()
+    }
+    Person.new(
+        strip_quotes(parts[0]),
+        strip_quotes(parts[1]),
+        strip_quotes(parts[2]),
+        parse_literal_list(parts[3]),
+        parse_literal_list(parts[4]),
+        parse_literal_list(parts[5]),
+    )
+}
+
+fn parse_organization(args: str) -> Organization fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    Organization.new(strip_quotes(parts[0]), strip_quotes(parts[1]), strip_quotes(parts[2]))
+}
+
+fn parse_person_and_organization(
+    args: str,
+) -> PersonAndOrganization fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 2 {
+        fail parse_err_plain()
+    }
+    PersonAndOrganization.new(
+        Ref { id: parse_ref_int(parts[0])? },
+        Ref { id: parse_ref_int(parts[1])? },
+    )
+}
+
+fn parse_date_and_time(args: str) -> DateAndTime fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 2 {
+        fail parse_err_plain()
+    }
+    DateAndTime.new(
+        Ref { id: parse_ref_int(parts[0])? },
+        Ref { id: parse_ref_int(parts[1])? },
+    )
+}
+
+fn parse_local_time(args: str) -> LocalTime fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 4 {
+        fail parse_err_plain()
+    }
+    LocalTime.new(
+        parse_int_dec(parts[0]),
+        parse_int_dec(parts[1]),
+        parse_double(parts[2])?,
+        Ref { id: parse_ref_int(parts[3])? },
+    )
+}
+
+fn parse_calendar_date(args: str) -> CalendarDate fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    CalendarDate.new(
+        parse_int_dec(parts[0]),
+        parse_int_dec(parts[1]),
+        parse_int_dec(parts[2]),
+    )
+}
+
+fn parse_coordinated_universal_time_offset(
+    args: str,
+) -> CoordinatedUniversalTimeOffset fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    CoordinatedUniversalTimeOffset.new(
+        parse_int_dec(parts[0]),
+        parse_int_dec(parts[1]),
+        parts[2].trim().clone(),
+    )
+}
+
+fn parse_security_classification(
+    args: str,
+) -> SecurityClassification fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    SecurityClassification.new(
+        strip_quotes(parts[0]),
+        strip_quotes(parts[1]),
+        Ref { id: parse_ref_int(parts[2])? },
+    )
+}
+
+fn parse_security_classification_level(
+    args: str,
+) -> SecurityClassificationLevel fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 1 {
+        fail parse_err_plain()
+    }
+    SecurityClassificationLevel.new(strip_quotes(parts[0]))
+}
+
+fn parse_certification(args: str) -> Certification fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    Certification.new(
+        strip_quotes(parts[0]),
+        strip_quotes(parts[1]),
+        Ref { id: parse_ref_int(parts[2])? },
+    )
+}
+
+fn parse_certification_type(args: str) -> CertificationType fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 1 {
+        fail parse_err_plain()
+    }
+    CertificationType.new(strip_quotes(parts[0]))
+}
+
+fn parse_document(args: str) -> Document fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 4 {
+        fail parse_err_plain()
+    }
+    Document.new(
+        strip_quotes(parts[0]),
+        strip_quotes(parts[1]),
+        strip_quotes(parts[2]),
+        Ref { id: parse_ref_int(parts[3])? },
+    )
+}
+
+fn parse_document_reference(args: str) -> DocumentReference fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 4 {
+        fail parse_err_plain()
+    }
+    DocumentReference.new(
+        strip_quotes(parts[0]),
+        strip_quotes(parts[1]),
+        strip_quotes(parts[2]),
+        Ref { id: parse_ref_int(parts[3])? },
+    )
+}
+
+fn parse_document_type(args: str) -> DocumentType fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 1 {
+        fail parse_err_plain()
+    }
+    DocumentType.new(strip_quotes(parts[0]))
+}
+
+fn parse_shape_aspect(args: str) -> ShapeAspect fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 4 {
+        fail parse_err_plain()
+    }
+    ShapeAspect.new(
+        strip_quotes(parts[0]),
+        strip_quotes(parts[1]),
+        Ref { id: parse_ref_int(parts[2])? },
+        parts[3].trim().clone(),
+    )
+}

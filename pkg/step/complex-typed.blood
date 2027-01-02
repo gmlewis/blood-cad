@@ -15,8 +15,8 @@ pub enum TypedComplexPart {
     MassUnit(MassUnit)
     PlaneAngleUnit(PlaneAngleUnit)
     SolidAngleUnit(SolidAngleUnit)
-    RepRel { args: str }
-    RepRelWT { args: str }
+    RepRel(RepresentationRelationship)
+    RepRelWT(RepresentationRelationshipWithTransformation)
     ShapeRepRel
     RepresentationItem { arg: str }
     GeometricRepresentationItem
@@ -59,6 +59,26 @@ fn try_parse_b_spline_surface(args: str) -> Option<BSplineSurface> {
 fn try_parse_b_spline_surface_with_knots(args: str) -> Option<BSplineSurfaceWithKnots> {
     let parsed: Option<BSplineSurfaceWithKnots> = try {
         Option.Some(parse_b_spline_surface_with_knots(args)?)
+    } catch {
+        StepParseErrorInfo { .. } => Option.None
+    }
+    parsed
+}
+
+fn try_parse_representation_relationship(args: str) -> Option<RepresentationRelationship> {
+    let parsed: Option<RepresentationRelationship> = try {
+        Option.Some(parse_representation_relationship(args)?)
+    } catch {
+        StepParseErrorInfo { .. } => Option.None
+    }
+    parsed
+}
+
+fn try_parse_representation_relationship_with_transformation(
+    args: str,
+) -> Option<RepresentationRelationshipWithTransformation> {
+    let parsed: Option<RepresentationRelationshipWithTransformation> = try {
+        Option.Some(parse_representation_relationship_with_transformation(args)?)
     } catch {
         StepParseErrorInfo { .. } => Option.None
     }
@@ -259,11 +279,21 @@ pub fn ComplexPart.typed(c: ComplexPart) -> TypedComplexPart {
             TypedComplexPart.Raw { name: name.clone(), args: args.clone() }
         }
     } else if name == "REPRESENTATION_RELATIONSHIP" {
-        TypedComplexPart.RepRel { args }
+        match try_parse_representation_relationship(args) {
+            Option.Some(v) => TypedComplexPart.RepRel(v)
+            Option.None => TypedComplexPart.Raw { name: name.clone(), args: args.clone() }
+        }
     } else if name == "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION" {
-        TypedComplexPart.RepRelWT { args }
+        match try_parse_representation_relationship_with_transformation(args) {
+            Option.Some(v) => TypedComplexPart.RepRelWT(v)
+            Option.None => TypedComplexPart.Raw { name: name.clone(), args: args.clone() }
+        }
     } else if name == "SHAPE_REPRESENTATION_RELATIONSHIP" {
-        TypedComplexPart.ShapeRepRel
+        if empty_parens_ok(args) {
+            TypedComplexPart.ShapeRepRel
+        } else {
+            TypedComplexPart.Raw { name: name.clone(), args: args.clone() }
+        }
     } else if name == "REPRESENTATION_ITEM" {
         TypedComplexPart.RepresentationItem { arg: strip_outer_parens_text(args) }
     } else if name == "GEOMETRIC_REPRESENTATION_ITEM" {
@@ -330,8 +360,8 @@ pub fn TypedComplexPart.to_step(p: TypedComplexPart) -> str {
         TypedComplexPart.MassUnit(v) => v.to_step()
         TypedComplexPart.PlaneAngleUnit(v) => v.to_step()
         TypedComplexPart.SolidAngleUnit(v) => v.to_step()
-        TypedComplexPart.RepRel { args } => "REPRESENTATION_RELATIONSHIP${args}"
-        TypedComplexPart.RepRelWT { args } => "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION${args}"
+        TypedComplexPart.RepRel(v) => v.to_step()
+        TypedComplexPart.RepRelWT(v) => v.to_step()
         TypedComplexPart.ShapeRepRel => "SHAPE_REPRESENTATION_RELATIONSHIP()"
         TypedComplexPart.RepresentationItem { arg } => "REPRESENTATION_ITEM(${arg})"
         TypedComplexPart.GeometricRepresentationItem => "GEOMETRIC_REPRESENTATION_ITEM()"
@@ -393,7 +423,7 @@ fn complex_bspline_surface_simple_form(parts: Vec<ComplexPart>) -> Option<str> {
 /// Serialize a complex instance: the compact simple form when applicable, otherwise the
 /// parenthesized multi-line complex form.
 pub fn complex_instance_to_step(c: ComplexInstance) -> str {
-    match complex_bspline_surface_simple_form(c.parts.clone()) {
+    match complex_bspline_surface_simple_form(c.parts) {
         Option.Some(text) => text
         Option.None => {
             let body = ""

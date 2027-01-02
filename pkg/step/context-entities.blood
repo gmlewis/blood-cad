@@ -2,6 +2,7 @@ namespace step
 
 /// STEP `GEOMETRIC_REPRESENTATION_CONTEXT` entity: declares the dimensionality of the
 /// geometric context models are defined in.
+@derive(Copy)
 pub struct GeometricRepresentationContext {
     pub dimension: i64
 }

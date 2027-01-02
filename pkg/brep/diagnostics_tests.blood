@@ -78,3 +78,31 @@ test "diagnostic severity names" {
     assert DiagnosticSeverity.Error.to_str() == "error"
     assert DiagnosticSeverity.Info.to_str() == "info"
 }
+
+test "to_step_evaluated matches kernel STEP export" {
+    provide { kernel.Solidcore } {
+        let design = Design.new("eval")
+            .add(Shape.box(10.0, 10.0, 10.0).with_name("block")
+                .cut_with(Shape.cylinder(4.0, 20.0).with_name("bore")))
+        assert design.to_step_evaluated()? == design.to_step_text()?
+        assert design.to_step_evaluated_checked()? == design.to_step_file_checked()?
+    }
+}
+
+test "to_blender_python_result reports kernel refusals instead of aborting" {
+    provide { kernel.Solidcore } {
+        let design = Design.new("bpy").add(Shape.box(10.0, 10.0, 10.0).with_name("cube"))
+        match design.to_blender_python_result("bpy", 0.5) {
+            Result.Ok { value } => assert value.contains("from_pydata")
+            Result.Err { .. } => assert false
+        }
+        let broken = Design.new("broken").add(
+            Shape.box(10.0, 10.0, 10.0).with_name("too-rounded")
+                .fillet(100.0, EdgeSelector.all()),
+        )
+        match broken.to_blender_python_result("broken", 0.5) {
+            Result.Ok { .. } => assert false
+            Result.Err { error } => assert error.message.len() > 0
+        }
+    }
+}

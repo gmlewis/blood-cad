@@ -1723,8 +1723,170 @@ fn parse_typed_entity(name: str, args: str) -> Option<AnyEntity> fails { StepPar
         ))
     } else if name == "COLOUR_RGB" {
         Option.Some(any_entity_color_rgb(parse_color_rgb(args)?))
+    } else if name == "DRAUGHTING_PRE_DEFINED_COLOUR" {
+        Option.Some(any_entity_drafting_pre_defined_color(
+            parse_drafting_pre_defined_color(args)?
+        ))
+    } else if name == "FILL_AREA_STYLE_COLOUR" {
+        Option.Some(any_entity_fill_area_style_color(
+            parse_fill_area_style_color(args)?
+        ))
+    } else if name == "FILL_AREA_STYLE" {
+        Option.Some(any_entity_fill_area_style(parse_fill_area_style(args)?))
+    } else if name == "SURFACE_STYLE_FILL_AREA" {
+        Option.Some(any_entity_surface_style_fill_area(
+            parse_surface_style_fill_area(args)?
+        ))
+    } else if name == "SURFACE_SIDE_STYLE" {
+        Option.Some(any_entity_surface_side_style(parse_surface_side_style(args)?))
+    } else if name == "SURFACE_STYLE_USAGE" {
+        Option.Some(any_entity_surface_style_usage(parse_surface_style_usage(args)?))
+    } else if name == "PRESENTATION_LAYER_ASSIGNMENT" {
+        Option.Some(any_entity_presentation_layer_assignment(
+            parse_presentation_layer_assignment(args)?
+        ))
+    } else if name == "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION" {
+        Option.Some(any_entity_mechanical_design_geometric_presentation_representation(
+            parse_mechanical_design_geometric_presentation_representation(args)?
+        ))
+    } else if name == "PRESENTATION_STYLE_ASSIGNMENT" {
+        Option.Some(any_entity_presentation_style_assignment(
+            parse_presentation_style_assignment(args)?
+        ))
+    } else if name == "STYLED_ITEM" {
+        Option.Some(any_entity_styled_item(parse_styled_item(args)?))
+    } else if name == "OVER_RIDING_STYLED_ITEM" {
+        Option.Some(any_entity_over_riding_styled_item(
+            parse_over_riding_styled_item(args)?
+        ))
+    } else if name == "HIDDEN_ELEMENT_OVER_RIDING_STYLED_ITEM" {
+        Option.Some(any_entity_hidden_element_over_riding_styled_item(
+            parse_hidden_element_over_riding_styled_item(args)?
+        ))
+    } else if name == "ANNOTATION_OCCURRENCE" {
+        Option.Some(any_entity_annotation_occurrence(parse_annotation_occurrence(args)?))
+    } else if name == "TEXT_LITERAL" {
+        Option.Some(any_entity_text_literal(parse_text_literal(args)?))
+    } else if name == "KINEMATIC_LINK" {
+        Option.Some(any_entity_kinematic_link(parse_kinematic_link(args)?))
+    } else if name == "KINEMATIC_JOINT" {
+        Option.Some(any_entity_kinematic_joint(parse_kinematic_joint(args)?))
+    } else if name == "KINEMATIC_PAIR" {
+        Option.Some(any_entity_kinematic_pair(parse_kinematic_pair(args)?))
+    } else if name == "GEOMETRIC_TOLERANCE" {
+        Option.Some(any_entity_geometric_tolerance(parse_geometric_tolerance(args)?))
+    } else if name == "DATUM" {
+        Option.Some(any_entity_datum(parse_datum(args)?))
+    } else if name == "DATUM_FEATURE" {
+        Option.Some(any_entity_datum_feature(parse_datum_feature(args)?))
+    } else if name == "DIMENSIONAL_SIZE" {
+        Option.Some(any_entity_dimensional_size(parse_dimensional_size(args)?))
     } else if name == "PRODUCT" {
         Option.Some(any_entity_product(parse_product(args)?))
+    } else if name == "PRODUCT_DEFINITION" {
+        Option.Some(any_entity_product_definition(parse_product_definition(args)?))
+    } else if name == "PRODUCT_DEFINITION_CONTEXT" {
+        Option.Some(any_entity_product_definition_context(
+            parse_product_definition_context(args)?
+        ))
+    } else if name == "PRODUCT_DEFINITION_FORMATION" {
+        Option.Some(any_entity_product_definition_formation(
+            parse_product_definition_formation(args)?
+        ))
+    } else if name == "PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE" {
+        Option.Some(any_entity_product_definition_formation_with_specified_source(
+            parse_product_definition_formation_with_specified_source(args)?
+        ))
+    } else if name == "PRODUCT_DEFINITION_SHAPE" {
+        Option.Some(any_entity_product_definition_shape(
+            parse_product_definition_shape(args)?
+        ))
+    } else if name == "PRODUCT_RELATED_PRODUCT_CATEGORY" {
+        Option.Some(any_entity_product_related_product_category(
+            parse_product_related_product_category(args)?
+        ))
+    } else if name == "DESCRIPTIVE_REPRESENTATION_ITEM" {
+        Option.Some(any_entity_descriptive_representation_item(
+            parse_descriptive_representation_item(args)?
+        ))
+    } else if name == "REPRESENTATION_RELATIONSHIP" {
+        Option.Some(any_entity_representation_relationship(
+            parse_representation_relationship(args)?
+        ))
+    } else if name == "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION" {
+        Option.Some(any_entity_representation_relationship_with_transformation(
+            parse_representation_relationship_with_transformation(args)?
+        ))
+    } else if name == "SHAPE_REPRESENTATION_RELATIONSHIP" {
+        Option.Some(any_entity_shape_representation_relationship(
+            parse_shape_representation_relationship(args)?
+        ))
+    } else if name == "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION" {
+        Option.Some(any_entity_context_dependent_shape_representation(
+            parse_context_dependent_shape_representation(args)?
+        ))
+    } else if name == "ITEM_DEFINED_TRANSFORMATION" {
+        Option.Some(any_entity_item_defined_transformation(
+            parse_item_defined_transformation(args)?
+        ))
+    } else if name == "NEXT_ASSEMBLY_USAGE_OCCURRENCE" {
+        Option.Some(any_entity_next_assembly_usage_occurrence(
+            parse_next_assembly_usage_occurrence(args)?
+        ))
+    } else if name == "PROPERTY_DEFINITION" {
+        Option.Some(any_entity_property_definition(parse_property_definition(args)?))
+    } else if name == "PROPERTY_DEFINITION_REPRESENTATION" {
+        Option.Some(any_entity_property_definition_representation(
+            parse_property_definition_representation(args)?
+        ))
+    } else if name == "SHAPE_ASPECT" {
+        Option.Some(any_entity_shape_aspect(parse_shape_aspect(args)?))
+    } else if name == "APPROVAL" {
+        Option.Some(any_entity_approval(parse_approval(args)?))
+    } else if name == "APPROVAL_STATUS" {
+        Option.Some(any_entity_approval_status(parse_approval_status(args)?))
+    } else if name == "APPROVAL_ROLE" {
+        Option.Some(any_entity_approval_role(parse_approval_role(args)?))
+    } else if name == "APPROVAL_PERSON_ORGANIZATION" {
+        Option.Some(any_entity_approval_person_organization(
+            parse_approval_person_organization(args)?
+        ))
+    } else if name == "PERSON" {
+        Option.Some(any_entity_person(parse_person(args)?))
+    } else if name == "ORGANIZATION" {
+        Option.Some(any_entity_organization(parse_organization(args)?))
+    } else if name == "PERSON_AND_ORGANIZATION" {
+        Option.Some(any_entity_person_and_organization(
+            parse_person_and_organization(args)?
+        ))
+    } else if name == "DATE_AND_TIME" {
+        Option.Some(any_entity_date_and_time(parse_date_and_time(args)?))
+    } else if name == "LOCAL_TIME" {
+        Option.Some(any_entity_local_time(parse_local_time(args)?))
+    } else if name == "CALENDAR_DATE" {
+        Option.Some(any_entity_calendar_date(parse_calendar_date(args)?))
+    } else if name == "COORDINATED_UNIVERSAL_TIME_OFFSET" {
+        Option.Some(any_entity_coordinated_universal_time_offset(
+            parse_coordinated_universal_time_offset(args)?
+        ))
+    } else if name == "SECURITY_CLASSIFICATION" {
+        Option.Some(any_entity_security_classification(
+            parse_security_classification(args)?
+        ))
+    } else if name == "SECURITY_CLASSIFICATION_LEVEL" {
+        Option.Some(any_entity_security_classification_level(
+            parse_security_classification_level(args)?
+        ))
+    } else if name == "CERTIFICATION" {
+        Option.Some(any_entity_certification(parse_certification(args)?))
+    } else if name == "CERTIFICATION_TYPE" {
+        Option.Some(any_entity_certification_type(parse_certification_type(args)?))
+    } else if name == "DOCUMENT" {
+        Option.Some(any_entity_document(parse_document(args)?))
+    } else if name == "DOCUMENT_TYPE" {
+        Option.Some(any_entity_document_type(parse_document_type(args)?))
+    } else if name == "DOCUMENT_REFERENCE" {
+        Option.Some(any_entity_document_reference(parse_document_reference(args)?))
     } else if name == "REPRESENTATION" {
         Option.Some(any_entity_representation(parse_representation(args)?))
     } else if name == "SHAPE_REPRESENTATION" {
@@ -1747,6 +1909,14 @@ fn parse_typed_entity(name: str, args: str) -> Option<AnyEntity> fails { StepPar
         Option.Some(any_entity_closed_shell(parse_closed_shell(args)?))
     } else if name == "OPEN_SHELL" {
         Option.Some(any_entity_open_shell(parse_open_shell(args)?))
+    } else if name == "CONNECTED_FACE_SET" {
+        Option.Some(any_entity_connected_face_set(parse_connected_face_set(args)?))
+    } else if name == "SHELL_BASED_SURFACE_MODEL" {
+        Option.Some(any_entity_shell_based_surface_model(
+            parse_shell_based_surface_model(args)?
+        ))
+    } else if name == "SUBFACE" {
+        Option.Some(any_entity_subface(parse_subface(args)?))
     } else if name == "ADVANCED_FACE" {
         Option.Some(any_entity_advanced_face(parse_advanced_face(args)?))
     } else if name == "FACE_SURFACE" {
@@ -1795,6 +1965,8 @@ fn parse_typed_entity(name: str, args: str) -> Option<AnyEntity> fails { StepPar
         Option.Some(any_entity_product_context(parse_product_context(args)?))
     } else if name == "DERIVED_UNIT_ELEMENT" {
         Option.Some(any_entity_derived_unit_element(parse_derived_unit_element(args)?))
+    } else if name == "DERIVED_UNIT" {
+        Option.Some(any_entity_derived_unit(parse_derived_unit(args)?))
     } else if name == "DIMENSIONAL_EXPONENTS" {
         Option.Some(any_entity_dimensional_exponents(parse_dimensional_exponents(args)?))
     } else if name == "UNCERTAINTY_MEASURE_WITH_UNIT" {

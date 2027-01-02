@@ -32,7 +32,8 @@ pub fn Component.link_design(c: Component, link_name: str) -> Option<brep.Design
             let design = brep.Design.new(link.name.clone()).with_description(c.description.clone())
             let out = design
             for body in link.bodies {
-                out = out.add(body.body.clone())
+                let node_name = body.body.name.clone()
+                out = out.add(rename_imported_node(body.body.clone(), node_name))
             }
             return Option.Some(out)
         }

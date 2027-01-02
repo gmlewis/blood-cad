@@ -185,7 +185,8 @@ pub fn Component.to_exploded_design_full(
             }
             let name = design_node_name(link.name, b)
             let old = b.body.placement
-            let placed = b.body.clone().with_name(name).with_placement(world.compose(old))
+            let posed = b.body.clone().with_placement(world.compose(old))
+            let placed = rename_imported_node(posed, name)
             let colored = if explode_is_default_color(placed.color) {
                 placed.with_color(explode_role_color(link.name, b.name))
             } else {

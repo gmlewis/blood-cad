@@ -1,0 +1,9 @@
+namespace step
+
+fn parse_derived_unit(args: str) -> DerivedUnit fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 1 {
+        fail parse_err_plain()
+    }
+    DerivedUnit.new(parse_refs(parts[0])?)
+}

@@ -114,3 +114,31 @@ pub fn Design.to_gltf_checked(
         kernel.Error { message } => fail ExportError { message }
     }
 }
+
+/// Evaluated STEP export. The kernel evaluates every solid (booleans, fillets, chamfers,
+/// shells, imported STEP), so this is the same export as `to_step_text`; it exists for sibling
+/// API parity.
+pub fn Design.to_step_evaluated(d: Design) -> str needs { kernel.Solidcore } fails { kernel.Error } {
+    d.to_step_text()?
+}
+
+/// Checked evaluated STEP export (alias of `to_step_file_checked`).
+pub fn Design.to_step_evaluated_checked(
+    d: Design,
+) -> str needs { kernel.Solidcore } fails { ExportError } {
+    d.to_step_file_checked()?
+}
+
+/// Result form of `to_blender_python`; kernel tessellation supports every shape, so the error
+/// is a kernel refusal (for example an empty design) rather than an unsupported node.
+pub fn Design.to_blender_python_result(
+    d: Design, name: str, chord_mm: f64,
+) -> Result<str, ExportError> needs { kernel.Solidcore } {
+    try {
+        Result.Ok { value: d.to_blender_python(name, chord_mm)? }
+    } catch {
+        kernel.Error { message } => Result.Err {
+            error: ExportError { message }
+        }
+    }
+}

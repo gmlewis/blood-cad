@@ -1,0 +1,184 @@
+namespace step
+
+fn parse_surface_side(s: str) -> str fails { StepParseErrorInfo } {
+    let t = s.trim().clone()
+    if t == ".BOTH." || t == ".POSITIVE." || t == ".NEGATIVE." {
+        t
+    } else {
+        fail parse_err_plain()
+        t
+    }
+}
+
+fn parse_drafting_pre_defined_color(
+    args: str,
+) -> DraftingPreDefinedColor fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 1 {
+        fail parse_err_plain()
+    }
+    DraftingPreDefinedColor.new(strip_quotes(parts[0]))
+}
+
+fn parse_fill_area_style_color(
+    args: str,
+) -> FillAreaStyleColor fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 2 {
+        fail parse_err_plain()
+    }
+    FillAreaStyleColor.new(strip_quotes(parts[0]), Ref { id: parse_ref_int(parts[1])? })
+}
+
+fn parse_fill_area_style(args: str) -> FillAreaStyle fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 2 {
+        fail parse_err_plain()
+    }
+    FillAreaStyle.new(strip_quotes(parts[0]), parse_refs(parts[1])?)
+}
+
+fn parse_surface_style_fill_area(
+    args: str,
+) -> SurfaceStyleFillArea fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 1 {
+        fail parse_err_plain()
+    }
+    SurfaceStyleFillArea.new(Ref { id: parse_ref_int(parts[0])? })
+}
+
+fn parse_surface_side_style(args: str) -> SurfaceSideStyle fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 2 {
+        fail parse_err_plain()
+    }
+    SurfaceSideStyle.new(strip_quotes(parts[0]), parse_refs(parts[1])?)
+}
+
+fn parse_surface_style_usage(args: str) -> SurfaceStyleUsage fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 2 {
+        fail parse_err_plain()
+    }
+    SurfaceStyleUsage.new(
+        parse_surface_side(parts[0])?,
+        Ref { id: parse_ref_int(parts[1])? },
+    )
+}
+
+fn parse_presentation_style_assignment(
+    args: str,
+) -> PresentationStyleAssignment fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 1 {
+        fail parse_err_plain()
+    }
+    PresentationStyleAssignment.new(parse_refs(parts[0])?)
+}
+
+fn parse_presentation_layer_assignment(
+    args: str,
+) -> PresentationLayerAssignment fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    PresentationLayerAssignment.new(
+        strip_quotes(parts[0]),
+        strip_quotes(parts[1]),
+        parse_refs(parts[2])?,
+    )
+}
+
+fn parse_text_literal(args: str) -> TextLiteral fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 6 {
+        fail parse_err_plain()
+    }
+    let path: TextPath = match TextPath.from_string(parts[4].trim()) {
+        Option.Some(p) => p
+        Option.None => {
+            fail parse_err_plain()
+            TextPath.Left
+        }
+    }
+    TextLiteral.new(
+        strip_quotes(parts[0]),
+        strip_quotes(parts[1]),
+        Ref { id: parse_ref_int(parts[2])? },
+        strip_quotes(parts[3]),
+        path,
+        Ref { id: parse_ref_int(parts[5])? },
+    )
+}
+
+fn parse_mechanical_design_geometric_presentation_representation(
+    args: str,
+) -> MechanicalDesignGeometricPresentationRepresentation fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    MechanicalDesignGeometricPresentationRepresentation.new(
+        strip_quotes(parts[0]),
+        parse_refs(parts[1])?,
+        Ref { id: parse_ref_int(parts[2])? },
+    )
+}
+
+fn parse_styled_item(args: str) -> StyledItem fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    StyledItem.new(
+        strip_quotes(parts[0]),
+        parse_refs(parts[1])?,
+        Ref { id: parse_ref_int(parts[2])? },
+    )
+}
+
+fn parse_over_riding_styled_item(
+    args: str,
+) -> OverRidingStyledItem fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 4 {
+        fail parse_err_plain()
+    }
+    OverRidingStyledItem.new(
+        strip_quotes(parts[0]),
+        parse_refs(parts[1])?,
+        Ref { id: parse_ref_int(parts[2])? },
+        Ref { id: parse_ref_int(parts[3])? },
+    )
+}
+
+fn parse_hidden_element_over_riding_styled_item(
+    args: str,
+) -> HiddenElementOverRidingStyledItem fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 4 {
+        fail parse_err_plain()
+    }
+    HiddenElementOverRidingStyledItem.new(
+        strip_quotes(parts[0]),
+        parse_refs(parts[1])?,
+        Ref { id: parse_ref_int(parts[2])? },
+        Ref { id: parse_ref_int(parts[3])? },
+    )
+}
+
+fn parse_annotation_occurrence(
+    args: str,
+) -> AnnotationOccurrence fails { StepParseErrorInfo } {
+    let parts = split_args(args)
+    if parts.len() != 3 {
+        fail parse_err_plain()
+    }
+    AnnotationOccurrence.new(
+        strip_quotes(parts[0]),
+        parse_refs(parts[1])?,
+        Ref { id: parse_ref_int(parts[2])? },
+    )
+}

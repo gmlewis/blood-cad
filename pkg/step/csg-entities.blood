@@ -223,15 +223,15 @@ pub fn MeasureValueComponent.to_step(m: MeasureValueComponent) -> str {
 pub struct MeasureRepresentationItem {
     pub name: str
     pub value_component: MeasureValueComponent
-    pub representation: Ref
+    pub unit_component: Ref
 }
 
 pub fn MeasureRepresentationItem.new(
-    move name: str, move value_component: MeasureValueComponent, representation: Ref,
+    move name: str, move value_component: MeasureValueComponent, unit_component: Ref,
 ) -> MeasureRepresentationItem {
-    MeasureRepresentationItem { name, value_component, representation }
+    MeasureRepresentationItem { name, value_component, unit_component }
 }
 
 pub fn MeasureRepresentationItem.to_step(m: MeasureRepresentationItem) -> str {
-    "MEASURE_REPRESENTATION_ITEM(${step_str(m.name)},${m.value_component.to_step()},${ref_to_step(m.representation)})"
+    "MEASURE_REPRESENTATION_ITEM(${step_str(m.name)},${m.value_component.to_step()},${ref_to_step(m.unit_component)})"
 }

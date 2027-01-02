@@ -566,16 +566,74 @@ pub enum AnyEntity {
     SurfaceCurve(SurfaceCurve)
     DefinitionalRepresentation(DefinitionalRepresentation)
     ColorRgb(ColorRgb)
+    DraftingPreDefinedColor(DraftingPreDefinedColor)
+    FillAreaStyleColor(FillAreaStyleColor)
+    FillAreaStyle(FillAreaStyle)
+    SurfaceStyleFillArea(SurfaceStyleFillArea)
+    SurfaceSideStyle(SurfaceSideStyle)
+    SurfaceStyleUsage(SurfaceStyleUsage)
+    PresentationStyleAssignment(PresentationStyleAssignment)
+    StyledItem(StyledItem)
+    OverRidingStyledItem(OverRidingStyledItem)
+    HiddenElementOverRidingStyledItem(HiddenElementOverRidingStyledItem)
+    AnnotationOccurrence(AnnotationOccurrence)
+    PresentationLayerAssignment(PresentationLayerAssignment)
+    MechanicalDesignGeometricPresentationRepresentation(MechanicalDesignGeometricPresentationRepresentation)
+    TextLiteral(TextLiteral)
+    KinematicLink(KinematicLink)
+    KinematicJoint(KinematicJoint)
+    KinematicPair(KinematicPair)
+    GeometricTolerance(GeometricTolerance)
+    Datum(Datum)
+    DatumFeature(DatumFeature)
+    DimensionalSize(DimensionalSize)
     Product(Product)
+    ProductDefinition(ProductDefinition)
+    ProductDefinitionContext(ProductDefinitionContext)
+    ProductDefinitionFormation(ProductDefinitionFormation)
+    ProductDefinitionFormationWithSpecifiedSource(ProductDefinitionFormationWithSpecifiedSource)
+    ProductDefinitionShape(ProductDefinitionShape)
+    ProductRelatedProductCategory(ProductRelatedProductCategory)
     Representation(Representation)
     ShapeRepresentation(ShapeRepresentation)
     AdvancedBrepShapeRepresentation(AdvancedBrepShapeRepresentation)
     CsgShapeRepresentation(CsgShapeRepresentation)
     ShapeDefinitionRepresentation(ShapeDefinitionRepresentation)
+    DescriptiveRepresentationItem(DescriptiveRepresentationItem)
+    RepresentationRelationship(RepresentationRelationship)
+    RepresentationRelationshipWithTransformation(RepresentationRelationshipWithTransformation)
+    ShapeRepresentationRelationship(ShapeRepresentationRelationship)
+    ContextDependentShapeRepresentation(ContextDependentShapeRepresentation)
+    ItemDefinedTransformation(ItemDefinedTransformation)
+    NextAssemblyUsageOccurrence(NextAssemblyUsageOccurrence)
+    PropertyDefinition(PropertyDefinition)
+    PropertyDefinitionRepresentation(PropertyDefinitionRepresentation)
+    ShapeAspect(ShapeAspect)
+    Approval(Approval)
+    ApprovalStatus(ApprovalStatus)
+    ApprovalRole(ApprovalRole)
+    ApprovalPersonOrganization(ApprovalPersonOrganization)
+    Person(Person)
+    Organization(Organization)
+    PersonAndOrganization(PersonAndOrganization)
+    DateAndTime(DateAndTime)
+    LocalTime(LocalTime)
+    CalendarDate(CalendarDate)
+    CoordinatedUniversalTimeOffset(CoordinatedUniversalTimeOffset)
+    SecurityClassification(SecurityClassification)
+    SecurityClassificationLevel(SecurityClassificationLevel)
+    Certification(Certification)
+    CertificationType(CertificationType)
+    Document(Document)
+    DocumentType(DocumentType)
+    DocumentReference(DocumentReference)
     ManifoldSolidBrep(ManifoldSolidBrep)
     BrepWithVoids(BrepWithVoids)
     ClosedShell(ClosedShell)
     OpenShell(OpenShell)
+    ConnectedFaceSet(ConnectedFaceSet)
+    ShellBasedSurfaceModel(ShellBasedSurfaceModel)
+    Subface(Subface)
     AdvancedFace(AdvancedFace)
     FaceSurface(FaceSurface)
     FaceOuterBound(FaceOuterBound)
@@ -739,7 +797,247 @@ pub fn any_entity_definitional_representation(
 
 pub fn any_entity_color_rgb(move c: ColorRgb) -> AnyEntity { AnyEntity.ColorRgb(c) }
 
+pub fn any_entity_drafting_pre_defined_color(
+    move c: DraftingPreDefinedColor,
+) -> AnyEntity {
+    AnyEntity.DraftingPreDefinedColor(c)
+}
+
+pub fn any_entity_fill_area_style_color(move c: FillAreaStyleColor) -> AnyEntity {
+    AnyEntity.FillAreaStyleColor(c)
+}
+
+pub fn any_entity_fill_area_style(move s: FillAreaStyle) -> AnyEntity {
+    AnyEntity.FillAreaStyle(s)
+}
+
+pub fn any_entity_surface_style_fill_area(move s: SurfaceStyleFillArea) -> AnyEntity {
+    AnyEntity.SurfaceStyleFillArea(s)
+}
+
+pub fn any_entity_surface_side_style(move s: SurfaceSideStyle) -> AnyEntity {
+    AnyEntity.SurfaceSideStyle(s)
+}
+
+pub fn any_entity_surface_style_usage(move s: SurfaceStyleUsage) -> AnyEntity {
+    AnyEntity.SurfaceStyleUsage(s)
+}
+
+pub fn any_entity_presentation_style_assignment(
+    move p: PresentationStyleAssignment,
+) -> AnyEntity {
+    AnyEntity.PresentationStyleAssignment(p)
+}
+
+pub fn any_entity_styled_item(move s: StyledItem) -> AnyEntity { AnyEntity.StyledItem(s) }
+
+pub fn any_entity_over_riding_styled_item(move s: OverRidingStyledItem) -> AnyEntity {
+    AnyEntity.OverRidingStyledItem(s)
+}
+
+pub fn any_entity_hidden_element_over_riding_styled_item(
+    move s: HiddenElementOverRidingStyledItem,
+) -> AnyEntity {
+    AnyEntity.HiddenElementOverRidingStyledItem(s)
+}
+
+pub fn any_entity_annotation_occurrence(move a: AnnotationOccurrence) -> AnyEntity {
+    AnyEntity.AnnotationOccurrence(a)
+}
+
+pub fn any_entity_presentation_layer_assignment(
+    move p: PresentationLayerAssignment,
+) -> AnyEntity {
+    AnyEntity.PresentationLayerAssignment(p)
+}
+
+pub fn any_entity_mechanical_design_geometric_presentation_representation(
+    move r: MechanicalDesignGeometricPresentationRepresentation,
+) -> AnyEntity {
+    AnyEntity.MechanicalDesignGeometricPresentationRepresentation(r)
+}
+
+pub fn any_entity_text_literal(move t: TextLiteral) -> AnyEntity {
+    AnyEntity.TextLiteral(t)
+}
+
+pub fn any_entity_kinematic_link(move l: KinematicLink) -> AnyEntity {
+    AnyEntity.KinematicLink(l)
+}
+
+pub fn any_entity_kinematic_joint(move j: KinematicJoint) -> AnyEntity {
+    AnyEntity.KinematicJoint(j)
+}
+
+pub fn any_entity_kinematic_pair(move p: KinematicPair) -> AnyEntity {
+    AnyEntity.KinematicPair(p)
+}
+
+pub fn any_entity_geometric_tolerance(move g: GeometricTolerance) -> AnyEntity {
+    AnyEntity.GeometricTolerance(g)
+}
+
+pub fn any_entity_datum(move d: Datum) -> AnyEntity { AnyEntity.Datum(d) }
+
+pub fn any_entity_datum_feature(move d: DatumFeature) -> AnyEntity {
+    AnyEntity.DatumFeature(d)
+}
+
+pub fn any_entity_dimensional_size(move d: DimensionalSize) -> AnyEntity {
+    AnyEntity.DimensionalSize(d)
+}
+
 pub fn any_entity_product(move p: Product) -> AnyEntity { AnyEntity.Product(p) }
+
+pub fn any_entity_product_definition(move p: ProductDefinition) -> AnyEntity {
+    AnyEntity.ProductDefinition(p)
+}
+
+pub fn any_entity_product_definition_context(
+    move p: ProductDefinitionContext,
+) -> AnyEntity {
+    AnyEntity.ProductDefinitionContext(p)
+}
+
+pub fn any_entity_product_definition_formation(
+    move p: ProductDefinitionFormation,
+) -> AnyEntity {
+    AnyEntity.ProductDefinitionFormation(p)
+}
+
+pub fn any_entity_product_definition_formation_with_specified_source(
+    move p: ProductDefinitionFormationWithSpecifiedSource,
+) -> AnyEntity {
+    AnyEntity.ProductDefinitionFormationWithSpecifiedSource(p)
+}
+
+pub fn any_entity_product_definition_shape(move p: ProductDefinitionShape) -> AnyEntity {
+    AnyEntity.ProductDefinitionShape(p)
+}
+
+pub fn any_entity_product_related_product_category(
+    move p: ProductRelatedProductCategory,
+) -> AnyEntity {
+    AnyEntity.ProductRelatedProductCategory(p)
+}
+
+pub fn any_entity_descriptive_representation_item(
+    move d: DescriptiveRepresentationItem,
+) -> AnyEntity {
+    AnyEntity.DescriptiveRepresentationItem(d)
+}
+
+pub fn any_entity_representation_relationship(
+    move r: RepresentationRelationship,
+) -> AnyEntity {
+    AnyEntity.RepresentationRelationship(r)
+}
+
+pub fn any_entity_representation_relationship_with_transformation(
+    move r: RepresentationRelationshipWithTransformation,
+) -> AnyEntity {
+    AnyEntity.RepresentationRelationshipWithTransformation(r)
+}
+
+pub fn any_entity_shape_representation_relationship(
+    move r: ShapeRepresentationRelationship,
+) -> AnyEntity {
+    AnyEntity.ShapeRepresentationRelationship(r)
+}
+
+pub fn any_entity_context_dependent_shape_representation(
+    move c: ContextDependentShapeRepresentation,
+) -> AnyEntity {
+    AnyEntity.ContextDependentShapeRepresentation(c)
+}
+
+pub fn any_entity_item_defined_transformation(
+    move i: ItemDefinedTransformation,
+) -> AnyEntity {
+    AnyEntity.ItemDefinedTransformation(i)
+}
+
+pub fn any_entity_next_assembly_usage_occurrence(
+    move n: NextAssemblyUsageOccurrence,
+) -> AnyEntity {
+    AnyEntity.NextAssemblyUsageOccurrence(n)
+}
+
+pub fn any_entity_property_definition(move p: PropertyDefinition) -> AnyEntity {
+    AnyEntity.PropertyDefinition(p)
+}
+
+pub fn any_entity_property_definition_representation(
+    move p: PropertyDefinitionRepresentation,
+) -> AnyEntity {
+    AnyEntity.PropertyDefinitionRepresentation(p)
+}
+
+pub fn any_entity_shape_aspect(move s: ShapeAspect) -> AnyEntity { AnyEntity.ShapeAspect(s) }
+
+pub fn any_entity_approval(move a: Approval) -> AnyEntity { AnyEntity.Approval(a) }
+
+pub fn any_entity_approval_status(move a: ApprovalStatus) -> AnyEntity {
+    AnyEntity.ApprovalStatus(a)
+}
+
+pub fn any_entity_approval_role(move a: ApprovalRole) -> AnyEntity { AnyEntity.ApprovalRole(a) }
+
+pub fn any_entity_approval_person_organization(
+    move a: ApprovalPersonOrganization,
+) -> AnyEntity {
+    AnyEntity.ApprovalPersonOrganization(a)
+}
+
+pub fn any_entity_person(move p: Person) -> AnyEntity { AnyEntity.Person(p) }
+
+pub fn any_entity_organization(move o: Organization) -> AnyEntity { AnyEntity.Organization(o) }
+
+pub fn any_entity_person_and_organization(move p: PersonAndOrganization) -> AnyEntity {
+    AnyEntity.PersonAndOrganization(p)
+}
+
+pub fn any_entity_date_and_time(move d: DateAndTime) -> AnyEntity {
+    AnyEntity.DateAndTime(d)
+}
+
+pub fn any_entity_local_time(move l: LocalTime) -> AnyEntity { AnyEntity.LocalTime(l) }
+
+pub fn any_entity_calendar_date(move c: CalendarDate) -> AnyEntity {
+    AnyEntity.CalendarDate(c)
+}
+
+pub fn any_entity_coordinated_universal_time_offset(
+    move c: CoordinatedUniversalTimeOffset,
+) -> AnyEntity {
+    AnyEntity.CoordinatedUniversalTimeOffset(c)
+}
+
+pub fn any_entity_security_classification(move s: SecurityClassification) -> AnyEntity {
+    AnyEntity.SecurityClassification(s)
+}
+
+pub fn any_entity_security_classification_level(
+    move s: SecurityClassificationLevel,
+) -> AnyEntity {
+    AnyEntity.SecurityClassificationLevel(s)
+}
+
+pub fn any_entity_certification(move c: Certification) -> AnyEntity {
+    AnyEntity.Certification(c)
+}
+
+pub fn any_entity_certification_type(move c: CertificationType) -> AnyEntity {
+    AnyEntity.CertificationType(c)
+}
+
+pub fn any_entity_document(move d: Document) -> AnyEntity { AnyEntity.Document(d) }
+
+pub fn any_entity_document_type(move d: DocumentType) -> AnyEntity { AnyEntity.DocumentType(d) }
+
+pub fn any_entity_document_reference(move d: DocumentReference) -> AnyEntity {
+    AnyEntity.DocumentReference(d)
+}
 
 pub fn any_entity_representation(move r: Representation) -> AnyEntity { AnyEntity.Representation(r) }
 
@@ -774,6 +1072,18 @@ pub fn any_entity_brep_with_voids(move b: BrepWithVoids) -> AnyEntity {
 pub fn any_entity_closed_shell(move c: ClosedShell) -> AnyEntity { AnyEntity.ClosedShell(c) }
 
 pub fn any_entity_open_shell(move o: OpenShell) -> AnyEntity { AnyEntity.OpenShell(o) }
+
+pub fn any_entity_connected_face_set(move c: ConnectedFaceSet) -> AnyEntity {
+    AnyEntity.ConnectedFaceSet(c)
+}
+
+pub fn any_entity_shell_based_surface_model(
+    move m: ShellBasedSurfaceModel,
+) -> AnyEntity {
+    AnyEntity.ShellBasedSurfaceModel(m)
+}
+
+pub fn any_entity_subface(move s: Subface) -> AnyEntity { AnyEntity.Subface(s) }
 
 pub fn any_entity_advanced_face(move a: AdvancedFace) -> AnyEntity { AnyEntity.AdvancedFace(a) }
 
@@ -916,8 +1226,63 @@ pub fn AnyEntity.to_step(e: AnyEntity) -> str {
         AnyEntity.SurfaceCurve(v) => v.to_step()
         AnyEntity.DefinitionalRepresentation(v) => v.to_step()
         AnyEntity.ColorRgb(v) => v.to_step()
+        AnyEntity.DraftingPreDefinedColor(v) => v.to_step()
+        AnyEntity.FillAreaStyleColor(v) => v.to_step()
+        AnyEntity.FillAreaStyle(v) => v.to_step()
+        AnyEntity.SurfaceStyleFillArea(v) => v.to_step()
+        AnyEntity.SurfaceSideStyle(v) => v.to_step()
+        AnyEntity.SurfaceStyleUsage(v) => v.to_step()
+        AnyEntity.PresentationStyleAssignment(v) => v.to_step()
+        AnyEntity.StyledItem(v) => v.to_step()
+        AnyEntity.OverRidingStyledItem(v) => v.to_step()
+        AnyEntity.HiddenElementOverRidingStyledItem(v) => v.to_step()
+        AnyEntity.AnnotationOccurrence(v) => v.to_step()
+        AnyEntity.PresentationLayerAssignment(v) => v.to_step()
+        AnyEntity.MechanicalDesignGeometricPresentationRepresentation(v) => v.to_step()
+        AnyEntity.TextLiteral(v) => v.to_step()
+        AnyEntity.KinematicLink(v) => v.to_step()
+        AnyEntity.KinematicJoint(v) => v.to_step()
+        AnyEntity.KinematicPair(v) => v.to_step()
+        AnyEntity.GeometricTolerance(v) => v.to_step()
+        AnyEntity.Datum(v) => v.to_step()
+        AnyEntity.DatumFeature(v) => v.to_step()
+        AnyEntity.DimensionalSize(v) => v.to_step()
         AnyEntity.Product(v) => v.to_step()
+        AnyEntity.ProductDefinition(v) => v.to_step()
+        AnyEntity.ProductDefinitionContext(v) => v.to_step()
+        AnyEntity.ProductDefinitionFormation(v) => v.to_step()
+        AnyEntity.ProductDefinitionFormationWithSpecifiedSource(v) => v.to_step()
+        AnyEntity.ProductDefinitionShape(v) => v.to_step()
+        AnyEntity.ProductRelatedProductCategory(v) => v.to_step()
         AnyEntity.Representation(v) => v.to_step()
+        AnyEntity.DescriptiveRepresentationItem(v) => v.to_step()
+        AnyEntity.RepresentationRelationship(v) => v.to_step()
+        AnyEntity.RepresentationRelationshipWithTransformation(v) => v.to_step()
+        AnyEntity.ShapeRepresentationRelationship(v) => v.to_step()
+        AnyEntity.ContextDependentShapeRepresentation(v) => v.to_step()
+        AnyEntity.ItemDefinedTransformation(v) => v.to_step()
+        AnyEntity.NextAssemblyUsageOccurrence(v) => v.to_step()
+        AnyEntity.PropertyDefinition(v) => v.to_step()
+        AnyEntity.PropertyDefinitionRepresentation(v) => v.to_step()
+        AnyEntity.ShapeAspect(v) => v.to_step()
+        AnyEntity.Approval(v) => v.to_step()
+        AnyEntity.ApprovalStatus(v) => v.to_step()
+        AnyEntity.ApprovalRole(v) => v.to_step()
+        AnyEntity.ApprovalPersonOrganization(v) => v.to_step()
+        AnyEntity.Person(v) => v.to_step()
+        AnyEntity.Organization(v) => v.to_step()
+        AnyEntity.PersonAndOrganization(v) => v.to_step()
+        AnyEntity.DateAndTime(v) => v.to_step()
+        AnyEntity.LocalTime(v) => v.to_step()
+        AnyEntity.CalendarDate(v) => v.to_step()
+        AnyEntity.CoordinatedUniversalTimeOffset(v) => v.to_step()
+        AnyEntity.SecurityClassification(v) => v.to_step()
+        AnyEntity.SecurityClassificationLevel(v) => v.to_step()
+        AnyEntity.Certification(v) => v.to_step()
+        AnyEntity.CertificationType(v) => v.to_step()
+        AnyEntity.Document(v) => v.to_step()
+        AnyEntity.DocumentType(v) => v.to_step()
+        AnyEntity.DocumentReference(v) => v.to_step()
         AnyEntity.ShapeRepresentation(v) => v.to_step()
         AnyEntity.AdvancedBrepShapeRepresentation(v) => v.to_step()
         AnyEntity.CsgShapeRepresentation(v) => v.to_step()
@@ -926,6 +1291,9 @@ pub fn AnyEntity.to_step(e: AnyEntity) -> str {
         AnyEntity.BrepWithVoids(v) => v.to_step()
         AnyEntity.ClosedShell(v) => v.to_step()
         AnyEntity.OpenShell(v) => v.to_step()
+        AnyEntity.ConnectedFaceSet(v) => v.to_step()
+        AnyEntity.ShellBasedSurfaceModel(v) => v.to_step()
+        AnyEntity.Subface(v) => v.to_step()
         AnyEntity.AdvancedFace(v) => v.to_step()
         AnyEntity.FaceSurface(v) => v.to_step()
         AnyEntity.FaceOuterBound(v) => v.to_step()

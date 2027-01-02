@@ -1,0 +1,222 @@
+namespace step
+
+test "Product to_step" {
+    let e = Product.new("cube", "cube", " ", [geo_ref(19)])
+    assert e.to_step() == "PRODUCT('cube','cube',' ',(#19))"
+}
+
+test "ProductContext to_step" {
+    let e = ProductContext.new(" ", geo_ref(21), "mechanical")
+    assert e.to_step() == "PRODUCT_CONTEXT(' ',#21,'mechanical')"
+}
+
+test "ProductDefinition to_step" {
+    let e = ProductDefinition.new(" ", "", geo_ref(16), geo_ref(15))
+    assert e.to_step() == "PRODUCT_DEFINITION(' ','',#16,#15)"
+}
+
+test "ProductDefinitionContext to_step" {
+    let e = ProductDefinitionContext.new("part definition", geo_ref(21), "design")
+    assert e.to_step() == "PRODUCT_DEFINITION_CONTEXT('part definition',#21,'design')"
+}
+
+test "product_definition_formation to_step" {
+    let entity = ProductDefinitionFormation.new("", "$", geo_ref(1658))
+    assert entity.to_step() == "PRODUCT_DEFINITION_FORMATION('',$,#1658)"
+}
+
+test "ProductDefinitionFormationWithSpecifiedSource to_step" {
+    let e = ProductDefinitionFormationWithSpecifiedSource.new(" ", " ", geo_ref(18), ".NOT_KNOWN.")
+    assert e.to_step() == "PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE(' ',' ',#18,.NOT_KNOWN.)"
+}
+
+test "ProductDefinitionShape to_step" {
+    let e = ProductDefinitionShape.new("", "", geo_ref(14))
+    assert e.to_step() == "PRODUCT_DEFINITION_SHAPE('','',#14)"
+}
+
+test "ProductRelatedProductCategory to_step" {
+    let e = ProductRelatedProductCategory.new("part", "", [geo_ref(18)])
+    assert e.to_step() == "PRODUCT_RELATED_PRODUCT_CATEGORY('part','',(#18))"
+}
+
+test "descriptive_representation_item to_step" {
+    let entity = DescriptiveRepresentationItem.new("Steel", "Steel")
+    assert entity.to_step() == "DESCRIPTIVE_REPRESENTATION_ITEM('Steel','Steel')"
+}
+
+test "RepresentationRelationship to_step" {
+    let e = RepresentationRelationship.new("", "", geo_ref(40), geo_ref(10))
+    assert e.to_step() == "REPRESENTATION_RELATIONSHIP('','',#40,#10)"
+}
+
+test "RepresentationRelationshipWithTransformation to_step" {
+    let e = RepresentationRelationshipWithTransformation.new(geo_ref(435))
+    assert e.to_step() == "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#435)"
+}
+
+test "ShapeRepresentationRelationship to_step" {
+    let e = ShapeRepresentationRelationship.new(
+        "None",
+        "relationship between cube-None and cube-None",
+        geo_ref(22),
+        geo_ref(11),
+    )
+    assert e.to_step() == "SHAPE_REPRESENTATION_RELATIONSHIP('None','relationship between cube-None and cube-None',#22,#11)"
+}
+
+test "context_dependent_shape_representation to_step" {
+    let entity = ContextDependentShapeRepresentation.new(geo_ref(434), geo_ref(436))
+    assert entity.to_step() == "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#434,#436)"
+}
+
+test "item_defined_transformation to_step" {
+    let entity = ItemDefinedTransformation.new("", "", geo_ref(11), geo_ref(15))
+    assert entity.to_step() == "ITEM_DEFINED_TRANSFORMATION('','',#11,#15)"
+}
+
+test "next_assembly_usage_occurrence to_step" {
+    let entity = NextAssemblyUsageOccurrence.new("1", "R2", "$", geo_ref(5), geo_ref(35), "$")
+    assert entity.to_step() == "NEXT_ASSEMBLY_USAGE_OCCURRENCE('1','R2',$,#5,#35,$)"
+}
+
+test "property_definition to_step" {
+    let entity = PropertyDefinition.new("material property", "material name", geo_ref(1652))
+    assert entity.to_step() == "PROPERTY_DEFINITION('material property','material name',#1652)"
+}
+
+test "property_definition_representation to_step" {
+    let entity = PropertyDefinitionRepresentation.new(geo_ref(596), geo_ref(593))
+    assert entity.to_step() == "PROPERTY_DEFINITION_REPRESENTATION(#596,#593)"
+}
+
+test "ShapeAspect::to_step" {
+    let sa = ShapeAspect.new("name", "desc", geo_ref(10), ".T.")
+    assert sa.to_step() == "SHAPE_ASPECT('name','desc',#10,.T.)"
+}
+
+test "Approval::to_step" {
+    let approval = Approval.new(geo_ref(10), "level")
+    assert approval.to_step() == "APPROVAL(#10,'level')"
+}
+
+test "ApprovalStatus::to_step" {
+    let status = ApprovalStatus.new("approved")
+    assert status.to_step() == "APPROVAL_STATUS('approved')"
+}
+
+test "ApprovalRole::to_step" {
+    let ar = ApprovalRole.new("approver")
+    assert ar.to_step() == "APPROVAL_ROLE('approver')"
+}
+
+test "ApprovalPersonOrganization::to_step" {
+    let apo = ApprovalPersonOrganization.new(geo_ref(10), geo_ref(20), geo_ref(30))
+    assert apo.to_step() == "APPROVAL_PERSON_ORGANIZATION(#10,#20,#30)"
+}
+
+test "Person::to_step" {
+    let p = Person.new("p1", "Doe", "John", ["M"], ["Mr"], ["Jr"])
+    assert p.to_step() == "PERSON('p1','Doe','John',('M'),('Mr'),('Jr'))"
+}
+
+test "Organization::to_step" {
+    let o = Organization.new("o1", "ACME", "Acme Corp")
+    assert o.to_step() == "ORGANIZATION('o1','ACME','Acme Corp')"
+}
+
+test "PersonAndOrganization::to_step" {
+    let po = PersonAndOrganization.new(geo_ref(10), geo_ref(20))
+    assert po.to_step() == "PERSON_AND_ORGANIZATION(#10,#20)"
+}
+
+test "CoordinatedUniversalTimeOffset::to_step" {
+    let c = CoordinatedUniversalTimeOffset.new(8, 0, ".AHEAD.")
+    assert c.to_step() == "COORDINATED_UNIVERSAL_TIME_OFFSET(8,0,.AHEAD.)"
+}
+
+test "CalendarDate::to_step" {
+    let c = CalendarDate.new(2025, 22, 12)
+    assert c.to_step() == "CALENDAR_DATE(2025,22,12)"
+}
+
+test "LocalTime::to_step" {
+    let l = LocalTime.new(12, 30, 0.0, geo_ref(10))
+    assert l.to_step() == "LOCAL_TIME(12,30,0.0,#10)"
+}
+
+test "DateAndTime::to_step" {
+    let dt = DateAndTime.new(geo_ref(10), geo_ref(20))
+    assert dt.to_step() == "DATE_AND_TIME(#10,#20)"
+}
+
+test "SecurityClassificationLevel::to_step" {
+    let level = SecurityClassificationLevel.new("unclassified")
+    assert level.to_step() == "SECURITY_CLASSIFICATION_LEVEL('unclassified')"
+}
+
+test "SecurityClassification::to_step" {
+    let sc = SecurityClassification.new("name", "purpose", geo_ref(10))
+    assert sc.to_step() == "SECURITY_CLASSIFICATION('name','purpose',#10)"
+}
+
+test "CertificationType::to_step" {
+    let ct = CertificationType.new("standard")
+    assert ct.to_step() == "CERTIFICATION_TYPE('standard')"
+}
+
+test "Certification::to_step" {
+    let c = Certification.new("name", "purpose", geo_ref(10))
+    assert c.to_step() == "CERTIFICATION('name','purpose',#10)"
+}
+
+test "DocumentType::to_step" {
+    let dt = DocumentType.new("standard")
+    assert dt.to_step() == "DOCUMENT_TYPE('standard')"
+}
+
+test "Document::to_step" {
+    let d = Document.new("d1", "name", "desc", geo_ref(10))
+    assert d.to_step() == "DOCUMENT('d1','name','desc',#10)"
+}
+
+test "DocumentReference::to_step" {
+    let dr = DocumentReference.new("id", "name", "desc", geo_ref(10))
+    assert dr.to_step() == "DOCUMENT_REFERENCE('id','name','desc',#10)"
+}
+
+test "AdvancedBrepShapeRepresentation to_step" {
+    let e = AdvancedBrepShapeRepresentation.new("cube-None", [geo_ref(32)], geo_ref(187))
+    assert e.to_step() == "ADVANCED_BREP_SHAPE_REPRESENTATION('cube-None',(#32),#187)"
+}
+
+test "representation with_items and items_view" {
+    let e = ShapeRepresentation.new("cube-None", [geo_ref(126)], geo_ref(187))
+    let updated = e.with_items([geo_ref(1), geo_ref(2)])
+    assert updated.to_step() == "SHAPE_REPRESENTATION('cube-None',(#1,#2),#187)"
+    assert e.items_view().len() == 1
+}
+
+test "parse typed product entities" {
+    let content = "ISO-10303-21;\nDATA;\n#1=PRODUCT_DEFINITION(' ','',#16,#15);\n#2=PRODUCT_DEFINITION_CONTEXT('part definition',#21,'design');\n#3=PRODUCT_DEFINITION_FORMATION('',$,#1658);\n#4=PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE(' ',' ',#18,.NOT_KNOWN.);\n#5=PRODUCT_DEFINITION_SHAPE('','',#14);\n#6=PRODUCT_RELATED_PRODUCT_CATEGORY('part','',(#18));\n#7=DESCRIPTIVE_REPRESENTATION_ITEM('Steel','Steel');\n#8=REPRESENTATION_RELATIONSHIP('','',#40,#10);\n#9=REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#435);\n#10=SHAPE_REPRESENTATION_RELATIONSHIP('None','desc',#22,#11);\n#11=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#434,#436);\n#12=ITEM_DEFINED_TRANSFORMATION('','',#11,#15);\n#13=NEXT_ASSEMBLY_USAGE_OCCURRENCE('1','R2',$,#5,#35,$);\n#14=PROPERTY_DEFINITION('material property','material name',#1652);\n#15=PROPERTY_DEFINITION_REPRESENTATION(#596,#593);\n#16=SHAPE_ASPECT('name','desc',#10,.T.);\n#17=APPROVAL(#10,'level');\n#18=APPROVAL_STATUS('approved');\n#19=APPROVAL_ROLE('approver');\n#20=APPROVAL_PERSON_ORGANIZATION(#10,#20,#30);\n#21=PERSON('p1','Doe','John',('M'),('Mr'),('Jr'));\n#22=ORGANIZATION('o1','ACME','Acme Corp');\n#23=PERSON_AND_ORGANIZATION(#10,#20);\n#24=DATE_AND_TIME(#10,#20);\n#25=LOCAL_TIME(12,30,0.0,#10);\n#26=CALENDAR_DATE(2025,22,12);\n#27=COORDINATED_UNIVERSAL_TIME_OFFSET(8,0,.AHEAD.);\n#28=SECURITY_CLASSIFICATION('name','purpose',#10);\n#29=SECURITY_CLASSIFICATION_LEVEL('unclassified');\n#30=CERTIFICATION('name','purpose',#10);\n#31=CERTIFICATION_TYPE('standard');\n#32=DOCUMENT('d1','name','desc',#10);\n#33=DOCUMENT_TYPE('standard');\n#34=DOCUMENT_REFERENCE('id','name','desc',#10);\nENDSEC;\nEND-ISO-10303-21;\n"
+    let repo = parse_repository_from_string(content)?
+    assert repo.entity_type_name(1) == Option.Some("PRODUCT_DEFINITION")
+    assert repo.entity_type_name(4) == Option.Some("PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE")
+    assert repo.entity_type_name(21) == Option.Some("PERSON")
+    assert repo.entity_type_name(34) == Option.Some("DOCUMENT_REFERENCE")
+    match repo.get(EntityId { value: 21 }) {
+        Option.Some(AnyEntity.Person(p)) => {
+            assert p.middle_names[0] == "M"
+            assert p.prefix_titles[0] == "Mr"
+        }
+        _ => assert false
+    }
+    match repo.get(EntityId { value: 25 }) {
+        Option.Some(AnyEntity.LocalTime(t)) => assert t.hour_component == 12
+        _ => assert false
+    }
+    let out = repo.to_step_data_section()
+    assert out.contains("#4=PRODUCT_DEFINITION_FORMATION_WITH_SPECIFIED_SOURCE(' ',' ',#18,.NOT_KNOWN.);")
+    assert out.contains("#21=PERSON('p1','Doe','John',('M'),('Mr'),('Jr'));")
+    assert out.contains("#13=NEXT_ASSEMBLY_USAGE_OCCURRENCE('1','R2',$,#5,#35,$);")
+}

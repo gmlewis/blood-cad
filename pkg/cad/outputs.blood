@@ -88,6 +88,14 @@ pub fn Component.to_exploded_design_cap(
 /// Compile the component tree into a `brep.Design` posed at `joint_positions`
 /// (URDF units: radians for revolute/continuous joints, meters for prismatic joints).
 pub fn Component.to_design_posed(c: Component, joint_positions: Map<str, f64>) -> brep.Design {
+    c.to_design_posed_cap(joint_positions, Option.None)
+}
+
+/// Compile the component tree into a world-posed `brep.Design` at `joint_positions`, omitting
+/// bodies tagged above `cap`.
+pub fn Component.to_design_posed_cap(
+    c: Component, joint_positions: Map<str, f64>, cap: Option<DetailLevel>,
+) -> brep.Design {
     let model = c.compile()
     let robot = model.to_robot()
     let fk = robot.forward_kinematics(joint_positions)
@@ -101,6 +109,9 @@ pub fn Component.to_design_posed(c: Component, joint_positions: Map<str, f64>) -
             .None => link.world
         }
         for b in link.bodies {
+            if !body_passes_detail_cap(b, cap) {
+                continue
+            }
             let name = design_node_name(link.name, b)
             let old = b.body.placement
             let placed = b.body.clone().with_placement(world.compose(old))
@@ -785,8 +796,7 @@ pub fn CompiledModel.to_assembly_spec_cap(
                 continue
             }
             let name = if b.name.is_empty() { "${link.name}_body" } else { b.name.clone() }
-            let old = b.body.placement
-            let node = b.body.clone().with_name(name).with_placement(old)
+            let node = rename_imported_node(b.body.clone(), name)
             prod = prod.add_body(node)
         }
         products.push(prod)
@@ -840,7 +850,8 @@ pub fn Component.to_urdf_bundle(
             let design = brep.Design.new(link.name.clone())
             let out = design
             for body in link.bodies {
-                out = out.add(body.body.clone())
+                let node_name = body.body.name.clone()
+                out = out.add(rename_imported_node(body.body.clone(), node_name))
             }
             bundle = bundle.add_mesh_text("meshes/${link.name}.gltf", out.to_gltf(link.name, 0.01)?)
             if include_step_parts {

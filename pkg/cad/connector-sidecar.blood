@@ -1,0 +1,96 @@
+namespace cad
+
+const connector_sidecar_header: str = "# gmlewis/step connector sidecar v1"
+const connector_sidecar_columns: str = "# name\tox\toy\toz\tax\tay\taz\txx\txy\txz\tkind\tgender\tdiameter_mm\tdepth_mm"
+
+fn sidecar_num(v: f64) -> str {
+    if v == std.f64.floor(v) && std.f64.abs(v) < 1.0e15 {
+        "${v.to_i64()}"
+    } else {
+        "${v}"
+    }
+}
+
+fn sidecar_optional_mm(value: f64) -> str {
+    if value > 0.0 {
+        sidecar_num(value)
+    } else {
+        ""
+    }
+}
+
+/// Deterministic secondary axis for a connector: the placement's local X projected
+/// perpendicular to the primary axis (preserving intentional twist), or a global fallback axis
+/// when local X is parallel to the primary axis.
+fn sidecar_x_direction(connector: common.MateConnector) -> geom.Vec3 {
+    let a = connector.axis.normalize()
+    let p = connector.placement.apply_dir(geom.Vec3 { x: 1.0, y: 0.0, z: 0.0 })
+    let projection = p.x * a.x + p.y * a.y + p.z * a.z
+    let x = geom.Vec3 {
+        x: p.x - projection * a.x
+        y: p.y - projection * a.y
+        z: p.z - projection * a.z
+    }
+    let length = x.length()
+    if length > 1.0e-6 {
+        return x.scale(1.0 / length)
+    }
+    let fallback = if std.f64.abs(a.x) < 0.9 {
+        geom.Vec3 { x: 1.0, y: 0.0, z: 0.0 }
+    } else if std.f64.abs(a.y) < 0.9 {
+        geom.Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+    } else {
+        geom.Vec3 { x: 0.0, y: 0.0, z: 1.0 }
+    }
+    let fp = fallback.dot(a)
+    let raw = geom.Vec3 {
+        x: fallback.x - fp * a.x
+        y: fallback.y - fp * a.y
+        z: fallback.z - fp * a.z
+    }
+    raw.normalize()
+}
+
+fn sidecar_is_implicit_origin(name: str, m: common.MateConnector) -> bool {
+    if name != "origin" || m.kind != common.MateKind.Datum ||
+        m.gender != common.MateGender.Neutral || m.diameter_mm != 0.0 || m.depth_mm != 0.0 {
+        return false
+    }
+    let axis_z = std.f64.abs(m.axis.x) < 1.0e-12 && std.f64.abs(m.axis.y) < 1.0e-12 &&
+        std.f64.abs(m.axis.z - 1.0) < 1.0e-12
+    m.placement.is_identity(1.0e-12) && axis_z
+}
+
+/// Tab-separated description of every named connector: origin, primary axis, secondary axis,
+/// kind, gender, diameter and depth. Visualization aid only; never written into STEP. The
+/// implicit default `origin` mate every component carries is omitted.
+pub fn Component.connector_sidecar(c: Component) -> str {
+    let text = "${connector_sidecar_header}\n${connector_sidecar_columns}"
+    let keys = c.mates.keys_view()
+    for i in 0..keys.len() {
+        let connector = match c.mates.lookup(keys[i].clone()) {
+            Option.Some(m) => m.clone()
+            Option.None => continue
+        }
+        if sidecar_is_implicit_origin(keys[i].clone(), connector) {
+            continue
+        }
+        let o = connector.placement.trans
+        let a = connector.axis
+        let x = sidecar_x_direction(connector)
+        let diameter = sidecar_optional_mm(connector.diameter_mm)
+        let depth = sidecar_optional_mm(connector.depth_mm)
+        text.push("\n${connector.name}\t${sidecar_num(o.x)}\t${sidecar_num(o.y)}\t${sidecar_num(o.z)}\t${sidecar_num(a.x)}\t${sidecar_num(a.y)}\t${sidecar_num(a.z)}\t${sidecar_num(x.x)}\t${sidecar_num(x.y)}\t${sidecar_num(x.z)}\t${connector.kind.to_string()}\t${connector.gender.to_string()}\t${diameter}\t${depth}")
+    }
+    text.push("\n")
+    text
+}
+
+/// Writes the connector sidecar to a file without changing the component or its geometry.
+pub fn Component.write_connector_sidecar(
+    c: Component, out_path: str,
+) -> i32 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let text = c.connector_sidecar()
+    std.sys.Fs.write(out_path, std.bytes.of_str(text))?
+    text.len().to_i32()
+}
