@@ -1,0 +1,24 @@
+namespace jsondoc
+
+test "parse and serialize ordered JSON values" {
+    let parsed = match parse("{\"b\": [1, true, null, \"x\"], \"a\": 2.5}") {
+        .Ok(v) => v
+        .Err(_) => JsonValue.null()
+    }
+    let text = json_stringify(parsed)
+    assert text == "{\"b\":[1,true,null,\"x\"],\"a\":2.5}"
+    assert (obj_get(parsed, "a") is Option.Some(_))
+    assert (obj_get(parsed, "missing") is Option.None)
+    assert as_string(JsonValue.string("hi")) == Option.Some("hi")
+    assert as_number(JsonValue.number(3.0)) == Option.Some(3.0)
+    assert as_array(JsonValue.array([JsonValue.number(1.0)])).is_some()
+    assert as_object(JsonValue.object([("k", JsonValue.null())])).is_some()
+    assert json_stringify(JsonValue.boolean(true)) == "true"
+}
+
+test "parse rejects invalid JSON" {
+    match parse("{bad") {
+        .Ok(_) => assert false
+        .Err(e) => assert e.message.len() > 0
+    }
+}

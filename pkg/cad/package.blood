@@ -18,5 +18,6 @@ Package {
         Dep { name: "motion" }
         Dep { name: "common" }
         Dep { name: "step_common", allow_ffi: true }
+        Dep { name: "jsondoc" }
     ]
 }

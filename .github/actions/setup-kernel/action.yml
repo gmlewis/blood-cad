@@ -81,13 +81,19 @@ runs:
           Linux-kernel-target-v2-00f81162359c15016d738917cbb87dfb9d779c95-
           Linux-kernel-cargo-
 
-    - name: Normalize SolidCraft source mtimes
+    - name: Normalize Cargo and SolidCraft source mtimes
       if: steps.kernel-lib.outputs.cache-hit != 'true'
       shell: bash
       run: |
-        # Checked-out path dependencies would otherwise look newer than the restored Cargo
-        # artifacts and force a full SolidCore rebuild. The pinned commit makes old mtimes safe.
+        # Checked-out path dependencies and freshly restored/downloaded crate sources would
+        # otherwise look newer than the restored Cargo artifacts and force a full SolidCore
+        # rebuild. The pinned commit and Cargo.lock make old mtimes safe.
         git -C solidcraft ls-files -z -- solidcore | (cd solidcraft && xargs -0 -r touch -t 200001010000)
+        for dir in "$HOME/.cargo/registry" "$HOME/.cargo/git"; do
+          if [ -d "$dir" ]; then
+            find "$dir" -type f -exec touch -t 200001010000 {} +
+          fi
+        done
 
     - name: Build SolidCore kernel bridge
       if: steps.kernel-lib.outputs.cache-hit != 'true'

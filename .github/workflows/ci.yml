@@ -47,7 +47,7 @@ jobs:
     uses: ./.github/workflows/run-section.yml
     with:
       section: gearbox-a
-      needs_gpui: false
+      needs_gpui: true
 
   studio-b:
     uses: ./.github/workflows/run-section.yml

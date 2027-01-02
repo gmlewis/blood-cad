@@ -203,6 +203,7 @@ pkg/cad/                 Component, BodyPart, PartMeta, mates, JointSpec, compil
 pkg/components/          involute gears, cycloidal disks, 6 gearbox topologies, motors, stages
 pkg/view/                SVG renderer (iso/front/top/right, four-view sheet)
 pkg/step_common/         S17 shared component model (Metadata, FeatureRecord, Component, ComponentLayer)
+pkg/jsondoc/             ordered JSON value, parser and serializer for artifact contracts
 pkg/cli/                 cadcli: run_component / run_design command-line runner
 tools/gearbox_studio/    native GPUI gearbox designer + CLI + Blood code generator
 tools/actuator_studio/   native GPUI motorized actuator designer + CLI + Blood code generator

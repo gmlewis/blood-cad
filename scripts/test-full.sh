@@ -47,7 +47,7 @@ run_packages() {
     echo "== packages"
     blood check
     blood lint
-    blood test pkg/geom pkg/sketch pkg/step pkg/collision pkg/motion pkg/common pkg/step_common pkg/mechanisms pkg/urdf pkg/brep pkg/cad pkg/components pkg/view pkg/cli templates/starter tools/step-stats tools/validate-step tools/schema-test
+    blood test pkg/geom pkg/sketch pkg/step pkg/collision pkg/motion pkg/common pkg/step_common pkg/jsondoc pkg/mechanisms pkg/urdf pkg/brep pkg/cad pkg/components pkg/view pkg/cli templates/starter tools/step-stats tools/validate-step tools/schema-test
 }
 
 run_examples() {

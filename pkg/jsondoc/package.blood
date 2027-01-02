@@ -1,0 +1,8 @@
+/// `jsondoc`: minimal ordered JSON value, parser, and serializer used by artifact contracts
+/// (`explode-offsets.json`, `explode-plan.json`) where key order is significant.
+Package {
+    name: "jsondoc"
+    version: "0.1.0"
+    deps: [Dep { name: "geom" }]
+    caps: []
+}

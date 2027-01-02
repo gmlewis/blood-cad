@@ -1,0 +1,568 @@
+namespace cad
+
+// Canonical `explode-plan.json` builder and offsets validator ported from
+// `gmlewis/cad/explode-plan.mbt`.
+
+fn ep_snap1(v: f64) -> f64 {
+    let r = std.f64.round(v * 10.0) / 10.0
+    if r == 0.0 { 0.0 } else { r }
+}
+
+fn ep_snap2(v: f64) -> f64 {
+    std.f64.round(v * 100.0) / 100.0
+}
+
+fn ep_fmt_one(v: f64) -> str {
+    let snapped = ep_snap1(v)
+    geom.fmt_num(snapped)
+}
+
+fn ep_fmt_g(v: f64) -> str {
+    geom.fmt_num(v)
+}
+
+fn ep_signed_fmt_one(v: f64) -> str {
+    if v < 0.0 {
+        "-${ep_fmt_one(0.0 - v)}"
+    } else {
+        "+${ep_fmt_one(v)}"
+    }
+}
+
+fn ep_repeat_space(n: u64) -> str {
+    let s = ""
+    for _ in 0..n {
+        s.push_scalar(32)
+    }
+    s
+}
+
+fn ep_pad_left(s: str, width: u64) -> str {
+    if s.len() >= width {
+        s
+    } else {
+        "${ep_repeat_space(width - s.len())}${s}"
+    }
+}
+
+fn ep_pad_right(s: str, width: u64) -> str {
+    if s.len() >= width {
+        s
+    } else {
+        "${s}${ep_repeat_space(width - s.len())}"
+    }
+}
+
+fn ep_span_range(lo: f64, hi: f64) -> str {
+    "${ep_pad_left(ep_fmt_one(lo), 8)}..${ep_pad_left(ep_fmt_one(hi), 8)}"
+}
+
+fn ep_vec2(a: f64, b: f64) -> jsondoc.JsonValue {
+    jsondoc.JsonValue.array([jsondoc.JsonValue.number(a), jsondoc.JsonValue.number(b)])
+}
+
+fn ep_vec3(a: f64, b: f64, c: f64) -> jsondoc.JsonValue {
+    jsondoc.JsonValue.array([
+        jsondoc.JsonValue.number(a),
+        jsondoc.JsonValue.number(b),
+        jsondoc.JsonValue.number(c),
+    ])
+}
+
+fn ep_strings(values: Vec<str>) -> jsondoc.JsonValue {
+    let items: Vec<jsondoc.JsonValue> = []
+    for i in 0..values.len() {
+        items.push(jsondoc.JsonValue.string(values[i].clone()))
+    }
+    jsondoc.JsonValue.array(items)
+}
+
+fn ep_span_pair(value: Option<jsondoc.JsonValue>) -> (f64, f64) {
+    match value {
+        Option.Some(json) => match jsondoc.as_array(json) {
+            Option.Some(items) => {
+                let a = if items.len() > 0 {
+                    jsondoc.as_number(items[0].clone()) ?? 0.0
+                } else {
+                    0.0
+                }
+                let b = if items.len() > 1 {
+                    jsondoc.as_number(items[1].clone()) ?? 0.0
+                } else {
+                    0.0
+                }
+                (a, b)
+            }
+            Option.None => (0.0, 0.0)
+        }
+        Option.None => (0.0, 0.0)
+    }
+}
+
+fn ep_vec3_of(value: Option<jsondoc.JsonValue>) -> (f64, f64, f64) {
+    match value {
+        Option.Some(json) => match jsondoc.as_array(json) {
+            Option.Some(items) => {
+                let a = if items.len() > 0 { jsondoc.as_number(items[0].clone()) ?? 0.0 } else { 0.0 }
+                let b = if items.len() > 1 { jsondoc.as_number(items[1].clone()) ?? 0.0 } else { 0.0 }
+                let c = if items.len() > 2 { jsondoc.as_number(items[2].clone()) ?? 0.0 } else { 0.0 }
+                (a, b, c)
+            }
+            Option.None => (0.0, 0.0, 0.0)
+        }
+        Option.None => (0.0, 0.0, 0.0)
+    }
+}
+
+/// Parse an `explode-offsets.json` document; fails with `ExplodeError` on invalid JSON.
+pub fn parse_explode_offsets(move text: str) -> jsondoc.JsonValue fails { ExplodeError } {
+    match jsondoc.parse(text) {
+        .Ok(v) => v
+        .Err(e) => fail ExplodeError {
+            message: "explode-offsets.json is not valid JSON: ${e.message}"
+        }
+    }
+}
+
+/// Validate a decoded explode-offsets document. Duplicate node names are allowed.
+pub fn validate_explode_offsets(doc: jsondoc.JsonValue) -> Vec<str> {
+    let problems: Vec<str> = []
+    match jsondoc.as_object(doc) {
+        Option.None => {
+            problems.push("offsets document must be an object")
+            return problems
+        }
+        Option.Some(_) => ()
+    }
+    match jsondoc.obj_get(doc, "schema") {
+        Option.Some(v) => match jsondoc.as_string(v) {
+            Option.Some(s) => if s != "gmlewis/cad/explode-offsets@1" {
+                problems.push(
+                    "unexpected schema '${s}'; expected 'gmlewis/cad/explode-offsets@1'",
+                )
+            }
+            Option.None => problems.push("schema must be a string")
+        }
+        Option.None => problems.push("missing schema; expected 'gmlewis/cad/explode-offsets@1'")
+    }
+    match jsondoc.obj_get(doc, "layout") {
+        Option.None => ()
+        Option.Some(value) => match jsondoc.as_string(value) {
+            Option.Some("coaxial") => ()
+            Option.Some("freeform") => ()
+            Option.Some(s) => problems.push("unexpected layout '${s}'")
+            Option.None => problems.push("layout must be a string")
+        }
+    }
+    match jsondoc.obj_get(doc, "nodes") {
+        Option.None => problems.push("missing 'nodes' array")
+        Option.Some(value) => match jsondoc.as_array(value) {
+            Option.None => problems.push("'nodes' must be an array")
+            Option.Some(nodes) => {
+                for i in 0..nodes.len() {
+                    let node = nodes[i].clone()
+                    match jsondoc.as_object(node) {
+                        Option.None => problems.push("node ${i} is not an object")
+                        Option.Some(_) => {
+                            match jsondoc.obj_get(node, "name") {
+                                Option.Some(nv) => match jsondoc.as_string(nv) {
+                                    Option.Some(s) => if s == "" {
+                                        problems.push("node ${i} has an empty name")
+                                    }
+                                    Option.None => problems.push("node ${i} has a non-string name")
+                                }
+                                Option.None => problems.push("node ${i} has no name")
+                            }
+                            match jsondoc.obj_get(node, "offset_mm") {
+                                Option.Some(ov) => match jsondoc.as_array(ov) {
+                                    Option.Some(values) => {
+                                        let ok = values.len() == 3
+                                        if ok {
+                                            for k in 0..values.len() {
+                                                match jsondoc.as_number(values[k].clone()) {
+                                                    Option.Some(n) => {
+                                                        if !offset_is_finite(n) {
+                                                            ok = false
+                                                        }
+                                                    }
+                                                    Option.None => ok = false
+                                                }
+                                            }
+                                        }
+                                        if !ok {
+                                            problems.push("node ${i} has an invalid offset_mm")
+                                        }
+                                    }
+                                    Option.None => problems.push("node ${i} has an invalid offset_mm")
+                                }
+                                Option.None => problems.push("node ${i} has an invalid offset_mm")
+                            }
+                            match jsondoc.obj_get(node, "assembled_center_mm") {
+                                Option.None => ()
+                                Option.Some(cv) => match cv {
+                                    jsondoc.JsonValue.Null => ()
+                                    _ => match jsondoc.as_array(cv) {
+                                        Option.Some(values) => if values.len() != 3 {
+                                            problems.push(
+                                                "node ${i} has an invalid assembled_center_mm",
+                                            )
+                                        }
+                                        Option.None => problems.push(
+                                            "node ${i} has an invalid assembled_center_mm",
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    problems
+}
+
+fn ep_nodes_array(doc: jsondoc.JsonValue) -> Vec<jsondoc.JsonValue> {
+    match jsondoc.obj_get(doc, "nodes") {
+        Option.Some(v) => match jsondoc.as_array(v) {
+            Option.Some(items) => items
+            Option.None => []
+        }
+        Option.None => []
+    }
+}
+
+fn ep_declared_layers(doc: jsondoc.JsonValue) -> Vec<jsondoc.JsonValue> {
+    match jsondoc.obj_get(doc, "layers") {
+        Option.Some(v) => match jsondoc.as_array(v) {
+            Option.Some(items) => items
+            Option.None => []
+        }
+        Option.None => []
+    }
+}
+
+fn ep_offset_of_node(node: jsondoc.JsonValue) -> (f64, f64, f64) {
+    ep_vec3_of(jsondoc.obj_get(node, "offset_mm"))
+}
+
+fn ep_center_z_of_node(node: jsondoc.JsonValue) -> f64 {
+    ep_vec3_of(jsondoc.obj_get(node, "assembled_center_mm")).2
+}
+
+fn ep_name_of_node(node: jsondoc.JsonValue) -> str {
+    match jsondoc.obj_get(node, "name") {
+        Option.Some(v) => jsondoc.as_string(v) ?? ""
+        Option.None => ""
+    }
+}
+
+fn ep_color_of_node(node: jsondoc.JsonValue) -> Option<jsondoc.JsonValue> {
+    match jsondoc.obj_get(node, "color") {
+        Option.None => Option.None
+        Option.Some(cv) => match cv {
+            jsondoc.JsonValue.Null => Option.None
+            _ => Option.Some(cv)
+        }
+    }
+}
+
+fn ep_json_entries(move entries: Vec<(str, jsondoc.JsonValue)>) -> jsondoc.JsonValue {
+    jsondoc.JsonValue.object(entries)
+}
+
+fn ep_bucket_layers(nodes: Vec<jsondoc.JsonValue>) -> Vec<jsondoc.JsonValue> {
+    let keys: Vec<str> = []
+    let members_list: Vec<Vec<jsondoc.JsonValue>> = []
+    let deltas: Vec<(f64, f64, f64)> = []
+    for i in 0..nodes.len() {
+        let node = nodes[i].clone()
+        let off = ep_offset_of_node(node)
+        let dx = ep_snap1(off.0)
+        let dy = ep_snap1(off.1)
+        let dz = ep_snap1(off.2)
+        let key = "${geom.fmt_num(dx)},${geom.fmt_num(dy)},${geom.fmt_num(dz)}"
+        let found = keys.len()
+        for k in 0..keys.len() {
+            if keys[k] == key {
+                found = k
+            }
+        }
+        if found < keys.len() {
+            let list = members_list[found].clone()
+            list.push(node)
+            members_list[found] = list
+        } else {
+            keys.push(key)
+            members_list.push([node])
+            deltas.push((dx, dy, dz))
+        }
+    }
+    let layers: Vec<jsondoc.JsonValue> = []
+    for index in 0..keys.len() {
+        let members = members_list[index].clone()
+        let dx = deltas[index].0
+        let dy = deltas[index].1
+        let dz = deltas[index].2
+        let lo = if members.len() > 0 { ep_center_z_of_node(members[0].clone()) } else { 0.0 }
+        let hi = lo
+        for m in 0..members.len() {
+            let c = ep_center_z_of_node(members[m])
+            if c < lo { lo = c }
+            if c > hi { hi = c }
+        }
+        let names: Vec<str> = []
+        for m in 0..members.len() {
+            names.push(ep_name_of_node(members[m]))
+        }
+        let color: Option<jsondoc.JsonValue> = Option.None
+        let color_done = false
+        for m in 0..members.len() {
+            if !color_done && color.is_none() {
+                match ep_color_of_node(members[m]) {
+                    Option.Some(c) => {
+                        color = Option.Some(c.clone())
+                        color_done = true
+                    }
+                    Option.None => ()
+                }
+            }
+        }
+        let sign = if dz >= 0.0 { "+" } else { "-" }
+        let abs_dz = if dz < 0.0 { 0.0 - dz } else { dz }
+        let label = "layer Δz=${sign}${ep_fmt_one(abs_dz)} mm"
+        let reason = "parts displaced by (${ep_signed_fmt_one(dx)}, ${ep_signed_fmt_one(dy)}, ${ep_signed_fmt_one(dz)}) mm from the assembled pose."
+        let color_json = match color {
+            Option.Some(c) => c
+            Option.None => jsondoc.JsonValue.null()
+        }
+        let side = if dz >= 0.0 { 1.0 } else { -1.0 }
+        layers.push(ep_json_entries([
+            ("index", jsondoc.JsonValue.number(index.to_f64()))
+            ("side", jsondoc.JsonValue.number(side))
+            ("label", jsondoc.JsonValue.string(label))
+            ("reason", jsondoc.JsonValue.string(reason))
+            ("matched_names", ep_strings(names))
+            ("assembled_span_mm", ep_vec2(ep_snap2(lo), ep_snap2(hi)))
+            ("final_span_mm", ep_vec2(ep_snap2(lo + dz), ep_snap2(hi + dz)))
+            ("offset_mm", ep_vec3(dx, dy, dz))
+            ("declared_gap_mm", jsondoc.JsonValue.number(0.0))
+            ("host", jsondoc.JsonValue.null())
+            ("slide_mm", ep_vec3(dx, dy, 0.0))
+            ("color", color_json)
+        ]))
+    }
+    layers
+}
+
+fn ep_layer_span_lo(layer: jsondoc.JsonValue) -> f64 {
+    ep_span_pair(jsondoc.obj_get(layer, "final_span_mm")).0
+}
+
+/// Sort layers by `final_span_mm[0]`, preserving declaration order on ties.
+fn ep_sorted_layers(layers: Vec<jsondoc.JsonValue>) -> Vec<jsondoc.JsonValue> {
+    let decorated: Vec<(u64, f64, jsondoc.JsonValue)> = []
+    for i in 0..layers.len() {
+        decorated.push((i, ep_layer_span_lo(layers[i].clone()), layers[i].clone()))
+    }
+    decorated.sort_by { a, b =>
+        if a.1 < b.1 {
+            .Less
+        } else if a.1 > b.1 {
+            .Greater
+        } else if a.0 < b.0 {
+            .Less
+        } else if a.0 > b.0 {
+            .Greater
+        } else {
+            .Equal
+        }
+    }
+    let out: Vec<jsondoc.JsonValue> = []
+    for i in 0..decorated.len() {
+        out.push(decorated[i].2.clone())
+    }
+    out
+}
+
+/// Build the canonical `gmlewis/cad/explode-plan@1` document from declared offsets.
+pub fn build_explode_plan(
+    doc: jsondoc.JsonValue, example: str = "",
+) -> jsondoc.JsonValue fails { ExplodeError } {
+    let problems = validate_explode_offsets(doc)
+    if problems.len() > 0 {
+        let msg = "invalid explode offsets:"
+        for i in 0..problems.len() {
+            msg.push("\n  ${problems[i]}")
+        }
+        fail ExplodeError { message: msg }
+    }
+    let layout = match jsondoc.obj_get(doc, "layout") {
+        Option.Some(v) => jsondoc.as_string(v) ?? "freeform"
+        Option.None => "freeform"
+    }
+    let source = match jsondoc.obj_get(doc, "source") {
+        Option.Some(v) => jsondoc.as_string(v) ?? "declared"
+        Option.None => "declared"
+    }
+    let declared = ep_declared_layers(doc)
+    let layers = if declared.len() > 0 {
+        declared
+    } else {
+        ep_bucket_layers(ep_nodes_array(doc))
+    }
+    let sorted = ep_sorted_layers(layers)
+    let empty_names: Vec<str> = []
+    let empty_items: Vec<jsondoc.JsonValue> = []
+    ep_json_entries([
+        ("schema", jsondoc.JsonValue.string("gmlewis/cad/explode-plan@1"))
+        ("example", jsondoc.JsonValue.string(example))
+        ("axis", jsondoc.JsonValue.string("z"))
+        ("layout", jsondoc.JsonValue.string(layout))
+        ("source", jsondoc.JsonValue.string(source))
+        ("gap_mm", jsondoc.JsonValue.number(0.0))
+        ("anchor_names", ep_strings(empty_names))
+        ("anchor_assembled_span_mm", ep_vec2(0.0, 0.0))
+        ("layers", jsondoc.JsonValue.array(sorted))
+        ("unmatched", ep_strings([]))
+        ("empty_layers", jsondoc.JsonValue.array(empty_items))
+        ("host_violations", jsondoc.JsonValue.array(empty_items))
+        ("overlapped_layers", jsondoc.JsonValue.array(empty_items))
+        ("out_of_order", jsondoc.JsonValue.array(empty_items))
+        ("slide_undeclared", jsondoc.JsonValue.array(empty_items))
+    ])
+}
+
+fn ep_plan_layers(plan: jsondoc.JsonValue) -> Vec<jsondoc.JsonValue> {
+    match jsondoc.obj_get(plan, "layers") {
+        Option.Some(v) => match jsondoc.as_array(v) {
+            Option.Some(items) => items
+            Option.None => []
+        }
+        Option.None => []
+    }
+}
+
+fn ep_layer_string(layer: jsondoc.JsonValue, key: str, default: str) -> str {
+    match jsondoc.obj_get(layer, key) {
+        Option.Some(v) => jsondoc.as_string(v) ?? default.clone()
+        Option.None => default.clone()
+    }
+}
+
+fn ep_layer_number(layer: jsondoc.JsonValue, key: str, default: f64) -> f64 {
+    match jsondoc.obj_get(layer, key) {
+        Option.Some(v) => jsondoc.as_number(v) ?? default
+        Option.None => default
+    }
+}
+
+fn ep_layer_int(layer: jsondoc.JsonValue, key: str, default: i64) -> i64 {
+    match jsondoc.obj_get(layer, key) {
+        Option.Some(v) => match jsondoc.as_number(v) {
+            Option.Some(n) => n.to_i64()
+            Option.None => default
+        }
+        Option.None => default
+    }
+}
+
+fn ep_layer_span(layer: jsondoc.JsonValue, key: str) -> (f64, f64) {
+    ep_span_pair(jsondoc.obj_get(layer, key))
+}
+
+fn ep_layer_vec3(layer: jsondoc.JsonValue, key: str) -> (f64, f64, f64) {
+    ep_vec3_of(jsondoc.obj_get(layer, key))
+}
+
+fn ep_layer_names(layer: jsondoc.JsonValue) -> Vec<str> {
+    let out: Vec<str> = []
+    match jsondoc.obj_get(layer, "matched_names") {
+        Option.Some(v) => match jsondoc.as_array(v) {
+            Option.Some(items) => {
+                for i in 0..items.len() {
+                    match jsondoc.as_string(items[i].clone()) {
+                        Option.Some(s) => out.push(s)
+                        Option.None => ()
+                    }
+                }
+            }
+            Option.None => ()
+        }
+        Option.None => ()
+    }
+    out
+}
+
+fn ep_layer_host(layer: jsondoc.JsonValue) -> Option<str> {
+    match jsondoc.obj_get(layer, "host") {
+        Option.Some(v) => jsondoc.as_string(v)
+        Option.None => Option.None
+    }
+}
+
+/// Render the ASCII layer strip used for quick terminal/CI review.
+pub fn explode_plan_strip(plan: jsondoc.JsonValue) -> str {
+    let example = match jsondoc.obj_get(plan, "example") {
+        Option.Some(v) => jsondoc.as_string(v) ?? ""
+        Option.None => ""
+    }
+    let axis = match jsondoc.obj_get(plan, "axis") {
+        Option.Some(v) => jsondoc.as_string(v) ?? "z"
+        Option.None => "z"
+    }
+    let gap = match jsondoc.obj_get(plan, "gap_mm") {
+        Option.Some(v) => jsondoc.as_number(v) ?? 0.0
+        Option.None => 0.0
+    }
+    let header = "${ep_pad_left("idx", 4)}  ${ep_pad_right("label", 28)} ${ep_pad_left("parts", 5)}  ${ep_pad_left("assembled Z", 18)}  ${ep_pad_left("final Z", 18)}  ${ep_pad_left("gap", 6)}"
+    let lines: Vec<str> = [
+        "explode strip: ${example}  axis=${axis}  gap=${ep_fmt_g(gap)} mm"
+        header.clone()
+        ep_repeat_space(header.len())
+    ]
+    let with_parts: Vec<jsondoc.JsonValue> = []
+    let layers = ep_plan_layers(plan)
+    for i in 0..layers.len() {
+        if ep_layer_names(layers[i].clone()).len() > 0 {
+            with_parts.push(layers[i].clone())
+        }
+    }
+    let sorted = ep_sorted_layers(with_parts)
+    let total = 0u64
+    let index = 0u64
+    for i in 0..sorted.len() {
+        let layer = sorted[i].clone()
+        let names = ep_layer_names(layer)
+        total = total + names.len()
+        let assembled = ep_layer_span(layer, "assembled_span_mm")
+        let final_span = ep_layer_span(layer, "final_span_mm")
+        let gap_decl = ep_layer_number(layer, "declared_gap_mm", gap)
+        let default_label = "layer ${ep_layer_int(layer, "index", index.to_i64())}"
+        let label = ep_layer_string(layer, "label", default_label)
+        let slide = ep_layer_vec3(layer, "slide_mm")
+        let note = ""
+        if slide.0 != 0.0 || slide.1 != 0.0 || slide.2 != 0.0 {
+            note.push("  slide(${ep_fmt_one(slide.0)},${ep_fmt_one(slide.1)},${ep_fmt_one(slide.2)})")
+        }
+        match ep_layer_host(layer) {
+            Option.Some(host) => note.push("  host=${host}")
+            Option.None => ()
+        }
+        lines.push(
+            "${ep_pad_left("${index}", 4)}  ${ep_pad_right(label, 28)} ${ep_pad_left("${names.len()}", 5)}  ${ep_pad_left(ep_span_range(assembled.0, assembled.1), 18)}  ${ep_pad_left(ep_span_range(final_span.0, final_span.1), 18)}  ${ep_pad_left(ep_fmt_one(gap_decl), 6)}${note}",
+        )
+        index = index + 1u64
+    }
+    lines.push("")
+    lines.push("${sorted.len()} layers, ${total} parts")
+    let out = ""
+    for i in 0..lines.len() {
+        if i > 0 {
+            out.push("\n")
+        }
+        out.push(lines[i])
+    }
+    out.push("\n")
+    out
+}

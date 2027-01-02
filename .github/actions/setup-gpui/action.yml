@@ -63,6 +63,11 @@ runs:
         if [ -n "$cache_dir" ] && [ -d "$cache_dir/native/gpui_shim" ]; then
           find "$cache_dir/native/gpui_shim" -type f -exec touch -t 200001010000 {} +
         fi
+        for dir in "$HOME/.cargo/registry" "$HOME/.cargo/git"; do
+          if [ -d "$dir" ]; then
+            find "$dir" -type f -exec touch -t 200001010000 {} +
+          fi
+        done
         ./scripts/build-gpui.sh
 
     - name: Save GPUI shim library

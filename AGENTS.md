@@ -61,6 +61,7 @@ blood lint                                # gating: keep at 0 findings
 | `pkg/step` | `step` | STEP Part-21 parser/repository, `ImportedStep` queries/edits, text helpers: quoting, conforming reals, tolerances, ids, raw entities |
 | `pkg/mechanisms` | `mechanisms` | Ackermann steering, four-bar and five-bar kinematics, sweeps, workspaces, belt/lead-screw helpers |
 | `pkg/step_common` | `step_common` | S17 component model (`Metadata`, `FeatureRecord`, `Component`, `ComponentLayer`) over kernel `brep.Shape` geometry |
+| `pkg/jsondoc` | `jsondoc` | ordered JSON value, parser and serializer for artifact contracts (`explode-offsets.json`, `explode-plan.json`) |
 | `pkg/cad` | `cad` | Component intent tree, mates, joints, compile, BOM, inspect, analysis |
 | `pkg/components` | `components` | gears, cycloidal disks, gearbox topologies, motors, actuators |
 | `pkg/view` | `view` | SVG renderer (shaded, four-view sheet) |
