@@ -1,0 +1,99 @@
+namespace brep
+
+fn instancing_color_key(color: geom.Rgb) -> str {
+    let r = std.f64.round(color.r * 1.0e6).to_i64()
+    let g = std.f64.round(color.g * 1.0e6).to_i64()
+    let b = std.f64.round(color.b * 1.0e6).to_i64()
+    "$r|$g|$b"
+}
+
+/// Key for one node's part definition: color plus the geometry of the node compiled at the
+/// origin under a fixed name, so placement and node name do not split identical parts.
+fn instancing_part_key(node: SceneNode) -> str needs { kernel.Solidcore } fails { kernel.Error } {
+    let part = SceneNode {
+        shape: node.shape.clone()
+        name: "part"
+        color: node.color
+        placement: geom.Transform.identity()
+    }
+    let text = Design.new("part").add(part).to_step_text()?
+    "${instancing_color_key(node.color)}|$text"
+}
+
+/// Assembly spec for a flat design. With `instanced` true, identical geometry + color nodes
+/// share one part product (one `ADVANCED_BREP_SHAPE_REPRESENTATION`); every node becomes a
+/// child occurrence of the root product placed by its own transform. With `instanced` false,
+/// every node gets its own part product.
+pub fn Design.to_assembly_step_spec(
+    d: Design, assembly_name: str, instanced: bool,
+) -> AssemblySpec needs { kernel.Solidcore } fails { kernel.Error } {
+    if d.nodes.len() == 0 {
+        fail kernel.Error.new("design has no nodes")
+    }
+    let root_name = if assembly_name.is_empty() { d.name.clone() } else { assembly_name.clone() }
+    let root = AssemblyProduct.new(root_name.clone())
+    let products: Vec<AssemblyProduct> = [root]
+    let index_by_key: Map<str, u64> = Map.new()
+    for node in d.nodes {
+        let prod_index = if instanced {
+            let key = instancing_part_key(node)?
+            match index_by_key.lookup(key.clone()) {
+                Option.Some(idx) => idx
+                Option.None => {
+                    let idx = products.len()
+                    let part_node = SceneNode {
+                        shape: node.shape.clone()
+                        name: node.name.clone()
+                        color: node.color
+                        placement: geom.Transform.identity()
+                    }
+                    products.push(AssemblyProduct.new(node.name.clone()).add_body(part_node))
+                    index_by_key.insert(key, idx)
+                    idx
+                }
+            }
+        } else {
+            let idx = products.len()
+            let part_node = SceneNode {
+                shape: node.shape.clone()
+                name: node.name.clone()
+                color: node.color
+                placement: geom.Transform.identity()
+            }
+            products.push(AssemblyProduct.new(node.name.clone()).add_body(part_node))
+            idx
+        }
+        products[0] = products[0].clone().add_child(prod_index, node.name.clone(), node.placement)
+    }
+    let spec = AssemblySpec.new(root_name, products).with_description(d.description.clone())
+    let spec = match d.timestamp {
+        Option.Some(t) => spec.with_timestamp(t.clone())
+        Option.None => spec
+    }
+    match d.command {
+        Option.Some(c) => spec.with_command(c.clone())
+        Option.None => spec
+    }
+}
+
+/// AP242 assembly STEP with one part product per design node (no deduplication).
+pub fn Design.to_assembly_step(
+    d: Design, assembly_name: str,
+) -> str needs { kernel.Solidcore } fails { kernel.Error } {
+    d.to_assembly_step_spec(assembly_name, false).to_step_text()?
+}
+
+/// AP242 instanced assembly STEP: one part product per unique geometry + color, one
+/// `NEXT_ASSEMBLY_USAGE_OCCURRENCE` and placement per design node.
+pub fn Design.to_instanced_step_string(
+    d: Design, assembly_name: str,
+) -> str needs { kernel.Solidcore } fails { kernel.Error } {
+    d.to_assembly_step_spec(assembly_name, true).to_step_text()?
+}
+
+/// Write an instanced AP242 assembly STEP to `path`.
+pub fn Design.write_instanced_step(
+    d: Design, assembly_name: str, path: str,
+) -> i32 needs { kernel.Solidcore } fails { kernel.Error } {
+    d.to_assembly_step_spec(assembly_name, true).write_step(path)?
+}

@@ -1428,6 +1428,64 @@ pub unsafe extern "C" fn bc_loft(
 // ---------------------------------------------------------------------------------------------
 // STEP assembly export (AP242 product structure with placed child products)
 
+// ---------------------------------------------------------------------------------------------
+// Loft through arbitrary 3D closed sections (swept profiles, bevel bodies)
+
+/// Loft through `n` closed 3D polygonal sections. `starts[k]` and `counts[k]` index the
+/// flattened point array `pts` (xyz triples) for section `k`; each section's points form a
+/// closed polygon (the last point joins the first). Consecutive identical points are skipped.
+#[no_mangle]
+pub unsafe extern "C" fn bc_loft_3d(
+    starts: *const u32, starts_len: usize,
+    counts: *const u32, counts_len: usize,
+    pts: *const f64, pts_len: usize,
+    degree: u32,
+    cap: u32,
+) -> u64 {
+    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+    let starts = slice(starts, starts_len);
+    let counts = slice(counts, counts_len);
+    let pts = slice(pts, pts_len);
+    if starts.len() != counts.len() || starts.len() < 2 {
+        return fail(&mut st, "loft_3d expects at least two sections with matching arrays".to_string());
+    }
+    let total = pts.len() / 3;
+    let mut sections: Vec<Vec<SweepCurve>> = Vec::with_capacity(starts.len());
+    for k in 0..starts.len() {
+        let start = starts[k] as usize;
+        let count = counts[k] as usize;
+        if count < 3 || start + count > total {
+            return fail(&mut st, "loft_3d section point range out of bounds".to_string());
+        }
+        let mut curves: Vec<SweepCurve> = Vec::with_capacity(count);
+        for j in 0..count {
+            let a_idx = (start + j) * 3;
+            let b_idx = (start + (j + 1) % count) * 3;
+            let a = [pts[a_idx], pts[a_idx + 1], pts[a_idx + 2]];
+            let b = [pts[b_idx], pts[b_idx + 1], pts[b_idx + 2]];
+            let dx = b[0] - a[0];
+            let dy = b[1] - a[1];
+            let dz = b[2] - a[2];
+            if dx * dx + dy * dy + dz * dz <= 1e-18 {
+                continue;
+            }
+            curves.push(SweepCurve::Line { start: a, end: b });
+        }
+        if curves.len() < 3 {
+            return fail(&mut st, "loft_3d section has fewer than three distinct segments".to_string());
+        }
+        sections.push(curves);
+    }
+    let deg = if degree == 0 { 1 } else { degree };
+    match solidcore_ops::sweep::loft(&sections, deg, cap != 0) {
+        Ok(b) => {
+            set_ok(&mut st);
+            st.put_body(b)
+        }
+        Err(e) => fail(&mut st, format!("loft_3d: {e}")),
+    }
+}
+
 fn asm_render(st: &State, sess: u64, file_name: &str, description: &str, time_stamp: &str) -> Result<String, String> {
     let session = st.asms.get(&sess).ok_or_else(|| format!("invalid assembly session {sess}"))?;
     if session.products.is_empty() {

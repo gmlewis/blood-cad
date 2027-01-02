@@ -1648,6 +1648,17 @@ test "inspect json interference summary reports overlapping and clear pairs" {
     assert sep_json.contains("\"min_clearance_mm\": 35")
 }
 
+test "inspect json reports overlapping pairs with volumes" {
+    let a = Component.new("part_a").add_body(BodyPart.box_mm("a", 20.0, 20.0, 20.0))
+    let b = Component.new("part_b").add_body(BodyPart.box_mm("b", 20.0, 20.0, 20.0).at(5.0, 0.0, 0.0))
+    let comp = Component.new("overlap")
+        .attach("a", "origin", a, "origin", JointSpec.fixed())
+        .attach("b", "origin", b, "origin", JointSpec.fixed())
+    let json = comp.inspect_json()
+    assert json.contains("\"collisions\": 1")
+    assert json.contains("\"pairs\": [{\"a\": \"part_a\", \"b\": \"part_b\", \"volume_mm3\": 6000}]")
+}
+
 test "inspect json reports a declared tolerance stack-up" {
     let plain = Component.new("stack")
         .add_body(BodyPart.box_mm("block", 10.0, 10.0, 10.0))

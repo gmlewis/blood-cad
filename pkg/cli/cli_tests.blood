@@ -599,10 +599,10 @@ test "cli run: --collisions reports overlapping parts without emitting step" {
     }
 }
 
-test "documented deviation: --assembly-instanced writes the same hierarchy as --assembly" {
+test "cli run: --assembly-instanced shares one brep for identical part bodies" {
     provide { kernel.Solidcore, std.sys.Host } {
         let base = cad.Component.new("base").add_body(cad.BodyPart.box_mm("base_body", 20.0, 20.0, 10.0))
-        let child = cad.Component.new("child").add_body(cad.BodyPart.box_mm("child_body", 10.0, 10.0, 10.0))
+        let child = cad.Component.new("child").add_body(cad.BodyPart.box_mm("child_body", 20.0, 20.0, 10.0))
         let comp = base.attach("j", "origin", child, "origin", cad.JointSpec.fixed().with_offset(30.0, 0.0))
         assert run_component(comp, "test", "desc", "asm", [
             "--assembly", "/tmp/blood-cad-asm.step",
@@ -611,7 +611,9 @@ test "documented deviation: --assembly-instanced writes the same hierarchy as --
         let a = std.sys.Fs.read_text("/tmp/blood-cad-asm.step") ?? ""
         let b = std.sys.Fs.read_text("/tmp/blood-cad-asm-inst.step") ?? ""
         assert a.contains("NEXT_ASSEMBLY_USAGE_OCCURRENCE")
-        assert a == b
+        assert b.contains("NEXT_ASSEMBLY_USAGE_OCCURRENCE")
+        assert a.split("ADVANCED_BREP_SHAPE_REPRESENTATION(").len() >= 3
+        assert b.split("ADVANCED_BREP_SHAPE_REPRESENTATION(").len() == 2
     }
 }
 

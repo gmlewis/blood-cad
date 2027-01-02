@@ -327,3 +327,16 @@ pub fn herringbone_steps_per_chunk(max_rotation_rad: f64, max_step_deg: f64) -> 
         std.f64.ceil(max_rotation_rad / step).to_u64()
     }
 }
+
+/// Four minor counter-clockwise arc segments forming a circle of `diameter` centered on the
+/// origin (the analytic round-loop representation used by `brep.ExtrudedArcProfile`).
+pub fn arc_circle_segments(diameter: f64) -> Vec<sketch.Seg2> {
+    let r = diameter / 2.0
+    let c = geom.Vec2.zero()
+    [
+        sketch.Seg2.Arc { center: c, radius: r, start_deg: 0.0, sweep_deg: 90.0 }
+        sketch.Seg2.Arc { center: c, radius: r, start_deg: 90.0, sweep_deg: 90.0 }
+        sketch.Seg2.Arc { center: c, radius: r, start_deg: 180.0, sweep_deg: 90.0 }
+        sketch.Seg2.Arc { center: c, radius: r, start_deg: 270.0, sweep_deg: 90.0 }
+    ]
+}

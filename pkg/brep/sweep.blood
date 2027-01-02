@@ -1,0 +1,462 @@
+namespace brep
+
+// ---------------------------------------------------------------------------------------------
+// SweptProfile
+
+/// A sweep path: spine points with per-point profile normals and unit tangents.
+pub struct SweepPath {
+    pub points: Vec<geom.Vec3>
+    pub normals: Vec<geom.Vec3>
+    pub tangents: Vec<geom.Vec3>
+}
+
+pub fn SweepPath.new(
+    points: Vec<geom.Vec3>, normals: Vec<geom.Vec3>, tangents: Vec<geom.Vec3>,
+) -> SweepPath {
+    SweepPath { points: points.clone(), normals: normals.clone(), tangents: tangents.clone() }
+}
+
+/// The sweep path of a `helix_path` result.
+pub fn SweepPath.from_helix(h: HelixPath) -> SweepPath {
+    SweepPath {
+        points: h.points.clone()
+        normals: h.normals.clone()
+        tangents: h.tangents.clone()
+    }
+}
+
+/// A 2D profile to sweep along a `SweepPath`: outer boundary vertices, optional inner hole
+/// loops, a profile origin `center`, and the profile frame (`normal_dir` = local +Z,
+/// `right_dir` = local +X; local +Y is `normal_dir x right_dir`).
+pub struct SweepProfile {
+    pub center: geom.Vec3
+    pub vertices: Vec<geom.Vec3>
+    pub holes: Vec<Vec<geom.Vec3>>
+    pub normal_dir: geom.Vec3
+    pub right_dir: geom.Vec3
+}
+
+pub fn SweepProfile.new(
+    vertices: Vec<geom.Vec3>,
+    center: geom.Vec3 = geom.Vec3.zero(),
+    holes: Vec<Vec<geom.Vec3>> = Vec.new(),
+    normal_dir: geom.Vec3 = geom.Vec3 { x: 0.0, y: 1.0, z: 0.0 },
+    right_dir: geom.Vec3 = geom.Vec3 { x: 1.0, y: 0.0, z: 0.0 },
+) -> SweepProfile {
+    SweepProfile {
+        center
+        vertices: vertices.clone()
+        holes: holes.clone()
+        normal_dir
+        right_dir
+    }
+}
+
+/// A profile swept along a path. Flags select end caps, straight outlines or holes, smooth
+/// sides, per-station radial scales, per-station cross-sections, and the twist/orientation of
+/// each loop.
+pub struct SweptProfile {
+    pub path: SweepPath
+    pub profile: SweepProfile
+    pub make_start_cap: bool
+    pub make_end_cap: bool
+    pub straight_holes: bool
+    pub straight_hole_indices: Vec<i64>
+    pub straight_outline: bool
+    pub smooth_helix: bool
+    pub smooth_sides: bool
+    pub smooth_profile: bool
+    pub sharp_creases: Vec<i64>
+    pub corner_override: Option<(Vec<geom.Vec3>, Vec<geom.Vec3>)>
+    pub scales: Vec<f64>
+    pub sections: Vec<Vec<geom.Vec3>>
+}
+
+pub fn SweptProfile.new(
+    path: SweepPath,
+    profile: SweepProfile,
+    make_start_cap: bool = true,
+    make_end_cap: bool = true,
+    straight_holes: bool = false,
+    straight_hole_indices: Vec<i64> = [],
+    straight_outline: bool = true,
+    smooth_helix: bool = false,
+    smooth_sides: bool = false,
+    smooth_profile: bool = false,
+    sharp_creases: Vec<i64> = [],
+    corner_override: Option<(Vec<geom.Vec3>, Vec<geom.Vec3>)> = Option.None,
+    scales: Vec<f64> = [],
+    sections: Vec<Vec<geom.Vec3>> = [],
+) -> SweptProfile {
+    SweptProfile {
+        path: path.clone()
+        profile: profile.clone()
+        make_start_cap
+        make_end_cap
+        straight_holes
+        straight_hole_indices: straight_hole_indices.clone()
+        straight_outline
+        smooth_helix
+        smooth_sides
+        smooth_profile
+        sharp_creases: sharp_creases.clone()
+        corner_override: corner_override.clone()
+        scales: scales.clone()
+        sections: sections.clone()
+    }
+}
+
+pub fn SweptProfile.with_straight_outline(move s: SweptProfile, value: bool) -> SweptProfile {
+    SweptProfile { straight_outline: value, ..s }
+}
+
+pub fn SweptProfile.with_straight_holes(move s: SweptProfile, value: bool) -> SweptProfile {
+    SweptProfile { straight_holes: value, ..s }
+}
+
+pub fn SweptProfile.with_smooth_sides(move s: SweptProfile, value: bool) -> SweptProfile {
+    SweptProfile { smooth_sides: value, ..s }
+}
+
+pub fn SweptProfile.with_scales(move s: SweptProfile, scales: Vec<f64>) -> SweptProfile {
+    SweptProfile { scales: scales.clone(), ..s }
+}
+
+pub fn SweptProfile.with_sections(
+    move s: SweptProfile, sections: Vec<Vec<geom.Vec3>>,
+) -> SweptProfile {
+    SweptProfile { sections: sections.clone(), ..s }
+}
+
+fn sweep_hole_is_straight(s: SweptProfile, hole_idx: i64) -> bool {
+    if s.straight_holes {
+        return true
+    }
+    let found = false
+    for idx in s.straight_hole_indices {
+        if idx == hole_idx {
+            found = true
+        }
+    }
+    found
+}
+
+/// Station points: for each path point, the flattened profile loops (outer first, then holes
+/// with at least three vertices) transformed into the world frame.
+fn sweep_stations(s: SweptProfile) -> Vec<Vec<geom.Vec3>> {
+    let path = s.path
+    let profile = s.profile
+    let stations: Vec<Vec<geom.Vec3>> = []
+    let n_path = path.points.len()
+    if n_path == 0 || profile.vertices.len() < 3 || path.tangents.len() < n_path ||
+        path.normals.len() < n_path {
+        return stations
+    }
+    let prof_z = profile.normal_dir.normalize()
+    let prof_x = profile.right_dir.normalize()
+    let prof_y = prof_z.cross(prof_x)
+    let loops: Vec<Vec<geom.Vec3>> = [profile.vertices.clone()]
+    for h in profile.holes {
+        if h.len() >= 3 {
+            loops.push(h.clone())
+        }
+    }
+    let local_verts: Vec<geom.Vec3> = []
+    let is_straight: Vec<bool> = []
+    for li in 0..loops.len() {
+        let lp = loops[li]
+        let keep = if li == 0 {
+            s.straight_outline
+        } else {
+            sweep_hole_is_straight(s, (li - 1).to_i64())
+        }
+        for v in lp {
+            let rel = v.sub(profile.center)
+            local_verts.push(geom.Vec3 {
+                x: prof_x.dot(rel)
+                y: prof_y.dot(rel)
+                z: prof_z.dot(rel)
+            })
+            is_straight.push(keep)
+        }
+    }
+    let t0 = path.tangents[0].normalize()
+    let n0 = path.normals[0].normalize()
+    let r0 = t0.cross(n0).normalize()
+    let num_prof_verts = local_verts.len()
+    let use_sections = s.sections.len() == n_path
+    for i in 0..n_path {
+        let station: Vec<geom.Vec3> = []
+        if use_sections && s.sections[i].len() == num_prof_verts {
+            for pt in s.sections[i] {
+                station.push(pt)
+            }
+            stations.push(station)
+            continue
+        }
+        let p_origin = path.points[i]
+        let p_tangent = path.tangents[i].normalize()
+        let p_normal = path.normals[i].normalize()
+        let p_right = p_tangent.cross(p_normal).normalize()
+        let scale = if i < s.scales.len() { s.scales[i] } else { 1.0 }
+        for j in 0..num_prof_verts {
+            let v = local_verts[j]
+            let gv = if is_straight[j] {
+                r0.scale(v.x).add(n0.scale(v.y)).add(t0.scale(v.z))
+            } else {
+                let sv = if scale == 1.0 {
+                    v
+                } else {
+                    geom.Vec3 { x: v.x * scale, y: v.y * scale, z: v.z }
+                }
+                p_right.scale(sv.x).add(p_normal.scale(sv.y)).add(p_tangent.scale(sv.z))
+            }
+            station.push(gv.add(p_origin))
+        }
+        stations.push(station)
+    }
+    stations
+}
+
+/// Tight local-frame bounding box `(x0, x1, y0, y1, z0, z1)` of the station points.
+pub fn SweptProfile.bounding_box(s: SweptProfile) -> (f64, f64, f64, f64, f64, f64) {
+    let stations = sweep_stations(s)
+    if stations.len() == 0 {
+        return (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    }
+    let x0 = 1.0e300
+    let x1 = -1.0e300
+    let y0 = 1.0e300
+    let y1 = -1.0e300
+    let z0 = 1.0e300
+    let z1 = -1.0e300
+    for st in stations {
+        for pt in st {
+            if pt.x < x0 { x0 = pt.x }
+            if pt.x > x1 { x1 = pt.x }
+            if pt.y < y0 { y0 = pt.y }
+            if pt.y > y1 { y1 = pt.y }
+            if pt.z < z0 { z0 = pt.z }
+            if pt.z > z1 { z1 = pt.z }
+        }
+    }
+    (x0, x1, y0, y1, z0, z1)
+}
+
+/// Kernel equivalent: loft the outer profile stations into a capped solid and subtract one
+/// lofted solid per hole. `smooth_*` flags select a cubic (degree-3) loft along the path;
+/// `straight_outline`, `straight_holes`, `straight_hole_indices`, `scales`, and `sections`
+/// shape the station points exactly. End-cap flags and the B-spline/crease controls are
+/// representation knobs of a nominal STEP writer; the kernel solid is capped at both ends.
+pub fn SweptProfile.as_shape(s: SweptProfile) -> Shape {
+    let path = s.path
+    let profile = s.profile
+    let n_path = path.points.len()
+    if n_path < 2 || profile.vertices.len() < 3 {
+        return shapes_zero_box()
+    }
+    let stations = sweep_stations(s)
+    if stations.len() != n_path {
+        return shapes_zero_box()
+    }
+    let loop_offsets: Vec<u64> = [0]
+    let outer_n = profile.vertices.len()
+    let total = outer_n
+    for h in profile.holes {
+        if h.len() >= 3 {
+            loop_offsets.push(total)
+            total += h.len()
+        }
+    }
+    let n_loops = loop_offsets.len()
+    let outer_sections: Vec<Vec<geom.Vec3>> = []
+    for i in 0..n_path {
+        let sec: Vec<geom.Vec3> = []
+        let st = stations[i]
+        for j in 0..outer_n {
+            sec.push(st[j])
+        }
+        outer_sections.push(sec)
+    }
+    let deg = if s.smooth_sides || s.smooth_helix || s.smooth_profile { 3 } else { 1 }
+    let acc = Shape.lofted_3d(outer_sections, deg).to_node().with_name("sweep")
+    for li in 1..n_loops {
+        let lo = loop_offsets[li]
+        let cnt = if li + 1 < n_loops {
+            loop_offsets[li + 1] - lo
+        } else {
+            total - lo
+        }
+        let hole_sections: Vec<Vec<geom.Vec3>> = []
+        for i in 0..n_path {
+            let sec: Vec<geom.Vec3> = []
+            let st = stations[i]
+            for j in 0..cnt {
+                sec.push(st[lo + j])
+            }
+            hole_sections.push(sec)
+        }
+        let hole_node = Shape.lofted_3d(hole_sections, 1).to_node().with_name("hole")
+        acc = acc.cut_with(hole_node)
+    }
+    acc.shape
+}
+
+/// Kernel volume of the swept solid, or `0` when the sweep is degenerate or refused.
+pub fn SweptProfile.volume(s: SweptProfile) -> f64 needs { kernel.Solidcore } {
+    match s.as_shape().analysis_volume() {
+        Result.Ok(v) => v
+        Result.Err(_) => 0.0
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// BevelGearBody
+
+/// A straight-bevel tooth solid: `back` and `front` are corresponding profiles whose paired
+/// points lie on rays from the pitch apex, `teeth` gives the inclusive index range of each
+/// tooth's boundary, and `tips` the inclusive tip-land range within each tooth.
+pub struct BevelGearBody {
+    pub back: Vec<geom.Vec3>
+    pub front: Vec<geom.Vec3>
+    pub teeth: Vec<(i64, i64)>
+    pub tips: Vec<(i64, i64)>
+    pub root_z_mm: f64
+    pub front_z_mm: f64
+    pub bore_radius_mm: f64
+    pub cone_apex_z_mm: f64
+    pub cone_tan_half_angle: f64
+    pub smooth: bool
+    pub chamfer_mm: f64
+}
+
+pub fn BevelGearBody.new(
+    back: Vec<geom.Vec3>,
+    front: Vec<geom.Vec3>,
+    teeth: Vec<(i64, i64)>,
+    root_z_mm: f64,
+    front_z_mm: f64,
+    bore_radius_mm: f64,
+    cone_apex_z_mm: f64,
+    cone_tan_half_angle: f64,
+    tips: Vec<(i64, i64)> = [],
+    smooth: bool = false,
+    chamfer_mm: f64 = 0.0,
+) -> BevelGearBody {
+    BevelGearBody {
+        back: back.clone()
+        front: front.clone()
+        teeth: teeth.clone()
+        tips: tips.clone()
+        root_z_mm
+        front_z_mm
+        bore_radius_mm
+        cone_apex_z_mm
+        cone_tan_half_angle
+        smooth
+        chamfer_mm
+    }
+}
+
+pub fn BevelGearBody.with_tips(move b: BevelGearBody, tips: Vec<(i64, i64)>) -> BevelGearBody {
+    BevelGearBody { tips: tips.clone(), ..b }
+}
+
+pub fn BevelGearBody.with_smooth(move b: BevelGearBody, smooth: bool) -> BevelGearBody {
+    BevelGearBody { smooth, ..b }
+}
+
+pub fn BevelGearBody.with_chamfer(move b: BevelGearBody, chamfer_mm: f64) -> BevelGearBody {
+    BevelGearBody { chamfer_mm, ..b }
+}
+
+/// True when the back and front loops match in length, at least one tooth range is valid
+/// inside them, the front plane lies beyond the root plane, and the back root circle is
+/// larger than the bore.
+pub fn BevelGearBody.validate(b: BevelGearBody) -> bool {
+    let n = b.back.len()
+    if n < 3 || b.front.len() != n || b.teeth.len() == 0 || b.front_z_mm <= b.root_z_mm {
+        return false
+    }
+    let first_start = b.teeth[0].0
+    if first_start < 0 || first_start >= n.to_i64() {
+        return false
+    }
+    for tooth in b.teeth {
+        let (start, end) = tooth
+        if start < 0 || end >= n.to_i64() || end <= start {
+            return false
+        }
+    }
+    for tip in b.tips {
+        let (start, end) = tip
+        if start < 0 || end >= n.to_i64() || end < start {
+            return false
+        }
+    }
+    let v = b.back[first_start.to_u64()]
+    let root_radius = std.f64.sqrt(v.x * v.x + v.y * v.y)
+    if !(root_radius > b.bore_radius_mm) {
+        return false
+    }
+    if b.bore_radius_mm < 0.0 || b.chamfer_mm < 0.0 {
+        return false
+    }
+    true
+}
+
+/// Analytic local-frame bounding box from the back and front profiles and the root and front
+/// planes.
+pub fn BevelGearBody.bounding_box(b: BevelGearBody) -> (f64, f64, f64, f64, f64, f64) {
+    if b.back.len() == 0 || b.front.len() == 0 {
+        return (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    }
+    let x0 = 1.0e300
+    let x1 = -1.0e300
+    let y0 = 1.0e300
+    let y1 = -1.0e300
+    for p in b.back {
+        if p.x < x0 { x0 = p.x }
+        if p.x > x1 { x1 = p.x }
+        if p.y < y0 { y0 = p.y }
+        if p.y > y1 { y1 = p.y }
+    }
+    for p in b.front {
+        if p.x < x0 { x0 = p.x }
+        if p.x > x1 { x1 = p.x }
+        if p.y < y0 { y0 = p.y }
+        if p.y > y1 { y1 = p.y }
+    }
+    (x0, x1, y0, y1, b.root_z_mm, b.front_z_mm)
+}
+
+/// Kernel equivalent: loft from the front profile to the back profile (degree 3 when
+/// `smooth`), then subtract an analytic circular bore between the root and front planes. The
+/// nominal compiler's cone-ended tooth caps and front chamfer are represented by the loft
+/// between the supplied back and front profiles; `chamfer_mm` is validated but not cut.
+pub fn BevelGearBody.as_shape(b: BevelGearBody) -> Shape {
+    if !b.validate() {
+        return shapes_zero_box()
+    }
+    let sections: Vec<Vec<geom.Vec3>> = [b.front.clone(), b.back.clone()]
+    let deg = if b.smooth { 3 } else { 1 }
+    let acc = Shape.lofted_3d(sections, deg).to_node().with_name("bevel")
+    if b.bore_radius_mm > 0.0 {
+        let z0 = std.f64.min(b.root_z_mm, b.front_z_mm) - 1.0
+        let z1 = std.f64.max(b.root_z_mm, b.front_z_mm) + 1.0
+        let cutter = Shape.cylinder(b.bore_radius_mm * 2.0, z1 - z0)
+            .with_name("bore")
+            .translate(0.0, 0.0, (z0 + z1) * 0.5)
+        let cut = acc.cut_with(cutter)
+        return cut.shape
+    }
+    acc.shape
+}
+
+/// Kernel volume of the bevel body, or `0` when validation fails or the kernel refuses it.
+pub fn BevelGearBody.volume(b: BevelGearBody) -> f64 needs { kernel.Solidcore } {
+    match b.as_shape().analysis_volume() {
+        Result.Ok(v) => v
+        Result.Err(_) => 0.0
+    }
+}

@@ -85,6 +85,29 @@ pub fn plane_y_axis(p: geom.Plane) -> Vec<f64> {
     [v.x, v.y, v.z]
 }
 
+/// Encoded 3D loft sections for `kernel.Solidcore.bc_loft_3d`.
+pub struct EncodedLoft3D {
+    pub starts: Vec<u32>
+    pub counts: Vec<u32>
+    pub pts: Vec<f64>
+}
+
+pub fn encode_loft_3d_sections(sections: Vec<Vec<geom.Vec3>>) -> EncodedLoft3D {
+    let starts: Vec<u32> = []
+    let counts: Vec<u32> = []
+    let pts: Vec<f64> = []
+    for sec in sections {
+        starts.push((pts.len() / 3).to_u32())
+        counts.push(sec.len().to_u32())
+        for p in sec {
+            pts.push(p.x)
+            pts.push(p.y)
+            pts.push(p.z)
+        }
+    }
+    EncodedLoft3D { starts, counts, pts }
+}
+
 /// Encoded loft sections for `kernel.Solidcore.bc_loft`.
 pub struct EncodedLoft {
     pub types: Vec<u8>

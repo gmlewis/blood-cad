@@ -172,6 +172,13 @@ fn eval_shape(move shape: Shape) -> u64 needs { kernel.Solidcore } fails { kerne
                 "loft",
             )?
         }
+        Shape.Loft3D { sections, degree } => {
+            let enc = encode_loft_3d_sections(sections)
+            kernel.require_handle(
+                kernel.Solidcore.bc_loft_3d(enc.starts, enc.counts, enc.pts, degree.to_u32(), 1),
+                "loft_3d",
+            )?
+        }
         Shape.ImportedStep { text } => {
             let bytes = std.bytes.of_str(text)
             let imp = kernel.require_handle(kernel.Solidcore.bc_step_import(bytes), "step import")?

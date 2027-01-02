@@ -138,7 +138,7 @@ Component-only flags (`cadcli.run_component`):
 | Flag | Result |
 | --- | --- |
 | `--assembly <path>`, `--assembly-step <path>` | multi-product assembly STEP with `NEXT_ASSEMBLY_USAGE_OCCURRENCE` placements |
-| `--assembly-instanced <path>` | assembly STEP (currently same product hierarchy as `--assembly`) |
+| `--assembly-instanced <path>` | instanced assembly STEP: one part product per unique geometry + color, one placement occurrence per body |
 | `--exploded <path>` | exploded STEP (scale 1.0; honors `AlongMate`, `AlongMateLocal`, `OffsetMm` and `order`) |
 | `--urdf <path>`, `-u <path>` | URDF XML |
 | `--bom <path\|->` | quoted bill-of-materials CSV (`-` prints to stdout) |
@@ -240,11 +240,20 @@ let vol = part.volume_mm3()?          // needs kernel.Solidcore
 
 Constructors: `box`, `cylinder`, `cone`, `sphere`, `torus`, `extruded`, `extruded_between`,
 `extruded_sketch`, `extruded_sketch_centered`, `revolved_z`, `revolved_about`, `lofted`,
-`imported_step`. `brep.LoftSection.new(profile, z)` (with `.rotated_deg(angle)`) defines each
-loft section; `lofted(sections, degree)` builds a ruled (`1`) or smooth (`3`) solid through them.
+`lofted_3d`, `imported_step`. `brep.LoftSection.new(profile, z)` (with `.rotated_deg(angle)`)
+defines each loft section; `lofted(sections, degree)` builds a ruled (`1`) or smooth (`3`) solid
+through them, and `lofted_3d(sections, degree)` lofts through closed 3D polygon sections.
 Node features: `translate`, `rotate_x/y/z`, `rotate_axis`, `transform`, `union_with`, `cut_with`,
 `intersect_with`, `fillet`, `chamfer`, `shell`, `drill`; queries: `mass_properties`,
 `volume_mm3`, `bounds`, `tessellate`, `to_step_text`, `write_step`, `write_stl`.
+
+Analytic helpers: `brep.ExtrudedArcProfile`, `brep.SweptProfile`/`SweepPath`/`SweepProfile`
+(profile swept along a path with straight/twisted loops, scales and per-station sections) and
+`brep.BevelGearBody` (front-to-back tooth loft with an analytic bore) all expose `.as_shape()`.
+`brep.text_at` / `brep.load_font` / `brep.Design.add_text_on_face` emboss text on any bounding-box
+face (`brep.Face`) using gzip JSON fonts; `baloo` ships in `assets/fonts/`.
+`brep.Design.to_instanced_step_string(assembly_name)` shares one part definition per unique
+geometry + color; `brep.Design.to_assembly_step(assembly_name)` keeps one product per body.
 
 ### Sketches — `sketch`
 
@@ -316,7 +325,7 @@ let report = comp.analyze()
 
 - primitives (`bc_box`, `bc_cylinder`, `bc_cone`, `bc_sphere`, `bc_torus`),
 - profile extrusion with exact line/arc/cubic loops and holes (`bc_extrude`), revolution (`bc_revolve`),
-  multi-section loft (`bc_loft`),
+  multi-section loft (`bc_loft`), general 3D section loft (`bc_loft_3d`),
 - booleans union/subtract/intersect (`bc_boolean`), rigid transforms (`bc_transform`),
 - edge round/chamfer by geometric selector (`bc_blend_edges`), shell (`bc_shell`),
 - mass properties and bounds (`bc_mass`, `bc_bounds`), triangulation (`bc_tessellate`),

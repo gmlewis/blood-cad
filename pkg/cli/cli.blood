@@ -281,6 +281,14 @@ fn write_component_assembly_capped(
     std.sys.Stdio.eprintln("wrote ${path}: ${n} bytes")
 }
 
+fn write_component_assembly_instanced_capped(
+    comp: cad.Component, path: str, cap: Option<cad.DetailLevel>,
+) -> () needs { kernel.Solidcore, std.sys.Fs, std.sys.Stdio } fails { kernel.Error, std.sys.IoError } {
+    let design = comp.to_design_cap(cap)
+    let text = design.to_instanced_step_string(comp.display_name())?
+    write_text_output(path, text)?
+}
+
 fn find_blender_cli() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     let candidates: Vec<str> = []
     match std.sys.Env.var("BLENDER") {
@@ -692,7 +700,7 @@ fn run_inner(
         write_component_assembly_capped(comp, plan.assembly_step_path, cap)?
     }
     if plan.assembly_instanced_path != "" {
-        write_component_assembly_capped(comp, plan.assembly_instanced_path, cap)?
+        write_component_assembly_instanced_capped(comp, plan.assembly_instanced_path, cap)?
     }
     if plan.exploded_path != "" {
         write_design_step(comp.to_exploded_design_cap(1.0, cap), plan.exploded_path)?

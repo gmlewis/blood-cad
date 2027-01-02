@@ -1,0 +1,51 @@
+namespace components
+
+/// Identity placement: no rotation, no translation.
+pub fn placement_identity() -> geom.Transform { geom.Transform.identity() }
+
+/// Translation by `(x, y, z)` millimeters.
+pub fn placement_translation(x: f64, y: f64, z: f64) -> geom.Transform {
+    geom.Transform.from_translation(x, y, z)
+}
+
+/// Rotation about X, then Y, then Z (degrees) with no translation.
+pub fn placement_rotation_deg(rx: f64, ry: f64, rz: f64) -> geom.Transform {
+    geom.Transform.from_euler_deg(rx, ry, rz)
+}
+
+/// Rotation about +X by `angle_deg` degrees.
+pub fn placement_rotation_x(angle_deg: f64) -> geom.Transform {
+    geom.Transform.from_rotation_x_deg(angle_deg)
+}
+
+/// Rotation about +Y by `angle_deg` degrees.
+pub fn placement_rotation_y(angle_deg: f64) -> geom.Transform {
+    geom.Transform.from_rotation_y_deg(angle_deg)
+}
+
+/// Rotation about +Z by `angle_deg` degrees.
+pub fn placement_rotation_z(angle_deg: f64) -> geom.Transform {
+    geom.Transform.from_rotation_z_deg(angle_deg)
+}
+
+/// Rotation `(rx, ry, rz)` degrees (`Rz * Ry * Rx`) followed by translation `(x, y, z)` mm.
+pub fn placement_at(
+    x: f64, y: f64, z: f64, rx: f64 = 0.0, ry: f64 = 0.0, rz: f64 = 0.0,
+) -> geom.Transform {
+    geom.Transform.from_translation(x, y, z).compose(geom.Transform.from_euler_deg(rx, ry, rz))
+}
+
+/// Apply `inner` first, then `outer`.
+pub fn placement_compose(outer: geom.Transform, inner: geom.Transform) -> geom.Transform {
+    outer.compose(inner)
+}
+
+/// Apply placement `t` to a point.
+pub fn placement_apply_point(t: geom.Transform, p: geom.Vec3) -> geom.Vec3 {
+    t.apply_point(p)
+}
+
+/// Apply placement `t` to a direction.
+pub fn placement_apply_dir(t: geom.Transform, d: geom.Vec3) -> geom.Vec3 {
+    t.apply_dir(d)
+}

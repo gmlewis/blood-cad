@@ -1,0 +1,255 @@
+namespace components
+
+/// Parametric capstan / cable drive: an input drum, a driven drum (or arc sector), and two
+/// tensioned cable strands spanning the outer tangent points of both pitch circles.
+@derive(Copy, Show)
+pub struct CapstanParams {
+    /// Small input capstan drum radius in mm.
+    pub capstan_radius_mm: f64
+    /// Large driven drum/sector radius in mm.
+    pub driven_radius_mm: f64
+    /// Cable / wire-rope diameter in mm.
+    pub cable_diameter_mm: f64
+    /// Axial width of both drums in mm.
+    pub drum_width_mm: f64
+    /// Output angular travel in degrees (`30 .. 360`; `< 360` models a compact arc sector).
+    pub travel_deg: f64
+    /// Radial gap between the two drum outer circumferences in mm.
+    pub clearance_mm: f64
+    /// Input shaft bore radius in mm.
+    pub capstan_bore_radius_mm: f64
+    /// Output shaft bore radius in mm.
+    pub driven_bore_radius_mm: f64
+    /// `true` for a figure-8 crossed cable (reversed rotation); `false` for an open cable.
+    pub crossed: bool
+}
+
+/// Build and validate capstan parameters.
+pub fn CapstanParams.new(
+    capstan_radius_mm: f64 = 8.0,
+    driven_radius_mm: f64 = 48.0,
+    cable_diameter_mm: f64 = 1.5,
+    drum_width_mm: f64 = 16.0,
+    travel_deg: f64 = 180.0,
+    clearance_mm: f64 = 4.0,
+    capstan_bore_radius_mm: f64 = 4.0,
+    driven_bore_radius_mm: f64 = 6.35,
+    crossed: bool = false,
+) -> Result<CapstanParams, common.SpecError> {
+    if capstan_radius_mm <= 0.0 || driven_radius_mm <= 0.0 {
+        return Result.Err { error: common.SpecError.InvalidParameter("drum radii must be positive") }
+    }
+    if cable_diameter_mm <= 0.0 || drum_width_mm <= 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "cable_diameter_mm and drum_width_mm must be > 0",
+            )
+        }
+    }
+    if travel_deg < 30.0 || travel_deg > 360.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("travel_deg must be in [30, 360]")
+        }
+    }
+    if clearance_mm < 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("clearance_mm must be >= 0")
+        }
+    }
+    if capstan_bore_radius_mm <= 0.0 || capstan_bore_radius_mm >= capstan_radius_mm - 1.5 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "capstan_bore_radius_mm does not fit inside capstan_radius_mm",
+            )
+        }
+    }
+    if driven_bore_radius_mm <= 0.0 || driven_bore_radius_mm >= driven_radius_mm - 2.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "driven_bore_radius_mm does not fit inside driven_radius_mm",
+            )
+        }
+    }
+    Result.Ok {
+        value: CapstanParams {
+            capstan_radius_mm
+            driven_radius_mm
+            cable_diameter_mm
+            drum_width_mm
+            travel_deg
+            clearance_mm
+            capstan_bore_radius_mm
+            driven_bore_radius_mm
+            crossed
+        }
+    }
+}
+
+/// Derived geometry and kinematics for a capstan / cable drive.
+@derive(Copy, Show)
+pub struct CapstanLayout {
+    pub params: CapstanParams
+    /// Effective cable pitch radius on the capstan (`r1 + d_c/2`).
+    pub capstan_pitch_radius_mm: f64
+    /// Effective cable pitch radius on the driven drum (`r2 + d_c/2`).
+    pub driven_pitch_radius_mm: f64
+    /// Reduction magnitude (`driven_pitch / capstan_pitch`).
+    pub reduction_ratio: f64
+    /// Signed reduction ratio (`-reduction_ratio` when crossed).
+    pub signed_reduction: f64
+    /// Center-to-center distance between capstan and driven axes in mm.
+    pub center_distance_mm: f64
+    /// Minimum recommended cable wraps around the capstan for `travel_deg`.
+    pub required_wraps: i64
+    /// Estimated mechanical efficiency (~0.95).
+    pub efficiency: f64
+}
+
+/// Compute the derived layout of a capstan / cable drive.
+pub fn capstan_layout(params: CapstanParams) -> CapstanLayout {
+    let r1 = params.capstan_radius_mm + params.cable_diameter_mm / 2.0
+    let r2 = params.driven_radius_mm + params.cable_diameter_mm / 2.0
+    let reduction_ratio = r2 / r1
+    let signed_reduction = if params.crossed { -reduction_ratio } else { reduction_ratio }
+    let center_distance_mm = params.capstan_radius_mm + params.driven_radius_mm +
+        params.cable_diameter_mm + params.clearance_mm
+    let active_turns = params.travel_deg / 360.0 * reduction_ratio
+    let required_wraps = std.f64.ceil(active_turns).to_i64() + 2
+    CapstanLayout {
+        params
+        capstan_pitch_radius_mm: r1
+        driven_pitch_radius_mm: r2
+        reduction_ratio
+        signed_reduction
+        center_distance_mm
+        required_wraps
+        efficiency: 0.95
+    }
+}
+
+fn capstan_connector(
+    name: str, placement: geom.Transform, axis: geom.Vec3, kind: common.MateKind,
+    gender: common.MateGender, diameter_mm: f64, depth_mm: f64, description: str,
+) -> common.MateConnector {
+    common.MateConnector.new(name.clone())
+        .with_placement(placement)
+        .with_axis(axis)
+        .with_kind(kind)
+        .with_gender(gender)
+        .with_diameter(diameter_mm)
+        .with_depth(depth_mm)
+        .with_description(description.clone())
+}
+
+/// Build a parametric capstan / cable drive as a `step_common.Component` along `+Z`.
+pub fn capstan_drive(
+    params: CapstanParams, y_up: bool = false,
+) -> Result<step_common.Component, common.SpecError> {
+    let layout = capstan_layout(params)
+    let name = "capstan-r${geom.fmt_num(params.capstan_radius_mm)}-R${geom.fmt_num(params.driven_radius_mm)}"
+    let features = step_common.FeatureRecord.new(
+        ["capstan-input-drum", "driven-output-drum", "tensioned-cable-strands"],
+        Vec.new(),
+        [
+            step_common.Omission.new(
+                "helical-cable-grooves",
+                "modeled as smooth cylindrical pitch drums with tangent cable strands",
+            ),
+        ],
+    )
+    let comp = step_common.Component.new(
+        name,
+        step_common.Metadata.new(
+            "Capstan cable drive ${geom.fmt_num(layout.reduction_ratio)}:1 (r1=${geom.fmt_num(params.capstan_radius_mm)} mm, r2=${geom.fmt_num(params.driven_radius_mm)} mm, travel=${geom.fmt_num(params.travel_deg)} deg)",
+            "",
+            "capstan cable drive",
+            "r${geom.fmt_num(params.capstan_radius_mm)}-R${geom.fmt_num(params.driven_radius_mm)}",
+            Option.Some(params.drum_width_mm),
+            Option.None,
+            "Parametric zero-backlash capstan cable drive.",
+        ),
+        "Zero-backlash, backdrivable capstan cable drive with input drum, driven drum, and tangent cable strands.",
+        Option.Some(features),
+    )
+    // 1. Input capstan drum at (0, 0, 0).
+    let cap_shape = brep.ExtrudedArcProfile.new(
+        arc_circle_segments(2.0 * params.capstan_radius_mm),
+        params.drum_width_mm,
+        Option.None,
+        [arc_circle_segments(2.0 * params.capstan_bore_radius_mm)],
+    ).as_shape()
+    comp = comp.add_layer(
+        cap_shape, "capstan-drum", geom.Rgb.orange(), placement_identity(),
+    )
+    // 2. Driven output drum at (center_distance, 0, 0).
+    let driven_shape = brep.ExtrudedArcProfile.new(
+        arc_circle_segments(2.0 * params.driven_radius_mm),
+        params.drum_width_mm,
+        Option.None,
+        [arc_circle_segments(2.0 * params.driven_bore_radius_mm)],
+    ).as_shape()
+    comp = comp.add_layer(
+        driven_shape, "driven-drum", geom.Rgb.blue(),
+        placement_translation(layout.center_distance_mm, 0.0, 0.0),
+    )
+    // 3. Tangent cable strands spanning from capstan to driven drum at mid-plane.
+    let c = layout.center_distance_mm
+    let r1 = layout.capstan_pitch_radius_mm
+    let r2 = layout.driven_pitch_radius_mm
+    let z_mid = params.drum_width_mm / 2.0
+    let sin_a = 0.0
+    let strand_len = 0.0
+    if params.crossed {
+        let s = (r1 + r2) / c
+        sin_a = if s > 0.99 { 0.99 } else { s }
+        strand_len = std.f64.sqrt(std.f64.abs(c * c - (r1 + r2) * (r1 + r2)))
+    } else {
+        sin_a = (r2 - r1) / c
+        strand_len = std.f64.sqrt(std.f64.abs(c * c - (r2 - r1) * (r2 - r1)))
+    }
+    let alpha_deg = geom.rad_to_deg(std.f64.asin(sin_a))
+    let cable_shape = brep.Shape.cylinder(params.cable_diameter_mm, strand_len)
+    let cable_color = geom.Rgb.new(0.75, 0.78, 0.82)
+    if params.crossed {
+        let x1 = r1 * std.f64.sin(geom.deg_to_rad(alpha_deg))
+        let y1 = r1 * std.f64.cos(geom.deg_to_rad(alpha_deg))
+        comp = comp
+            .add_layer(cable_shape.clone(), "cable-strand-1", cable_color, placement_at(x1, y1, z_mid, 0.0, 90.0, -alpha_deg))
+            .add_layer(cable_shape, "cable-strand-2", cable_color, placement_at(x1, -y1, z_mid, 0.0, 90.0, alpha_deg))
+    } else {
+        let x1 = -r1 * std.f64.sin(geom.deg_to_rad(alpha_deg))
+        let y1 = r1 * std.f64.cos(geom.deg_to_rad(alpha_deg))
+        comp = comp
+            .add_layer(cable_shape.clone(), "cable-strand-1", cable_color, placement_at(x1, y1, z_mid, 0.0, 90.0, alpha_deg))
+            .add_layer(cable_shape, "cable-strand-2", cable_color, placement_at(x1, -y1, z_mid, 0.0, 90.0, -alpha_deg))
+    }
+    comp = comp
+        .with_connector_unchecked(capstan_connector(
+            "input-bore", placement_identity(), geom.Vec3.unit_z(),
+            common.MateKind.CylindricalBore, common.MateGender.Female,
+            2.0 * params.capstan_bore_radius_mm, params.drum_width_mm,
+            "capstan input shaft bore",
+        ))
+        .with_connector_unchecked(capstan_connector(
+            "output-bore", placement_translation(layout.center_distance_mm, 0.0, 0.0),
+            geom.Vec3.unit_z(), common.MateKind.CylindricalBore, common.MateGender.Female,
+            2.0 * params.driven_bore_radius_mm, params.drum_width_mm,
+            "driven output shaft bore",
+        ))
+        .with_connector_unchecked(capstan_connector(
+            "capstan-running-surface", placement_identity(), geom.Vec3.unit_z(),
+            common.MateKind.Datum, common.MateGender.Neutral,
+            2.0 * layout.capstan_pitch_radius_mm, params.drum_width_mm,
+            "capstan drum cable running-surface datum",
+        ))
+        .with_connector_unchecked(capstan_connector(
+            "driven-running-surface", placement_translation(layout.center_distance_mm, 0.0, 0.0),
+            geom.Vec3.unit_z(), common.MateKind.Datum, common.MateGender.Neutral,
+            2.0 * layout.driven_pitch_radius_mm, params.drum_width_mm,
+            "driven drum cable running-surface datum",
+        ))
+    if y_up {
+        comp = comp.rotate_x(-90.0)
+    }
+    Result.Ok { value: comp }
+}

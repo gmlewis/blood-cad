@@ -1,0 +1,58 @@
+namespace components
+
+test "capstan layout computes pitch ratio, wraps, and signed direction" {
+    assert CapstanParams.new(0.0).is_err()
+    assert CapstanParams.new(8.0, 48.0, 1.5, 16.0, 400.0).is_err()
+    let open_p = match CapstanParams.new(8.0, 48.0, 1.0, 16.0, 180.0, 4.0, 4.0, 6.35, false) {
+        Result.Ok(p) => p
+        Result.Err(e) => {
+            assert false
+            common.SpecError.message(e)
+            return
+        }
+    }
+    let open_l = capstan_layout(open_p)
+    // (48 + 0.5) / (8 + 0.5) = 48.5 / 8.5.
+    assert std.f64.abs(open_l.signed_reduction - 48.5 / 8.5) < 1.0e-9
+    assert open_l.required_wraps >= 4
+    let cross_p = match CapstanParams.new(8.0, 48.0, 1.5, 16.0, 180.0, 4.0, 4.0, 6.35, true) {
+        Result.Ok(p) => p
+        Result.Err(_) => {
+            assert false
+            return
+        }
+    }
+    let cross_l = capstan_layout(cross_p)
+    assert cross_l.signed_reduction < 0.0
+}
+
+test "capstan_drive compiles to valid STEP in both open and crossed modes" {
+    provide { kernel.Solidcore } {
+        let modes: Vec<bool> = [false, true]
+        for crossed in modes {
+            let params = match CapstanParams.new(8.0, 48.0, 1.5, 16.0, 180.0, 4.0, 4.0, 6.35, crossed) {
+                Result.Ok(p) => p
+                Result.Err(_) => {
+                    assert false
+                    return
+                }
+            }
+            let comp = match capstan_drive(params) {
+                Result.Ok(c) => c
+                Result.Err(_) => {
+                    assert false
+                    return
+                }
+            }
+            let names: Vec<str> = []
+            for c in comp.connectors() {
+                names.push(c.name.clone())
+            }
+            assert names.contains("input-bore")
+            assert names.contains("output-bore")
+            let step_text = comp.to_step()?
+            assert step_text.contains("ISO-10303-21;")
+            assert step_text.contains("ADVANCED_BREP_SHAPE_REPRESENTATION")
+        }
+    }
+}

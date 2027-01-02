@@ -425,6 +425,19 @@ fn shape_local_aabb(shape: brep.Shape) -> Ext {
             }
             if have { ext_some(geom.Vec3 { x: min_x, y: min_y, z: min_z }, geom.Vec3 { x: max_x, y: max_y, z: max_z }) } else { ext_none() }
         }
+        brep.Shape.Loft3D { sections, .. } => {
+            let have = false
+            let min = geom.Vec3 { x: 1.0e300, y: 1.0e300, z: 1.0e300 }
+            let max = geom.Vec3 { x: -1.0e300, y: -1.0e300, z: -1.0e300 }
+            for sec in sections {
+                for p in sec {
+                    have = true
+                    min = min.min_components(p)
+                    max = max.max_components(p)
+                }
+            }
+            if have { ext_some(min, max) } else { ext_none() }
+        }
         brep.Shape.ImportedStep { .. } => ext_none(),
     }
 }

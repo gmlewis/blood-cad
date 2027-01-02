@@ -36,6 +36,33 @@ test "multi-hole extruded arc plate exports true holed smooth gltf" {
     }
 }
 
+test "imported step exports gltf and checked gltf reports kernel refusals" {
+    provide { kernel.Solidcore } {
+        let box_step = brep.Design.new("box")
+            .add(brep.Shape.box(10.0, 20.0, 30.0).with_name("box"))
+            .to_step_text()?
+        let imported = brep.Design.new("imported")
+            .add(brep.Shape.imported_step(box_step).with_name("imported-box"))
+        let gltf = imported.to_gltf("imported", 0.5)?
+        assert gltf.contains("\"2.0\"")
+        assert gltf.contains("\"POSITION\"")
+        let broken = brep.Design.new("broken").add(
+            brep.Shape.box(10.0, 10.0, 10.0)
+                .with_name("too-rounded")
+                .fillet(100.0, brep.EdgeSelector.all()),
+        )
+        match try broken.to_gltf_checked("broken", 0.5) {
+            Result.Ok(_) => assert false
+            Result.Err(e) => assert e.message.len() > 0
+        }
+        let empty = brep.Design.new("empty")
+        match try empty.to_gltf_checked("empty", 0.5) {
+            Result.Ok(_) => assert false
+            Result.Err(e) => assert e.message.contains("has no nodes")
+        }
+    }
+}
+
 test "gltf_safe_node keeps analytic solids and proxies only non-native shapes" {
     provide { kernel.Solidcore } {
         let tube_profile = sketch.Profile2D.new(sketch.Loop2.circle(geom.Vec2.zero(), 50.0))

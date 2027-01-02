@@ -160,3 +160,160 @@ test "rect plate accepts explicit hole tuples" {
     assert cm_close(plate.inertial.mass, net_area * 5.0 * 1.0e-9 * 1000.0, 1.0e-6)
     assert plate.collisions.len() == 1
 }
+
+test "body part custom carries optional fields" {
+    let node = brep.Shape.box(4.0, 4.0, 4.0).with_name("b")
+    let inertial = urdf.Inertial.from_box_density(0.004, 0.004, 0.004, geom.Density.pla())
+    let part = PartMeta.new("P-1").with_detail(DetailLevel.Simplified)
+    let body = BodyPart.custom(
+        "b", node, inertial, [], geom.Density.pla(), Option.Some(part), Option.Some("grp"),
+    )
+    assert body.collisions.len() == 0
+    assert body.part.is_some()
+    assert body.part_group == Option.Some("grp")
+    assert body.print_cutters.len() == 0
+    let minimal = BodyPart.custom(
+        "c", brep.Shape.box(1.0, 1.0, 1.0).with_name("c"), inertial,
+    )
+    assert minimal.collisions.len() == 0
+    assert minimal.part.is_none()
+    assert minimal.part_group.is_none()
+}
+
+fn cm_arc_circle(cx: f64, cy: f64, r: f64) -> Vec<sketch.Seg2> {
+    let c = geom.Vec2 { x: cx, y: cy }
+    [
+        sketch.Seg2.Arc { center: c, radius: r, start_deg: 0.0, sweep_deg: 90.0 }
+        sketch.Seg2.Arc { center: c, radius: r, start_deg: 90.0, sweep_deg: 90.0 }
+        sketch.Seg2.Arc { center: c, radius: r, start_deg: 180.0, sweep_deg: 90.0 }
+        sketch.Seg2.Arc { center: c, radius: r, start_deg: 270.0, sweep_deg: 90.0 }
+    ]
+}
+
+test "extruded arc shape body centers on z and reports round bore holes" {
+    provide { kernel.Solidcore } {
+        let profile = brep.ExtrudedArcProfile.new(
+            cm_arc_circle(0.0, 0.0, 10.0), 10.0, Option.Some((geom.Vec2.zero(), 8.0)),
+        )
+        let density = geom.Density.kg_per_m3(1000.0)
+        let body = BodyPart.extruded_arc_shape_mm("ring", profile, density, 3.0, -2.0, 5.0, 0.0, 0.0, 0.0)
+        let (x0, x1, y0, y1, z0, z1) = body.body.bounding_box()?
+        assert cm_close(x0, -7.0, 1.0e-9)
+        assert cm_close(x1, 13.0, 1.0e-9)
+        assert cm_close(y0, -12.0, 1.0e-9)
+        assert cm_close(y1, 8.0, 1.0e-9)
+        assert cm_close(z0, 0.0, 1.0e-9)
+        assert cm_close(z1, 10.0, 1.0e-9)
+        let expected_mass = profile.volume() / 1.0e9 * 1000.0
+        assert cm_close(body.inertial.mass, expected_mass, 1.0e-12)
+        assert body.collisions.len() == 1
+        let comp = Component.new("base").add_body(body)
+        let holes = comp.profile_holes(Map.new<str, f64>())
+        assert holes.len() == 1
+        let hole = holes[0]
+        assert cm_close(hole.from.x, 3.0, 1.0e-6) && cm_close(hole.from.y, -2.0, 1.0e-6)
+        assert cm_close(hole.from.z, 0.0, 1.0e-6)
+        assert cm_close(hole.to.x, 3.0, 1.0e-6) && cm_close(hole.to.y, -2.0, 1.0e-6)
+        assert cm_close(hole.to.z, 10.0, 1.0e-6)
+        assert cm_close(hole.width_mm, 8.0, 0.05)
+        assert cm_close(hole.length_mm, 8.0, 0.05)
+        assert cm_close(hole.wall_mm, 6.0, 0.05)
+    }
+}
+
+test "profile_holes handles pattern holes and a zero diameter round bore" {
+    let bolts = sketch.PointPattern2D.ring(4, 30.0, 0.0, 0.0, 0.0)
+    let profile = brep.ExtrudedArcProfile.new(
+        cm_arc_circle(0.0, 0.0, 23.0), 6.0, Option.Some((geom.Vec2.zero(), 0.0)),
+    ).with_pattern_holes(bolts, 4.5)
+    assert profile.validate()
+    let body = BodyPart.extruded_arc_shape_mm(
+        "plate", profile, geom.Density.kg_per_m3(1000.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    )
+    let comp = Component.new("base").add_body(body)
+    let holes = comp.profile_holes(Map.new<str, f64>())
+    assert holes.len() == 4
+    for hole in holes {
+        let radius = std.f64.sqrt(hole.from.x * hole.from.x + hole.from.y * hole.from.y)
+        assert cm_close(radius, 15.0, 0.05)
+        assert cm_close(hole.width_mm, 4.5, 0.05)
+        assert cm_close(hole.length_mm, 4.5, 0.05)
+        // Outer radius 23 minus bolt-circle radius 15 minus hole radius 2.25.
+        assert cm_close(hole.wall_mm, 5.75, 0.05)
+    }
+    let report = comp.hole_report("", 0.6, Map.new<str, f64>())
+    assert report.errors == 0
+    assert report.warnings == 0
+    assert report.text.contains("plate")
+    assert report.text.contains("4.5")
+    assert !report.text.contains("ADVISORY")
+    let with_bore = brep.ExtrudedArcProfile.new(
+        cm_arc_circle(0.0, 0.0, 23.0), 6.0, Option.Some((geom.Vec2.zero(), 8.0)),
+    ).with_pattern_holes(bolts, 4.5)
+    let body2 = BodyPart.extruded_arc_shape_mm(
+        "plate", with_bore, geom.Density.kg_per_m3(1000.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    )
+    let comp2 = Component.new("base").add_body(body2)
+    let holes2 = comp2.profile_holes(Map.new<str, f64>())
+    assert holes2.len() == 5
+    // Hole loops come first; the analytic round bore is appended last.
+    let bore = holes2[4]
+    assert cm_close(bore.from.x, 0.0, 1.0e-6) && cm_close(bore.from.y, 0.0, 1.0e-6)
+    assert cm_close(bore.width_mm, 8.0, 0.05)
+    assert cm_close(bore.wall_mm, 19.0, 0.05)
+}
+
+test "hole_report flags thin walls and crossing profile holes" {
+    let bolts = sketch.PointPattern2D.ring(4, 41.0, 0.0, 0.0, 0.0)
+    let thin = brep.ExtrudedArcProfile.new(
+        cm_arc_circle(0.0, 0.0, 23.0), 6.0, Option.None,
+    ).with_pattern_holes(bolts, 4.5)
+    assert thin.validate()
+    let body = BodyPart.extruded_arc_shape_mm(
+        "plate", thin, geom.Density.kg_per_m3(1000.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    )
+    let comp = Component.new("base").add_body(body)
+    // Four hole rows plus one profile advisory fall below the 0.6 mm minimum.
+    let report = comp.hole_report("", 0.6, Map.new<str, f64>())
+    assert report.errors == 0
+    assert report.warnings == 5
+    assert report.text.contains("ADVISORY thin wall")
+    assert report.text.contains("around a hole in base/plate")
+    assert report.text.contains("minimum")
+    let quiet = comp.hole_report("nope", 0.6, Map.new<str, f64>())
+    assert quiet.errors == 0 && quiet.warnings == 0
+    let crossing_hole = cm_arc_circle(22.0, 0.0, 2.0)
+    let crossing = brep.ExtrudedArcProfile.new(
+        cm_arc_circle(0.0, 0.0, 23.0), 6.0, Option.None, [crossing_hole],
+    )
+    assert !crossing.holes_contained()
+    let bad_body = BodyPart.extruded_arc_shape_mm(
+        "plate", crossing, geom.Density.kg_per_m3(1000.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    )
+    let bad_comp = Component.new("base").add_body(bad_body)
+    let bad_report = bad_comp.hole_report("", 0.6, Map.new<str, f64>())
+    assert bad_report.errors == 1
+    assert bad_report.text.contains("ERROR a hole crosses the outer boundary or another hole: base/plate; move the hole inward or shrink it")
+}
+
+test "profile_holes reports slot width length and advisory" {
+    provide { kernel.Solidcore } {
+        let outer = sketch.Loop2.centered_rect(60.0, 40.0)
+        let slot = sketch.Loop2.slot(12.0, 4.0).translate(10.0, 0.0)
+        let profile = sketch.Profile2D.new(outer).add_hole(slot).normalized()
+        let node = brep.Shape.extruded_between(profile, geom.Plane.XY, 0.0, 5.0).with_name("slot_plate")
+        let body = BodyPart.from_node("slot_plate", node, geom.Density.kg_per_m3(1000.0))?
+        let comp = Component.new("base").add_body(body)
+        let holes = comp.profile_holes(Map.new<str, f64>())
+        assert holes.len() == 1
+        let hole = holes[0]
+        assert cm_close(hole.width_mm, 4.0, 1.0e-2)
+        assert cm_close(hole.length_mm, 12.0, 1.0e-2)
+        assert cm_close(hole.from.x, 10.0, 1.0e-2)
+        assert cm_close(hole.wall_mm, 14.0, 1.0e-2)
+        let report = comp.hole_report("", 0.6, Map.new<str, f64>())
+        assert report.errors == 0
+        assert report.text.contains("(slot")
+        assert report.text.contains("12.0 long)")
+    }
+}

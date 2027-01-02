@@ -1,0 +1,749 @@
+namespace brep
+
+/// One font glyph: its SVG path data (absolute `M`/`L`/`Q`/`C`/`Z` commands), advance width,
+/// and bounding box in font units (y up). `gerber_lp` gives one `'d'` (filled) or `'c'`
+/// (clear) letter per closed subpath.
+pub struct Glyph {
+    pub char: str
+    pub horiz_adv_x: f64
+    pub gerber_lp: str
+    pub d: str
+    pub xmin: f64
+    pub ymin: f64
+    pub xmax: f64
+    pub ymax: f64
+}
+
+/// A parsed font: glyph outlines and metrics in font units (y up).
+pub struct Font {
+    pub id: str
+    pub horiz_adv_x: f64
+    pub units_per_em: f64
+    pub ascent: f64
+    pub descent: f64
+    pub glyphs: Map<str, Glyph>
+}
+
+/// Font-loading failure; the message lists every candidate path that was tried.
+pub struct LoaderError {
+    pub message: str
+}
+
+pub fn LoaderError.new(move message: str) -> LoaderError { LoaderError { message } }
+
+/// A face of a bounding box used to place embossed text.
+@derive(Copy, Show, Eq)
+pub enum Face {
+    Top
+    Bottom
+    Front
+    Back
+    Left
+    Right
+}
+
+// ---------------------------------------------------------------------------------------------
+// Font loading
+
+fn text_try_read(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let r: Result<Vec<u8>, std.sys.IoError> = try std.sys.Fs.read(path)
+    match r {
+        Result.Ok(bytes) => Option.Some(bytes)
+        Result.Err(_) => Option.None
+    }
+}
+
+fn text_font_candidates(font_name: str) -> Vec<str> needs { std.sys.Env } {
+    let file_name = "$font_name.json.gz"
+    let candidates: Vec<str> = [
+        "./assets/fonts/$file_name",
+        "./all-fonts/$file_name",
+    ]
+    match std.sys.Env.var("BLOOD_CAD_ROOT") {
+        Option.Some(root) => {
+            let dir = if root.ends_with("/") { root } else { "$root/" }
+            candidates.push("$dir/assets/fonts/$file_name")
+        }
+        Option.None => {}
+    }
+    match std.sys.Env.var("BLOOD_CAD_FONTS_DIR") {
+        Option.Some(dir) => {
+            let base = if dir.ends_with("/") { dir } else { "$dir/" }
+            candidates.push("$base/all-fonts/$file_name")
+        }
+        Option.None => {}
+    }
+    candidates
+}
+
+fn text_decode_font_json(data: [u8]) -> Result<Font, LoaderError> {
+    let cur = std.json.Cursor.new(data)
+    let id = cur.field("id").as_str() catch {
+        _ => return Result.Err(LoaderError.new("font JSON: missing id"))
+    }
+    let horiz_adv_x = cur.field("horiz_adv_x").as_f64() catch {
+        _ => return Result.Err(LoaderError.new("font JSON: missing horiz_adv_x"))
+    }
+    let units_per_em = cur.field("units_per_em").as_f64() catch {
+        _ => return Result.Err(LoaderError.new("font JSON: missing units_per_em"))
+    }
+    let ascent = cur.field("ascent").as_f64() catch {
+        _ => return Result.Err(LoaderError.new("font JSON: missing ascent"))
+    }
+    let descent = cur.field("descent").as_f64() catch {
+        _ => return Result.Err(LoaderError.new("font JSON: missing descent"))
+    }
+    let glyphs: Map<str, Glyph> = Map.new()
+    let gcur = cur.field("glyphs") catch {
+        _ => return Result.Err(LoaderError.new("font JSON: missing glyphs"))
+    }
+    let fields = gcur
+    let scan_err: Option<LoaderError> = Option.None
+    while scan_err.is_none() {
+        let next: Option<std.json.Field> = fields.next_field() catch {
+            std.json.Bad { .. } => {
+                scan_err = Option.Some(LoaderError.new("font JSON: malformed glyphs"))
+                Option.None
+            }
+        }
+        match next {
+            Option.None => {
+                break
+            }
+            Option.Some(field) => {
+                let key = field.key_str() catch {
+                    std.json.Bad { .. } => {
+                        scan_err = Option.Some(LoaderError.new("font JSON: bad glyph key"))
+                        continue
+                    }
+                }
+                let gc = field.value
+                let ch = gc.field("char").as_str() catch {
+                    std.json.Bad { .. } => {
+                        scan_err = Option.Some(LoaderError.new("font JSON: glyph missing char"))
+                        continue
+                    }
+                }
+                let gadv = gc.field("horiz_adv_x").as_f64() catch {
+                    std.json.Bad { .. } => {
+                        scan_err = Option.Some(LoaderError.new("font JSON: glyph missing horiz_adv_x"))
+                        continue
+                    }
+                }
+                let glp = gc.field("gerber_lp").as_str() catch {
+                    std.json.Bad { .. } => {
+                        scan_err = Option.Some(LoaderError.new("font JSON: glyph missing gerber_lp"))
+                        continue
+                    }
+                }
+                let d = gc.field("d").as_str() catch {
+                    std.json.Bad { .. } => {
+                        scan_err = Option.Some(LoaderError.new("font JSON: glyph missing d"))
+                        continue
+                    }
+                }
+                let xmin = gc.field("xmin").as_f64() catch {
+                    std.json.Bad { .. } => {
+                        scan_err = Option.Some(LoaderError.new("font JSON: glyph missing xmin"))
+                        continue
+                    }
+                }
+                let ymin = gc.field("ymin").as_f64() catch {
+                    std.json.Bad { .. } => {
+                        scan_err = Option.Some(LoaderError.new("font JSON: glyph missing ymin"))
+                        continue
+                    }
+                }
+                let xmax = gc.field("xmax").as_f64() catch {
+                    std.json.Bad { .. } => {
+                        scan_err = Option.Some(LoaderError.new("font JSON: glyph missing xmax"))
+                        continue
+                    }
+                }
+                let ymax = gc.field("ymax").as_f64() catch {
+                    std.json.Bad { .. } => {
+                        scan_err = Option.Some(LoaderError.new("font JSON: glyph missing ymax"))
+                        continue
+                    }
+                }
+                glyphs.insert(
+                    key.clone(),
+                    Glyph {
+                        char: ch
+                        horiz_adv_x: gadv
+                        gerber_lp: glp
+                        d
+                        xmin
+                        ymin
+                        xmax
+                        ymax
+                    },
+                )
+            }
+        }
+    }
+    match scan_err {
+        Option.Some(err) => Result.Err(err)
+        Option.None => Result.Ok(Font { id, horiz_adv_x, units_per_em, ascent, descent, glyphs })
+    }
+}
+
+/// Load a font by its short name from a gzip-compressed JSON font file
+/// (`<font_name>.json.gz`). Candidate paths are `./assets/fonts/`, `./all-fonts/`,
+/// `$BLOOD_CAD_ROOT/assets/fonts/`, and `$BLOOD_CAD_FONTS_DIR/all-fonts/`.
+pub fn load_font(font_name: str) -> Result<Font, LoaderError> needs { std.sys.Fs, std.sys.Env } {
+    let candidates = text_font_candidates(font_name)
+    let found_bytes: Option<Vec<u8>> = Option.None
+    for path in candidates {
+        if found_bytes.is_none() {
+            match text_try_read(path) {
+                Option.Some(bytes) => {
+                    found_bytes = Option.Some(bytes)
+                }
+                Option.None => {}
+            }
+        }
+    }
+    match found_bytes {
+        Option.None => {
+            let checked: Vec<str> = []
+            for path in text_font_candidates(font_name) {
+                checked.push("- $path")
+            }
+            Result.Err(LoaderError.new("Font '$font_name' not found. Checked paths:\n${std.text.join(checked, "\n")}"))
+        }
+        Option.Some(bytes) => {
+            let raw: Result<Vec<u8>, std.compress.gzip.Error> = try std.compress.gzip.decompress(bytes, 67_108_864)
+            match raw {
+                Result.Err(_) => Result.Err(LoaderError.new("Font '$font_name': gzip decompression error")),
+                Result.Ok(uncompressed) => text_decode_font_json(uncompressed),
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// SVG path decoding
+
+fn text_is_cmd_byte(b: u8) -> bool {
+    b == 77 || b == 76 || b == 67 || b == 81 || b == 90
+}
+
+fn text_is_num_start(b: u8) -> bool {
+    (b >= 48 && b <= 57) || b == 45 || b == 46
+}
+
+fn text_is_num_byte(b: u8) -> bool {
+    (b >= 48 && b <= 57) || b == 45 || b == 46
+}
+
+/// Drop a duplicate closing anchor (last point equal to the first) from a closed contour.
+fn text_clean_anchors(move anchors: Vec<BezierAnchor>, closed: bool) -> Vec<BezierAnchor> {
+    let n = anchors.len()
+    if closed && n >= 2 {
+        let first = anchors[0].position
+        let last = anchors[n - 1].position
+        if std.f64.abs(first.x - last.x) <= 1.0e-9 && std.f64.abs(first.y - last.y) <= 1.0e-9 {
+            let out: Vec<BezierAnchor> = []
+            for i in 0..(n - 1) {
+                out.push(anchors[i])
+            }
+            return out
+        }
+    }
+    anchors
+}
+
+fn text_skip_seps(d: str, i: u64) -> u64 {
+    let n = d.len()
+    let j = i
+    while j < n {
+        let b = d.byte(j)
+        if b == 32 || b == 44 || b == 9 || b == 10 || b == 13 {
+            j += 1
+        } else {
+            break
+        }
+    }
+    j
+}
+
+fn text_read_num(d: str, i: u64) -> (f64, u64) {
+    let n = d.len()
+    let j = i
+    while j < n && text_is_num_byte(d.byte(j)) {
+        j += 1
+    }
+    let v = if j > i { std.num.parse_f64(d[i..j]) ?? 0.0 } else { 0.0 }
+    (v, j)
+}
+
+fn text_read_pair(d: str, i: u64) -> (geom.Vec2, u64) {
+    let (x, i1) = text_read_num(d, i)
+    let i2 = text_skip_seps(d, i1)
+    let (y, i3) = text_read_num(d, i2)
+    (geom.Vec2 { x, y }, i3)
+}
+
+fn text_parse_glyph_paths(g: Glyph) -> Vec<BezierPath> {
+    let out: Vec<BezierPath> = []
+    let anchors: Vec<BezierAnchor> = []
+    let d = g.d
+    let n = d.len()
+    let i: u64 = 0
+    let clear = false
+    let subpath_index: u64 = 0
+    let cmd: u8 = 0
+    while i < n {
+        i = text_skip_seps(d, i)
+        if i >= n {
+            break
+        }
+        let b = d.byte(i)
+        if text_is_cmd_byte(b) {
+            cmd = b
+            i += 1
+            if cmd == 77 {
+                // MoveTo starts a new subpath; its fill/clear flag comes from gerber_lp.
+                if anchors.len() > 0 {
+                    out.push(BezierPath {
+                        anchors: text_clean_anchors(std.mem.take(mut anchors), true)
+                        closed: true
+                        clear
+                    })
+                }
+                let glp = g.gerber_lp
+                if subpath_index < glp.len() {
+                    clear = glp.byte(subpath_index) == 99
+                } else {
+                    clear = false
+                }
+                subpath_index += 1
+            } else if cmd == 90 {
+                if anchors.len() > 0 {
+                    out.push(BezierPath {
+                        anchors: text_clean_anchors(std.mem.take(mut anchors), true)
+                        closed: true
+                        clear
+                    })
+                }
+            }
+            continue
+        }
+        if cmd == 77 || cmd == 76 {
+            let (p, i1) = text_read_pair(d, i)
+            i = i1
+            anchors.push(BezierAnchor { position: p, handle_in: p, handle_out: p })
+        } else if cmd == 81 {
+            let (ctrl, i1) = text_read_pair(d, i)
+            let i2 = text_skip_seps(d, i1)
+            let (end, i3) = text_read_pair(d, i2)
+            i = i3
+            if anchors.len() > 0 {
+                let prev = anchors[anchors.len() - 1]
+                let s = prev.position
+                let c1 = s.add(ctrl.sub(s).scale(2.0 / 3.0))
+                let c2 = end.add(ctrl.sub(end).scale(2.0 / 3.0))
+                anchors[anchors.len() - 1] = BezierAnchor {
+                    position: prev.position
+                    handle_in: prev.handle_in
+                    handle_out: c1
+                }
+                anchors.push(BezierAnchor { position: end, handle_in: c2, handle_out: end })
+            } else {
+                anchors.push(BezierAnchor { position: end, handle_in: end, handle_out: end })
+            }
+        } else if cmd == 67 {
+            let (cp1, i1) = text_read_pair(d, i)
+            let i2 = text_skip_seps(d, i1)
+            let (cp2, i3) = text_read_pair(d, i2)
+            let i4 = text_skip_seps(d, i3)
+            let (end, i5) = text_read_pair(d, i4)
+            i = i5
+            if anchors.len() > 0 {
+                let prev = anchors[anchors.len() - 1]
+                anchors[anchors.len() - 1] = BezierAnchor {
+                    position: prev.position
+                    handle_in: prev.handle_in
+                    handle_out: cp1
+                }
+                anchors.push(BezierAnchor { position: end, handle_in: cp2, handle_out: end })
+            } else {
+                anchors.push(BezierAnchor { position: end, handle_in: cp2, handle_out: end })
+            }
+        } else {
+            i += 1
+        }
+    }
+    if anchors.len() > 0 {
+        out.push(BezierPath {
+            anchors: text_clean_anchors(anchors, false)
+            closed: false
+            clear
+        })
+    }
+    out
+}
+
+fn text_translate_paths(paths: Vec<BezierPath>, dx: f64, dy: f64) -> Vec<BezierPath> {
+    let out: Vec<BezierPath> = []
+    let delta = geom.Vec2 { x: dx, y: dy }
+    for path in paths {
+        let anchors: Vec<BezierAnchor> = []
+        for a in path.anchors {
+            anchors.push(BezierAnchor {
+                position: a.position.add(delta)
+                handle_in: a.handle_in.add(delta)
+                handle_out: a.handle_out.add(delta)
+            })
+        }
+        out.push(BezierPath { anchors, closed: path.closed, clear: path.clear })
+    }
+    out
+}
+
+fn text_affine_paths(paths: Vec<BezierPath>, s: f64, tx: f64, ty: f64) -> Vec<BezierPath> {
+    let out: Vec<BezierPath> = []
+    let offset = geom.Vec2 { x: tx, y: ty }
+    for path in paths {
+        let anchors: Vec<BezierAnchor> = []
+        for a in path.anchors {
+            anchors.push(BezierAnchor {
+                position: a.position.scale(s).add(offset)
+                handle_in: a.handle_in.scale(s).add(offset)
+                handle_out: a.handle_out.scale(s).add(offset)
+            })
+        }
+        out.push(BezierPath { anchors, closed: path.closed, clear: path.clear })
+    }
+    out
+}
+
+fn text_flatten_path(path: BezierPath, segs: u64) -> Vec<geom.Vec2> {
+    let pts: Vec<geom.Vec2> = []
+    let n = path.anchors.len()
+    if n < 2 {
+        return pts
+    }
+    let steps = if segs < 1 { 16 } else { segs }
+    for i in 0..n {
+        if i + 1 == n && !path.closed {
+            break
+        }
+        let a = path.anchors[i]
+        let b = path.anchors[(i + 1) % n]
+        let p0 = a.position
+        let p1 = a.handle_out
+        let p2 = b.handle_in
+        let p3 = b.position
+        for k in 0..steps {
+            let t = k.to_f64() / steps.to_f64()
+            let u = 1.0 - t
+            let u2 = u * u
+            let u3 = u2 * u
+            let t2 = t * t
+            let t3 = t2 * t
+            let x = u3 * p0.x + 3.0 * u2 * t * p1.x + 3.0 * u * t2 * p2.x + t3 * p3.x
+            let y = u3 * p0.y + 3.0 * u2 * t * p1.y + 3.0 * u * t2 * p2.y + t3 * p3.y
+            pts.push(geom.Vec2 { x, y })
+        }
+    }
+    pts
+}
+
+/// Lay out `text` with `font` inside a box of `max_width` x `font_size` centered on the
+/// origin, and return one extruded node per filled glyph component, each rotated by
+/// `rx`, `ry`, `rz` degrees (`Rz * Ry * Rx`) and translated to `(x, y, z)`.
+/// With `segments` 0 the contours keep cubic Bezier anchors (`ExtrudedBezierProfile`);
+/// a positive `segments` flattens each curve span into that many polyline segments.
+pub fn text_at(
+    text: str,
+    x: f64,
+    y: f64,
+    z: f64,
+    font: Font,
+    font_size: f64 = 5.0,
+    max_width: f64 = 1000.0,
+    emboss_depth: f64 = 0.5,
+    rx: f64 = 0.0,
+    ry: f64 = 0.0,
+    rz: f64 = 0.0,
+    segments: i64 = 0,
+) -> Vec<SceneNode> {
+    let paths: Vec<BezierPath> = []
+    let pen_x = 0.0
+    let pen_y = 0.0
+    let first = true
+    let xmin = 0.0
+    let xmax = 0.0
+    let ymin = 0.0
+    let ymax = 0.0
+    for ch in text.chars() {
+        let cp: u32 = ch
+        let key = std.text.from_scalar(cp)
+        match font.glyphs.lookup(key) {
+            Option.Some(glyph) => {
+                if first {
+                    xmin = pen_x + glyph.xmin
+                    xmax = pen_x + glyph.xmax
+                    ymin = pen_y + glyph.ymin
+                    ymax = pen_y + glyph.ymax
+                    first = false
+                } else {
+                    if pen_x + glyph.xmin < xmin { xmin = pen_x + glyph.xmin }
+                    if pen_x + glyph.xmax > xmax { xmax = pen_x + glyph.xmax }
+                    if pen_y + glyph.ymin < ymin { ymin = pen_y + glyph.ymin }
+                    if pen_y + glyph.ymax > ymax { ymax = pen_y + glyph.ymax }
+                }
+                let gp = text_parse_glyph_paths(glyph)
+                let placed = text_translate_paths(gp, pen_x, pen_y)
+                for p in move placed {
+                    paths.push(p)
+                }
+                let adv = if glyph.horiz_adv_x > 0.0 { glyph.horiz_adv_x } else { font.horiz_adv_x }
+                pen_x += adv
+            }
+            Option.None => {
+                if cp == 10 {
+                    pen_x = 0.0
+                    pen_y -= font.units_per_em - font.descent
+                } else if cp == 13 {
+                    pen_y -= font.units_per_em - font.descent
+                } else {
+                    pen_x += font.horiz_adv_x
+                }
+            }
+        }
+    }
+    if paths.len() == 0 || first {
+        return Vec.new()
+    }
+    // Center alignment in font units.
+    let dx = -(xmin + xmax) / 2.0
+    let dy = -(ymin + ymax) / 2.0
+    xmin += dx
+    xmax += dx
+    ymin += dy
+    ymax += dy
+    let centered = text_translate_paths(paths, dx, dy)
+    // Fit into the [-max_width/2, max_width/2] x [-font_size/2, font_size/2] box preserving aspect.
+    let box_w = max_width
+    let box_h = font_size
+    let bw = xmax - xmin
+    let bh = ymax - ymin
+    let sx = if bw > 0.0 { box_w / bw } else { 1.0 }
+    let sy = if bh > 0.0 { box_h / bh } else { 1.0 }
+    let s = if sx < sy { sx } else { sy }
+    let extra_w = box_w - bw * s
+    let extra_h = box_h - bh * s
+    let ox = -box_w / 2.0 - s * xmin + extra_w / 2.0
+    let oy = -box_h / 2.0 - s * ymin + extra_h / 2.0
+    let laid = text_affine_paths(centered, s, ox, oy)
+    let nodes: Vec<SceneNode> = []
+    if segments <= 0 {
+        // Group each filled outer contour with the clear contours it contains.
+        let outers: Vec<BezierPath> = []
+        let holes: Vec<BezierPath> = []
+        let outer_polys: Vec<Vec<geom.Vec2>> = []
+        let hole_polys: Vec<Vec<geom.Vec2>> = []
+        for path in laid {
+            let flat = text_flatten_path(path, 16)
+            if flat.len() < 3 {
+                continue
+            }
+            if path.clear {
+                holes.push(path.clone())
+                hole_polys.push(flat)
+            } else {
+                outers.push(path.clone())
+                outer_polys.push(flat)
+            }
+        }
+        let no = outers.len()
+        for i in 0..no {
+            let group: Vec<BezierPath> = [outers[i].clone()]
+            let outer_poly = outer_polys[i].clone()
+            let nh = holes.len()
+            for j in 0..nh {
+                let hp = hole_polys[j].clone()
+                if hp.len() > 0 && sketch.is_point_in_polygon(hp[0], outer_poly) {
+                    group.push(holes[j].clone())
+                }
+            }
+            let node = ExtrudedBezierProfile.new(group, emboss_depth)
+                .as_shape()
+                .with_name("text")
+                .with_color(geom.Rgb.orange())
+                .rotate_x(rx)
+                .rotate_y(ry)
+                .rotate_z(rz)
+                .translate(x, y, z)
+            nodes.push(node)
+        }
+    } else {
+        let segs = segments.to_u64()
+        let outers: Vec<Vec<geom.Vec2>> = []
+        let holes: Vec<Vec<geom.Vec2>> = []
+        for path in laid {
+            let flat = text_flatten_path(path, segs)
+            if flat.len() < 3 {
+                continue
+            }
+            if path.clear {
+                holes.push(flat.clone())
+            } else {
+                outers.push(flat.clone())
+            }
+        }
+        for outer in outers {
+            let my_holes: Vec<Vec<geom.Vec2>> = []
+            for hole in holes {
+                if hole.len() > 0 && sketch.is_point_in_polygon(hole[0], outer) {
+                    my_holes.push(hole.clone())
+                }
+            }
+            let node = ExtrudedProfile.new(outer, emboss_depth, my_holes)
+                .as_shape()
+                .with_name("text")
+                .with_color(geom.Rgb.orange())
+                .rotate_x(rx)
+                .rotate_y(ry)
+                .rotate_z(rz)
+                .translate(x, y, z)
+            nodes.push(node)
+        }
+    }
+    nodes
+}
+
+/// Emboss (or engrave, when `emboss` is false) `text` centered on `face` of `target`'s bounding
+/// box, using `font`. Returns the design with the placed text nodes appended after `target`.
+pub fn Design.add_text_on_face(
+    move d: Design,
+    target: SceneNode,
+    text: str,
+    face: Face,
+    font: Font,
+    font_size: Option<f64> = Option.None,
+    emboss_depth: Option<f64> = Option.None,
+    offset_x: f64 = 0.0,
+    offset_y: f64 = 0.0,
+    rotation: f64 = 0.0,
+    margin: Option<f64> = Option.None,
+    color: geom.Rgb = geom.Rgb.orange(),
+    emboss: bool = true,
+    segments: i64 = 0,
+) -> Design needs { kernel.Solidcore } {
+    let (min_x, max_x, min_y, max_y, min_z, max_z) = target.shape.bounding_box()
+    let mid_x = (min_x + max_x) / 2.0
+    let mid_y = (min_y + max_y) / 2.0
+    let mid_z = (min_z + max_z) / 2.0
+    let dx = max_x - min_x
+    let dy = max_y - min_y
+    let dz = max_z - min_z
+    let m = match margin {
+        Option.Some(v) => v
+        Option.None => 2.0
+    }
+    let lx: f64 = 0.0
+    let ly: f64 = 0.0
+    let lz: f64 = 0.0
+    let lrx: f64 = 0.0
+    let lry: f64 = 0.0
+    let lrz: f64 = 0.0
+    let fw: f64 = 0.0
+    let fh: f64 = 0.0
+    match face {
+        Face.Top => {
+            lx = mid_x + offset_x
+            ly = mid_y + offset_y
+            lz = if emboss { max_z - 0.01 } else { max_z + 0.01 }
+            lrx = 0.0
+            lry = 0.0
+            lrz = 0.0
+            fw = dx
+            fh = dy
+        }
+        Face.Bottom => {
+            lx = mid_x + offset_x
+            ly = mid_y - offset_y
+            lz = if emboss { min_z + 0.01 } else { min_z - 0.01 }
+            lrx = 180.0
+            lry = 0.0
+            lrz = 180.0
+            fw = dx
+            fh = dy
+        }
+        Face.Front => {
+            lx = mid_x + offset_x
+            ly = if emboss { max_y - 0.01 } else { max_y + 0.01 }
+            lz = mid_z + offset_y
+            lrx = 90.0
+            lry = 0.0
+            lrz = 180.0
+            fw = dx
+            fh = dz
+        }
+        Face.Back => {
+            lx = mid_x - offset_x
+            ly = if emboss { min_y + 0.01 } else { min_y - 0.01 }
+            lz = mid_z + offset_y
+            lrx = 90.0
+            lry = 0.0
+            lrz = 0.0
+            fw = dx
+            fh = dz
+        }
+        Face.Left => {
+            lx = if emboss { min_x + 0.01 } else { min_x - 0.01 }
+            ly = mid_y + offset_x
+            lz = mid_z + offset_y
+            lrx = 90.0
+            lry = 0.0
+            lrz = -90.0
+            fw = dy
+            fh = dz
+        }
+        Face.Right => {
+            lx = if emboss { max_x - 0.01 } else { max_x + 0.01 }
+            ly = mid_y - offset_x
+            lz = mid_z + offset_y
+            lrx = 90.0
+            lry = 0.0
+            lrz = 90.0
+            fw = dy
+            fh = dz
+        }
+    }
+    let fs = match font_size {
+        Option.Some(v) => v
+        Option.None => {
+            let s = fh - 2.0 * m
+            if s <= 0.0 { 1.0 } else { s }
+        }
+    }
+    let mw = fw - 2.0 * m
+    let ed = match emboss_depth {
+        Option.Some(v) => v
+        Option.None => 0.5
+    }
+    let local_rot = geom.Mat3.from_euler_deg(lrx, lry, lrz)
+    let m_combined = local_rot.mul(geom.Mat3.rotation_z_deg(rotation))
+    let euler = geom.Mat3.to_euler_deg(m_combined)
+    let text_nodes = text_at(
+        text, lx, ly, lz, font, fs, mw, ed, euler.x, euler.y, euler.z, segments,
+    )
+    let out = d
+    for n in move text_nodes {
+        let rot = target.placement.rot.mul(n.placement.rot)
+        let trans = target.placement.rot.mul_vec(n.placement.trans).add(target.placement.trans)
+        let placed = SceneNode {
+            shape: n.shape
+            name: n.name
+            color
+            placement: geom.Transform { rot, trans }
+        }
+        out = out.add(placed)
+    }
+    out
+}

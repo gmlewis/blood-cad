@@ -17,6 +17,9 @@ pub extern service Solidcore {
     fn bc_loft(
         types: [u8], data: [f64], starts: [u32], counts: [u32], zs: [f64], degree: u32, cap: u32,
     ) -> u64 = "bc_loft"
+    fn bc_loft_3d(
+        starts: [u32], counts: [u32], pts: [f64], degree: u32, cap: u32,
+    ) -> u64 = "bc_loft_3d"
     fn bc_asm_new() -> u64 = "bc_asm_new"
     fn bc_asm_add_product(sess: u64, name: [u8], part_number: [u8]) -> u32 = "bc_asm_add_product"
     fn bc_asm_set_root(sess: u64, product_idx: u32) -> i32 = "bc_asm_set_root"

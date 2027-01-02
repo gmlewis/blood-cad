@@ -97,6 +97,9 @@ pub enum Shape {
     /// A 2D profile lofted through a sequence of sections at different Z heights (the outer
     /// loop of each profile; subtract a bore afterwards for gears with holes).
     Loft { sections: Vec<LoftSection>, degree: u64 }
+    /// A sequence of closed 3D polygon sections lofted into a capped solid; each section's
+    /// points form a closed loop.
+    Loft3D { sections: Vec<Vec<geom.Vec3>>, degree: u64 }
     /// A STEP file imported as a brep.
     ImportedStep { text: str }
     /// Union of placed nodes (all at their own placements).
@@ -214,6 +217,13 @@ pub fn LoftSection.rotated_deg(move s: LoftSection, angle_deg: f64) -> LoftSecti
 /// `degree` 0 or 1 gives a ruled loft between consecutive sections; 2/3 give smoother walls.
 pub fn Shape.lofted(move sections: Vec<LoftSection>, degree: u64) -> Shape {
     Shape.Loft { sections, degree }
+}
+
+/// Loft through closed 3D polygon sections (at least two, each with three or more points).
+/// `degree` 1 gives a ruled loft between consecutive sections; 3 gives smoother walls along the
+/// loft direction.
+pub fn Shape.lofted_3d(move sections: Vec<Vec<geom.Vec3>>, degree: u64) -> Shape {
+    Shape.Loft3D { sections, degree }
 }
 
 /// A STEP file imported as a solid (text of the ISO 10303-21 exchange file).

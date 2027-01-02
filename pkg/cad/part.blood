@@ -347,16 +347,17 @@ pub fn BodyPart.with_print_cutters(
 /// Builds a body from a pre-existing scene node and inertia.
 pub fn BodyPart.custom(
     move name: str, move node: brep.SceneNode, inertial: urdf.Inertial,
-    move collisions: Vec<urdf.Collision>, density: geom.Density,
+    collisions: Vec<urdf.Collision> = [], density: geom.Density = geom.Density.aluminum_6061(),
+    part: Option<PartMeta> = Option.None, part_group: Option<str> = Option.None,
 ) -> BodyPart {
     BodyPart {
         name
         body: node
         density
         inertial
-        collisions
-        part: .None
-        part_group: .None
+        collisions: collisions.clone()
+        part: part.clone()
+        part_group: part_group.clone()
         print_cutters: []
     }
 }
@@ -436,6 +437,20 @@ pub fn BodyPart.extruded_arc_profile_mm(
     let body = shape.with_name(name.clone())
     let placed = BodyPart { name, body, density, inertial, collisions: [collision.clone()], print_cutters: [], part: .None, part_group: .None }
     placed.transform_by_mm(geom.Transform.from_euler_deg(rx_deg, ry_deg, rz_deg).with_translation(x_mm, y_mm, z_mm))
+}
+
+/// Extruded `brep.ExtrudedArcProfile` body (analytic line/arc loops, optional holes and round
+/// bore), centered on Z and placed at `(x, y, z)` mm rotated by `(rx, ry, rz)` degrees. Its
+/// mass uses the profile area; inertia and collision use the profile bounding box.
+pub fn BodyPart.extruded_arc_shape_mm(
+    move name: str, profile: brep.ExtrudedArcProfile, density: geom.Density,
+    x_mm: f64, y_mm: f64, z_mm: f64, rx_deg: f64, ry_deg: f64, rz_deg: f64,
+) -> BodyPart {
+    let height = profile.height_mm
+    let converted = profile.to_profile()
+    BodyPart.extruded_arc_profile_mm(
+        name, converted, height, density, x_mm, y_mm, z_mm, rx_deg, ry_deg, rz_deg,
+    )
 }
 
 pub fn BodyPart.sphere_mm(move name: str, diameter_mm: f64) -> BodyPart {

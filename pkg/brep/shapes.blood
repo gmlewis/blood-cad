@@ -1503,12 +1503,20 @@ fn shapes_bezier_loop(path: BezierPath) -> sketch.Loop2 {
             continue
         }
         let b = path.anchors[(i + 1) % n]
-        segs.push(sketch.Seg2.Cubic {
-            p0: a.position
-            p1: a.handle_out
-            p2: b.handle_in
-            p3: b.position
-        })
+        let straight = std.f64.abs(a.handle_out.x - a.position.x) <= ShapesLenEps &&
+            std.f64.abs(a.handle_out.y - a.position.y) <= ShapesLenEps &&
+            std.f64.abs(b.handle_in.x - b.position.x) <= ShapesLenEps &&
+            std.f64.abs(b.handle_in.y - b.position.y) <= ShapesLenEps
+        if straight {
+            segs.push(sketch.Seg2.Line { a: a.position, b: b.position })
+        } else {
+            segs.push(sketch.Seg2.Cubic {
+                p0: a.position
+                p1: a.handle_out
+                p2: b.handle_in
+                p3: b.position
+            })
+        }
     }
     sketch.Loop2.new(segs)
 }

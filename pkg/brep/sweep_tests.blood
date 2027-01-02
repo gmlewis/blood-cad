@@ -1,0 +1,212 @@
+namespace brep
+
+fn sw_near(a: f64, b: f64, tol: f64) -> bool { std.f64.abs(a - b) <= tol }
+
+fn sw_rel(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol * (1.0 + std.f64.abs(b))
+}
+
+fn sw_v(x: f64, y: f64, z: f64) -> geom.Vec3 { geom.Vec3 { x, y, z } }
+
+fn sw_square_profile(half: f64, thickness: f64) -> SweepProfile {
+    SweepProfile.new(
+        [
+            sw_v(half, 0.0, 0.0)
+            sw_v(half, 0.0, thickness)
+            sw_v(-half, 0.0, thickness)
+            sw_v(-half, 0.0, 0.0)
+        ],
+        geom.Vec3.zero(),
+        Vec.new(),
+        sw_v(0.0, 1.0, 0.0),
+        sw_v(1.0, 0.0, 0.0),
+    )
+}
+
+test "swept profile bounding box is tight" {
+    provide { kernel.Solidcore } {
+        let path = SweepPath.from_helix(
+            helix_path(sw_v(0.0, 0.0, 0.0), sw_v(10.0, 10.0, 0.0), 1.0, 36, 0.0, true),
+        )
+        let profile = sw_square_profile(1.0, 1.0)
+        let shape = SweptProfile.new(path, profile, true, true, false, [], false)
+        let (x0, x1, y0, y1, z0, z1) = shape.bounding_box()
+        let tol = 1.0e-9
+        assert sw_near(x0, -11.0, tol) && sw_near(x1, 11.0, tol)
+        assert sw_near(y0, -11.0, tol) && sw_near(y1, 11.0, tol)
+        assert sw_near(z0, 0.0, tol) && sw_near(z1, 1.0, tol)
+        // Kernel solid: a square-section ring of about 2 x 1 mm area around radius 10.
+        let solid = shape.as_shape()
+        let (kx0, kx1, ky0, ky1, kz0, kz1) = solid.bounding_box()
+        assert sw_near(kx0, -11.0, 0.05) && sw_near(kx1, 11.0, 0.05)
+        assert sw_near(ky0, -11.0, 0.05) && sw_near(ky1, 11.0, 0.05)
+        assert sw_near(kz0, 0.0, 0.01) && sw_near(kz1, 1.0, 0.01)
+        match solid.analysis_volume() {
+            Result.Ok(v) => {
+                let perimeter = 36.0 * 2.0 * 10.0 * std.f64.sin(std.f64.PI / 36.0)
+                assert sw_rel(v, perimeter * 2.0, 0.02)
+            }
+            Result.Err(_) => assert false
+        }
+    }
+}
+
+test "empty swept profile bounding box is degenerate" {
+    provide { kernel.Solidcore } {
+        let path = SweepPath.from_helix(helix_path(sw_v(0.0, 0.0, 0.0), sw_v(1.0, 1.0, 1.0), 0.0, 8, 0.0, true))
+        let profile = SweepProfile.new([sw_v(1.0, 0.0, 0.0), sw_v(0.0, 0.0, 1.0), sw_v(-1.0, 0.0, 0.0)])
+        let shape = SweptProfile.new(path, profile)
+        let (x0, x1, y0, y1, z0, z1) = shape.bounding_box()
+        assert x0 == 0.0 && x1 == 0.0
+        assert y0 == 0.0 && y1 == 0.0
+        assert z0 == 0.0 && z1 == 0.0
+        assert shape.volume() == 0.0
+    }
+}
+
+test "swept profile scales apply to outer loop and keep straight holes unscaled" {
+    provide { kernel.Solidcore } {
+        let path = SweepPath.new(
+            [sw_v(0.0, 0.0, 0.0), sw_v(0.0, 0.0, 10.0), sw_v(0.0, 0.0, 20.0)],
+            [sw_v(0.0, 1.0, 0.0), sw_v(0.0, 1.0, 0.0), sw_v(0.0, 1.0, 0.0)],
+            [sw_v(0.0, 0.0, 1.0), sw_v(0.0, 0.0, 1.0), sw_v(0.0, 0.0, 1.0)],
+        )
+        let hole: Vec<geom.Vec3> = [
+            sw_v(-1.0, -1.0, 0.0),
+            sw_v(-1.0, 1.0, 0.0),
+            sw_v(1.0, 1.0, 0.0),
+            sw_v(1.0, -1.0, 0.0),
+        ]
+        let profile = SweepProfile.new(
+            [sw_v(-5.0, -5.0, 0.0), sw_v(5.0, -5.0, 0.0), sw_v(5.0, 5.0, 0.0), sw_v(-5.0, 5.0, 0.0)],
+            geom.Vec3.zero(),
+            [hole],
+            sw_v(0.0, 0.0, 1.0),
+            sw_v(1.0, 0.0, 0.0),
+        )
+        let shape = SweptProfile.new(
+            path,
+            profile,
+            true,
+            true,
+            true,
+            [],
+            false,
+            false,
+            false,
+            false,
+            [],
+            Option.None,
+            [2.0, 1.0, 2.0],
+        )
+        let (x0, x1, y0, y1, z0, z1) = shape.bounding_box()
+        let tol = 1.0e-9
+        assert sw_near(x0, -10.0, tol) && sw_near(x1, 10.0, tol)
+        assert sw_near(y0, -10.0, tol) && sw_near(y1, 10.0, tol)
+        assert sw_near(z0, 0.0, tol) && sw_near(z1, 20.0, tol)
+        // Faceted kernel loft: the square side tapers 20 -> 10 across each 10 mm span,
+        // so each span integrates (20 - 10t)^2 dt * 10 = 7000 / 3 mm^3; the straight
+        // 2 x 2 hole removes 4 * 20 = 80 mm^3.
+        let solid = shape.as_shape()
+        match solid.analysis_volume() {
+            Result.Ok(v) => assert sw_rel(v, 14000.0 / 3.0 - 80.0, 1.0e-3)
+            Result.Err(_) => assert false
+        }
+        let (kx0, kx1, _, _, kz0, kz1) = solid.bounding_box()
+        assert sw_near(kx0, -10.0, 0.01) && sw_near(kx1, 10.0, 0.01)
+        assert sw_near(kz0, 0.0, 0.01) && sw_near(kz1, 20.0, 0.01)
+        let smooth = SweptProfile { smooth_sides: true, ..shape.clone() }
+        assert smooth.volume() > 0.0
+    }
+}
+
+test "swept profile subtracts a through hole and smooth sides loft" {
+    provide { kernel.Solidcore } {
+        let path = SweepPath.new(
+            [sw_v(0.0, 0.0, 0.0), sw_v(0.0, 0.0, 12.0)],
+            [sw_v(0.0, 1.0, 0.0), sw_v(0.0, 1.0, 0.0)],
+            [sw_v(0.0, 0.0, 1.0), sw_v(0.0, 0.0, 1.0)],
+        )
+        let outer: Vec<geom.Vec3> = [
+            sw_v(-4.0, -3.0, 0.0),
+            sw_v(4.0, -3.0, 0.0),
+            sw_v(4.0, 3.0, 0.0),
+            sw_v(-4.0, 3.0, 0.0),
+        ]
+        let hole: Vec<geom.Vec3> = [
+            sw_v(-1.0, -1.0, 0.0),
+            sw_v(1.0, -1.0, 0.0),
+            sw_v(1.0, 1.0, 0.0),
+            sw_v(-1.0, 1.0, 0.0),
+        ]
+        let profile = SweepProfile.new(outer, geom.Vec3.zero(), [hole], sw_v(0.0, 0.0, 1.0), sw_v(1.0, 0.0, 0.0))
+        let shape = SweptProfile.new(path, profile, true, true, true)
+        let expected = (8.0 * 6.0 - 4.0) * 12.0
+        match shape.as_shape().analysis_volume() {
+            Result.Ok(v) => assert sw_rel(v, expected, 1.0e-4)
+            Result.Err(_) => assert false
+        }
+        let smooth = SweptProfile { smooth_sides: true, ..shape.clone() }
+        match smooth.as_shape().analysis_volume() {
+            Result.Ok(v) => assert sw_rel(v, expected, 1.0e-2)
+            Result.Err(_) => assert false
+        }
+    }
+}
+
+fn sw_bevel_profile(scale: f64, z: f64) -> Vec<geom.Vec3> {
+    [
+        sw_v(5.0 * scale, 5.0 * scale, z)
+        sw_v(-5.0 * scale, 5.0 * scale, z)
+        sw_v(-5.0 * scale, -5.0 * scale, z)
+        sw_v(5.0 * scale, -5.0 * scale, z)
+    ]
+}
+
+test "bevel gear body lofts front to back with an analytic bore" {
+    provide { kernel.Solidcore } {
+        let back = sw_bevel_profile(1.0, 0.0)
+        let front = sw_bevel_profile(0.5, 4.0)
+        let body = BevelGearBody.new(back, front, [(0, 3)], 0.0, 4.0, 1.0, 8.0, 1.0)
+        assert body.validate()
+        let (x0, x1, y0, y1, z0, z1) = body.bounding_box()
+        assert sw_near(x0, -5.0, 1.0e-9) && sw_near(x1, 5.0, 1.0e-9)
+        assert sw_near(y0, -5.0, 1.0e-9) && sw_near(y1, 5.0, 1.0e-9)
+        assert sw_near(z0, 0.0, 1.0e-9) && sw_near(z1, 4.0, 1.0e-9)
+        // Frustum volume between the 10 x 10 and 5 x 5 squares, minus a radius-1 bore.
+        let frustum = 4.0 / 3.0 * (100.0 + 25.0 + std.f64.sqrt(2500.0))
+        let expected = frustum - std.f64.PI * 1.0 * 1.0 * 4.0
+        match body.as_shape().analysis_volume() {
+            Result.Ok(v) => assert sw_rel(v, expected, 1.0e-3)
+            Result.Err(_) => assert false
+        }
+        let smooth = body.with_smooth(true)
+        assert smooth.validate()
+        assert smooth.volume() > 0.0
+        let no_bore = BevelGearBody.new(sw_bevel_profile(1.0, 0.0), sw_bevel_profile(0.5, 4.0), [(0, 3)], 0.0, 4.0, 0.0, 8.0, 1.0)
+        assert no_bore.validate()
+        match no_bore.as_shape().analysis_volume() {
+            Result.Ok(v) => assert sw_rel(v, frustum, 1.0e-3)
+            Result.Err(_) => assert false
+        }
+    }
+}
+
+test "bevel gear body validation rejects inconsistent profiles" {
+    provide { kernel.Solidcore } {
+        let back = sw_bevel_profile(1.0, 0.0)
+        let front = sw_bevel_profile(0.5, 4.0)
+        let good = BevelGearBody.new(back, front, [(0, 3)], 0.0, 4.0, 1.0, 8.0, 1.0)
+        assert good.validate()
+        assert !BevelGearBody.new(back, front, [(0, 3)], 4.0, 4.0, 1.0, 8.0, 1.0).validate()
+        assert !BevelGearBody.new(back, front, Vec.new(), 0.0, 4.0, 1.0, 8.0, 1.0).validate()
+        assert !BevelGearBody.new(back, front, [(0, 9)], 0.0, 4.0, 1.0, 8.0, 1.0).validate()
+        assert !BevelGearBody.new(back, front, [(2, 1)], 0.0, 4.0, 1.0, 8.0, 1.0).validate()
+        assert !BevelGearBody.new(back, front.slice(0, 3), [(0, 2)], 0.0, 4.0, 1.0, 8.0, 1.0).validate()
+        assert !BevelGearBody.new(back, front, [(0, 3)], 0.0, 4.0, 8.0, 8.0, 1.0).validate()
+        let bad = BevelGearBody.new(sw_bevel_profile(1.0, 0.0), sw_bevel_profile(0.5, 4.0), [(0, 3)], 0.0, 4.0, 8.0, 8.0, 1.0)
+        assert bad.volume() == 0.0
+        let smooth = good.with_chamfer(0.2)
+        assert sw_near(smooth.chamfer_mm, 0.2, 1.0e-12)
+    }
+}

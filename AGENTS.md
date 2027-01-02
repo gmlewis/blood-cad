@@ -55,7 +55,7 @@ blood lint                                # gating: keep at 0 findings
 | `pkg/geom` | `geom` | math, transforms, planes, AABBs, colors, units, deterministic formatting |
 | `pkg/sketch` | `sketch` | segment loops, profiles, Sketch2D fluent kit, patterns, fit/hole patterns, 2D polygon/constraint helpers and fitted Profile2D hole helpers |
 | `pkg/kernel` | `kernel` | C ABI bindings (`kernel.Solidcore`) and error helpers |
-| `pkg/brep` | `brep` | fluent solid tree, evaluator, STEP/STL/glTF, mass/bounds/tessellation, kernel analysis/section/planar-face queries, `ExtrudedArcProfile` |
+| `pkg/brep` | `brep` | fluent solid tree, evaluator, STEP/STL/glTF, mass/bounds/tessellation, kernel analysis/section/planar-face queries, `ExtrudedArcProfile`, analytic shape library (`shapes.blood`, `sweep.blood`), text embossing (`text.blood`), instanced assembly export |
 | `pkg/common` | `common` | shared mate connector types/validation (`MateKind`, `MateGender`, `MateConnector`, `MatePair`, `MateError`) and `SpecError` dimension validators |
 | `pkg/standards` | `standards` | ISO/DIN metric thread sizes (`MetricSize`, `ThreadSpec`) and fastener dimension tables (ISO 4762/4014/4017/4032/4035/7089/709x/10642/7380/2338, DIN 125/127/440/471/472/557/913/916/7349/976/93) |
 | `pkg/urdf` | `urdf` | robot model, inertia, FK, diagnostics, URDF XML parser/writer, MJCF |

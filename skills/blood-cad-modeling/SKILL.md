@@ -43,7 +43,12 @@ Shape constructors (all centered unless noted):
 | `brep.Shape.revolved_z(profile, angle_deg)` | profile in XZ (x=radius, y=height) revolved about Z |
 | `brep.Shape.revolved_about(profile, plane, axis_point, axis_dir, angle_deg)` | general revolution |
 | `brep.Shape.lofted(sections, degree)` | loft through `Vec<LoftSection>`; `LoftSection.new(profile, z)` and `.rotated_deg(deg)` define sections, `degree` 1 = ruled and 3 = smooth |
+| `brep.Shape.lofted_3d(sections, degree)` | loft through closed 3D polygon sections |
 | `brep.Shape.imported_step(text)` | solid parsed/imported from STEP text |
+| `brep.ExtrudedArcProfile.new(segments, height, round_bore, holes)` | analytic line/arc extrusion (`.with_pattern_holes(pattern, diam)`, `.as_shape()`, `.volume()`) |
+| `brep.SweptProfile.new(path, profile, ...)` | profile swept along a `SweepPath` (`SweepPath.from_helix(helix_path(...))`); flags for caps, straight outline/holes, smooth sides, scales and sections (`.as_shape()`, `.volume()`, `.bounding_box()`) |
+| `brep.BevelGearBody.new(back, front, teeth, root_z, front_z, bore_r, apex_z, tan_half)` | front-to-back bevel tooth loft with analytic bore (`.with_tips/.with_smooth/.with_chamfer`, `.validate()`, `.as_shape()`, `.volume()`) |
+| `brep.text_at(text, x, y, z, font, ...)` | embossed text nodes from a `brep.Font`; `brep.load_font("baloo")` loads the bundled gzip JSON font, `Design.add_text_on_face(target, text, Face.Top, font)` places text on a bounding-box face |
 
 `brep.SceneNode` methods: `.with_name`, `.with_color(geom.Rgb)`, `.translate(x,y,z)`,
 `.translate_vec`, `.rotate_x/y/z(deg)`, `.rotate_axis(axis, deg)`, `.transform(t)`,

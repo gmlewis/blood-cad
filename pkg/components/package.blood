@@ -11,6 +11,8 @@ Package {
         Dep { name: "brep" }
         Dep { name: "cad" }
         Dep { name: "urdf" }
+        Dep { name: "common" }
+        Dep { name: "step_common", allow_ffi: true }
         Dep { name: "kernel", allow_ffi: true }
     ]
     caps: []

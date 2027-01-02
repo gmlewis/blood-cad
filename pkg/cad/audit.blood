@@ -231,19 +231,74 @@ pub fn Component.audit_neighbors(
     CheckReport { text, errors, warnings: 0 }
 }
 
-fn hole_loop_metrics(hole: sketch.Loop2, outer_bounds: (f64, f64, f64, f64)) -> (f64, f64, f64, f64, f64, f64) {
-    let (x0, y0, x1, y1) = hole.bounds(32)
-    let cx = (x0 + x1) * 0.5
-    let cy = (y0 + y1) * 0.5
-    let width = x1 - x0
-    let length = y1 - y0
-    let (ox0, oy0, ox1, oy1) = outer_bounds
-    let left = x0 - ox0
-    let right = ox1 - x1
-    let bottom = y0 - oy0
-    let top = oy1 - y1
-    let wall = std.f64.min(std.f64.min(left, right), std.f64.min(bottom, top))
-    (cx, cy, width, length, wall, 0.0)
+fn hole_dist_point_seg(p: geom.Vec2, a: geom.Vec2, b: geom.Vec2) -> f64 {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let len2 = dx * dx + dy * dy
+    let t = if len2 < 1.0e-12 {
+        0.0
+    } else {
+        let raw = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2
+        std.f64.max(0.0, std.f64.min(1.0, raw))
+    }
+    let ex = p.x - (a.x + t * dx)
+    let ey = p.y - (a.y + t * dy)
+    std.f64.sqrt(ex * ex + ey * ey)
+}
+
+/// Hole centroid, narrowest opening, longest opening through the centroid, and thinnest wall
+/// to the outer loop, measured from sampled polygons in the profile plane.
+fn hole_loop_metrics(hole: sketch.Loop2, outer: sketch.Loop2) -> (f64, f64, f64, f64, f64) {
+    let pts = hole.polyline(64)
+    let outer_pts = outer.polyline(64)
+    let count = pts.len()
+    let n = outer_pts.len()
+    if count < 3 || n < 3 {
+        return (0.0, 0.0, 0.0, 0.0, 0.0)
+    }
+    let area2 = 0.0
+    let cx6 = 0.0
+    let cy6 = 0.0
+    for i in 0..count {
+        let p = pts[i]
+        let q = pts[(i + 1) % count]
+        let cross = p.x * q.y - q.x * p.y
+        area2 += cross
+        cx6 += (p.x + q.x) * cross
+        cy6 += (p.y + q.y) * cross
+    }
+    let c = if std.f64.abs(area2) < 1.0e-12 {
+        geom.Vec2.zero()
+    } else {
+        geom.Vec2 { x: cx6 / (3.0 * area2), y: cy6 / (3.0 * area2) }
+    }
+    let rmax = 0.0
+    let rmin = 1.0e300
+    let wall = 1.0e300
+    for i in 0..count {
+        let near = hole_dist_point_seg(c, pts[i], pts[(i + 1) % count])
+        if near < rmin {
+            rmin = near
+        }
+    }
+    for p in pts {
+        let dx = p.x - c.x
+        let dy = p.y - c.y
+        let dr = std.f64.sqrt(dx * dx + dy * dy)
+        if dr > rmax {
+            rmax = dr
+        }
+        if dr < rmin {
+            rmin = dr
+        }
+        for j in 0..n {
+            let d = hole_dist_point_seg(p, outer_pts[j], outer_pts[(j + 1) % n])
+            if d < wall {
+                wall = d
+            }
+        }
+    }
+    (c.x, c.y, rmin * 2.0, rmax * 2.0, wall)
 }
 
 /// List every hole of every extruded profile body with its world-frame entry and exit
@@ -258,10 +313,10 @@ pub fn Component.profile_holes(c: Component, joint_positions: Map<str, f64>) -> 
             match body.body.shape.clone() {
                 brep.Shape.Extruded { profile, plane, lo, hi } => {
                     let frame = world.compose(body.body.placement)
-                    let outer_bounds = profile.outer.bounds(32)
+                    let outer_loop = profile.outer.clone()
                     for i in 0..profile.holes.len() {
-                        let hole = profile.holes[i].clone()
-                        let (cx, cy, width, length, wall, _) = hole_loop_metrics(hole, outer_bounds)
+                        let hole = profile.holes[i]
+                        let (cx, cy, width, length, wall) = hole_loop_metrics(hole, outer_loop)
                         let p0 = frame.apply_point(plane.map_point(cx, cy, lo))
                         let p1 = frame.apply_point(plane.map_point(cx, cy, hi))
                         out.push(HoleInfo {
@@ -287,17 +342,64 @@ fn hole_point(p: geom.Vec3) -> str {
     "(${audit_num(p.x)}, ${audit_num(p.y)}, ${audit_num(p.z)})"
 }
 
-fn hole_contained(hole: sketch.Loop2, outer_bounds: (f64, f64, f64, f64), others: Vec<sketch.Loop2>) -> bool {
-    let (hx0, hy0, hx1, hy1) = hole.bounds(32)
-    let (ox0, oy0, ox1, oy1) = outer_bounds
-    let eps = 1.0e-6
-    if hx0 < ox0 - eps || hy0 < oy0 - eps || hx1 > ox1 + eps || hy1 > oy1 + eps {
+fn hole_orient(a: geom.Vec2, b: geom.Vec2, c: geom.Vec2) -> f64 {
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}
+
+fn hole_seg_cross(a1: geom.Vec2, a2: geom.Vec2, b1: geom.Vec2, b2: geom.Vec2) -> bool {
+    let d1 = hole_orient(b1, b2, a1)
+    let d2 = hole_orient(b1, b2, a2)
+    let d3 = hole_orient(a1, a2, b1)
+    let d4 = hole_orient(a1, a2, b2)
+    ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0)) &&
+        ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
+}
+
+/// True when hole `skip` stays inside the outer loop without crossing it or another hole.
+fn hole_contained(
+    hole: sketch.Loop2, outer: sketch.Loop2, all_holes: Vec<sketch.Loop2>, skip: u64,
+) -> bool {
+    let hp = hole.polyline(16)
+    let op = outer.polyline(16)
+    if hp.len() < 3 || op.len() < 3 {
         return false
     }
-    for other in others {
-        let (bx0, by0, bx1, by1) = other.bounds(32)
-        if hx0 < bx1 - eps && hx1 > bx0 + eps && hy0 < by1 - eps && hy1 > by0 + eps {
+    for p in hp {
+        if !sketch.is_point_in_polygon(p, op) {
             return false
+        }
+    }
+    for i in 0..hp.len() {
+        let h1 = hp[i]
+        let h2 = hp[(i + 1) % hp.len()]
+        for j in 0..op.len() {
+            if hole_seg_cross(h1, h2, op[j], op[(j + 1) % op.len()]) {
+                return false
+            }
+        }
+    }
+    for hi in 0..all_holes.len() {
+        if hi == skip {
+            continue
+        }
+        let other = all_holes[hi]
+        let bp = other.polyline(16)
+        for p in hp {
+            if sketch.is_point_in_polygon(p, bp) {
+                return false
+            }
+        }
+        for p in bp {
+            if sketch.is_point_in_polygon(p, hp) {
+                return false
+            }
+        }
+        for i in 0..hp.len() {
+            for j in 0..bp.len() {
+                if hole_seg_cross(hp[i], hp[(i + 1) % hp.len()], bp[j], bp[(j + 1) % bp.len()]) {
+                    return false
+                }
+            }
         }
     }
     true
@@ -342,21 +444,16 @@ pub fn Component.hole_report(
                     if filter != "" && !(link.name.contains(filter) || body.name.contains(filter)) {
                         continue
                     }
-                    let outer_bounds = profile.outer.bounds(32)
                     let contained = true
                     let min_wall = 1.0e300
-                    for i in 0..profile.holes.len() {
-                        let hole = profile.holes[i].clone()
-                        let others: Vec<sketch.Loop2> = []
-                        for j in 0..profile.holes.len() {
-                            if i != j {
-                                others.push(profile.holes[j].clone())
-                            }
-                        }
-                        if !hole_contained(hole, outer_bounds, others) {
+                    let outer_loop = profile.outer.clone()
+                    let all_holes = profile.holes.clone()
+                    for i in 0..all_holes.len() {
+                        let hole = all_holes[i]
+                        if !hole_contained(hole, outer_loop, all_holes, i) {
                             contained = false
                         }
-                        let (_, _, _, _, wall, _) = hole_loop_metrics(hole, outer_bounds)
+                        let (_, _, _, _, wall) = hole_loop_metrics(hole, outer_loop)
                         if wall < min_wall {
                             min_wall = wall
                         }

@@ -75,7 +75,8 @@ suppress default STEP stdout and exit 1 on errors (`design checks found N error(
 
 1. **Raw solids** — `brep.Shape` / `brep.SceneNode`: fastest for one part. Fluent tree, kernel
    evaluates on demand: box/cylinder/cone/sphere/torus, extrusions, revolutions, multi-section
-   lofts, union/subtract/intersect, fillet, chamfer, shell.
+   and 3D-section lofts, swept profiles, bevel gear bodies, text embossing (`brep.text_at` /
+   `brep.Design.add_text_on_face`), union/subtract/intersect, fillet, chamfer, shell.
    ```blood
    let part = brep.Shape.box(60.0, 40.0, 8.0).with_name("plate")
        .fillet(1.5, brep.EdgeSelector.on_horizontal_plane(4.0))
@@ -92,7 +93,9 @@ suppress default STEP stdout and exit 1 on errors (`design checks found N error(
    ```
 3. **Components library** — `components`: involute spur/helical/herringbone and ring gears,
    cycloidal disks, six full gearbox topologies, snap cartridges, BLDC/A12/NEMA motor presets,
-   stage recommendations, motorized actuators.
+   stage recommendations, motorized actuators, and the capstan/cable drive (`.blood` modules
+   under `pkg/components` build `step_common.Component` hardware with `common.MateConnector`
+   frames).
 4. **Studios** — native GPUI desktop apps (no args or `--gui`) plus CLI generators for gearbox /
    actuator configurations; export STEP/STL/SVG/PNG, cartridges, or runnable Blood packages.
    The GPUI app code uses the public `gmlewis/blood-gpui` dependency (`gpui.Shim`, pinned in

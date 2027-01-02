@@ -149,7 +149,8 @@ import sessions, STEP export sessions, and multi-product assembly sessions. Bool
 both operands; STEP export sessions take ownership and convert bodies to records via
 `to_record`. Extrusion builds record `Region2` loops with exact line/arc/cubic segments and calls
 `solidcore_ops::prism::extrude_planar_regions`; revolutions use
-`solidcore_ops::sweep::revolve`; loft joins line/arc sections with `solidcore_ops::sweep::loft`;
+`solidcore_ops::sweep::revolve`; loft joins line/arc sections with `solidcore_ops::sweep::loft`
+and arbitrary 3D closed polygon sections (`bc_loft_3d`) with the same loft;
 fillet/chamfer select record edges geometrically and call
 `solidcore_ops::blend::blend_ordered`; shell selects planar faces and calls
 `solidcore_ops::offset::shell`; tessellation uses `solidcore_tess::plan`; STEP export uses

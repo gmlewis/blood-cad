@@ -1,0 +1,77 @@
+namespace brep
+
+fn inst_profile(radius: f64, segs: u64) -> Vec<geom.Vec2> {
+    let out: Vec<geom.Vec2> = []
+    for i in 0..segs {
+        let a = 2.0 * std.f64.PI * i.to_f64() / segs.to_f64()
+        out.push(geom.Vec2 { x: radius * std.f64.cos(a), y: radius * std.f64.sin(a) })
+    }
+    out
+}
+
+/// Four translated and rotated copies of one holed disc.
+fn instancing_design() -> Design {
+    let outer = inst_profile(20.0, 32)
+    let hole = inst_profile(6.0, 24)
+    let part = ExtrudedProfile.new(outer, 10.0, [hole]).as_shape()
+    Design.new("instancing")
+        .add(part.clone().with_name("part-a"))
+        .add(part.clone().with_name("part-b").translate(50.0, 0.0, 0.0))
+        .add(part.clone().with_name("part-c").translate(50.0, 50.0, 0.0).rotate_z(90.0))
+        .add(part.with_name("part-d").translate(0.0, 50.0, 0.0).rotate_z(180.0))
+}
+
+fn inst_count(haystack: str, needle: str) -> u64 {
+    let count = 0u64
+    let rest: str = haystack.clone()
+    while rest.contains(needle) {
+        let at = rest.find(needle) ?? rest.len()
+        count += 1
+        let next: str = rest[(at + needle.len())..].clone()
+        rest = next
+    }
+    count
+}
+
+test "instanced assembly shares one brep per unique part" {
+    provide { kernel.Solidcore } {
+        let design = instancing_design()
+        let flat = design.to_step_text()?
+        let instanced = design.to_instanced_step_string("instancing-asm")?
+        let legacy = design.to_assembly_step("instancing-asm")?
+        assert inst_count(instanced, "ADVANCED_BREP_SHAPE_REPRESENTATION(") == 1
+        assert inst_count(instanced, "NEXT_ASSEMBLY_USAGE_OCCURRENCE(") == 4
+        assert inst_count(instanced, "ITEM_DEFINED_TRANSFORMATION(") == 4
+        assert instanced.len() < flat.len() * 45 / 100
+        assert instanced.len() < legacy.len()
+    }
+}
+
+test "non-instanced assembly keeps one product per node" {
+    provide { kernel.Solidcore } {
+        let design = instancing_design()
+        let step = design.to_assembly_step("instancing-asm")?
+        assert inst_count(step, "PRODUCT(") == 5
+        assert inst_count(step, "NEXT_ASSEMBLY_USAGE_OCCURRENCE(") == 4
+        assert inst_count(step, "ADVANCED_BREP_SHAPE_REPRESENTATION(") == 4
+    }
+}
+
+test "instanced assembly round-trips through the parser" {
+    provide { kernel.Solidcore } {
+        let design = instancing_design()
+        let text_step = design.to_instanced_step_string("instancing-asm")?
+        let repo = step.parse_repository_from_string(text_step)?
+        assert step.Repository.len(repo) > 0
+        assert step.Repository.to_step_data_section(repo).contains("NEXT_ASSEMBLY_USAGE_OCCURRENCE")
+    }
+}
+
+test "instanced assembly export is byte-identical with a fixed timestamp" {
+    provide { kernel.Solidcore } {
+        let a = instancing_design().with_timestamp("2025-01-01T00:00:00").to_instanced_step_string("asm")?
+        let b = instancing_design().with_timestamp("2025-01-01T00:00:00").to_instanced_step_string("asm")?
+        assert a == b
+        assert a.contains("2025-01-01T00:00:00")
+    }
+}
