@@ -1,0 +1,39 @@
+namespace collision
+
+/// Every layer of one component instance as a placed OBB. The OBB uses the shape's local
+/// bounding box, which is exact for box-like extrusions and conservative for curved or
+/// slotted shapes.
+pub fn placed_shapes(
+    instance_name: str, component: step_common.Component, placement: geom.Transform,
+) -> Vec<PlacedShape> needs { kernel.Solidcore } {
+    let out: Vec<PlacedShape> = []
+    let layers = component.layers()
+    for i in 0..layers.len() {
+        let layer = layers[i].clone()
+        let combined = placement.compose(layer.placement)
+        let bounds = layer.shape.bounding_box()
+        out.push(PlacedShape {
+            instance_name: instance_name.clone()
+            layer_name: layer.name.clone()
+            obb: Obb.from_placement(combined, bounds)
+        })
+    }
+    out
+}
+
+/// Placed OBBs from an explicit part list of `(instance_name, component, placement)`.
+pub fn placed_shapes_for_parts(
+    parts: Vec<(str, step_common.Component, geom.Transform)>,
+) -> Vec<PlacedShape> needs { kernel.Solidcore } {
+    let out: Vec<PlacedShape> = []
+    for i in 0..parts.len() {
+        let name = parts[i].0.clone()
+        let component = parts[i].1.clone()
+        let placement = parts[i].2
+        let shapes = placed_shapes(name, component, placement)
+        for j in 0..shapes.len() {
+            out.push(shapes[j].clone())
+        }
+    }
+    out
+}

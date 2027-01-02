@@ -1,0 +1,62 @@
+namespace step_common
+
+/// Horizontal cross-section of every layer the plane `z_mm` cuts through.
+///
+/// A layer is reported when the plane is perpendicular to the shape's own extrusion or sweep
+/// axis and lies within its length; layers that do not reach `z_mm` are left out without an
+/// error. The result is empty when no layer reaches that height. Errors: `InvalidParameter`
+/// when a layer the plane cuts is tilted so that the section would not be perpendicular to
+/// its axis, or is of a shape kind without a polygonal section.
+pub fn Component.xy_section(
+    c: Component, z_mm: f64,
+) -> Result<Vec<common.LayerSection>, common.SpecError> needs { kernel.Solidcore } {
+    let out: Vec<common.LayerSection> = []
+    let layers = c.layers()
+    for li in 0..layers.len() {
+        let layer = layers[li].clone()
+        let ax = match layer.shape.section_axis() {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                return Result.Err {
+                    error: common.SpecError.InvalidParameter(
+                        "layer ${layer.name}: no polygonal section for this shape kind",
+                    )
+                }
+            }
+        }
+        let (origin, axis, _length) = ax
+        let rot = layer.placement.rot
+        // World +Z expressed in the layer's local frame.
+        let local_up = geom.Vec3 { x: rot.m20, y: rot.m21, z: rot.m22 }
+        let along = local_up.dot(axis)
+        if std.f64.abs(std.f64.abs(along) - 1.0) > 1.0e-6 {
+            return Result.Err {
+                error: common.SpecError.InvalidParameter(
+                    "layer ${layer.name}: the plane is not perpendicular to its axis",
+                )
+            }
+        }
+        let d = z_mm - layer.placement.trans.z
+        let height = (d - local_up.dot(origin)) / along
+        let loops = match layer.shape.section_loops(height, 0.005) {
+            Result.Ok { value } => value
+            Result.Err { .. } => continue
+        }
+        let outer: Vec<geom.Vec2> = []
+        for i in 0..loops.outer.len() {
+            let w = layer.placement.apply_point(loops.point_at(loops.outer[i]))
+            outer.push(geom.Vec2 { x: w.x, y: w.y })
+        }
+        let holes: Vec<Vec<geom.Vec2>> = []
+        for hi in 0..loops.holes.len() {
+            let hole: Vec<geom.Vec2> = []
+            for i in 0..loops.holes[hi].len() {
+                let w = layer.placement.apply_point(loops.point_at(loops.holes[hi][i]))
+                hole.push(geom.Vec2 { x: w.x, y: w.y })
+            }
+            holes.push(hole)
+        }
+        out.push(common.LayerSection { name: layer.name.clone(), z_mm, outer, holes })
+    }
+    Result.Ok { value: out }
+}

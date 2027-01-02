@@ -1,0 +1,105 @@
+namespace step_common
+
+fn scs_plate_component() -> Component {
+    let profile = sketch.Profile2D.new(sketch.Loop2.polygon([
+        geom.Vec2 { x: 0.0, y: 0.0 }
+        geom.Vec2 { x: 20.0, y: 0.0 }
+        geom.Vec2 { x: 20.0, y: 10.0 }
+        geom.Vec2 { x: 0.0, y: 10.0 }
+    ])).add_hole(sketch.Loop2.polygon([
+        geom.Vec2 { x: 4.0, y: 3.0 }
+        geom.Vec2 { x: 6.0, y: 3.0 }
+        geom.Vec2 { x: 6.0, y: 7.0 }
+        geom.Vec2 { x: 4.0, y: 7.0 }
+    ]))
+    Component.new("plate", Metadata.new("plate"))
+        .add_layer(
+            brep.Shape.extruded(profile, geom.Plane.XY, 4.0), "plate", geom.Rgb.gray(),
+            geom.Transform.from_translation(0.0, 0.0, 2.0),
+        )
+}
+
+test "xy_section returns layer polygons at cut height and skips above" {
+    provide { kernel.Solidcore } {
+        let plate = scs_plate_component()
+        let sections = match plate.xy_section(3.0) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        assert sections.len() == 1
+        assert sections[0].name == "plate/plate"
+        assert sections[0].z_mm == 3.0
+        assert sections[0].outer.len() == 4
+        assert sections[0].holes.len() == 1
+        let above = match plate.xy_section(9.0) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        assert above.len() == 0
+    }
+}
+
+test "xy_section maps rotated layer sections into world coordinates" {
+    provide { kernel.Solidcore } {
+        let profile = sketch.Profile2D.new(sketch.Loop2.polygon([
+            geom.Vec2 { x: 0.0, y: 0.0 }
+            geom.Vec2 { x: 10.0, y: 0.0 }
+            geom.Vec2 { x: 10.0, y: 4.0 }
+            geom.Vec2 { x: 0.0, y: 4.0 }
+        ]))
+        let comp = Component.new("rot", Metadata.new("rot"))
+            .add_layer(
+                brep.Shape.extruded(profile, geom.Plane.XY, 5.0), "bar", geom.Rgb.blue(),
+                geom.Transform.from_euler_deg(0.0, 0.0, 90.0).with_translation(0.0, 0.0, 1.0),
+            )
+        let sections = match comp.xy_section(2.0) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        assert sections.len() == 1
+        // Local x in 0..10, y in 0..4 rotated 90 degrees about Z: world x in -4..0, y in 0..10.
+        let x0 = 1.0e9
+        let x1 = -1.0e9
+        let y0 = 1.0e9
+        let y1 = -1.0e9
+        for p in sections[0].outer {
+            if p.x < x0 { x0 = p.x }
+            if p.x > x1 { x1 = p.x }
+            if p.y < y0 { y0 = p.y }
+            if p.y > y1 { y1 = p.y }
+        }
+        assert std.f64.abs(x0 + 4.0) < 1.0e-6
+        assert std.f64.abs(x1) < 1.0e-6
+        assert std.f64.abs(y0) < 1.0e-6
+        assert std.f64.abs(y1 - 10.0) < 1.0e-6
+    }
+}
+
+test "xy_section rejects a tilted layer and a non-polygonal shape" {
+    provide { kernel.Solidcore } {
+        let profile = sketch.Profile2D.new(sketch.Loop2.polygon([
+            geom.Vec2 { x: 0.0, y: 0.0 }
+            geom.Vec2 { x: 10.0, y: 0.0 }
+            geom.Vec2 { x: 10.0, y: 4.0 }
+            geom.Vec2 { x: 0.0, y: 4.0 }
+        ]))
+        let tilted = Component.new("tilt", Metadata.new("tilt"))
+            .add_layer(
+                brep.Shape.extruded(profile, geom.Plane.XY, 5.0), "bar", geom.Rgb.blue(),
+                geom.Transform.from_rotation_x_deg(90.0),
+            )
+        assert tilted.xy_section(0.0).is_err()
+        let ball = Component.new("ball", Metadata.new("ball"))
+            .add_layer(brep.Shape.sphere(4.0), "ball", geom.Rgb.red(), geom.Transform.identity())
+        assert ball.xy_section(0.0).is_err()
+    }
+}

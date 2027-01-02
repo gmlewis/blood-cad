@@ -1,0 +1,11 @@
+namespace common
+
+/// One layer's polygonal cross-section in a horizontal plane. `outer` and `holes` are world
+/// `(x, y)` millimeter coordinates of the cut at `z_mm`; the layer's material in that plane
+/// is `outer` minus `holes`. Curved boundaries are polygons that lie inside the true material.
+pub struct LayerSection {
+    pub name: str
+    pub z_mm: f64
+    pub outer: Vec<geom.Vec2>
+    pub holes: Vec<Vec<geom.Vec2>>
+}

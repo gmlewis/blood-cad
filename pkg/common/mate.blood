@@ -341,17 +341,21 @@ pub fn snap_mates_axis(
     (placement, axis)
 }
 
-/// Shared mate-pair record: connector names plus offset, twist, and flip.
+/// Shared mate-pair record: connector names plus offset, twist, flip, declared fit, and
+/// description.
 pub struct MatePair {
     pub parent: str
     pub child: str
     pub offset_mm: f64
     pub twist_deg: f64
     pub flip_axis: bool
+    pub fit: sketch.Fit
+    pub description: str
 }
 
 pub fn MatePair.new(
     move parent: str, move child: str, offset_mm: f64, twist_deg: f64, flip_axis: bool,
+    fit: sketch.Fit = sketch.Fit.Nominal, move description: str = "",
 ) -> MatePair {
-    MatePair { parent, child, offset_mm, twist_deg, flip_axis }
+    MatePair { parent, child, offset_mm, twist_deg, flip_axis, fit, description }
 }

@@ -15,5 +15,12 @@ Ordered lists of placed `step_common.Component` instances.
   prints one line per part.
 - `connector_sidecar()` writes the tab-separated connector table with `<instance>/<connector>`
   names in the assembly frame.
+- `placed_shapes()`, `collision_reports()`, `collisions()`, `contacts()`,
+  `interference_fits()`, `disconnected_instances()` and `is_connected()` validate placed
+  instances using oriented bounding boxes (see `pkg/collision`).
+- `add_mate_pair(parent_instance, child, pair, instance_name)` resolves a `common.MatePair`
+  between a placed parent connector and a child connector and places the child.
+- `with_motion(s)` / `motions()` / `motions_json()` attach kinematic clips and serialize
+  them as `blood-cad/motions@1` JSON.
 
 Run the tests with `blood test pkg/assemblies`.

@@ -142,3 +142,88 @@ test "CollisionKind tokens and severity order" {
     assert CollisionKind.InterferenceFit.severity() < CollisionKind.Collision.severity()
     assert CollisionKind.Collision.severity() < CollisionKind.Indeterminate.severity()
 }
+
+fn coll_square(x: f64, y: f64) -> common.LayerSection {
+    common.LayerSection {
+        name: ""
+        z_mm: 0.0
+        outer: [
+            geom.Vec2 { x, y }
+            geom.Vec2 { x: x + 4.0, y }
+            geom.Vec2 { x: x + 4.0, y: y + 4.0 }
+            geom.Vec2 { x, y: y + 4.0 }
+        ]
+        holes: []
+    }
+}
+
+test "layer_clearance measures gaps and overlaps between section polygons" {
+    let gap = layer_clearance(coll_square(0.0, 0.0), coll_square(6.0, 0.0))
+    assert std.f64.abs(gap - 2.0) < 1.0e-9
+    let overlap = layer_clearance(coll_square(0.0, 0.0), coll_square(3.0, 0.0))
+    assert std.f64.abs(overlap + 1.0) < 1.0e-9
+    let bounds = section_bounds(coll_square(2.0, 3.0))
+    assert bounds == (2.0, 3.0, 6.0, 7.0)
+}
+
+test "layer_clearance treats holes as empty space" {
+    let frame = common.LayerSection {
+        name: "frame"
+        z_mm: 0.0
+        outer: [
+            geom.Vec2 { x: 0.0, y: 0.0 }
+            geom.Vec2 { x: 10.0, y: 0.0 }
+            geom.Vec2 { x: 10.0, y: 10.0 }
+            geom.Vec2 { x: 0.0, y: 10.0 }
+        ]
+        holes: [[
+            geom.Vec2 { x: 2.0, y: 2.0 }
+            geom.Vec2 { x: 4.0, y: 2.0 }
+            geom.Vec2 { x: 4.0, y: 4.0 }
+            geom.Vec2 { x: 2.0, y: 4.0 }
+        ]]
+    }
+    let inside_hole = common.LayerSection {
+        name: "pin"
+        z_mm: 0.0
+        outer: [
+            geom.Vec2 { x: 2.5, y: 2.5 }
+            geom.Vec2 { x: 3.5, y: 2.5 }
+            geom.Vec2 { x: 3.5, y: 3.5 }
+            geom.Vec2 { x: 2.5, y: 3.5 }
+        ]
+        holes: []
+    }
+    let clearance = layer_clearance(inside_hole, frame)
+    assert std.f64.abs(clearance - 0.5) < 1.0e-9
+}
+
+test "placed_shapes builds world OBBs for component layers and part lists" {
+    provide { kernel.Solidcore } {
+        let comp = step_common.Component.new(
+            "part", step_common.Metadata.new("part"),
+        )
+            .add_layer(
+                brep.Shape.box(4.0, 6.0, 2.0), "base", geom.Rgb.gray(), geom.Transform.identity(),
+            )
+            .add_layer(
+                brep.Shape.box(2.0, 2.0, 2.0), "pin", geom.Rgb.orange(),
+                geom.Transform.from_translation(0.0, 0.0, 5.0),
+            )
+        let shapes = placed_shapes("first", comp, geom.Transform.identity())
+        assert shapes.len() == 2
+        assert shapes[0].instance_name == "first"
+        assert shapes[0].obb.center.z == 0.0
+        assert shapes[0].obb.half_extents.x == 2.0
+        assert shapes[1].obb.center.z == 5.0
+        assert shapes[1].obb.half_extents.y == 1.0
+        let parts: Vec<(str, step_common.Component, geom.Transform)> = [
+            ("first", comp.clone(), geom.Transform.identity())
+            ("second", comp.clone(), geom.Transform.from_translation(10.0, 0.0, 0.0))
+        ]
+        let all = placed_shapes_for_parts(parts)
+        assert all.len() == 4
+        assert all[2].instance_name == "second"
+        assert all[2].obb.center.x == 10.0
+    }
+}

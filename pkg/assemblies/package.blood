@@ -8,6 +8,8 @@ Package {
         Dep { name: "geom" }
         Dep { name: "brep", allow_ffi: true }
         Dep { name: "common" }
+        Dep { name: "motion" }
+        Dep { name: "collision", allow_ffi: true }
         Dep { name: "step_common", allow_ffi: true }
         Dep { name: "kernel", allow_ffi: true }
     ]

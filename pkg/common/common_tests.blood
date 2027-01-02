@@ -335,3 +335,57 @@ test "MfgProcess parses names and flags FDM teardrop bores" {
     assert !MfgProcess.Sls.needs_fdm_teardrops()
     assert !MfgProcess.Cnc.needs_fdm_teardrops()
 }
+
+test "mate pair resolves a shaft into a bore at the offset" {
+    let bore = MateConnector.new("bore")
+        .with_kind(MateKind.CylindricalBore)
+        .with_gender(MateGender.Female)
+        .with_diameter(8.0)
+        .with_depth(10.0)
+    let shaft = MateConnector.new("shaft")
+        .with_kind(MateKind.CylindricalShaft)
+        .with_gender(MateGender.Male)
+        .with_diameter(8.0)
+        .with_depth(20.0)
+    let pair = MatePair.new("bore", "shaft", 20.0, 0.0, false)
+    let alignment = match pair.resolve(bore, shaft) {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            return
+        }
+    }
+    assert std.f64.abs(alignment.placement.trans.z - 20.0) < 1.0e-9
+    assert std.f64.abs(alignment.placement.trans.x) < 1.0e-9
+    assert alignment.insertion_anti_parallel
+    assert alignment.axis_flipped
+    assert std.f64.abs(alignment.nominal_diameter_gap_mm()) < 1.0e-9
+    assert std.f64.abs(alignment.declared_clearance_mm()) < 1.0e-9
+    assert std.f64.abs(alignment.axis.z + 1.0) < 1.0e-9
+}
+
+test "mate pair validation rejects incompatible kinds genders and diameters" {
+    let bore = MateConnector.new("bore")
+        .with_kind(MateKind.CylindricalBore)
+        .with_gender(MateGender.Female)
+        .with_diameter(8.0)
+    let shaft = MateConnector.new("shaft")
+        .with_kind(MateKind.CylindricalShaft)
+        .with_gender(MateGender.Male)
+        .with_diameter(8.0)
+    let mismatch = MatePair.new("bore", "shaft", 0.0, 0.0, false)
+    assert mismatch.validate(bore, shaft).is_ok()
+    let wrong_name = MatePair.new("other", "shaft", 0.0, 0.0, false)
+    assert wrong_name.validate(bore, shaft).is_err()
+    let wrong_size = shaft.clone().with_diameter(9.0)
+    assert mismatch.validate(bore, wrong_size).is_err()
+    let same_gender = shaft.clone().with_gender(MateGender.Female)
+    assert mismatch.validate(bore, same_gender).is_err()
+    let plane = MateConnector.new("face")
+        .with_kind(MateKind.PlaneFace)
+        .with_axis(geom.Vec3.unit_z())
+    let plane_pair = MatePair.new("face", "shaft", 0.0, 0.0, false)
+    assert plane_pair.validate(plane, MateConnector.new("shaft")
+        .with_kind(MateKind.CylindricalShaft)
+        .with_gender(MateGender.Male)).is_err()
+}

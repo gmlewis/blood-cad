@@ -1,0 +1,276 @@
+namespace collision
+
+// Polygonal section clearance between two layer cross-sections in the same plane.
+
+fn sc_bbox(pts: Vec<geom.Vec2>) -> (f64, f64, f64, f64) {
+    let first = pts[0]
+    let x0 = first.x
+    let y0 = first.y
+    let x1 = first.x
+    let y1 = first.y
+    for i in 0..pts.len() {
+        let p = pts[i]
+        if p.x < x0 { x0 = p.x }
+        if p.x > x1 { x1 = p.x }
+        if p.y < y0 { y0 = p.y }
+        if p.y > y1 { y1 = p.y }
+    }
+    (x0, y0, x1, y1)
+}
+
+fn sc_seg_box(a: geom.Vec2, b: geom.Vec2) -> (f64, f64, f64, f64) {
+    let x0 = if a.x < b.x { a.x } else { b.x }
+    let y0 = if a.y < b.y { a.y } else { b.y }
+    let x1 = if a.x < b.x { b.x } else { a.x }
+    let y1 = if a.y < b.y { b.y } else { a.y }
+    (x0, y0, x1, y1)
+}
+
+fn sc_touch(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64), margin: f64) -> bool {
+    a.0 <= b.2 + margin && b.0 <= a.2 + margin &&
+    a.1 <= b.3 + margin && b.1 <= a.3 + margin
+}
+
+/// Bounding box `(xmin, ymin, xmax, ymax)` around every loop of `section`.
+pub fn section_bounds(section: common.LayerSection) -> (f64, f64, f64, f64) {
+    let outer = sc_bbox(section.outer)
+    let x0 = outer.0
+    let y0 = outer.1
+    let x1 = outer.2
+    let y1 = outer.3
+    for hi in 0..section.holes.len() {
+        let b = sc_bbox(section.holes[hi])
+        if b.0 < x0 { x0 = b.0 }
+        if b.1 < y0 { y0 = b.1 }
+        if b.2 > x1 { x1 = b.2 }
+        if b.3 > y1 { y1 = b.3 }
+    }
+    (x0, y0, x1, y1)
+}
+
+fn sc_pt_seg_dist(p: geom.Vec2, a: geom.Vec2, b: geom.Vec2) -> f64 {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let len2 = dx * dx + dy * dy
+    let t = if len2 <= 0.0 {
+        0.0
+    } else {
+        let raw = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2
+        if raw < 0.0 { 0.0 } else if raw > 1.0 { 1.0 } else { raw }
+    }
+    let ex = p.x - (a.x + t * dx)
+    let ey = p.y - (a.y + t * dy)
+    std.f64.sqrt(ex * ex + ey * ey)
+}
+
+fn sc_seg_dist(a: geom.Vec2, b: geom.Vec2, c: geom.Vec2, d: geom.Vec2) -> f64 {
+    let d1 = sc_pt_seg_dist(a, c, d)
+    let d2 = sc_pt_seg_dist(b, c, d)
+    let d3 = sc_pt_seg_dist(c, a, b)
+    let d4 = sc_pt_seg_dist(d, a, b)
+    std.f64.min(std.f64.min(d1, d2), std.f64.min(d3, d4))
+}
+
+fn sc_orient(a: geom.Vec2, b: geom.Vec2, c: geom.Vec2) -> f64 {
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}
+
+fn sc_crosses(a: geom.Vec2, b: geom.Vec2, c: geom.Vec2, d: geom.Vec2) -> bool {
+    let eps = 1.0e-9
+    let o1 = sc_orient(a, b, c)
+    let o2 = sc_orient(a, b, d)
+    let o3 = sc_orient(c, d, a)
+    let o4 = sc_orient(c, d, b)
+    ((o1 > eps && o2 < -eps) || (o1 < -eps && o2 > eps)) &&
+        ((o3 > eps && o4 < -eps) || (o3 < -eps && o4 > eps))
+}
+
+fn sc_inside(pt: geom.Vec2, pts: Vec<geom.Vec2>) -> bool {
+    let n = pts.len()
+    let inside = false
+    let j = n - 1
+    for i in 0..n {
+        let pi = pts[i]
+        let pj = pts[j]
+        if (pi.y > pt.y) != (pj.y > pt.y) {
+            let x_int = (pj.x - pi.x) * (pt.y - pi.y) / (pj.y - pi.y) + pi.x
+            if pt.x < x_int {
+                inside = !inside
+            }
+        }
+        j = i
+    }
+    inside
+}
+
+fn sc_dist_to_loops(pt: geom.Vec2, loops: Vec<Vec<geom.Vec2>>) -> f64 {
+    let best = 1.0e30
+    for li in 0..loops.len() {
+        let pts = loops[li]
+        let n = pts.len()
+        for i in 0..n {
+            let d = sc_pt_seg_dist(pt, pts[i], pts[(i + 1) % n])
+            if d < best {
+                best = d
+            }
+        }
+    }
+    best
+}
+
+fn sc_loops(section: common.LayerSection) -> Vec<Vec<geom.Vec2>> {
+    let out: Vec<Vec<geom.Vec2>> = [section.outer.clone()]
+    for hi in 0..section.holes.len() {
+        out.push(section.holes[hi].clone())
+    }
+    out
+}
+
+/// How deep `pt` lies inside the material of `section`; `None` when outside.
+fn sc_depth_in(pt: geom.Vec2, section: common.LayerSection) -> Option<f64> {
+    if !sc_inside(pt, section.outer) {
+        return Option.None
+    }
+    for hi in 0..section.holes.len() {
+        if sc_inside(pt, section.holes[hi]) {
+            return Option.None
+        }
+    }
+    Option.Some(sc_dist_to_loops(pt, sc_loops(section)))
+}
+
+fn sc_min_dist(a: Vec<geom.Vec2>, b: Vec<geom.Vec2>) -> f64 {
+    let b_box = sc_bbox(b)
+    let best = 1.0e30
+    let n = a.len()
+    let m = b.len()
+    for i in 0..n {
+        let a0 = a[i]
+        let a1 = a[(i + 1) % n]
+        let s_box = sc_seg_box(a0, a1)
+        if !sc_touch(s_box, b_box, best) {
+            continue
+        }
+        for j in 0..m {
+            let b0 = b[j]
+            let b1 = b[(j + 1) % m]
+            if !sc_touch(s_box, sc_seg_box(b0, b1), best) {
+                continue
+            }
+            let d = sc_seg_dist(a0, a1, b0, b1)
+            if d < best {
+                best = d
+            }
+        }
+    }
+    best
+}
+
+/// Smallest distance from any point of the crossing segments `ab` and `cd` to the other.
+fn sc_sliver(a: geom.Vec2, b: geom.Vec2, c: geom.Vec2, d: geom.Vec2) -> f64 {
+    let d1 = sc_pt_seg_dist(a, c, d)
+    let d2 = sc_pt_seg_dist(b, c, d)
+    let d3 = sc_pt_seg_dist(c, a, b)
+    let d4 = sc_pt_seg_dist(d, a, b)
+    std.f64.min(std.f64.min(d1, d2), std.f64.min(d3, d4))
+}
+
+/// Largest overlap of two section outlines that cross without any vertex of one section
+/// lying inside the other's material. Zero when they do not cross.
+fn sc_crossing_sliver(
+    loops_a: Vec<Vec<geom.Vec2>>, loops_b: Vec<Vec<geom.Vec2>>,
+) -> f64 {
+    let worst = 0.0
+    for la in 0..loops_a.len() {
+        let la_pts = loops_a[la]
+        let la_box = sc_bbox(la_pts)
+        let n = la_pts.len()
+        for i in 0..n {
+            let a0 = la_pts[i]
+            let a1 = la_pts[(i + 1) % n]
+            let s_box = sc_seg_box(a0, a1)
+            if !sc_touch(s_box, la_box, 0.0) {
+                continue
+            }
+            for lb in 0..loops_b.len() {
+                let lb_pts = loops_b[lb]
+                if !sc_touch(la_box, sc_bbox(lb_pts), 0.0) {
+                    continue
+                }
+                let m = lb_pts.len()
+                for j in 0..m {
+                    let b0 = lb_pts[j]
+                    let b1 = lb_pts[(j + 1) % m]
+                    if !sc_touch(s_box, sc_seg_box(b0, b1), 0.0) {
+                        continue
+                    }
+                    if sc_crosses(a0, a1, b0, b1) {
+                        let s = sc_sliver(a0, a1, b0, b1)
+                        if s > worst {
+                            worst = s
+                        }
+                    }
+                }
+            }
+        }
+    }
+    worst
+}
+
+/// Deepest sample of any loop in `loops` inside the material of `other`; zero when none is.
+fn sc_vertex_depth(
+    loops: Vec<Vec<geom.Vec2>>, other: common.LayerSection,
+) -> f64 {
+    let worst = 0.0
+    for li in 0..loops.len() {
+        let pts = loops[li]
+        let n = pts.len()
+        for i in 0..n {
+            let p = pts[i]
+            let q = pts[(i + 1) % n]
+            let mid = geom.Vec2 { x: (p.x + q.x) / 2.0, y: (p.y + q.y) / 2.0 }
+            match sc_depth_in(p, other) {
+                Option.Some(d) => { if d > worst { worst = d } }
+                Option.None => ()
+            }
+            match sc_depth_in(mid, other) {
+                Option.Some(d) => { if d > worst { worst = d } }
+                Option.None => ()
+            }
+        }
+    }
+    worst
+}
+
+/// Signed clearance, in mm, between the material of two sections in one plane.
+///
+/// The value is the smallest gap between the two materials when they are apart. When they
+/// overlap it is negative: minus the largest distance a vertex or edge midpoint of one
+/// section lies inside the other's material, or a small value when outlines cross without any
+/// such point inside. Sections are polygons whose curved boundaries lie inside the true
+/// material, so a positive clearance is a lower bound on the true gap, and a small negative
+/// value may be a polygon artifact. Confirm overlaps on the real solids.
+pub fn layer_clearance(a: common.LayerSection, b: common.LayerSection) -> f64 {
+    let loops_a = sc_loops(a)
+    let loops_b = sc_loops(b)
+    let depth = std.f64.max(
+        sc_vertex_depth(loops_a, b), sc_vertex_depth(loops_b, a),
+    )
+    if depth > 0.0 {
+        return -depth
+    }
+    let sliver = sc_crossing_sliver(loops_a, loops_b)
+    if sliver > 0.0 {
+        return -sliver
+    }
+    let best = 1.0e30
+    for la in 0..loops_a.len() {
+        for lb in 0..loops_b.len() {
+            let d = sc_min_dist(loops_a[la], loops_b[lb])
+            if d < best {
+                best = d
+            }
+        }
+    }
+    best
+}

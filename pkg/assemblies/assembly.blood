@@ -18,13 +18,61 @@ pub struct Assembly {
     pub items: Vec<AssemblyItem>
     pub description: str
     pub documentation: str
+    pub motions: Map<str, motion.MotionClip>
 }
 
 /// Empty assembly.
 pub fn Assembly.new(
     move name: str, move description: str = "", move documentation: str = "",
 ) -> Assembly {
-    Assembly { name, items: [], description, documentation }
+    Assembly {
+        name, items: [], description, documentation,
+        motions: Map.new<str, motion.MotionClip>(),
+    }
+}
+
+/// Attach one kinematic `MotionClip`, replacing any existing clip with the same name.
+pub fn Assembly.with_motion(move a: Assembly, move clip: motion.MotionClip) -> Assembly {
+    let motions = a.motions.clone()
+    motions.insert(clip.name(), clip)
+    Assembly { motions, ..a }
+}
+
+/// Attach every `MotionClip` in `clips`, replacing matching names.
+pub fn Assembly.with_motions(move a: Assembly, move clips: Vec<motion.MotionClip>) -> Assembly {
+    let motions = a.motions.clone()
+    for clip in move clips {
+        motions.insert(clip.name(), clip)
+    }
+    Assembly { motions, ..a }
+}
+
+/// Shallow copy of the attached motion clips keyed by canonical name.
+pub fn Assembly.motions(a: Assembly) -> Map<str, motion.MotionClip> {
+    let out = Map.new<str, motion.MotionClip>()
+    let keys = a.motions.keys_view()
+    for i in 0..keys.len() {
+        let name = keys[i].clone()
+        match a.motions.get_cloned(name) {
+            Option.Some(clip) => out.insert(name, clip)
+            Option.None => ()
+        }
+    }
+    out
+}
+
+/// Serialize all attached motion clips to `blood-cad/motions@1` JSON.
+pub fn Assembly.motions_json(a: Assembly) -> str {
+    let clips: Vec<motion.MotionClip> = []
+    let keys = a.motions.keys_view()
+    for i in 0..keys.len() {
+        let name = keys[i].clone()
+        match a.motions.get_cloned(name) {
+            Option.Some(clip) => clips.push(clip)
+            Option.None => ()
+        }
+    }
+    motion.motions_to_json(a.name, clips)
 }
 
 /// Assembly name.

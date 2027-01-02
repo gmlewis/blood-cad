@@ -1,8 +1,15 @@
 /// `collision`: placed oriented bounding boxes and separating-axis interference
-/// classification.
+/// classification, plus polygonal layer-section clearance.
 Package {
     name: "collision"
     version: "0.1.0"
-    deps: [Dep { name: "geom" }, Dep { name: "step" }]
+    deps: [
+        Dep { name: "geom" }
+        Dep { name: "step" }
+        Dep { name: "common" }
+        Dep { name: "brep", allow_ffi: true }
+        Dep { name: "step_common", allow_ffi: true }
+        Dep { name: "kernel", allow_ffi: true }
+    ]
     caps: []
 }

@@ -171,3 +171,115 @@ test "assembly documentation lists instances and features" {
     assert doc.contains("bottom = plate (TEST)")
     assert doc.contains("top = plate (TEST)")
 }
+
+test "assembly collision reports classify clear, contact, and overlapping instances" {
+    provide { kernel.Solidcore } {
+        let comp = assem_box_component("cube", 4.0, 4.0, 4.0)
+        let clear = Assembly.new("clear")
+            .add_at(comp.clone(), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, "a")
+            .add_at(comp.clone(), 0.0, 0.0, 5.0, 0.0, 0.0, 0.0, "b")
+        assert clear.collisions().len() == 0
+        assert clear.contacts().len() == 0
+        assert clear.collision_reports().len() == 1
+        assert clear.is_connected() == false
+        let touch = Assembly.new("touch")
+            .add_at(comp.clone(), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, "a")
+            .add_at(comp.clone(), 0.0, 0.0, 4.0, 0.0, 0.0, 0.0, "b")
+        assert touch.collisions().len() == 0
+        assert touch.contacts().len() == 1
+        assert touch.is_connected()
+        let overlap = Assembly.new("overlap")
+            .add_at(comp.clone(), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, "a")
+            .add_at(comp.clone(), 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, "b")
+        assert overlap.collisions().len() == 1
+        assert overlap.contacts().len() == 0
+        let policy = collision.ContactPolicy.none().permit("a", "b")
+        let fits = overlap.interference_fits(collision.TolerancePolicy.default(), policy)
+        assert fits.len() == 1
+        let policy_reports = overlap.collisions(collision.TolerancePolicy.default(), policy)
+        assert policy_reports.len() == 0
+    }
+}
+
+test "assembly disconnected instances do not depend on insertion order" {
+    provide { kernel.Solidcore } {
+        let plate = assem_box_component("plate", 40.0, 30.0, 5.0)
+        let floating = assem_box_component("floating", 4.0, 4.0, 4.0)
+        let assembly = Assembly.new("floating-first")
+            .add_at(floating.clone(), 100.0, 0.0, 0.0, 0.0, 0.0, 0.0, "floating-screw")
+            .add(plate.clone(), geom.Transform.identity(), "plate-bottom")
+            .add_at(plate.clone(), 0.0, 0.0, 5.0, 0.0, 0.0, 0.0, "plate-top")
+        let names = assembly.disconnected_instances()
+        assert names.len() == 1
+        assert names[0] == "floating-screw"
+        assert !assembly.is_connected()
+    }
+}
+
+fn assem_cycle_joints(t: f64) -> Map<str, f64> {
+    let m = Map.new<str, f64>()
+    m.insert("q", t)
+    m
+}
+
+test "assembly motion attachment and JSON export" {
+    let clip = motion.MotionClip.from_joints("cycle", "Cycle", "", 1.0, 4, assem_cycle_joints)
+    let rev = motion.MotionClip.reversed(clip, "cycle_rev", "Cycle Rev")
+    let assembly = Assembly.new("test_asm").with_motion(clip).with_motions([rev])
+    let keys: Vec<str> = []
+    let list = assembly.motions().keys_view()
+    for i in 0..list.len() {
+        keys.push(list[i].clone())
+    }
+    assert keys.len() == 2
+    assert keys[0] == "cycle"
+    assert keys[1] == "cycle_rev"
+    let updated = motion.MotionClip.from_joints("cycle", "Cycle v2", "", 2.0, 4, assem_cycle_joints)
+    let overwritten = assembly.with_motion(updated)
+    assert overwritten.motions().lookup("cycle").is_some()
+    match overwritten.motions().lookup("cycle") {
+        Option.Some(clip) => assert clip.label == "Cycle v2"
+        Option.None => assert false
+    }
+    let json = overwritten.motions_json()
+    assert json.contains("\"schema\": \"blood-cad/motions@1\"")
+    assert json.contains("\"component\": \"test_asm\"")
+    assert json.contains("\"name\": \"cycle_rev\"")
+}
+
+test "assembly add_mate_pair snaps a child by connector names" {
+    provide { kernel.Solidcore } {
+        let bore = common.MateConnector.new("bore")
+            .with_kind(common.MateKind.CylindricalBore)
+            .with_gender(common.MateGender.Female)
+            .with_diameter(8.0)
+            .with_depth(10.0)
+        let shaft = common.MateConnector.new("shaft")
+            .with_kind(common.MateKind.CylindricalShaft)
+            .with_gender(common.MateGender.Male)
+            .with_diameter(8.0)
+            .with_depth(20.0)
+        let base = assem_box_component("base", 20.0, 20.0, 10.0).with_connector_unchecked(bore)
+        let child = assem_box_component("shaft", 8.0, 8.0, 20.0).with_connector_unchecked(shaft)
+        let assembly = Assembly.new("joint").add(base, geom.Transform.identity(), "base")
+        let pair = common.MatePair.new("bore", "shaft", 20.0, 0.0, false)
+        let result = match assembly.add_mate_pair("base", child, pair, "shaft") {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let (placed, alignment) = result
+        assert placed.count() == 2
+        assert std.f64.abs(alignment.placement.trans.z - 20.0) < 1.0e-9
+        assert alignment.insertion_anti_parallel
+        assert std.f64.abs(alignment.nominal_diameter_gap_mm()) < 1.0e-9
+        assert std.f64.abs(alignment.declared_clearance_mm()) < 1.0e-9
+        let missing = Assembly.new("x").add_mate_pair(
+            "nope", assem_box_component("c", 1.0, 1.0, 1.0),
+            common.MatePair.new("bore", "shaft", 0.0, 0.0, false), "c",
+        )
+        assert missing.is_err()
+    }
+}

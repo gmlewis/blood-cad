@@ -1,0 +1,216 @@
+namespace assemblies
+
+// Geometric validation of placed component instances using oriented bounding boxes.
+
+/// Materializes every component layer as a world-space oriented bounding box.
+pub fn Assembly.placed_shapes(
+    a: Assembly,
+) -> Vec<collision.PlacedShape> needs { kernel.Solidcore } {
+    let out: Vec<collision.PlacedShape> = []
+    for i in 0..a.items.len() {
+        let item = a.items[i].clone()
+        let shapes = collision.placed_shapes(item.instance_name, item.component, item.placement)
+        for j in 0..shapes.len() {
+            out.push(shapes[j].clone())
+        }
+    }
+    out
+}
+
+/// Classifies every pair of distinct component instances as clearance, contact, or collision
+/// using the narrow-phase separating-axis test on oriented bounding boxes.
+pub fn Assembly.collision_reports(
+    a: Assembly, tol: collision.TolerancePolicy = collision.TolerancePolicy.default(),
+    policy: collision.ContactPolicy = collision.ContactPolicy.none(),
+) -> Vec<collision.CollisionReport> needs { kernel.Solidcore } {
+    collision.pair_reports(a.placed_shapes(), tol, policy)
+}
+
+/// Unintended positive-volume overlaps only. Permitted pairs are `InterferenceFit` and are
+/// excluded here.
+pub fn Assembly.collisions(
+    a: Assembly, tol: collision.TolerancePolicy = collision.TolerancePolicy.default(),
+    policy: collision.ContactPolicy = collision.ContactPolicy.none(),
+) -> Vec<collision.CollisionReport> needs { kernel.Solidcore } {
+    let out: Vec<collision.CollisionReport> = []
+    let reports = a.collision_reports(tol, policy)
+    for i in 0..reports.len() {
+        if reports[i].is_collision() {
+            out.push(reports[i].clone())
+        }
+    }
+    out
+}
+
+/// Pairs that meet within tolerance.
+pub fn Assembly.contacts(
+    a: Assembly, tol: collision.TolerancePolicy = collision.TolerancePolicy.default(),
+) -> Vec<collision.CollisionReport> needs { kernel.Solidcore } {
+    let out: Vec<collision.CollisionReport> = []
+    let reports = a.collision_reports(tol, collision.ContactPolicy.none())
+    for i in 0..reports.len() {
+        if reports[i].is_contact() {
+            out.push(reports[i].clone())
+        }
+    }
+    out
+}
+
+/// Declared permitted overlaps only.
+pub fn Assembly.interference_fits(
+    a: Assembly, tol: collision.TolerancePolicy = collision.TolerancePolicy.default(),
+    policy: collision.ContactPolicy = collision.ContactPolicy.none(),
+) -> Vec<collision.CollisionReport> needs { kernel.Solidcore } {
+    let out: Vec<collision.CollisionReport> = []
+    let reports = a.collision_reports(tol, policy)
+    for i in 0..reports.len() {
+        if reports[i].is_interference_fit() {
+            out.push(reports[i].clone())
+        }
+    }
+    out
+}
+
+/// Instance names that are not reachable through contact or overlap from the largest
+/// connected group. If no instance touches any other, every instance is reported.
+pub fn Assembly.disconnected_instances(
+    a: Assembly, tol: collision.TolerancePolicy = collision.TolerancePolicy.default(),
+) -> Vec<str> needs { kernel.Solidcore } {
+    let names = a.component_names()
+    let n = names.len()
+    if n <= 1 {
+        return []
+    }
+    let reports = a.collision_reports(tol, collision.ContactPolicy.none())
+    let name_index: Map<str, u64> = Map.new()
+    for i in 0..n {
+        if name_index.lookup(names[i].clone()).is_none() {
+            name_index.insert(names[i].clone(), i)
+        }
+    }
+    let adjacency: Vec<Vec<u64>> = []
+    for _ in 0..n {
+        adjacency.push([])
+    }
+    for i in 0..reports.len() {
+        let report = reports[i].clone()
+        let connected = report.kind == collision.CollisionKind.Contact ||
+            report.kind == collision.CollisionKind.Collision ||
+            report.kind == collision.CollisionKind.InterferenceFit
+        if !connected {
+            continue
+        }
+        match (name_index.lookup(report.instance_a), name_index.lookup(report.instance_b)) {
+            (Option.Some(ia), Option.Some(ib)) => {
+                adjacency[ia].push(ib)
+                adjacency[ib].push(ia)
+            }
+            _ => ()
+        }
+    }
+    let visited: Vec<bool> = []
+    for _ in 0..n {
+        visited.push(false)
+    }
+    let components: Vec<Vec<u64>> = []
+    for start in 0..n {
+        if visited[start] {
+            continue
+        }
+        let component: Vec<u64> = [start]
+        visited[start] = true
+        let head = 0
+        while head < component.len() {
+            let current = component[head]
+            head += 1
+            for k in 0..adjacency[current].len() {
+                let neighbor = adjacency[current][k]
+                if !visited[neighbor] {
+                    visited[neighbor] = true
+                    component.push(neighbor)
+                }
+            }
+        }
+        components.push(component)
+    }
+    let main_index = 0u64
+    for i in 1..components.len() {
+        if components[i].len() > components[main_index].len() {
+            main_index = i
+        }
+    }
+    let main = components[main_index].clone()
+    if main.len() == 1 {
+        return names
+    }
+    let in_main: Vec<bool> = []
+    for _ in 0..n {
+        in_main.push(false)
+    }
+    for i in 0..main.len() {
+        in_main[main[i]] = true
+    }
+    let out: Vec<str> = []
+    for i in 0..n {
+        if !in_main[i] {
+            out.push(names[i].clone())
+        }
+    }
+    out
+}
+
+/// True when every instance is reachable through contacts or overlaps.
+pub fn Assembly.is_connected(
+    a: Assembly, tol: collision.TolerancePolicy = collision.TolerancePolicy.default(),
+) -> bool needs { kernel.Solidcore } {
+    a.disconnected_instances(tol).len() == 0
+}
+
+fn find_item(a: Assembly, instance_name: str) -> Option<AssemblyItem> {
+    for i in 0..a.items.len() {
+        if a.items[i].instance_name == instance_name {
+            return Option.Some(a.items[i].clone())
+        }
+    }
+    Option.None
+}
+
+/// Places `child` by resolving `pair` between a named connector on an already-placed parent
+/// instance and a named connector on the child. The parent connector is transformed into the
+/// assembly frame first. The returned `MateAlignment` reports the resolved child placement,
+/// the child-frame axis, and any interface-convention axis flip.
+pub fn Assembly.add_mate_pair(
+    move a: Assembly, move parent_instance: str, move child: step_common.Component,
+    move pair: common.MatePair, instance_name: str = "",
+) -> Result<(Assembly, common.MateAlignment), common.MatePairError> {
+    let parent_item = match find_item(a, parent_instance) {
+        Option.Some(item) => item
+        Option.None => {
+            return Result.Err {
+                error: common.MatePairError.MissingInstance(parent_instance)
+            }
+        }
+    }
+    let parent_connector = match parent_item.component.connector(pair.parent) {
+        Result.Ok { value } => value.transformed(parent_item.placement)
+        Result.Err { .. } => {
+            return Result.Err {
+                error: common.MatePairError.MissingConnector(pair.parent)
+            }
+        }
+    }
+    let child_connector = match child.connector(pair.child) {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            return Result.Err {
+                error: common.MatePairError.MissingConnector(pair.child.clone())
+            }
+        }
+    }
+    let alignment = match pair.resolve(parent_connector, child_connector) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let assembly = a.add(child, alignment.placement, instance_name)
+    Result.Ok { value: (assembly, alignment) }
+}
