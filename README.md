@@ -195,6 +195,8 @@ pkg/collision/           OBB/AABB placed-shape interference classification (SAT)
 pkg/motion/              MotionClip / MotionSample / MotionPartTransform / Quat / motions@1 JSON
 pkg/common/              shared MateConnector / MateKind / MateGender / MatePair and SpecError validation rules
 pkg/standards/           ISO/DIN metric thread sizes and fastener dimension tables
+pkg/fasteners/           ISO/DIN screws, nuts, washers, pins, rods, rivets, T-nuts, inserts, patterns
+pkg/profiles/            generic metric T-slot extrusion profiles and cut-to-length extrusions
 pkg/sensors/             sensor component packages (SparkFun BMI270 Qwiic breakout)
 pkg/pvc/                 ASTM D1785/D2466 PVC pipe, socket fittings, box frames and mates
 pkg/gobilda/             goBILDA 8 mm-pattern grid plates, square beams, U-channel, 1309 hub
@@ -204,7 +206,7 @@ pkg/step/                  lossless STEP Part-21 parser/repository, ImportedStep
 pkg/mechanisms/          Ackermann steering, four-bar/five-bar solvers, sweeps, workspaces, belt/lead helpers
 pkg/cad/                 Component, BodyPart, PartMeta, mates, JointSpec, compile, BOM, analysis
 pkg/components/          involute gears, cycloidal disks, 6 gearbox topologies, motors, stages
-pkg/assemblies/          placed component instances, patterns, AP242 assembly STEP, part schedules, plate_with_hole
+pkg/assemblies/          placed component instances, patterns, AP242 assembly STEP, part schedules, plate_with_hole, bolted_joint, extrusion_frame
 pkg/gears/               involute outlines, internal ring gears, spur/bevel/hyperboloid gears, pairs, planetary sets
 pkg/differential/        2-motor 2-DOF bevel gear differential with kinematics
 pkg/herringbone/         herringbone outlines and true-helix swept gear shapes

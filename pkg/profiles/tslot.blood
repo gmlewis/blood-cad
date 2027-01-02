@@ -1,0 +1,440 @@
+namespace profiles
+
+// Generic metric T-slot extrusion cross-sections.
+
+/// Generic metric T-slot extrusion cross-section. These are engineering envelopes, not a
+/// universal interchange standard. Dimensions are millimeters and the section is centered on
+/// the origin in the XY plane; `extrusion()` sweeps the section along +Z.
+pub struct TSlotProfile {
+    pub name: str
+    pub width_mm: f64
+    pub height_mm: f64
+    pub slot_width_mm: f64
+    pub slot_neck_depth_mm: f64
+    pub slot_depth_mm: f64
+    pub cavity_width_mm: f64
+    pub core_bore_diameter_mm: f64
+    pub wall_mm: f64
+    pub corner_radius_mm: f64
+}
+
+/// Validate a generic profile.
+pub fn TSlotProfile.custom(
+    move name: str, width_mm: f64, height_mm: f64, slot_width_mm: f64,
+    slot_neck_depth_mm: f64, slot_depth_mm: f64, cavity_width_mm: f64,
+    core_bore_diameter_mm: f64, wall_mm: f64, corner_radius_mm: f64 = 0.0,
+) -> Result<TSlotProfile, common.SpecError> {
+    let checks: Vec<(str, f64)> = [
+        ("profile width", width_mm),
+        ("profile height", height_mm),
+        ("slot width", slot_width_mm),
+        ("slot neck depth", slot_neck_depth_mm),
+        ("slot depth", slot_depth_mm),
+        ("cavity width", cavity_width_mm),
+        ("core bore diameter", core_bore_diameter_mm),
+        ("wall thickness", wall_mm),
+    ]
+    for i in 0..checks.len() {
+        let (label, value) = checks[i]
+        match common.require_positive(label, value) {
+            Result.Err { error } => return Result.Err { error }
+            Result.Ok { .. } => ()
+        }
+    }
+    if cavity_width_mm <= slot_width_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "cavity width (${geom.fmt_num(cavity_width_mm)}) must exceed slot width (${geom.fmt_num(slot_width_mm)})",
+            )
+        }
+    }
+    if slot_depth_mm <= slot_neck_depth_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "slot depth must exceed the neck depth",
+            )
+        }
+    }
+    let min_size = if width_mm < height_mm { width_mm } else { height_mm }
+    if slot_depth_mm >= min_size / 2.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "slot depth (${geom.fmt_num(slot_depth_mm)}) must be less than half the smaller section size",
+            )
+        }
+    }
+    let limit = min_size - 2.0 * slot_depth_mm - 2.0 * wall_mm
+    if core_bore_diameter_mm >= limit {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "core bore diameter (${geom.fmt_num(core_bore_diameter_mm)}) leaves no wall; must be below ${geom.fmt_num(limit)}",
+            )
+        }
+    }
+    if cavity_width_mm + 2.0 * wall_mm > width_mm ||
+        cavity_width_mm + 2.0 * wall_mm > height_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "cavity width and wall thickness do not fit the section",
+            )
+        }
+    }
+    let core_min = min_size / 2.0 - slot_depth_mm
+    if core_min <= wall_mm / 2.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "slot depth and wall thickness leave no corner web between adjacent slots",
+            )
+        }
+    }
+    match common.require_non_negative("profile corner radius", corner_radius_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    if corner_radius_mm > 0.25 * min_size {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "profile corner radius must not exceed a quarter of the smaller section size",
+            )
+        }
+    }
+    Result.Ok {
+        value: TSlotProfile {
+            name, width_mm, height_mm, slot_width_mm, slot_neck_depth_mm, slot_depth_mm,
+            cavity_width_mm, core_bore_diameter_mm, wall_mm, corner_radius_mm,
+        }
+    }
+}
+
+/// Generic 20 x 20 T-slot envelope.
+pub fn TSlotProfile.generic_2020() -> TSlotProfile {
+    TSlotProfile {
+        name: "generic-2020", width_mm: 20.0, height_mm: 20.0, slot_width_mm: 6.0,
+        slot_neck_depth_mm: 2.5, slot_depth_mm: 6.0, cavity_width_mm: 11.0,
+        core_bore_diameter_mm: 4.2, wall_mm: 1.8, corner_radius_mm: 0.0,
+    }
+}
+
+/// Generic 20 x 40 T-slot envelope.
+pub fn TSlotProfile.generic_2040() -> TSlotProfile {
+    TSlotProfile { name: "generic-2040", height_mm: 40.0, ..TSlotProfile.generic_2020() }
+}
+
+/// Generic 30 x 30 T-slot envelope.
+pub fn TSlotProfile.generic_3030() -> TSlotProfile {
+    TSlotProfile {
+        name: "generic-3030", width_mm: 30.0, height_mm: 30.0, slot_width_mm: 8.0,
+        slot_neck_depth_mm: 3.0, slot_depth_mm: 8.0, cavity_width_mm: 14.0,
+        core_bore_diameter_mm: 6.0, wall_mm: 2.0, corner_radius_mm: 0.0,
+    }
+}
+
+/// Generic 40 x 40 T-slot envelope.
+pub fn TSlotProfile.generic_4040() -> TSlotProfile {
+    TSlotProfile {
+        name: "generic-4040", width_mm: 40.0, height_mm: 40.0, slot_width_mm: 8.0,
+        slot_neck_depth_mm: 3.0, slot_depth_mm: 8.0, cavity_width_mm: 14.0,
+        core_bore_diameter_mm: 6.5, wall_mm: 2.5, corner_radius_mm: 0.0,
+    }
+}
+
+/// Generic 20 x 60 T-slot envelope.
+pub fn TSlotProfile.generic_2060() -> TSlotProfile {
+    TSlotProfile { name: "generic-2060", height_mm: 60.0, ..TSlotProfile.generic_2040() }
+}
+
+/// Generic 20 x 80 T-slot envelope.
+pub fn TSlotProfile.generic_2080() -> TSlotProfile {
+    TSlotProfile { name: "generic-2080", height_mm: 80.0, ..TSlotProfile.generic_2040() }
+}
+
+/// Generic 30 x 60 T-slot envelope.
+pub fn TSlotProfile.generic_3060() -> TSlotProfile {
+    TSlotProfile { name: "generic-3060", height_mm: 60.0, ..TSlotProfile.generic_3030() }
+}
+
+/// Generic 40 x 80 T-slot envelope.
+pub fn TSlotProfile.generic_4080() -> TSlotProfile {
+    TSlotProfile { name: "generic-4080", height_mm: 80.0, ..TSlotProfile.generic_4040() }
+}
+
+/// Copy with an outer corner radius. Rounded only on the four outer corners.
+pub fn TSlotProfile.with_corner_radius(
+    move p: TSlotProfile, radius_mm: f64,
+) -> Result<TSlotProfile, common.SpecError> {
+    let min_size = if p.width_mm < p.height_mm { p.width_mm } else { p.height_mm }
+    match common.require_non_negative("profile corner radius", radius_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    if radius_mm > 0.25 * min_size {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "profile corner radius must not exceed a quarter of the smaller section size",
+            )
+        }
+    }
+    Result.Ok { value: TSlotProfile { corner_radius_mm: radius_mm, ..p } }
+}
+
+/// Short label for part names.
+pub fn TSlotProfile.designation(p: TSlotProfile) -> str { p.name.clone() }
+
+fn slot_taper(profile: TSlotProfile) -> (bool, f64) {
+    let rect_half = profile.cavity_width_mm / 2.0
+    let core_x = profile.width_mm / 2.0 - profile.slot_depth_mm
+    let core_y = profile.height_mm / 2.0 - profile.slot_depth_mm
+    let web = profile.wall_mm / 2.0
+    if rect_half > core_x - web && rect_half > core_y - web {
+        let core = if core_x < core_y { core_x } else { core_y }
+        (true, core - web)
+    } else {
+        (false, rect_half)
+    }
+}
+
+fn side_with_slot(
+    ax: f64, ay: f64, bx: f64, by: f64, profile: TSlotProfile,
+) -> Vec<geom.Vec2> {
+    let dx = bx - ax
+    let dy = by - ay
+    let length = std.f64.sqrt(dx * dx + dy * dy)
+    let ux = dx / length
+    let uy = dy / length
+    let nx = -uy
+    let ny = ux
+    let w = profile.slot_width_mm
+    let cavity = profile.cavity_width_mm
+    let neck = profile.slot_neck_depth_mm
+    let depth = profile.slot_depth_mm
+    let (taper, back_half) = slot_taper(profile)
+    let rect_half = cavity / 2.0
+    let half = length / 2.0
+    let t0 = (length - w) / 2.0
+    let t1 = t0 + w
+    let slot_points: Vec<(f64, f64)> = []
+    slot_points.push((t0, 0.0))
+    slot_points.push((t0, neck))
+    if taper {
+        let shoulder = neck + 0.4 * (depth - neck)
+        slot_points.push((half - rect_half, neck))
+        slot_points.push((half - rect_half, shoulder))
+        slot_points.push((half - back_half, depth))
+        slot_points.push((half + back_half, depth))
+        slot_points.push((half + rect_half, shoulder))
+        slot_points.push((half + rect_half, neck))
+    } else {
+        slot_points.push((half - rect_half, neck))
+        slot_points.push((half - rect_half, depth))
+        slot_points.push((half + rect_half, depth))
+        slot_points.push((half + rect_half, neck))
+    }
+    slot_points.push((t1, neck))
+    slot_points.push((t1, 0.0))
+    let out: Vec<geom.Vec2> = [geom.Vec2.new(ax, ay)]
+    for i in 0..slot_points.len() {
+        let (t, d) = slot_points[i]
+        out.push(geom.Vec2.new(ax + ux * t + nx * d, ay + uy * t + ny * d))
+    }
+    out
+}
+
+/// Counter-clockwise outer boundary of the section with one T-slot centered on each face.
+pub fn TSlotProfile.outline(p: TSlotProfile) -> Vec<geom.Vec2> {
+    let hw = p.width_mm / 2.0
+    let hh = p.height_mm / 2.0
+    let points: Vec<geom.Vec2> = []
+    let s1 = side_with_slot(-hw, -hh, hw, -hh, p)
+    let s2 = side_with_slot(hw, -hh, hw, hh, p)
+    let s3 = side_with_slot(hw, hh, -hw, hh, p)
+    let s4 = side_with_slot(-hw, hh, -hw, -hh, p)
+    for i in 0..s1.len() { points.push(s1[i]) }
+    for i in 0..s2.len() { points.push(s2[i]) }
+    for i in 0..s3.len() { points.push(s3[i]) }
+    for i in 0..s4.len() { points.push(s4[i]) }
+    if p.corner_radius_mm <= 0.0 {
+        return points
+    }
+    let corner_distance = std.f64.sqrt(hw * hw + hh * hh)
+    let indices: Vec<i64> = []
+    for i in 0..points.len() {
+        let q = points[i]
+        let r = std.f64.sqrt(q.x * q.x + q.y * q.y)
+        if r >= corner_distance - 1.0e-6 {
+            indices.push(i.to_i64())
+        }
+    }
+    match sketch.Profile2D.fillet_vertices(
+        points, p.corner_radius_mm, 8, sketch.VertexSelection.Indices { indices },
+    ) {
+        Result.Ok { value } => value
+        Result.Err { .. } => points
+    }
+}
+
+/// Central core bore as a clockwise loop.
+pub fn TSlotProfile.holes(p: TSlotProfile, segments: u64 = 48) -> Vec<Vec<geom.Vec2>> {
+    [fastener_hole_profile(p.core_bore_diameter_mm, segments)]
+}
+
+fn fastener_hole_profile(diameter: f64, segments: u64) -> Vec<geom.Vec2> {
+    let n = if segments < 3 { 3 } else { segments }
+    let radius = diameter / 2.0
+    let out: Vec<geom.Vec2> = []
+    let i = n
+    while i > 0 {
+        out.push(geom.Vec2.polar(radius, 360.0 * (i - 1).to_f64() / n.to_f64()))
+        i -= 1
+    }
+    out
+}
+
+/// Provenance-aware metadata for a cut length.
+pub fn TSlotProfile.metadata(p: TSlotProfile, length_mm: f64) -> step_common.Metadata {
+    step_common.Metadata.new(
+        "Generic T-slot ${p.name} x ${geom.fmt_num(length_mm)}",
+        "Generic T-slot envelope (not a universal standard)",
+        "aluminum extrusion",
+        p.name.clone(),
+        Option.Some(length_mm),
+        Option.None,
+        "Generic engineering envelope generated by this library; verify slot and core geometry against the intended manufacturer's drawing.",
+    )
+}
+
+fn side_segments_with_slot(
+    ax: f64, ay: f64, bx: f64, by: f64, profile: TSlotProfile, inset_mm: f64,
+) -> Vec<geom.Vec2> {
+    let dx = bx - ax
+    let dy = by - ay
+    let length = std.f64.sqrt(dx * dx + dy * dy)
+    let ux = dx / length
+    let uy = dy / length
+    let raw = side_with_slot(ax, ay, bx, by, profile)
+    let pts: Vec<geom.Vec2> = []
+    if inset_mm > 1.0e-9 {
+        pts.push(geom.Vec2.new(ax + ux * inset_mm, ay + uy * inset_mm))
+        for i in 1..raw.len() {
+            pts.push(raw[i])
+        }
+        pts.push(geom.Vec2.new(bx - ux * inset_mm, by - uy * inset_mm))
+    } else {
+        for q in raw {
+            pts.push(q)
+        }
+    }
+    pts
+}
+
+fn profile_arc_seg(a: geom.Vec2, b: geom.Vec2, c: geom.Vec2) -> sketch.Seg2 {
+    let dx = a.x - c.x
+    let dy = a.y - c.y
+    let radius = std.f64.sqrt(dx * dx + dy * dy)
+    let a0 = std.f64.atan2(a.y - c.y, a.x - c.x)
+    let a1 = std.f64.atan2(b.y - c.y, b.x - c.x)
+    let delta = profile_signed_sweep(a1 - a0)
+    sketch.Seg2.Arc {
+        center: c
+        radius
+        start_deg: geom.rad_to_deg(a0)
+        sweep_deg: geom.rad_to_deg(delta)
+    }
+}
+
+fn profile_signed_sweep(a: f64) -> f64 {
+    let two_pi = 2.0 * std.f64.PI
+    let x = a
+    while x > std.f64.PI { x = x - two_pi }
+    while x <= -std.f64.PI { x = x + two_pi }
+    x
+}
+
+fn TSlotProfile.outline_segments(p: TSlotProfile) -> Vec<sketch.Seg2> {
+    let hw = p.width_mm / 2.0
+    let hh = p.height_mm / 2.0
+    let r = p.corner_radius_mm
+    let sides: Vec<((f64, f64), (f64, f64), (f64, f64))> = [
+        ((-hw, -hh), (hw, -hh), (hw - r, -hh + r)),
+        ((hw, -hh), (hw, hh), (hw - r, hh - r)),
+        ((hw, hh), (-hw, hh), (-hw + r, hh - r)),
+        ((-hw, hh), (-hw, -hh), (-hw + r, -hh + r)),
+    ]
+    let chains: Vec<Vec<geom.Vec2>> = []
+    for si in 0..4 {
+        let (a, b, _) = sides[si]
+        chains.push(side_segments_with_slot(a.0, a.1, b.0, b.1, p, r))
+    }
+    let segs: Vec<sketch.Seg2> = []
+    for si in 0..4 {
+        let ch = chains[si].clone()
+        for i in 0..(ch.len() - 1) {
+            segs.push(sketch.Seg2.Line { a: ch[i], b: ch[i + 1] })
+        }
+        let next_ch = chains[(si + 1) % 4].clone()
+        let last = ch[ch.len() - 1]
+        let first = next_ch[0]
+        if r > 1.0e-9 {
+            let (_, _, center) = sides[si]
+            segs.push(profile_arc_seg(last, first, geom.Vec2.new(center.0, center.1)))
+        } else {
+            segs.push(sketch.Seg2.Line { a: last, b: first })
+        }
+    }
+    segs
+}
+
+/// Build a cut-to-length generic T-slot extrusion. Section centered on XY, length along +Z
+/// from z = 0.
+pub fn extrusion(
+    profile: TSlotProfile, length_mm: f64,
+    detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+) -> Result<step_common.Component, common.SpecError> {
+    let _ = detail
+    match common.require_positive("extrusion length", length_mm) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { .. } => {
+            let body = brep.ExtrudedArcProfile.new(
+                profile.outline_segments(),
+                length_mm,
+                Option.Some((geom.Vec2.zero(), profile.core_bore_diameter_mm)),
+                Vec.new(),
+            ).as_shape()
+            let name = "extrusion-${profile.name}-${geom.fmt_num(length_mm)}"
+            let base_features = step_common.FeatureRecord.new(
+                ["body", "t-slot-cavities", "core-bore"],
+                [],
+                [
+                    step_common.Omission.new(
+                        "end-caps", "end caps and end machining are not modeled",
+                    ),
+                ],
+            )
+            let features = if profile.corner_radius_mm > 0.0 {
+                base_features.add_modeled("corner-radii")
+            } else {
+                base_features.add_omitted(
+                    step_common.Omission.new(
+                        "corner-radii",
+                        "outer section corners are sharp in this generic envelope",
+                    ),
+                )
+            }
+            Result.Ok {
+                value: with_extrusion_connectors(
+                    step_common.Component.new(
+                        name, profile.metadata(length_mm),
+                        "Generic T-slot extrusion with four centered slots, a central core bore, and optional rounded outer corners. No end machining.",
+                        Option.Some(features),
+                    ).add_layer(body, "body", geom.Rgb.cyan()),
+                    profile.width_mm, profile.height_mm, length_mm,
+                    profile.slot_width_mm, profile.core_bore_diameter_mm,
+                )
+            }
+        }
+    }
+}
+
+/// `(width, height)` in millimeters.
+pub fn TSlotProfile.size(p: TSlotProfile) -> (f64, f64) {
+    (p.width_mm, p.height_mm)
+}

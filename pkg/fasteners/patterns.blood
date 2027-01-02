@@ -1,0 +1,302 @@
+namespace fasteners
+
+// Declarative fastener pattern builders built on sketch.PointPattern2D.
+
+/// Standard 3D-printed heat-set insert pilot hole diameter (mm) for a metric thread size.
+pub fn heat_set_insert_pilot_diam_mm(size: standards.MetricSize) -> f64 {
+    match size {
+        standards.MetricSize.M2 => 3.2
+        standards.MetricSize.M2_5 => 3.8
+        standards.MetricSize.M3 => 4.4
+        standards.MetricSize.M4 => 5.6
+        standards.MetricSize.M5 => 6.4
+        standards.MetricSize.M6 => 8.0
+        standards.MetricSize.M8 => 10.0
+        _ => size.nominal_diameter_mm() * 1.45
+    }
+}
+
+/// Standard ISO 273 medium clearance hole diameter (mm) for a metric bolt size.
+pub fn metric_clearance_hole_diam_mm(size: standards.MetricSize) -> f64 {
+    match size {
+        standards.MetricSize.M2 => 2.4
+        standards.MetricSize.M2_5 => 2.9
+        standards.MetricSize.M3 => 3.4
+        standards.MetricSize.M4 => 4.5
+        standards.MetricSize.M5 => 5.5
+        standards.MetricSize.M6 => 6.6
+        standards.MetricSize.M8 => 9.0
+        standards.MetricSize.M10 => 11.0
+        standards.MetricSize.M12 => 13.5
+        _ => size.nominal_diameter_mm() + 0.4
+    }
+}
+
+/// Standard coarse-metric tap-drill diameter (`major - pitch`) in mm.
+pub fn metric_tap_drill_diam_mm(size: standards.MetricSize) -> f64 {
+    size.nominal_diameter_mm() - size.coarse_pitch_mm()
+}
+
+fn fastener_pattern_drill_holes(
+    pattern: sketch.PointPattern2D, target: brep.SceneNode, hole_diam_mm: f64,
+    z0_mm: f64, depth_mm: f64, name: str,
+) -> brep.SceneNode {
+    let out_name = if name == "" { target.name.clone() } else { name }
+    if pattern.points.len() == 0 {
+        return target.clone()
+    }
+    let cutter_shape = brep.RevolvedProfile.cylinder(hole_diam_mm, depth_mm).as_shape()
+    let cutters: Vec<brep.SceneNode> = []
+    for i in 0..pattern.points.len() {
+        let pt = pattern.points[i]
+        cutters.push(
+            cutter_shape.clone().with_name("hole_${i}").translate(pt.x, pt.y, z0_mm),
+        )
+    }
+    brep.difference(target.clone(), cutters, out_name).with_color(target.color)
+}
+
+/// Reusable pattern of blind heat-set insert pockets sharing one metric thread size and
+/// `sketch.PointPattern2D`.
+pub struct HeatSetInsertPattern {
+    pub size: standards.MetricSize
+    pub pattern: sketch.PointPattern2D
+    pub pilot_diam_mm: f64
+    pub depth_mm: f64
+}
+
+/// Creates a `HeatSetInsertPattern` on any `PointPattern2D`.
+pub fn HeatSetInsertPattern.on_pattern(
+    size: standards.MetricSize, move pattern: sketch.PointPattern2D, depth_mm: f64 = 6.0,
+    pilot_diam_mm: Option<f64> = Option.None,
+) -> HeatSetInsertPattern {
+    let pilot = match pilot_diam_mm {
+        Option.Some(d) => d
+        Option.None => heat_set_insert_pilot_diam_mm(size)
+    }
+    HeatSetInsertPattern { size, pattern, pilot_diam_mm: pilot, depth_mm }
+}
+
+/// Round insert count for a ring.
+fn fastener_count_u64(count: i64) -> u64 {
+    if count < 0 { 0 } else { count.to_u64() }
+}
+
+/// Circular ring of `count` heat-set insert pockets on a bolt circle.
+pub fn HeatSetInsertPattern.ring(
+    size: standards.MetricSize, count: i64, bolt_circle_diam_mm: f64,
+    depth_mm: f64 = 6.0, phase_deg: f64 = 0.0, center_x: f64 = 0.0, center_y: f64 = 0.0,
+    pilot_diam_mm: Option<f64> = Option.None,
+) -> HeatSetInsertPattern {
+    HeatSetInsertPattern.on_pattern(
+        size,
+        sketch.PointPattern2D.ring(
+            fastener_count_u64(count), bolt_circle_diam_mm, phase_deg, center_x, center_y,
+        ),
+        depth_mm, pilot_diam_mm,
+    )
+}
+
+/// Four-corner rectangular pattern (`width_mm` x `height_mm`) of heat-set insert pockets.
+pub fn HeatSetInsertPattern.rect(
+    size: standards.MetricSize, width_mm: f64, height_mm: f64, depth_mm: f64 = 6.0,
+    center_x: f64 = 0.0, center_y: f64 = 0.0, pilot_diam_mm: Option<f64> = Option.None,
+) -> HeatSetInsertPattern {
+    HeatSetInsertPattern.on_pattern(
+        size, sketch.PointPattern2D.rect(width_mm, height_mm, center_x, center_y),
+        depth_mm, pilot_diam_mm,
+    )
+}
+
+/// Cuts blind heat-set insert pockets into `target` starting at face `z_mm`. By default
+/// pockets extend into +Z; pass `into_negative_z = true` to cut downward.
+pub fn HeatSetInsertPattern.cut_pockets_from(
+    p:HeatSetInsertPattern, target: brep.SceneNode, z_mm: f64 = 0.0,
+    into_negative_z: bool = false, embed_mm: f64 = 0.5, name: str = "",
+) -> brep.SceneNode {
+    let z0 = if into_negative_z { z_mm - p.depth_mm } else { z_mm - embed_mm }
+    let total_h = p.depth_mm + embed_mm
+    fastener_pattern_drill_holes(
+        p.pattern, target, p.pilot_diam_mm, z0, total_h, name,
+    )
+}
+
+/// One `Female` `CylindricalBore` connector per pocket center on `z_mm`.
+pub fn HeatSetInsertPattern.mate_connectors(
+    p:HeatSetInsertPattern, prefix: str = "insert", z_mm: f64 = 0.0,
+    axis: geom.Vec3 = geom.Vec3 { x: 0.0, y: 0.0, z: 1.0 },
+) -> Vec<common.MateConnector> {
+    let out: Vec<common.MateConnector> = []
+    for i in 0..p.pattern.points.len() {
+        let pt = p.pattern.points[i]
+        out.push(
+            common.MateConnector.new("${prefix}_${i}")
+                .with_placement(geom.Transform.from_translation(pt.x, pt.y, z_mm))
+                .with_axis(axis)
+                .with_kind(common.MateKind.CylindricalBore)
+                .with_gender(common.MateGender.Female)
+                .with_diameter(p.pilot_diam_mm)
+                .with_depth(p.depth_mm)
+                .with_description("${p.size.designation()} heat-set insert pocket"),
+        )
+    }
+    out
+}
+
+/// Reusable pattern of ISO 4762 socket-head cap screw locations.
+pub struct BoltCirclePattern {
+    pub size: standards.MetricSize
+    pub pattern: sketch.PointPattern2D
+    pub length_mm: f64
+}
+
+/// Creates a `BoltCirclePattern` on any `PointPattern2D`.
+pub fn BoltCirclePattern.on_pattern(
+    size: standards.MetricSize, move pattern: sketch.PointPattern2D, length_mm: f64 = 12.0,
+) -> BoltCirclePattern {
+    BoltCirclePattern { size, pattern, length_mm }
+}
+
+/// Circular ring of `count` metric bolt locations on a bolt circle.
+pub fn BoltCirclePattern.ring(
+    size: standards.MetricSize, count: i64, bolt_circle_diam_mm: f64,
+    length_mm: f64 = 12.0, phase_deg: f64 = 0.0, center_x: f64 = 0.0, center_y: f64 = 0.0,
+) -> BoltCirclePattern {
+    BoltCirclePattern.on_pattern(
+        size,
+        sketch.PointPattern2D.ring(
+            fastener_count_u64(count), bolt_circle_diam_mm, phase_deg, center_x, center_y,
+        ),
+        length_mm,
+    )
+}
+
+/// Four-corner rectangular bolt pattern (`width_mm` x `height_mm`).
+pub fn BoltCirclePattern.rect(
+    size: standards.MetricSize, width_mm: f64, height_mm: f64, length_mm: f64 = 12.0,
+    center_x: f64 = 0.0, center_y: f64 = 0.0,
+) -> BoltCirclePattern {
+    BoltCirclePattern.on_pattern(
+        size, sketch.PointPattern2D.rect(width_mm, height_mm, center_x, center_y), length_mm,
+    )
+}
+
+/// Cuts ISO 273 medium clearance holes (and optional head counterbores at the top face)
+/// through `target`.
+pub fn BoltCirclePattern.cut_clearance_holes(
+    p:BoltCirclePattern, target: brep.SceneNode, z0_mm: f64 = 0.0,
+    depth_mm: f64 = 10.0, counterbore_depth_mm: f64 = 0.0, embed_mm: f64 = 0.5,
+    name: str = "",
+) -> brep.SceneNode {
+    let out_name = if name == "" { target.name.clone() } else { name }
+    let clearance_d = metric_clearance_hole_diam_mm(p.size)
+    let drilled = fastener_pattern_drill_holes(
+        p.pattern, target, clearance_d, z0_mm - embed_mm, depth_mm + 2.0 * embed_mm,
+        out_name,
+    )
+    if counterbore_depth_mm <= 0.0 {
+        return drilled
+    }
+    let head_d = match standards.iso4762_size(p.size) {
+        Result.Ok { value: s } => s.head_diameter_mm + 0.6
+        Result.Err { .. } => clearance_d * 1.8
+    }
+    fastener_pattern_drill_holes(
+        p.pattern, drilled, head_d, z0_mm + depth_mm - counterbore_depth_mm,
+        counterbore_depth_mm + embed_mm, out_name,
+    )
+}
+
+/// Cuts metric tap-drill holes (`major - pitch`) into `target`.
+pub fn BoltCirclePattern.cut_tap_holes(
+    p:BoltCirclePattern, target: brep.SceneNode, z0_mm: f64 = 0.0,
+    depth_mm: f64 = 10.0, embed_mm: f64 = 0.5, name: str = "",
+) -> brep.SceneNode {
+    let tap_d = metric_tap_drill_diam_mm(p.size)
+    fastener_pattern_drill_holes(
+        p.pattern, target, tap_d, z0_mm - embed_mm, depth_mm + embed_mm, name,
+    )
+}
+
+/// One `Female` `CylindricalBore` connector per bolt hole center on `z_mm`.
+pub fn BoltCirclePattern.mate_connectors(
+    p:BoltCirclePattern, prefix: str = "bolt", z_mm: f64 = 0.0,
+    axis: geom.Vec3 = geom.Vec3 { x: 0.0, y: 0.0, z: 1.0 }, depth_mm: f64 = 0.0,
+) -> Vec<common.MateConnector> {
+    let diam = metric_clearance_hole_diam_mm(p.size)
+    let out: Vec<common.MateConnector> = []
+    for i in 0..p.pattern.points.len() {
+        let pt = p.pattern.points[i]
+        let base = common.MateConnector.new("${prefix}_${i}")
+            .with_placement(geom.Transform.from_translation(pt.x, pt.y, z_mm))
+            .with_axis(axis)
+            .with_kind(common.MateKind.CylindricalBore)
+            .with_gender(common.MateGender.Female)
+            .with_diameter(diam)
+            .with_description("${p.size.designation()} bolt clearance hole")
+        out.push(if depth_mm > 0.0 { base.with_depth(depth_mm) } else { base })
+    }
+    out
+}
+
+/// Reusable pattern of hardened dowel pin locations.
+pub struct DowelPinPattern {
+    pub pin_diam_mm: f64
+    pub pattern: sketch.PointPattern2D
+    pub length_mm: f64
+}
+
+/// Creates a `DowelPinPattern` on any `PointPattern2D`.
+pub fn DowelPinPattern.on_pattern(
+    pin_diam_mm: f64, move pattern: sketch.PointPattern2D, length_mm: f64 = 20.0,
+) -> DowelPinPattern {
+    DowelPinPattern { pin_diam_mm, pattern, length_mm }
+}
+
+/// Circular ring of `count` dowel pins on a bolt circle.
+pub fn DowelPinPattern.ring(
+    pin_diam_mm: f64, count: i64, bolt_circle_diam_mm: f64, length_mm: f64 = 20.0,
+    phase_deg: f64 = 0.0, center_x: f64 = 0.0, center_y: f64 = 0.0,
+) -> DowelPinPattern {
+    DowelPinPattern.on_pattern(
+        pin_diam_mm,
+        sketch.PointPattern2D.ring(
+            fastener_count_u64(count), bolt_circle_diam_mm, phase_deg, center_x, center_y,
+        ),
+        length_mm,
+    )
+}
+
+/// Drills dowel pin holes (`pin_diam_mm + clearance_mm`) into `target`.
+pub fn DowelPinPattern.cut_pin_holes(
+    p:DowelPinPattern, target: brep.SceneNode, z0_mm: f64 = 0.0,
+    depth_mm: f64 = 10.0, clearance_mm: f64 = 0.10, embed_mm: f64 = 0.5,
+    name: str = "",
+) -> brep.SceneNode {
+    fastener_pattern_drill_holes(
+        p.pattern, target, p.pin_diam_mm + clearance_mm, z0_mm - embed_mm,
+        depth_mm + 2.0 * embed_mm, name,
+    )
+}
+
+/// One `Female` `CylindricalBore` connector per dowel pin hole center on `z_mm`.
+pub fn DowelPinPattern.mate_connectors(
+    p:DowelPinPattern, prefix: str = "dowel", z_mm: f64 = 0.0,
+    axis: geom.Vec3 = geom.Vec3 { x: 0.0, y: 0.0, z: 1.0 }, clearance_mm: f64 = 0.10,
+    depth_mm: f64 = 0.0,
+) -> Vec<common.MateConnector> {
+    let diam = p.pin_diam_mm + clearance_mm
+    let out: Vec<common.MateConnector> = []
+    for i in 0..p.pattern.points.len() {
+        let pt = p.pattern.points[i]
+        let base = common.MateConnector.new("${prefix}_${i}")
+            .with_placement(geom.Transform.from_translation(pt.x, pt.y, z_mm))
+            .with_axis(axis)
+            .with_kind(common.MateKind.CylindricalBore)
+            .with_gender(common.MateGender.Female)
+            .with_diameter(diam)
+            .with_description("${geom.fmt_num(p.pin_diam_mm)} mm dowel pin hole")
+        out.push(if depth_mm > 0.0 { base.with_depth(depth_mm) } else { base })
+    }
+    out
+}

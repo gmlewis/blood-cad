@@ -1,0 +1,282 @@
+namespace fasteners
+
+// Mate-connector helpers for screws, nuts, washers, pins, and rods.
+
+fn thread_token_diameter_mm(token: str) -> f64 {
+    if token == "M2" { 2.0 }
+    else if token == "M2.5" { 2.5 }
+    else if token == "M3" { 3.0 }
+    else if token == "M4" { 4.0 }
+    else if token == "M5" { 5.0 }
+    else if token == "M6" { 6.0 }
+    else if token == "M8" { 8.0 }
+    else if token == "M10" { 10.0 }
+    else { 0.0 }
+}
+
+fn fastener_translation(x: f64, y: f64, z: f64) -> geom.Transform {
+    geom.Transform.from_translation(x, y, z)
+}
+
+/// Attach thread and end-face frames to a heat-set insert whose axis is +Z and whose insertion
+/// end is z = 0.
+fn with_insert_connectors(
+    move component: step_common.Component, thread_token: str, length_mm: f64, body_diameter_mm: f64,
+) -> step_common.Component {
+    component
+        .with_connector_unchecked(
+            common.MateConnector.new("thread")
+                .with_placement(fastener_translation(0.0, 0.0, 0.0))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.Threaded)
+                .with_gender(common.MateGender.Female)
+                .with_diameter(thread_token_diameter_mm(thread_token))
+                .with_depth(length_mm)
+                .with_description("internal thread envelope, entered from the bottom face"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("insertion-end")
+                .with_placement(fastener_translation(0.0, 0.0, 0.0))
+                .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(body_diameter_mm)
+                .with_description("end that is pressed into the printed boss"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("top-face")
+                .with_placement(fastener_translation(0.0, 0.0, length_mm))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(body_diameter_mm)
+                .with_description("flush top face"),
+        )
+}
+
+/// Attach thread, slot-engagement, and bearing-face frames to an extrusion T-nut.
+fn with_tnut_connectors(
+    move component: step_common.Component, thread_token: str, thickness_mm: f64,
+    across_flats_mm: f64, slot_width_mm: f64,
+) -> step_common.Component {
+    component
+        .with_connector_unchecked(
+            common.MateConnector.new("thread")
+                .with_placement(fastener_translation(0.0, 0.0, 0.0))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.Threaded)
+                .with_gender(common.MateGender.Female)
+                .with_diameter(thread_token_diameter_mm(thread_token))
+                .with_depth(thickness_mm)
+                .with_description("thread envelope"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("slot-engagement")
+                .with_placement(fastener_translation(0.0, 0.0, 0.0))
+                .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                .with_kind(common.MateKind.ProfileSlot)
+                .with_diameter(slot_width_mm)
+                .with_depth(thickness_mm)
+                .with_description("slot series the nut body is intended to engage"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("bearing-face")
+                .with_placement(fastener_translation(0.0, 0.0, thickness_mm))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(across_flats_mm)
+                .with_description("face that clamps the profile slot"),
+        )
+}
+
+/// Attach the documented fasteners-side mate frames to a headed screw or bolt.
+fn with_screw_connectors(
+    move component: step_common.Component, diameter_mm: f64, shank_length_mm: f64,
+    thread_length_mm: f64, head_diameter_mm: f64, bearing_face_z_mm: f64,
+    head_top_z_mm: f64, tip_z_mm: f64,
+) -> step_common.Component {
+    component
+        .with_connector_unchecked(
+            common.MateConnector.new("shaft")
+                .with_placement(fastener_translation(0.0, 0.0, tip_z_mm))
+                .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                .with_kind(common.MateKind.CylindricalShaft)
+                .with_gender(common.MateGender.Male)
+                .with_diameter(diameter_mm)
+                .with_depth(shank_length_mm)
+                .with_description("free end of the shank; axis points out of the screw"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("thread-start")
+                .with_placement(fastener_translation(0.0, 0.0, tip_z_mm))
+                .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                .with_kind(common.MateKind.Threaded)
+                .with_gender(common.MateGender.Male)
+                .with_diameter(diameter_mm)
+                .with_depth(thread_length_mm)
+                .with_description("start of the external thread, measured from the tip"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("head-bearing-face")
+                .with_placement(fastener_translation(0.0, 0.0, bearing_face_z_mm))
+                .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(head_diameter_mm)
+                .with_description("under-head clamp face; outward normal points toward the shank"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("head-top")
+                .with_placement(fastener_translation(0.0, 0.0, head_top_z_mm))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(head_diameter_mm)
+                .with_description("outer top face of the head"),
+        )
+}
+
+/// Attach the documented nut-side mate frames.
+fn with_nut_connectors(
+    move component: step_common.Component, thread_diameter_mm: f64, height_mm: f64, width_mm: f64,
+) -> step_common.Component {
+    component
+        .with_connector_unchecked(
+            common.MateConnector.new("bore")
+                .with_placement(fastener_translation(0.0, 0.0, 0.0))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.CylindricalBore)
+                .with_gender(common.MateGender.Female)
+                .with_diameter(thread_diameter_mm)
+                .with_depth(height_mm)
+                .with_description("through bore, entered from the z = 0 bearing face"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("bearing-face-bottom")
+                .with_placement(fastener_translation(0.0, 0.0, 0.0))
+                .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(width_mm)
+                .with_description("bearing face at z = 0; outward normal is -Z"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("bearing-face-top")
+                .with_placement(fastener_translation(0.0, 0.0, height_mm))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(width_mm)
+                .with_description("bearing face at z = height; outward normal is +Z"),
+        )
+}
+
+/// Attach the documented washer mate frames.
+fn with_washer_connectors(
+    move component: step_common.Component, inner_diameter_mm: f64, outer_diameter_mm: f64,
+    thickness_mm: f64,
+) -> step_common.Component {
+    component
+        .with_connector_unchecked(
+            common.MateConnector.new("bore")
+                .with_placement(fastener_translation(0.0, 0.0, 0.0))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.CylindricalBore)
+                .with_gender(common.MateGender.Female)
+                .with_diameter(inner_diameter_mm)
+                .with_depth(thickness_mm)
+                .with_description("central clearance bore"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("face-bottom")
+                .with_placement(fastener_translation(0.0, 0.0, 0.0))
+                .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(outer_diameter_mm)
+                .with_description("bearing face at z = 0"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("face-top")
+                .with_placement(fastener_translation(0.0, 0.0, thickness_mm))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(outer_diameter_mm)
+                .with_description("bearing face at z = thickness"),
+        )
+}
+
+/// Attach end-shaft frames to a centered or base-origin pin.
+fn with_pin_connectors(
+    move component: step_common.Component, diameter_mm: f64, length_mm: f64, centered: bool = true,
+) -> step_common.Component {
+    let z0 = if centered { -length_mm / 2.0 } else { 0.0 }
+    let z1 = if centered { length_mm / 2.0 } else { length_mm }
+    component
+        .with_connector_unchecked(
+            common.MateConnector.new("shaft-a")
+                .with_placement(fastener_translation(0.0, 0.0, z0))
+                .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                .with_kind(common.MateKind.CylindricalShaft)
+                .with_gender(common.MateGender.Male)
+                .with_diameter(diameter_mm)
+                .with_depth(length_mm)
+                .with_description("negative-Z end of the pin"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("shaft-b")
+                .with_placement(fastener_translation(0.0, 0.0, z1))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.CylindricalShaft)
+                .with_gender(common.MateGender.Male)
+                .with_diameter(diameter_mm)
+                .with_depth(length_mm)
+                .with_description("positive-Z end of the pin"),
+        )
+}
+
+/// Attach the point and top-face frames to a set screw.
+fn with_set_screw_connectors(
+    move component: step_common.Component, diameter_mm: f64, length_mm: f64, point_z_mm: f64,
+    top_z_mm: f64,
+) -> step_common.Component {
+    component
+        .with_connector_unchecked(
+            common.MateConnector.new("point")
+                .with_placement(fastener_translation(0.0, 0.0, point_z_mm))
+                .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                .with_kind(common.MateKind.Threaded)
+                .with_gender(common.MateGender.Male)
+                .with_diameter(diameter_mm)
+                .with_depth(length_mm)
+                .with_description("point end; outward normal is -Z"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("top-face")
+                .with_placement(fastener_translation(0.0, 0.0, top_z_mm))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(diameter_mm)
+                .with_description("socket end face; outward normal is +Z"),
+        )
+}
+
+/// Attach a threaded end frame at each end of a rod running from z = 0 to z = length_mm.
+fn with_rod_connectors(
+    move component: step_common.Component, diameter_mm: f64, length_mm: f64,
+) -> step_common.Component {
+    component
+        .with_connector_unchecked(
+            common.MateConnector.new("thread-end-a")
+                .with_placement(fastener_translation(0.0, 0.0, 0.0))
+                .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                .with_kind(common.MateKind.Threaded)
+                .with_gender(common.MateGender.Male)
+                .with_diameter(diameter_mm)
+                .with_depth(length_mm)
+                .with_description("threaded end at z = 0"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("thread-end-b")
+                .with_placement(fastener_translation(0.0, 0.0, length_mm))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.Threaded)
+                .with_gender(common.MateGender.Male)
+                .with_diameter(diameter_mm)
+                .with_depth(length_mm)
+                .with_description("threaded end at z = length"),
+        )
+}

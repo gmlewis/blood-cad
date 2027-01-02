@@ -1268,12 +1268,12 @@ pub fn SquareNut.as_shape(n: SquareNut) -> Shape {
     let rb = n.bore_diameter_mm / 2.0
     let tan_alpha = std.f64.tan(geom.deg_to_rad(n.face_angle_deg))
     let zc = (r_corner - rin) / tan_alpha
-    let r_big = rin + 0.5 * (m + zc) * tan_alpha
-    let z_at = 0.5 * (m + zc)
+    let r_big = rin + m * tan_alpha
+    let z_at = m - zc
     let keep_pts: Vec<geom.Vec2> = [
         geom.Vec2 { x: 0.0, y: 0.0 },
         geom.Vec2 { x: r_big, y: 0.0 },
-        geom.Vec2 { x: r_big, y: z_at },
+        geom.Vec2 { x: r_corner, y: z_at },
         geom.Vec2 { x: rin, y: m },
         geom.Vec2 { x: 0.0, y: m },
     ]

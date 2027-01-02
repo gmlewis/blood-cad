@@ -1,0 +1,236 @@
+namespace fasteners
+
+// Maker Store sliding and hex T-nut wrappers and design families.
+
+/// Maker Store 20-series sliding T-nut with Maker Store provenance metadata. Geometry is
+/// the generic hex-body `extrusion_tnut`.
+pub fn makerstore_hex_tnut(
+    thread: str, slot_width_mm: f64 = 5.0, color: geom.Rgb = geom.Rgb.gray(),
+) -> Result<step_common.Component, common.SpecError> {
+    let spec = match extrusion_tnut_spec(thread, slot_width_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { value } => value
+    }
+    let part = match extrusion_tnut(spec, cad.DetailLevel.Detailed, color) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { value } => value
+    }
+    let slot_text = geom.fmt_num(slot_width_mm)
+    let source = "https://makerstore.cc/product/sliding-t-nut/ | SKU HARD-TNUT-SLIDING | $0.65 | steel | ${spec.thread} hex-body sliding T-nut, slot ${slot_text} mm | product variants M3/M4/M5"
+    Result.Ok {
+        value: part
+            .with_name("makerstore-tnut-${spec.thread}")
+            .with_metadata(
+                step_common.Metadata.new(
+                    "Maker Store sliding T-nut ${spec.thread}, slot ${slot_text} mm (HARD-TNUT-SLIDING)",
+                    "Maker Store sliding T-nut (HARD-TNUT-SLIDING)",
+                    "Maker Store sliding T-nut",
+                    spec.thread.clone(),
+                    Option.Some(spec.thickness_mm),
+                    Option.Some("steel (label only; not a structural claim)"),
+                    source,
+                ),
+            )
+    }
+}
+
+/// Maker Store 40-series sliding T-nut envelope block: 20 x 19.1 x 9.1 mm with a central
+/// thread-envelope hole. Axis +Z with the bearing face at z = 0.
+pub fn makerstore_sliding_tnut(
+    thread: str, slot_width_mm: f64 = 7.7,
+    detail: cad.DetailLevel = cad.DetailLevel.Detailed,
+    color: geom.Rgb = geom.Rgb.gray(),
+) -> Result<step_common.Component, common.SpecError> {
+    let _ = detail
+    let token = thread.trim().clone()
+    let upper = if token == "m4" || token == "M4" {
+        "M4"
+    } else if token == "m5" || token == "M5" {
+        "M5"
+    } else if token == "m6" || token == "M6" {
+        "M6"
+    } else if token == "m8" || token == "M8" {
+        "M8"
+    } else {
+        return Result.Err {
+            error: common.SpecError.InvalidSize(
+                "unsupported 40-series sliding T-nut thread: ${token}; supported: M4, M5, M6, M8",
+            )
+        }
+    }
+    let hole: f64 = if upper == "M4" {
+        4.0
+    } else if upper == "M5" {
+        5.0
+    } else if upper == "M6" {
+        6.0
+    } else {
+        8.0
+    }
+    let length_mm = 20.0
+    let width_mm = 19.1
+    let thickness_mm = 9.1
+    match common.require_positive("40-series T-nut slot width", slot_width_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    if slot_width_mm >= width_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "40-series T-nut body width must exceed the slot width so it engages the cavity",
+            )
+        }
+    }
+    let outer: Vec<geom.Vec2> = [
+        geom.Vec2.new(-length_mm / 2.0, -width_mm / 2.0),
+        geom.Vec2.new(length_mm / 2.0, -width_mm / 2.0),
+        geom.Vec2.new(length_mm / 2.0, width_mm / 2.0),
+        geom.Vec2.new(-length_mm / 2.0, width_mm / 2.0),
+    ]
+    let bore: Option<(geom.Vec2, f64)> = Option.Some((geom.Vec2.zero(), hole))
+    let body = brep.ExtrudedProfile.new(outer, thickness_mm, Vec.new(), bore).as_shape()
+    let features = step_common.FeatureRecord.new(
+        ["body", "rectangular-prism", "through-hole"],
+        [
+            step_common.Approximation.new(
+                "body-profile",
+                step_common.ApproximationKind.EngineeringDefault,
+                0.0,
+                "published A/B/E block envelope; the exact cavity neck and lip relief are not modeled",
+            ),
+        ],
+        [
+            step_common.Omission.new(
+                "thread-helix", "the bore is the thread envelope, not a modeled helix",
+            ),
+            step_common.Omission.new("spring-ball", "retention hardware is not modeled"),
+            step_common.Omission.new(
+                "style-specific-retention",
+                "the sliding retention feature is not modeled",
+            ),
+        ],
+    )
+    let slot_text = geom.fmt_num(slot_width_mm)
+    let name = "TNUT-40S-${upper}-slot${slot_text}"
+    Result.Ok {
+        value: with_tnut_connectors(
+            step_common.Component.new(
+                name,
+                step_common.Metadata.new(
+                    "Maker Store 40-series sliding T-nut ${upper}, slot ${slot_text} mm (HARD-40S-TNUT-STEEL-SLID-18)",
+                    "Maker Store 40-series sliding T-nut (HARD-40S-TNUT-STEEL-SLID-18)",
+                    "Maker Store 40-series sliding T-nut",
+                    upper.clone(),
+                    Option.Some(thickness_mm),
+                    Option.Some("steel (label only; not a structural claim)"),
+                    "https://makerstore.cc/product/hard-40s-tnut-steel-slid-18-1pc/ | SKU HARD-40S-TNUT-STEEL-SLID-18 | $0.60-$0.65 | drawing A 20, B 19.1, D 7.7, E 9.1 mm; threads M4/M5/M6/M8",
+                ),
+                "Maker Store 40-series sliding T-nut envelope: a 20 x 19.1 x 9.1 mm block with a central thread-envelope hole. The exact cavity neck, spring-ball retention, and thread helix are not modeled.",
+                Option.Some(features),
+            ).add_layer(body, "body", color),
+            upper, thickness_mm, width_mm, slot_width_mm,
+        )
+    }
+}
+
+fn tnut_thread_token(diameter_mm: f64) -> Result<str, common.SpecError> {
+    if std.f64.abs(diameter_mm - 3.0) < 1.0e-6 {
+        Result.Ok { value: "M3" }
+    } else if std.f64.abs(diameter_mm - 4.0) < 1.0e-6 {
+        Result.Ok { value: "M4" }
+    } else if std.f64.abs(diameter_mm - 5.0) < 1.0e-6 {
+        Result.Ok { value: "M5" }
+    } else if std.f64.abs(diameter_mm - 6.0) < 1.0e-6 {
+        Result.Ok { value: "M6" }
+    } else if std.f64.abs(diameter_mm - 8.0) < 1.0e-6 {
+        Result.Ok { value: "M8" }
+    } else {
+        Result.Err {
+            error: common.SpecError.InvalidSize(
+                "unsupported T-nut thread diameter: ${geom.fmt_num(diameter_mm)} mm; supported: M3, M4, M5, M6, M8",
+            )
+        }
+    }
+}
+
+fn makerstore_hex_tnut_build(
+    move parameters: step_common.ParamSet,
+) -> Result<step_common.Component, common.SpecError> {
+    let diameter = match parameters.get("thread") {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let token = match tnut_thread_token(diameter) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    makerstore_hex_tnut(token)
+}
+
+/// Design family exposing the 20-series hex sliding T-nut over M3/M4/M5.
+pub fn makerstore_hex_tnut_family() -> Result<step_common.DesignFamily, common.SpecError> {
+    let specs: Vec<step_common.ParamSpec> = [
+        step_common.ParamSpec.new(
+            "thread", 5.0, 3.0, 5.0, "mm", "nominal thread diameter (3=M3, 4=M4, 5=M5)",
+        ),
+    ]
+    let family = match step_common.DesignFamily.new(
+        "makerstore-hex-tnut", specs, makerstore_hex_tnut_build,
+        "Maker Store 20-series hex sliding T-nut (HARD-TNUT-SLIDING).",
+    ) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let family = match family.with_variant("m3", [("thread", 3.0)]) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let family = match family.with_variant("m4", [("thread", 4.0)]) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    family.with_variant("m5", [("thread", 5.0)])
+}
+
+fn makerstore_slider_tnut_build(
+    move parameters: step_common.ParamSet,
+) -> Result<step_common.Component, common.SpecError> {
+    let diameter = match parameters.get("thread") {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let token = match tnut_thread_token(diameter) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    makerstore_sliding_tnut(token)
+}
+
+/// Design family exposing the 40-series sliding block T-nut over M4/M5/M6/M8.
+pub fn makerstore_slider_tnut_family() -> Result<step_common.DesignFamily, common.SpecError> {
+    let specs: Vec<step_common.ParamSpec> = [
+        step_common.ParamSpec.new(
+            "thread", 6.0, 4.0, 8.0, "mm", "nominal thread diameter (4=M4, 5=M5, 6=M6, 8=M8)",
+        ),
+    ]
+    let family = match step_common.DesignFamily.new(
+        "makerstore-slider-tnut", specs, makerstore_slider_tnut_build,
+        "Maker Store 40-series sliding block T-nut (HARD-40S-TNUT-STEEL-SLID-18).",
+    ) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let family = match family.with_variant("m4", [("thread", 4.0)]) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let family = match family.with_variant("m5", [("thread", 5.0)]) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let family = match family.with_variant("m6", [("thread", 6.0)]) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    family.with_variant("m8", [("thread", 8.0)])
+}

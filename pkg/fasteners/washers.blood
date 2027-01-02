@@ -1,0 +1,236 @@
+namespace fasteners
+
+// Plain, spring, tab, and large washers.
+
+fn plain_washer(
+    move name: str, metadata: step_common.Metadata, inner_diameter_mm: f64,
+    outer_diameter_mm: f64, thickness_mm: f64, standard_label: str,
+    detail: cad.DetailLevel, color: Option<geom.Rgb> = Option.None,
+) -> step_common.Component {
+    let metal = match color {
+        Option.Some(c) => c
+        Option.None => geom.Rgb.green()
+    }
+    let body = brep.RevolvedProfile.tube(
+        outer_diameter_mm, inner_diameter_mm, thickness_mm,
+    ).as_shape()
+    let features = step_common.FeatureRecord.new(
+        ["body", "outer-cylinder", "through-bore"],
+        [],
+        [
+            step_common.Omission.new(
+                "edge-chamfer",
+                "${standard_label} does not specify an edge chamfer or deburr; the sharp edge is the standard-correct representation",
+            ),
+        ],
+    )
+    with_washer_connectors(
+        step_common.Component.new(
+            name,
+            metadata.clone(),
+            "Plain washer, normal series; a single extrusion with a circular bore. ${standard_label} specifies no edge chamfer, so the sharp edge is modeled at every detail level and no chamfer is claimed.${edge_chamfer_note(detail, standard_label)}",
+            Option.Some(features),
+        ).add_layer(body, "body", metal),
+        inner_diameter_mm, outer_diameter_mm, thickness_mm,
+    )
+}
+
+/// ISO 7089 plain washer, normal series. Bearing faces at z = 0 and z = h.
+pub fn flat_washer(
+    spec: standards.ISO7089Spec, detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    color: Option<geom.Rgb> = Option.None,
+) -> step_common.Component {
+    let dims = spec.size_dims
+    plain_washer(
+        "ISO7089-${dims.size.designation()}",
+        spec.metadata(),
+        dims.inner_diameter_mm,
+        dims.outer_diameter_mm,
+        dims.thickness_mm,
+        "ISO 7089",
+        detail,
+        color,
+    )
+}
+
+/// ISO 7090 / 7091 / 7092 / 7093 plain washer.
+pub fn iso709x_washer(
+    series: standards.IsoWasherSeries, size: standards.MetricSize,
+    detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    match standards.iso709x_size(series, size) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { value: dims } =>
+            Result.Ok {
+                value: plain_washer(
+                    "${standards.iso709x_prefix(series)}-${size.designation()}",
+                    standards.iso709x_metadata(dims),
+                    dims.inner_diameter_mm,
+                    dims.outer_diameter_mm,
+                    dims.thickness_mm,
+                    standards.iso709x_standard(series),
+                    detail,
+                    color,
+                )
+            }
+    }
+}
+
+pub fn iso7090_washer(
+    size: standards.MetricSize, detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+) -> Result<step_common.Component, common.SpecError> {
+    iso709x_washer(standards.IsoWasherSeries.Iso7090, size, detail, Option.None)
+}
+
+pub fn iso7091_washer(
+    size: standards.MetricSize, detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+) -> Result<step_common.Component, common.SpecError> {
+    iso709x_washer(standards.IsoWasherSeries.Iso7091ClassC, size, detail, Option.None)
+}
+
+pub fn iso7092_washer(
+    size: standards.MetricSize, detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+) -> Result<step_common.Component, common.SpecError> {
+    iso709x_washer(standards.IsoWasherSeries.Iso7092, size, detail, Option.None)
+}
+
+pub fn iso7093_washer(
+    size: standards.MetricSize, detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+) -> Result<step_common.Component, common.SpecError> {
+    iso709x_washer(standards.IsoWasherSeries.Iso7093, size, detail, Option.None)
+}
+
+/// DIN 125 A plain washer, normal series.
+pub fn din125_washer(
+    size: standards.MetricSize, detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    match standards.din125_spec(size) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { value: spec } => {
+            let dims = spec.size_dims
+            Result.Ok {
+                value: plain_washer(
+                    "DIN125-${dims.size.designation()}",
+                    spec.metadata(),
+                    dims.inner_diameter_mm,
+                    dims.outer_diameter_mm,
+                    dims.thickness_mm,
+                    "DIN 125 A",
+                    detail,
+                    color,
+                )
+            }
+        }
+    }
+}
+
+/// DIN 440 V large washer with a square hole.
+pub fn din440_washer(
+    size: standards.MetricSize, detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    color: geom.Rgb = geom.Rgb.green(),
+) -> Result<step_common.Component, common.SpecError> {
+    match standards.din440_spec(size) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { value: spec } => {
+            let dims = spec.size_dims
+            let body = brep.SquareHoleWasher.new(
+                dims.outer_diameter_mm, dims.square_side_mm, dims.thickness_mm,
+            ).as_shape()
+            let chamfer_note = edge_chamfer_note(detail, "DIN 440 V")
+            Result.Ok {
+                value: step_common.Component.new(
+                    "DIN440V-${dims.size.designation()}",
+                    spec.metadata(),
+                    "DIN 440 V large washer, square hole: one analytic outer cylinder, four planar square-hole walls, and two planar end faces.${chamfer_note}",
+                    Option.Some(
+                        step_common.FeatureRecord.new(
+                            ["body", "outer-cylinder", "square-bore", "end-faces"],
+                            [],
+                            [
+                                step_common.Omission.new(
+                                    "edge-chamfer",
+                                    "DIN 440 V does not specify an edge chamfer or deburr; the sharp edge is standard-correct",
+                                ),
+                            ],
+                        ),
+                    ),
+                )
+                    .add_layer(body, "body", color)
+                    .with_connector_unchecked(
+                        common.MateConnector.new("square-bore")
+                            .with_placement(geom.Transform.from_translation(0.0, 0.0, 0.0))
+                            .with_axis(geom.Vec3.unit_z())
+                            .with_kind(common.MateKind.ProfileSlot)
+                            .with_diameter(dims.square_side_mm)
+                            .with_depth(dims.thickness_mm)
+                            .with_description("square clearance hole, centered on the origin"),
+                    )
+                    .with_connector_unchecked(
+                        common.MateConnector.new("face-bottom")
+                            .with_placement(geom.Transform.from_translation(0.0, 0.0, 0.0))
+                            .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                            .with_kind(common.MateKind.PlaneFace)
+                            .with_diameter(dims.outer_diameter_mm)
+                            .with_description("bearing face at z = 0"),
+                    )
+                    .with_connector_unchecked(
+                        common.MateConnector.new("face-top")
+                            .with_placement(
+                                geom.Transform.from_translation(0.0, 0.0, dims.thickness_mm),
+                            )
+                            .with_axis(geom.Vec3.unit_z())
+                            .with_kind(common.MateKind.PlaneFace)
+                            .with_diameter(dims.outer_diameter_mm)
+                            .with_description("bearing face at z = thickness"),
+                    )
+            }
+        }
+    }
+}
+
+/// DIN 7349 thick flat washer, heavy pattern.
+pub fn din7349_washer(
+    size: standards.MetricSize, detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    match standards.din7349_spec(size) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { value: spec } => {
+            let dims = spec.size_dims
+            Result.Ok {
+                value: plain_washer(
+                    "DIN7349-${dims.size.designation()}",
+                    spec.metadata(),
+                    dims.inner_diameter_mm,
+                    dims.outer_diameter_mm,
+                    dims.thickness_mm,
+                    "DIN 7349",
+                    detail,
+                    color,
+                )
+            }
+        }
+    }
+}
+
+fn edge_chamfer_note(detail: cad.DetailLevel, standard_label: str) -> str {
+    match detail {
+        cad.DetailLevel.Simplified => " No edge treatment is specified by the standard."
+        cad.DetailLevel.Detailed =>
+            " No edge chamfer/deburr is specified by ${standard_label}; the sharp edge is standard-correct."
+        cad.DetailLevel.FullyModeled =>
+            " No edge chamfer/deburr is specified by ${standard_label}; the sharp edge is standard-correct."
+    }
+}
+
+/// Validate an ISO 7089 request and build the component.
+pub fn iso7089_washer(
+    size: standards.MetricSize, detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+) -> Result<step_common.Component, common.SpecError> {
+    match standards.iso7089_spec(size) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { value: spec } => Result.Ok { value: flat_washer(spec, detail, Option.None) }
+    }
+}

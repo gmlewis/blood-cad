@@ -1,0 +1,200 @@
+namespace assemblies
+
+/// How a member participates in a frame joint.
+@derive(Copy, Show, Eq)
+pub enum FrameMemberRole {
+    Post
+    RailX
+    RailY
+}
+
+/// Stable display token.
+pub fn FrameMemberRole.to_string(r: FrameMemberRole) -> str {
+    match r {
+        FrameMemberRole.Post => "post"
+        FrameMemberRole.RailX => "rail-x"
+        FrameMemberRole.RailY => "rail-y"
+    }
+}
+
+/// One cut-to-length extrusion in a rectangular frame. `start` and `end` are the
+/// extrusion-axis endpoints in the assembly frame; the profile section is centered on the
+/// axis and the component's local +Z runs from `start` to `end`.
+pub struct FrameMember {
+    pub id: str
+    pub role: FrameMemberRole
+    pub profile: profiles.TSlotProfile
+    pub cut_length_mm: f64
+    pub start: geom.Vec3
+    pub end: geom.Vec3
+    pub placement: geom.Transform
+}
+
+fn frame_max(a: f64, b: f64) -> f64 {
+    if a > b { a } else { b }
+}
+
+fn frame_min_rail_span(
+    axis: str, value: f64, profile_dimension: f64,
+) -> Result<(), common.SpecError> {
+    let minimum = 2.0 * profile_dimension
+    if value <= minimum {
+        Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "${axis} (${geom.fmt_num(value)} mm) must exceed twice the profile section dimension (${geom.fmt_num(minimum)} mm) so the rails have a positive cut length",
+            )
+        }
+    } else {
+        Result.Ok { value: () }
+    }
+}
+
+/// Member schedule for a rectangular frame. `width_mm`, `depth_mm`, and `height_mm` are
+/// overall outside dimensions including the profile section. Four vertical posts occupy the
+/// corners and run the full height; X rails run between the post inner faces with cut length
+/// `width - 2 * profile_width`; Y rails have cut length `depth - 2 * profile_height`. The
+/// overall bounds are centered in X and Y and rest on z = 0. Joints are square butt contacts.
+pub fn extrusion_frame_members(
+    width_mm: f64, depth_mm: f64, height_mm: f64, profile: profiles.TSlotProfile,
+) -> Result<Vec<FrameMember>, common.SpecError> {
+    let (pw, ph) = profile.size()
+    match common.require_positive("frame width", width_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    match common.require_positive("frame depth", depth_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    match common.require_positive("frame height", height_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    match frame_min_rail_span("frame width", width_mm, pw) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    match frame_min_rail_span("frame depth", depth_mm, ph) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    match frame_min_rail_span("frame height", height_mm, frame_max(pw, ph)) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    let rail_x_len = width_mm - 2.0 * pw
+    let rail_y_len = depth_mm - 2.0 * ph
+    let post_x = width_mm / 2.0 - pw / 2.0
+    let post_y = depth_mm / 2.0 - ph / 2.0
+    let z_bottom_x = pw / 2.0
+    let z_top_x = height_mm - pw / 2.0
+    let z_bottom_y = ph / 2.0
+    let z_top_y = height_mm - ph / 2.0
+    let members: Vec<FrameMember> = []
+    let posts: Vec<(f64, f64, str)> = [
+        (-1.0, -1.0, "post-ws"),
+        (1.0, -1.0, "post-es"),
+        (1.0, 1.0, "post-en"),
+        (-1.0, 1.0, "post-wn"),
+    ]
+    for i in 0..posts.len() {
+        let (sx, sy, id) = posts[i]
+        let x = sx * post_x
+        let y = sy * post_y
+        members.push(FrameMember {
+            id: id.clone()
+            role: FrameMemberRole.Post
+            profile: profile.clone()
+            cut_length_mm: height_mm
+            start: geom.Vec3.new(x, y, 0.0)
+            end: geom.Vec3.new(x, y, height_mm)
+            placement: geom.Transform.from_translation(x, y, 0.0)
+        })
+    }
+    let rails_x: Vec<(f64, f64, str)> = [
+        (-1.0, z_bottom_x, "rail-x-bottom-s"),
+        (1.0, z_bottom_x, "rail-x-bottom-n"),
+        (-1.0, z_top_x, "rail-x-top-s"),
+        (1.0, z_top_x, "rail-x-top-n"),
+    ]
+    for i in 0..rails_x.len() {
+        let (sy, z, id) = rails_x[i]
+        let y = sy * post_y
+        members.push(FrameMember {
+            id: id.clone()
+            role: FrameMemberRole.RailX
+            profile: profile.clone()
+            cut_length_mm: rail_x_len
+            start: geom.Vec3.new(-rail_x_len / 2.0, y, z)
+            end: geom.Vec3.new(rail_x_len / 2.0, y, z)
+            placement: geom.Transform.from_euler_deg(0.0, 90.0, 0.0)
+                .with_translation(-rail_x_len / 2.0, y, z)
+        })
+    }
+    let rails_y: Vec<(f64, f64, str)> = [
+        (-1.0, z_bottom_y, "rail-y-bottom-w"),
+        (1.0, z_bottom_y, "rail-y-bottom-e"),
+        (-1.0, z_top_y, "rail-y-top-w"),
+        (1.0, z_top_y, "rail-y-top-e"),
+    ]
+    for i in 0..rails_y.len() {
+        let (sx, z, id) = rails_y[i]
+        let x = sx * post_x
+        members.push(FrameMember {
+            id: id.clone()
+            role: FrameMemberRole.RailY
+            profile: profile.clone()
+            cut_length_mm: rail_y_len
+            start: geom.Vec3.new(x, -rail_y_len / 2.0, z)
+            end: geom.Vec3.new(x, rail_y_len / 2.0, z)
+            placement: geom.Transform.from_euler_deg(-90.0, 0.0, 0.0)
+                .with_translation(x, -rail_y_len / 2.0, z)
+        })
+    }
+    Result.Ok { value: members }
+}
+
+/// Rectangular frame from 4 vertical posts and 8 horizontal rails of a generic T-slot
+/// profile. Each rail is cut to the clear span between the post inner faces. Joints are square
+/// butt contacts; corner brackets, end taps, and fasteners are not modeled. Dimensions are
+/// overall outside dimensions.
+pub fn extrusion_frame(
+    width_mm: f64, depth_mm: f64, height_mm: f64, profile: profiles.TSlotProfile,
+    detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+) -> Result<Assembly, common.SpecError> {
+    let members = match extrusion_frame_members(width_mm, depth_mm, height_mm, profile) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { value } => value
+    }
+    let posts = match profiles.extrusion(profile, height_mm, detail) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { value } => value
+    }
+    let rail_x_len = width_mm - 2.0 * profile.width_mm
+    let rail_y_len = depth_mm - 2.0 * profile.height_mm
+    let rails_x = match profiles.extrusion(profile, rail_x_len, detail) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { value } => value
+    }
+    let rails_y = match profiles.extrusion(profile, rail_y_len, detail) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { value } => value
+    }
+    let name = "extrusion-frame-${profile.name}-${geom.fmt_num(width_mm)}x${geom.fmt_num(depth_mm)}x${geom.fmt_num(height_mm)}"
+    let start = Assembly.new(
+        name,
+        "Rectangular generic T-slot frame: four full-height corner posts and eight rails cut to the clear span between post inner faces. Square butt joints; no brackets or machined joints. Overall outside dimensions.",
+        "",
+    )
+    let assembly = start
+    for i in 0..members.len() {
+        let part = members[i].clone()
+        let component = match part.role {
+            FrameMemberRole.Post => posts.clone()
+            FrameMemberRole.RailX => rails_x.clone()
+            FrameMemberRole.RailY => rails_y.clone()
+        }
+        assembly = assembly.add(component, part.placement, part.id)
+    }
+    Result.Ok { value: assembly }
+}

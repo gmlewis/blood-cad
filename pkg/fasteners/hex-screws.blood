@@ -1,0 +1,199 @@
+namespace fasteners
+
+// ISO 4014 hexagon head bolts and ISO 4017 hexagon head screws.
+
+const HEX_HEAD_WASHER_FACE_INSET_MM: f64 = 1.12
+const HEX_HEAD_WASHER_FACE_HEIGHT_MM: f64 = 0.15
+
+fn hex_head_shape(
+    dims: standards.HexHeadSize, length_mm: f64, thread_length_mm: f64,
+    detail: cad.DetailLevel, threads: cad.ThreadRepresentation, name: str,
+    metadata: step_common.Metadata, description: str, unified: bool = false,
+) -> step_common.Component {
+    let policy = cad.DetailPolicy.for_level(detail)
+    let thread = dims.thread
+    let d = thread.nominal_diameter_mm
+    let k = dims.head_height_reference_mm
+    let s = dims.width_across_flats_mm
+    let head_color = geom.Rgb.blue()
+    let shank_color = geom.Rgb.orange()
+    let thread_color = geom.Rgb.cyan()
+    let features = hex_head_feature_record(policy, threads, thread)
+    let base = step_common.Component.new(
+        name.clone(), metadata.clone(), description.clone(), Option.Some(features.clone()),
+    )
+    if unified && !(threads == cad.ThreadRepresentation.Helical) {
+        let detailed = policy.include_small_features
+        let face_angle = if detailed { 65.0 } else { 75.0 }
+        let washer_d = if detailed { s - HEX_HEAD_WASHER_FACE_INSET_MM } else { 0.0 }
+        let washer_h = if detailed { HEX_HEAD_WASHER_FACE_HEIGHT_MM } else { 0.0 }
+        let shank_d = if detailed { d } else { thread.internal_minor_diameter_mm() }
+        let tip = if detailed { d / 6.0 } else { 0.0 }
+        let head_h = if detailed { dims.head_height_mm } else { k }
+        let head = brep.HexHeadWasherFace.new(
+            s, head_h, face_angle, shank_d, length_mm, washer_d, washer_h, tip,
+        ).as_shape()
+        let angle_text = if detailed { "65" } else { "75" }
+        let unified_base = step_common.Component.new(
+            name.clone(), metadata.clone(),
+            "Single closed solid: a shank with a 45-degree tip break, an under-head washer face, and a hexagon head with a ${angle_text}-degree conical washer face. The head, washer face and shank are one shell, not a layer stack.${thread_note(threads)}",
+            Option.Some(features),
+        )
+        return unified_base.add_layer(head, "screw", head_color)
+    }
+    let tip_chamfer = if policy.include_small_features {
+        let raw = shank_tip_chamfer_mm(d)
+        if raw < length_mm / 4.0 { raw } else { length_mm / 4.0 }
+    } else {
+        0.0
+    }
+    let component = if threads == cad.ThreadRepresentation.Helical {
+        let plain_length = length_mm - thread_length_mm
+        let d3 = thread.external_minor_diameter_mm()
+        let with_core = base.add_layer(
+            tip_chamfered_cylinder(d3, thread_length_mm, tip_chamfer),
+            "thread-core", shank_color,
+        )
+        let with_ridge = match external_thread_ridge(
+            thread, thread_length_mm, policy.segments_per_turn, 0.10,
+        ) {
+            Option.Some(shape) => with_core.add_layer(shape, "helical-thread", thread_color)
+            Option.None => with_core
+        }
+        if plain_length > 0.0 {
+            with_ridge.add_layer(
+                brep.RevolvedProfile.cylinder(d, plain_length).as_shape(),
+                "plain-shank", shank_color,
+                geom.Transform.from_translation(0.0, 0.0, thread_length_mm),
+            )
+        } else {
+            with_ridge
+        }
+    } else {
+        base.add_layer(
+            tip_chamfered_cylinder(
+                thread.internal_minor_diameter_mm(), length_mm, tip_chamfer,
+            ),
+            "shank", shank_color,
+        )
+    }
+    let head = brep.HexHeadWasherFace.new(s, k).as_shape()
+    let with_head = component.add_layer(
+        head, "hex-head", head_color,
+        geom.Transform.from_translation(0.0, 0.0, length_mm),
+    )
+    with_head.translate(0.0, 0.0, -length_mm)
+}
+
+fn hex_head_feature_record(
+    policy: cad.DetailPolicy, threads: cad.ThreadRepresentation,
+    thread: standards.ThreadSpec,
+) -> step_common.FeatureRecord {
+    let base = step_common.FeatureRecord.new(
+        ["hex-head", "hex-body"],
+        [],
+        [
+            step_common.Omission.new(
+                "under-head-radius",
+                "no verified standard value; a typed omission rather than a guessed fillet",
+            ),
+        ],
+    )
+    let with_head = base.add_modeled("hex-head-chamfer")
+    let with_chamfers = if policy.include_small_features {
+        with_head.add_modeled("shank-tip-chamfer")
+    } else {
+        with_head.add_omitted(
+            step_common.Omission.new(
+                "shank-tip-chamfer", "omitted at Simplified detail level",
+            ),
+        )
+    }
+    fastener_thread_features(
+        with_chamfers, threads, policy, thread.pitch_diameter_mm() / 2.0,
+    )
+}
+
+/// Fully threaded ISO 4017 hexagon head screw. Axis +Z, origin at the head underside.
+pub fn iso4017_screw(
+    spec: standards.ISO4017Spec, detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    threads: Option<cad.ThreadRepresentation> = Option.None, unified: bool = false,
+) -> step_common.Component {
+    let policy = cad.DetailPolicy.for_level(detail)
+    let thread_rep = match threads {
+        Option.Some(t) => t
+        Option.None => policy.threads
+    }
+    let dims = spec.size_dims
+    let name = "ISO4017-${dims.size.designation()}-${format_length(spec.length_mm)}"
+    with_screw_connectors(
+        hex_head_shape(
+            dims, spec.length_mm, spec.length_mm, detail, thread_rep, name,
+            spec.metadata(),
+            "Hexagon head screw; layered body and head. Without modeled threads the shank uses the ISO 68-1 basic minor diameter D1. The head carries a 75-degree conical washer face with a circular top at every detail level; the shank tip break is added at Detailed and above.${thread_note(thread_rep)}",
+            unified,
+        ),
+        dims.thread.nominal_diameter_mm,
+        spec.length_mm,
+        spec.length_mm,
+        dims.width_across_flats_mm,
+        0.0,
+        dims.head_height_mm,
+        -spec.length_mm,
+    )
+}
+
+/// Validate an ISO 4017 request and build the component.
+pub fn iso4017(
+    size: standards.MetricSize, length_mm: f64,
+    detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    threads: Option<cad.ThreadRepresentation> = Option.None, unified: bool = false,
+) -> Result<step_common.Component, common.SpecError> {
+    match standards.iso4017_spec(size, length_mm) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { value: spec } =>
+            Result.Ok { value: iso4017_screw(spec, detail, threads, unified) }
+    }
+}
+
+/// Partially threaded ISO 4014 hexagon head bolt. Axis +Z, origin at the head underside.
+pub fn iso4014_bolt(
+    spec: standards.ISO4014Spec, detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    threads: Option<cad.ThreadRepresentation> = Option.None, unified: bool = false,
+) -> step_common.Component {
+    let policy = cad.DetailPolicy.for_level(detail)
+    let thread_rep = match threads {
+        Option.Some(t) => t
+        Option.None => policy.threads
+    }
+    let dims = spec.size_dims
+    let name = "ISO4014-${dims.size.designation()}-${format_length(spec.length_mm)}"
+    with_screw_connectors(
+        hex_head_shape(
+            dims, spec.length_mm, spec.thread_length_mm, detail, thread_rep, name,
+            spec.metadata(),
+            "Hexagon head bolt; layered body and head. Without modeled threads the shank uses the ISO 68-1 basic minor diameter D1. The head carries a 75-degree conical washer face with a circular top at every detail level; the shank tip break is added at Detailed and above.${thread_note(thread_rep)}",
+            unified,
+        ),
+        dims.thread.nominal_diameter_mm,
+        spec.length_mm,
+        spec.thread_length_mm,
+        dims.width_across_flats_mm,
+        0.0,
+        dims.head_height_mm,
+        -spec.length_mm,
+    )
+}
+
+/// Validate an ISO 4014 request and build the component.
+pub fn iso4014(
+    size: standards.MetricSize, length_mm: f64,
+    detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    threads: Option<cad.ThreadRepresentation> = Option.None, unified: bool = false,
+) -> Result<step_common.Component, common.SpecError> {
+    match standards.iso4014_spec(size, length_mm) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { value: spec } =>
+            Result.Ok { value: iso4014_bolt(spec, detail, threads, unified) }
+    }
+}

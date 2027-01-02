@@ -1,0 +1,45 @@
+namespace fasteners
+
+// Feature-record helpers shared by fastener builders.
+
+/// Append thread-related feature entries for a component. A helical representation adds a
+/// modeled thread and a swept-spline approximation entry; other representations record a typed
+/// omission instead of pretending a plain cylinder is threaded.
+pub fn fastener_thread_features(
+    move record: step_common.FeatureRecord, thread_rep: cad.ThreadRepresentation,
+    policy: cad.DetailPolicy, pitch_radius_mm: f64,
+) -> step_common.FeatureRecord {
+    match thread_rep {
+        cad.ThreadRepresentation.Helical => record
+            .add_modeled("helical-thread")
+            .add_approximated(
+                step_common.Approximation.new(
+                    "helical-ridge",
+                    step_common.ApproximationKind.SweptSpline,
+                    step_common.chord_deviation(pitch_radius_mm, policy.segments_per_turn.to_i64()),
+                    "segments_per_turn=${policy.segments_per_turn}",
+                ),
+            )
+            .add_omitted(
+                step_common.Omission.new(
+                    "thread-runout",
+                    "the swept ridge ends at the shank ends; thread runout and lead-in are not modeled",
+                ),
+            )
+        _ => record.add_omitted(
+            step_common.Omission.new("thread", "no thread geometry at this detail level"),
+        )
+    }
+}
+
+/// Approximation entry for a circular boundary sampled into `segments` chords.
+pub fn polyline_circle_approximation(
+    feature: str, radius_mm: f64, segments: i64,
+) -> step_common.Approximation {
+    step_common.Approximation.new(
+        feature.clone(),
+        step_common.ApproximationKind.PolylineArc,
+        step_common.chord_deviation(radius_mm, segments),
+        "circle_segments=${segments}",
+    )
+}

@@ -1,0 +1,79 @@
+namespace profiles
+
+fn profile_translation(x: f64, y: f64, z: f64) -> geom.Transform {
+    geom.Transform.from_translation(x, y, z)
+}
+
+/// Attach the four face-slot connectors, two end datums, and a core-bore datum to a
+/// cut-to-length extrusion. The section is centered on the XY origin and the length runs from
+/// z = 0 to z = length. A slot connector's axis is the outward face normal.
+fn with_extrusion_connectors(
+    move component: step_common.Component, width_mm: f64, height_mm: f64, length_mm: f64,
+    slot_width_mm: f64, core_bore_mm: f64,
+) -> step_common.Component {
+    let z_mid = length_mm / 2.0
+    let end_diameter = if width_mm < height_mm { width_mm } else { height_mm }
+    component
+        .with_connector_unchecked(
+            common.MateConnector.new("slot-x-plus")
+                .with_placement(profile_translation(width_mm / 2.0, 0.0, z_mid))
+                .with_axis(geom.Vec3.unit_x())
+                .with_kind(common.MateKind.ProfileSlot)
+                .with_diameter(slot_width_mm)
+                .with_depth(length_mm)
+                .with_description("slot on the +X face; axis is the outward normal"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("slot-x-minus")
+                .with_placement(profile_translation(-width_mm / 2.0, 0.0, z_mid))
+                .with_axis(geom.Vec3.new(-1.0, 0.0, 0.0))
+                .with_kind(common.MateKind.ProfileSlot)
+                .with_diameter(slot_width_mm)
+                .with_depth(length_mm)
+                .with_description("slot on the -X face; axis is the outward normal"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("slot-y-plus")
+                .with_placement(profile_translation(0.0, height_mm / 2.0, z_mid))
+                .with_axis(geom.Vec3.unit_y())
+                .with_kind(common.MateKind.ProfileSlot)
+                .with_diameter(slot_width_mm)
+                .with_depth(length_mm)
+                .with_description("slot on the +Y face; axis is the outward normal"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("slot-y-minus")
+                .with_placement(profile_translation(0.0, -height_mm / 2.0, z_mid))
+                .with_axis(geom.Vec3.new(0.0, -1.0, 0.0))
+                .with_kind(common.MateKind.ProfileSlot)
+                .with_diameter(slot_width_mm)
+                .with_depth(length_mm)
+                .with_description("slot on the -Y face; axis is the outward normal"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("end-a")
+                .with_placement(profile_translation(0.0, 0.0, 0.0))
+                .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                .with_kind(common.MateKind.Datum)
+                .with_diameter(end_diameter)
+                .with_description("cut end at z = 0"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("end-b")
+                .with_placement(profile_translation(0.0, 0.0, length_mm))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.Datum)
+                .with_diameter(end_diameter)
+                .with_description("cut end at z = length"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("core-bore")
+                .with_placement(profile_translation(0.0, 0.0, z_mid))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.CylindricalBore)
+                .with_gender(common.MateGender.Female)
+                .with_diameter(core_bore_mm)
+                .with_depth(length_mm)
+                .with_description("central core bore; may be tapped or used for a rod"),
+        )
+}

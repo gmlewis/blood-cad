@@ -1,0 +1,139 @@
+namespace fasteners
+
+// Generic solid rivets.
+
+const RIVET_HEAD_DIAMETER_RATIO: f64 = 1.8
+const RIVET_HEAD_HEIGHT_RATIO: f64 = 0.35
+
+/// Generic solid rivet: a flat cylindrical head plus a straight shank. Head bearing face at
+/// z = 0 (outward normal -Z), head from z = 0 to z = head_height_mm, and shank from the head
+/// underside to z = length_mm. Not a standard part.
+pub fn solid_rivet(
+    shank_diameter_mm: f64, length_mm: f64, head_diameter_mm: f64 = 0.0,
+    head_height_mm: f64 = 0.0, color: geom.Rgb = geom.Rgb.orange(),
+) -> Result<step_common.Component, common.SpecError> {
+    let checks: Vec<(str, f64)> = [
+        ("rivet shank diameter", shank_diameter_mm),
+        ("rivet length", length_mm),
+    ]
+    for i in 0..checks.len() {
+        let (label, value) = checks[i]
+        match common.require_positive(label, value) {
+            Result.Err { error } => return Result.Err { error }
+            Result.Ok { .. } => ()
+        }
+    }
+    match common.require_non_negative("rivet head diameter", head_diameter_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    match common.require_non_negative("rivet head height", head_height_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    let head_diameter = if head_diameter_mm > 0.0 {
+        head_diameter_mm
+    } else {
+        RIVET_HEAD_DIAMETER_RATIO * shank_diameter_mm
+    }
+    let head_height = if head_height_mm > 0.0 {
+        head_height_mm
+    } else {
+        RIVET_HEAD_HEIGHT_RATIO * shank_diameter_mm
+    }
+    if head_diameter <= shank_diameter_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "rivet head diameter must be larger than its shank",
+            )
+        }
+    }
+    if head_height <= 0.0 || head_height >= length_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "rivet head height must be smaller than its length",
+            )
+        }
+    }
+    let head_r = head_diameter / 2.0
+    let shank_r = shank_diameter_mm / 2.0
+    let body = brep.RevolvedProfile.polyline([
+        geom.Vec2.new(0.0, 0.0),
+        geom.Vec2.new(head_r, 0.0),
+        geom.Vec2.new(head_r, head_height),
+        geom.Vec2.new(shank_r, head_height),
+        geom.Vec2.new(shank_r, length_mm),
+        geom.Vec2.new(0.0, length_mm),
+    ])
+    let features = step_common.FeatureRecord.new(
+        ["head", "shank", "head-seat", "tail-face"],
+        [],
+        [
+            step_common.Omission.new(
+                "standard-table-and-grip-range",
+                "the rivet is sized by explicit parameters; no standard table or grip range is claimed",
+            ),
+            step_common.Omission.new(
+                "formed-tail",
+                "the rivet is modeled before setting; the upset tail and its allowance are not modeled",
+            ),
+            step_common.Omission.new(
+                "head-radius",
+                "the head is a flat cylinder; a domed or countersunk head is not modeled",
+            ),
+        ],
+    )
+    let dtok = geom.fmt_num(shank_diameter_mm)
+    let ltok = geom.fmt_num(length_mm)
+    let component = step_common.Component.new(
+        "solid-rivet-${dtok}x${ltok}",
+        step_common.Metadata.new(
+            "Solid rivet ${dtok} x ${ltok} (generic)",
+            "",
+            "solid rivet (generic)",
+            dtok,
+            Option.Some(length_mm),
+            Option.None,
+            "Generic parametric solid rivet: cylindrical head and straight shank. No standard table, grip range, or formed-tail geometry is implied.",
+        ),
+        "Generic solid rivet: one analytic solid of revolution, a flat cylindrical head over a straight shank. No standard table, grip range, head radius, or formed tail is modeled.",
+        Option.Some(features),
+    ).add_layer(body.as_shape(), "body", color)
+    Result.Ok {
+        value: component
+            .with_connector_unchecked(
+                common.MateConnector.new("head-seat")
+                    .with_placement(geom.Transform.from_translation(0.0, 0.0, 0.0))
+                    .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                    .with_kind(common.MateKind.PlaneFace)
+                    .with_diameter(head_diameter)
+                    .with_description("head bearing face; outward normal is -Z"),
+            )
+            .with_connector_unchecked(
+                common.MateConnector.new("head-underside")
+                    .with_placement(geom.Transform.from_translation(0.0, 0.0, head_height))
+                    .with_axis(geom.Vec3.unit_z())
+                    .with_kind(common.MateKind.PlaneFace)
+                    .with_diameter(head_diameter)
+                    .with_description("annular head underside that bears on the workpiece"),
+            )
+            .with_connector_unchecked(
+                common.MateConnector.new("shank")
+                    .with_placement(geom.Transform.from_translation(0.0, 0.0, head_height))
+                    .with_axis(geom.Vec3.unit_z())
+                    .with_kind(common.MateKind.CylindricalShaft)
+                    .with_gender(common.MateGender.Male)
+                    .with_diameter(shank_diameter_mm)
+                    .with_depth(length_mm - head_height)
+                    .with_description("shank that passes through the work; extends to the tail face"),
+            )
+            .with_connector_unchecked(
+                common.MateConnector.new("tail-face")
+                    .with_placement(geom.Transform.from_translation(0.0, 0.0, length_mm))
+                    .with_axis(geom.Vec3.unit_z())
+                    .with_kind(common.MateKind.PlaneFace)
+                    .with_diameter(shank_diameter_mm)
+                    .with_description("square shank end before setting"),
+            )
+    }
+}

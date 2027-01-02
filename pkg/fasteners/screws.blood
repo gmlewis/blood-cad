@@ -1,0 +1,354 @@
+namespace fasteners
+
+// ISO 4762 socket head cap screws.
+
+const SOCKET_HEAD_BREAK_MM: f64 = 0.1
+const SOCKET_TIP_BREAK_MIN_MM: f64 = 0.4
+const SOCKET_DRILL_CLEARANCE_MM: f64 = 0.3
+const M6_DETAILED_TIP_BREAK_MM: f64 = 1.0
+const M6_DETAILED_HEAD_BREAK_MM: f64 = 0.2
+const M6_DETAILED_DRILL_APEX_ABOVE_BASE_MM: f64 = 1.1801
+const SOCKET_REF_B_EDGE_MM: f64 = 0.225
+
+/// ISO 4762 hexagon socket head cap screw. Axis +Z, origin at the center of the head
+/// underside: head occupies z = 0..k and the shank z = -length..0.
+pub fn socket_head_cap_screw(
+    spec: standards.ISO4762Spec, detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    threads: Option<cad.ThreadRepresentation> = Option.None,
+    shank_diameter_mm: Option<f64> = Option.None, color: Option<geom.Rgb> = Option.None,
+    reference: bool = false, reference_b: bool = false,
+) -> step_common.Component {
+    let policy = cad.DetailPolicy.for_level(detail)
+    let thread_rep = match threads {
+        Option.Some(t) => t
+        Option.None => policy.threads
+    }
+    let dims = spec.size_dims
+    let thread = dims.thread
+    let d = thread.nominal_diameter_mm
+    let length = spec.length_mm
+    let name = "ISO4762-${dims.size.designation()}-${format_length(length)}"
+    let metal = match color {
+        Option.Some(c) => c
+        Option.None => geom.Rgb.blue()
+    }
+    let thread_color = geom.Rgb.cyan()
+    let k = dims.head_height_mm
+    let t = dims.socket_depth_mm
+    let dk = dims.head_diameter_mm
+    let features = screw_feature_record(policy, thread_rep, thread)
+    let base = step_common.Component.new(
+        name.clone(),
+        spec.metadata(),
+        "Single closed solid: a solid of revolution (tip break, shank, head underside, head cylinder, conical head breaks) with a blind hexagonal socket cut into the head top; six planar socket walls are trimmed by a 45-degree conical countersink at the mouth and a 70-degree conical drill point at the floor.${head_chamfer_note(policy)}${thread_note(thread_rep)}",
+        Option.Some(features),
+    )
+    if reference && !(thread_rep == cad.ThreadRepresentation.Helical) {
+        let r = d / 2.0
+        let dk_r = dk / 2.0
+        let c = thread.pitch_mm
+        let af = dims.socket_across_flats_mm + 0.06
+        let edge_r = 0.0277
+        let relief = 0.001
+        let segs: Vec<brep.RevSegment> = [
+            rev_line(0.0, 0.0, r - c, 0.0),
+            rev_line(r - c, 0.0, r, c),
+            rev_line(r, c, r, length - 0.2),
+            rev_line(r, length - 0.2, r - relief, length),
+            rev_line(r - relief, length, dk_r, length),
+            rev_line(dk_r, length, dk_r, length + k - edge_r),
+            rev_arc(
+                dk_r, length + k - edge_r, dk_r - edge_r, length + k,
+                dk_r - edge_r, length + k - edge_r,
+            ),
+            rev_line(dk_r - edge_r, length + k, 0.0, length + k),
+        ]
+        let body = brep.RevolvedProfile.new(segs)
+        let floor_local = length + k - af
+        let socket = brep.SocketedSolid.new(body, af, floor_local)
+        let ref_features = fastener_thread_features(
+            step_common.FeatureRecord.new(
+                [
+                    "head-outer-cylinder", "blind-hex-socket", "hex-socket-flats",
+                    "socket-floor-plane", "shank-tip-chamfer", "under-head-relief",
+                    "head-top-edge-radius",
+                ],
+                [],
+                [
+                    step_common.Omission.new(
+                        "socket-rim-chamfer",
+                        "the simple reference socket rim is sharp; only the detailed reference countersinks it",
+                    ),
+                ],
+            ),
+            thread_rep,
+            policy,
+            thread.pitch_diameter_mm() / 2.0,
+        )
+        let ref_base = step_common.Component.new(
+            name.clone(),
+            spec.metadata(),
+            "Single closed solid in the simple reference representation: shank at the nominal diameter with a pitch-sized 45-degree tip break and a 0.001 mm under-head relief, a head with a 0.0277 mm rounded top edge, and a blind hexagonal socket (across flats = ISO nominal + 0.06 mm) with a flat floor.${thread_note(thread_rep)}",
+            Option.Some(ref_features),
+        )
+        return ref_base.add_layer(socket.as_shape(), "body", metal).translate(0.0, 0.0, -length)
+    }
+    if reference_b && !(thread_rep == cad.ThreadRepresentation.Helical) {
+        let r_min = thread.internal_minor_diameter_mm() / 2.0
+        let dk_r = dk / 2.0
+        let edge_r = SOCKET_REF_B_EDGE_MM
+        let af = dims.socket_across_flats_mm
+        let segs: Vec<brep.RevSegment> = [
+            rev_line(0.0, 0.0, r_min, 0.0),
+            rev_line(r_min, 0.0, r_min, length),
+            rev_line(r_min, length, dk_r, length),
+            rev_line(dk_r, length, dk_r, length + k - edge_r),
+            rev_arc(
+                dk_r, length + k - edge_r, dk_r - edge_r, length + k,
+                dk_r - edge_r, length + k - edge_r,
+            ),
+            rev_line(dk_r - edge_r, length + k, 0.0, length + k),
+        ]
+        let body = brep.RevolvedProfile.new(segs)
+        let floor_local = length + k - t
+        let socket = brep.SocketedSolid.new(body, af, floor_local)
+        let ref_features = step_common.FeatureRecord.new(
+            [
+                "head-outer-cylinder", "blind-hex-socket", "hex-socket-flats",
+                "socket-floor-plane", "sharp-tip", "head-top-edge-radius",
+            ],
+            [
+                step_common.Approximation.new(
+                    "shank-diameter",
+                    step_common.ApproximationKind.EngineeringDefault,
+                    0.0,
+                    "shank at the ISO 68-1 internal thread minor diameter (simplified thread envelope)",
+                ),
+            ],
+            [
+                step_common.Omission.new(
+                    "socket-rim-chamfer", "the simple reference socket rim is sharp",
+                ),
+                step_common.Omission.new(
+                    "thread",
+                    "the shank is a simplified thread envelope; the ISO 68-1 thread form is not modeled",
+                ),
+            ],
+        )
+        let ref_base = step_common.Component.new(
+            name.clone(),
+            spec.metadata(),
+            "Single closed solid in the second simple reference representation: shank at the internal thread minor diameter with a sharp tip, a head with a 0.225 mm rounded top edge, and a blind hexagonal socket at the ISO nominal across flats with a flat floor. The head uses the ISO 4762 maximum diameter.",
+            Option.Some(ref_features),
+        )
+        return ref_base.add_layer(socket.as_shape(), "body", metal).translate(0.0, 0.0, -length)
+    }
+    let detailed_m6 = policy.include_small_features &&
+        dims.size == standards.MetricSize.M6
+    let tip_chamfer = if policy.include_small_features {
+        let raw = if detailed_m6 {
+            M6_DETAILED_TIP_BREAK_MM
+        } else if 0.1 * d > SOCKET_TIP_BREAK_MIN_MM {
+            0.1 * d
+        } else {
+            SOCKET_TIP_BREAK_MIN_MM
+        }
+        if raw < length / 4.0 { raw } else { length / 4.0 }
+    } else {
+        0.0
+    }
+    let head_break = if policy.include_small_features {
+        if detailed_m6 {
+            M6_DETAILED_HEAD_BREAK_MM
+        } else {
+            SOCKET_HEAD_BREAK_MM
+        }
+    } else {
+        0.0
+    }
+    let threaded = thread_rep == cad.ThreadRepresentation.Helical
+    let thread_length = spec.thread_length_mm
+    let nominal_core = if threaded {
+        thread.external_minor_diameter_mm()
+    } else {
+        d
+    }
+    let core_d = match shank_diameter_mm {
+        Option.Some(value) => {
+            if value <= 0.0 || value > d {
+                assert false
+                nominal_core
+            } else {
+                value
+            }
+        }
+        Option.None => nominal_core
+    }
+    let core_r = core_d / 2.0
+    let pts: Vec<geom.Vec2> = [geom.Vec2.new(0.0, 0.0)]
+    if tip_chamfer > 0.0 && tip_chamfer < core_r {
+        pts.push(geom.Vec2.new(core_r - tip_chamfer, 0.0))
+        pts.push(geom.Vec2.new(core_r, tip_chamfer))
+    } else {
+        pts.push(geom.Vec2.new(core_r, 0.0))
+    }
+    if threaded && thread_length < length - FASTENER_EPS {
+        pts.push(geom.Vec2.new(core_r, thread_length))
+        pts.push(geom.Vec2.new(d / 2.0, thread_length))
+        pts.push(geom.Vec2.new(d / 2.0, length))
+    } else {
+        pts.push(geom.Vec2.new(core_r, length))
+    }
+    if head_break > 0.0 && head_break < dk / 2.0 {
+        pts.push(geom.Vec2.new(dk / 2.0 - head_break, length))
+        pts.push(geom.Vec2.new(dk / 2.0, length + head_break))
+        pts.push(geom.Vec2.new(dk / 2.0, length + k - head_break))
+        pts.push(geom.Vec2.new(dk / 2.0 - head_break, length + k))
+    } else {
+        pts.push(geom.Vec2.new(dk / 2.0, length))
+        pts.push(geom.Vec2.new(dk / 2.0, length + k))
+    }
+    pts.push(geom.Vec2.new(0.0, length + k))
+    let body = brep.RevolvedProfile.polyline(pts)
+    let socket = if policy.include_small_features {
+        brep.SocketedSolid.new(
+            body,
+            dims.socket_across_flats_mm,
+            length +
+                (if detailed_m6 {
+                    M6_DETAILED_DRILL_APEX_ABOVE_BASE_MM
+                } else {
+                    SOCKET_DRILL_CLEARANCE_MM
+                }),
+            0.0, 0.0, true, 45.0, 70.0,
+        )
+    } else {
+        let af = dims.socket_across_flats_max_mm
+        let floor_height = k - t
+        brep.SocketedSolid.new(body, af, length + floor_height)
+    }
+    let component = base.add_layer(socket.as_shape(), "body", metal)
+    let with_thread = if threaded {
+        match external_thread_ridge(thread, thread_length, policy.segments_per_turn, 0.10) {
+            Option.Some(shape) =>
+                component.add_layer(shape, "helical-thread", thread_color)
+            Option.None => component
+        }
+    } else {
+        component
+    }
+    let placed = with_thread.translate(0.0, 0.0, -length)
+    with_screw_connectors(
+        placed, d, length, thread_length, dk, 0.0, k, -length,
+    )
+}
+
+fn rev_line(ax: f64, ay: f64, bx: f64, by: f64) -> brep.RevSegment {
+    brep.RevSegment.RevLine { a: geom.Vec2.new(ax, ay), b: geom.Vec2.new(bx, by) }
+}
+
+fn rev_arc(
+    ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64,
+) -> brep.RevSegment {
+    brep.RevSegment.RevArc {
+        a: geom.Vec2.new(ax, ay)
+        b: geom.Vec2.new(bx, by)
+        center: geom.Vec2.new(cx, cy)
+    }
+}
+
+/// Validate an ISO 4762 request and build the component.
+pub fn iso4762_screw(
+    size: standards.MetricSize, length_mm: f64,
+    detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    threads: Option<cad.ThreadRepresentation> = Option.None,
+    shank_diameter_mm: Option<f64> = Option.None,
+    reference: bool = false, reference_b: bool = false,
+) -> Result<step_common.Component, common.SpecError> {
+    match standards.iso4762_spec(size, length_mm) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { value: spec } => {
+            match shank_diameter_mm {
+                Option.Some(value) => match common.require_positive(
+                    "ISO 4762 shank envelope diameter", value,
+                ) {
+                    Result.Err { error } => return Result.Err { error }
+                    Result.Ok { .. } => ()
+                }
+                Option.None => ()
+            }
+            let screw = socket_head_cap_screw(
+                spec, detail, threads, shank_diameter_mm, Option.None, reference, reference_b,
+            )
+            Result.Ok { value: screw }
+        }
+    }
+}
+
+/// Conventional instance stem used by catalog assemblies.
+pub fn socket_head_cap_screw_assembly_name(spec: standards.ISO4762Spec) -> str {
+    "screw-${spec.size_dims.size.designation()}-${format_length(spec.length_mm)}"
+}
+
+fn head_chamfer_note(policy: cad.DetailPolicy) -> str {
+    if policy.include_small_features {
+        " The head top and bottom edges and the shank tip carry 45-degree conical breaks (engineering defaults); the socket mouth is a 45-degree countersink and the floor a 70-degree drill point trimmed by the six flats."
+    } else {
+        " The head, socket, and shank edges are sharp at this detail level."
+    }
+}
+
+fn screw_feature_record(
+    policy: cad.DetailPolicy, thread_rep: cad.ThreadRepresentation,
+    thread: standards.ThreadSpec,
+) -> step_common.FeatureRecord {
+    let under_head = step_common.Omission.new(
+        "under-head-radius",
+        "ISO 4762 does not give a verified under-head radius for this builder; a typed omission rather than a guessed fillet",
+    )
+    let base = if policy.include_small_features {
+        step_common.FeatureRecord.new(
+            [
+                "head-outer-cylinder", "blind-hex-socket", "hex-socket-flats",
+                "socket-lead-in-cone", "socket-floor-cone",
+            ],
+            [],
+            [under_head],
+        )
+    } else {
+        step_common.FeatureRecord.new(
+            [
+                "head-outer-cylinder", "blind-hex-socket", "hex-socket-flats",
+                "socket-floor-plane",
+            ],
+            [],
+            [
+                under_head,
+                step_common.Omission.new(
+                    "socket-lead-in-cone",
+                    "omitted at Simplified detail level; the rim is sharp",
+                ),
+                step_common.Omission.new(
+                    "socket-floor-cone",
+                    "omitted at Simplified detail level; the floor is flat",
+                ),
+            ],
+        )
+    }
+    let with_chamfers = if policy.include_small_features {
+        base.add_modeled("head-chamfer").add_modeled("shank-tip-chamfer")
+    } else {
+        base
+            .add_omitted(
+                step_common.Omission.new("head-chamfer", "omitted at Simplified detail level"),
+            )
+            .add_omitted(
+                step_common.Omission.new(
+                    "shank-tip-chamfer", "omitted at Simplified detail level",
+                ),
+            )
+    }
+    fastener_thread_features(
+        with_chamfers, thread_rep, policy, thread.pitch_diameter_mm() / 2.0,
+    )
+}

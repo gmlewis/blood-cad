@@ -1,0 +1,297 @@
+namespace fasteners
+
+// Generic hex-body extrusion T-nuts and heat-set threaded inserts.
+
+/// Generic hex-body T-nut for a T-slot extrusion. `slot_width_mm` records the slot series the
+/// nut is intended for; it is an engagement check, not an additional body feature.
+pub struct ExtrusionTNutSpec {
+    pub thread: str
+    pub across_flats_mm: f64
+    pub thickness_mm: f64
+    pub hole_diameter_mm: f64
+    pub slot_width_mm: f64
+}
+
+/// T-nut envelope for a standard metric thread (M3..M8).
+pub fn extrusion_tnut_spec(
+    thread: str, slot_width_mm: f64 = 5.0,
+) -> Result<ExtrusionTNutSpec, common.SpecError> {
+    let token = thread.trim().clone()
+    let (across_flats, thickness, hole): (f64, f64, f64) = if token == "M3" || token == "m3" {
+        (5.5, 2.4, 3.0)
+    } else if token == "M4" || token == "m4" {
+        (7.0, 3.2, 4.0)
+    } else if token == "M5" || token == "m5" {
+        (8.0, 4.0, 5.0)
+    } else if token == "M6" || token == "m6" {
+        (10.0, 5.0, 6.0)
+    } else if token == "M8" || token == "m8" {
+        (13.0, 6.5, 8.0)
+    } else {
+        return Result.Err {
+            error: common.SpecError.InvalidSize(
+                "unsupported extrusion T-nut thread: ${token}; supported: M3, M4, M5, M6, M8",
+            )
+        }
+    }
+    let upper = if token.starts_with("m") {
+        "M${token[1..]}".clone()
+    } else {
+        token.clone()
+    }
+    let spec = ExtrusionTNutSpec {
+        thread: upper
+        across_flats_mm: across_flats
+        thickness_mm: thickness
+        hole_diameter_mm: hole
+        slot_width_mm
+    }
+    match validate_extrusion_tnut(spec) {
+        Result.Ok { .. } => Result.Ok { value: spec }
+        Result.Err { error } => Result.Err { error }
+    }
+}
+
+fn validate_extrusion_tnut(spec: ExtrusionTNutSpec) -> Result<(), common.SpecError> {
+    let checks: Vec<(str, f64)> = [
+        ("T-nut across flats", spec.across_flats_mm),
+        ("T-nut thickness", spec.thickness_mm),
+        ("T-nut hole diameter", spec.hole_diameter_mm),
+        ("T-nut slot width", spec.slot_width_mm),
+    ]
+    for i in 0..checks.len() {
+        let (label, value) = checks[i]
+        match common.require_positive(label, value) {
+            Result.Err { error } => return Result.Err { error }
+            Result.Ok { .. } => ()
+        }
+    }
+    if spec.hole_diameter_mm >= spec.across_flats_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidDimension(
+                "T-nut hole diameter must be smaller than the body",
+            )
+        }
+    }
+    if spec.slot_width_mm >= spec.across_flats_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "T-nut body across flats must exceed the slot width so it can engage the slot cavity",
+            )
+        }
+    }
+    Result.Ok { value: () }
+}
+
+/// Generic hex-body extrusion T-nut: regular hexagonal prism with a central thread-envelope
+/// through hole. Axis +Z with the bearing face at z = 0.
+pub fn extrusion_tnut(
+    spec: ExtrusionTNutSpec, detail: cad.DetailLevel = cad.DetailLevel.Detailed,
+    color: geom.Rgb = geom.Rgb.gray(),
+) -> Result<step_common.Component, common.SpecError> {
+    match validate_extrusion_tnut(spec) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    let _ = detail
+    let outer = hex_profile_across_flats(spec.across_flats_mm, 0.0)
+    let body = brep.ExtrudedProfile.new(
+        outer, spec.thickness_mm, Vec.new(),
+        Option.Some((geom.Vec2.zero(), spec.hole_diameter_mm)),
+    ).as_shape()
+    let features = step_common.FeatureRecord.new(
+        ["body", "hexagonal-prism", "through-hole"],
+        [],
+        [
+            step_common.Omission.new(
+                "thread-helix", "the bore is the thread envelope, not a modeled helix",
+            ),
+            step_common.Omission.new(
+                "spring-ball", "retention hardware is not modeled",
+            ),
+            step_common.Omission.new(
+                "style-specific-retention",
+                "the reference catalog uses the same body for slide-in, drop-in, and hammer styles",
+            ),
+        ],
+    )
+    let slot_text = geom.fmt_num(spec.slot_width_mm)
+    let name = "TNUT-${spec.thread}-slot${slot_text}"
+    Result.Ok {
+        value: with_tnut_connectors(
+            step_common.Component.new(
+                name,
+                step_common.Metadata.new(
+                    "Extrusion T-nut ${spec.thread}, slot ${slot_text} mm",
+                    "generic extrusion T-nut envelope",
+                    "extrusion T-nut",
+                    spec.thread.clone(),
+                    Option.Some(spec.thickness_mm),
+                    Option.Some("steel (label only; not a structural claim)"),
+                    "Hex body across flats and thickness from the extrusion-nut envelope; slot width is an engagement parameter. All catalog styles share this body.",
+                ),
+                "Generic hex-body extrusion T-nut: regular hexagonal prism with a central thread-envelope hole. The reference catalog uses the same body for slide-in, drop-in, and hammer styles, so no style-specific retention feature is claimed.",
+                Option.Some(features),
+            ).add_layer(body, "body", color),
+            spec.thread, spec.thickness_mm, spec.across_flats_mm, spec.slot_width_mm,
+        )
+    }
+}
+
+/// Heat-set threaded insert for printed parts.
+pub struct HeatSetInsertSpec {
+    pub thread: str
+    pub length_mm: f64
+    pub body_diameter_mm: f64
+    pub knurl_diameter_mm: f64
+    pub bore_diameter_mm: f64
+}
+
+/// Short or long M3 heat-set insert: 6.0 mm body, 6.48 mm knurl, 2.25 mm bore; lengths 6.0
+/// and 10.5 mm.
+pub fn heat_set_insert_m3_spec(
+    length_kind: str,
+) -> Result<HeatSetInsertSpec, common.SpecError> {
+    let token = length_kind.trim().clone()
+    let length = if token == "short" || token == "s" {
+        6.0
+    } else if token == "long" || token == "l" {
+        10.5
+    } else {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "unknown M3 heat-set insert length '${token}'; use short or long",
+            )
+        }
+    }
+    let spec = HeatSetInsertSpec {
+        thread: "M3"
+        length_mm: length
+        body_diameter_mm: 6.0
+        knurl_diameter_mm: 6.48
+        bore_diameter_mm: 2.25
+    }
+    match validate_heat_set_insert(spec) {
+        Result.Ok { .. } => Result.Ok { value: spec }
+        Result.Err { error } => Result.Err { error }
+    }
+}
+
+fn validate_heat_set_insert(spec: HeatSetInsertSpec) -> Result<(), common.SpecError> {
+    let checks: Vec<(str, f64)> = [
+        ("heat-set insert length", spec.length_mm),
+        ("heat-set body diameter", spec.body_diameter_mm),
+        ("heat-set knurl diameter", spec.knurl_diameter_mm),
+        ("heat-set bore diameter", spec.bore_diameter_mm),
+    ]
+    for i in 0..checks.len() {
+        let (label, value) = checks[i]
+        match common.require_positive(label, value) {
+            Result.Err { error } => return Result.Err { error }
+            Result.Ok { .. } => ()
+        }
+    }
+    if spec.bore_diameter_mm >= spec.body_diameter_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidDimension(
+                "heat-set bore diameter must be smaller than the body diameter",
+            )
+        }
+    }
+    if spec.knurl_diameter_mm <= spec.body_diameter_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidDimension(
+                "heat-set knurl diameter must exceed the body diameter",
+            )
+        }
+    }
+    if spec.length_mm < 0.5 {
+        return Result.Err {
+            error: common.SpecError.InvalidDimension(
+                "heat-set insert is too short for the knurl bands",
+            )
+        }
+    }
+    Result.Ok { value: () }
+}
+
+/// Heat-set threaded-insert envelope: plain body with two raised cylindrical knurl bands and
+/// a through bore. Axis +Z with the bottom face at z = 0.
+pub fn heat_set_insert(
+    spec: HeatSetInsertSpec, color: geom.Rgb = geom.Rgb.gray(),
+) -> Result<step_common.Component, common.SpecError> {
+    match validate_heat_set_insert(spec) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    let r_bore = spec.bore_diameter_mm / 2.0
+    let r_body = spec.body_diameter_mm / 2.0
+    let r_knurl = spec.knurl_diameter_mm / 2.0
+    let length = spec.length_mm
+    let band1_start = 0.2 * length
+    let band1_end = 0.32 * length
+    let band2_start = 0.68 * length
+    let band2_end = 0.8 * length
+    let points: Vec<geom.Vec2> = [
+        geom.Vec2.new(r_bore, 0.0),
+        geom.Vec2.new(r_body, 0.0),
+        geom.Vec2.new(r_body, band1_start),
+        geom.Vec2.new(r_knurl, band1_start),
+        geom.Vec2.new(r_knurl, band1_end),
+        geom.Vec2.new(r_body, band1_end),
+        geom.Vec2.new(r_body, band2_start),
+        geom.Vec2.new(r_knurl, band2_start),
+        geom.Vec2.new(r_knurl, band2_end),
+        geom.Vec2.new(r_body, band2_end),
+        geom.Vec2.new(r_body, length),
+        geom.Vec2.new(r_bore, length),
+    ]
+    let body = brep.RevolvedProfile.polyline(fastener_reverse(points), true).as_shape()
+    let features = step_common.FeatureRecord.new(
+        ["body", "through-bore", "two-knurl-bands"],
+        [],
+        [
+            step_common.Omission.new(
+                "thread-helix", "the bore is the thread envelope, not a modeled helix",
+            ),
+            step_common.Omission.new(
+                "diamond-knurl", "the knurl is represented by raised cylindrical bands",
+            ),
+            step_common.Omission.new(
+                "installation-strength",
+                "pull-out and torque strength require testing, not geometry",
+            ),
+        ],
+    )
+    let length_text = geom.fmt_num(length)
+    let name = "HEATSET-${spec.thread}-${length_text}"
+    Result.Ok {
+        value: with_insert_connectors(
+            step_common.Component.new(
+                name,
+                step_common.Metadata.new(
+                    "Heat-set insert ${spec.thread}, ${length_text} mm",
+                    "generic heat-set insert envelope",
+                    "heat-set threaded insert",
+                    spec.thread.clone(),
+                    Option.Some(length),
+                    Option.Some("brass (label only; not a strength claim)"),
+                    "M3 short and long heat-set insert envelopes: 6.0 mm body, 6.48 mm knurl, 2.25 mm bore, knurl bands at 20-32% and 68-80% of length.",
+                ),
+                "Heat-set threaded-insert envelope: plain body with two raised cylindrical knurl bands and a through bore. The bore is a thread envelope; diamond knurl and pull-out strength are not modeled.",
+                Option.Some(features),
+            ).add_layer(body, "body", color),
+            spec.thread, length, spec.body_diameter_mm,
+        )
+    }
+}
+
+/// Short or long M3 insert built directly.
+pub fn heat_set_insert_m3(
+    length_kind: str,
+) -> Result<step_common.Component, common.SpecError> {
+    match heat_set_insert_m3_spec(length_kind) {
+        Result.Ok { value: spec } => heat_set_insert(spec)
+        Result.Err { error } => Result.Err { error }
+    }
+}

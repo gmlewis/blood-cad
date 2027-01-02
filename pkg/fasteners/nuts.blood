@@ -1,0 +1,204 @@
+namespace fasteners
+
+// ISO 4032 hexagon regular nuts and ISO 4035 thin hexagon nuts.
+
+/// ISO 4032 hexagon regular nut. Axis +Z, bearing face at z = 0, one pair of flats normal to
+/// the X axis. Simplified mode uses a cylindrical bore; Detailed and above add a conical
+/// washer face on both ends.
+pub fn hex_nut(
+    spec: standards.ISO4032Spec, detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    threads: Option<cad.ThreadRepresentation> = Option.None,
+    color: Option<geom.Rgb> = Option.None,
+) -> step_common.Component {
+    let policy = cad.DetailPolicy.for_level(detail)
+    let thread_rep = match threads {
+        Option.Some(t) => t
+        Option.None => policy.threads
+    }
+    let dims = spec.size_dims
+    let thread = dims.thread
+    let d = thread.nominal_diameter_mm
+    let s = dims.width_across_flats_mm
+    let m = dims.height_mm
+    let name = "ISO4032-${dims.size.designation()}"
+    let metal = match color {
+        Option.Some(c) => c
+        Option.None => geom.Rgb.purple()
+    }
+    let accent = geom.Rgb.cyan()
+    let outer = hex_profile_across_flats(s, 30.0)
+    let bore_d = d + 2.0 * spec.clearance_mm
+    let round_bore = Option.Some((geom.Vec2.zero(), bore_d))
+    let features = nut_feature_record(policy, thread_rep, thread, s)
+    let base = step_common.Component.new(
+        name, spec.metadata(),
+        "Hexagon regular nut with a through bore.${nut_chamfer_note(policy)}${thread_note(thread_rep)}",
+        Option.Some(features),
+    )
+    let component = if thread_rep == cad.ThreadRepresentation.Helical {
+        let body = if policy.include_small_features {
+            let c = nut_chamfer_mm(s, m)
+            brep.ChamferedPrism.new(
+                outer, [(0.0, c), (c, 0.0), (m - c, 0.0), (m, c)],
+                Option.None, Option.None, round_bore,
+            ).as_shape()
+        } else {
+            brep.ChamferedPrism.new(
+                outer, [(0.0, 0.0), (m, 0.0)], Option.None, Option.None, round_bore,
+            ).as_shape()
+        }
+        let with_body = base.add_layer(body, "body", metal)
+        match internal_thread_ridge(
+            thread, m, policy.segments_per_turn, 0.10, spec.clearance_mm,
+        ) {
+            Option.Some(shape) => with_body.add_layer(shape, "helical-thread", accent)
+            Option.None => with_body
+        }
+    } else if policy.include_small_features {
+        let face_angle = match dims.size {
+            standards.MetricSize.M2 => 75.0
+            standards.MetricSize.M2_5 => 75.0
+            _ => 60.0
+        }
+        let lead = match dims.size {
+            standards.MetricSize.M2 => 0.0
+            standards.MetricSize.M2_5 => 0.0
+            standards.MetricSize.M6 => 0.5
+            standards.MetricSize.M8 => 0.5
+            _ => 0.2
+        }
+        let rot = match dims.size {
+            standards.MetricSize.M2 => 0.0
+            standards.MetricSize.M2_5 => 0.0
+            standards.MetricSize.M4 => 0.0
+            _ => 30.0
+        }
+        let body = brep.ConicalNut.new(s, m, bore_d, face_angle, lead, rot).as_shape()
+        base.add_layer(body, "body", metal)
+    } else {
+        let body = brep.ChamferedPrism.new(
+            outer, [(0.0, 0.0), (m, 0.0)], Option.None, Option.None, round_bore,
+        ).as_shape()
+        base.add_layer(body, "body", metal)
+    }
+    with_nut_connectors(component, d, m, s)
+}
+
+fn nut_chamfer_mm(s: f64, m: f64) -> f64 {
+    let by_width = 0.1 * s
+    let by_height = m / 3.0
+    if by_width < by_height { by_width } else { by_height }
+}
+
+fn nut_chamfer_note(policy: cad.DetailPolicy) -> str {
+    if policy.include_small_features {
+        " Both bearing faces carry a true conical washer face (75 degrees for M2/M2.5, 60 degrees for M3 and above) trimmed by the six flats, plus the reference bore lead-in; these are engineering defaults, not ISO dimensions."
+    } else {
+        " Face chamfers are omitted in this detail level."
+    }
+}
+
+fn nut_chamfer_deviation_mm(across_flats: f64) -> f64 {
+    across_flats * (1.0 / std.f64.cos(std.f64.PI / 6.0) - 1.0)
+}
+
+fn nut_feature_record(
+    policy: cad.DetailPolicy, thread_rep: cad.ThreadRepresentation,
+    thread: standards.ThreadSpec, across_flats: f64,
+) -> step_common.FeatureRecord {
+    let base = step_common.FeatureRecord.new(
+        ["hex-body", "through-bore"],
+        [],
+        [
+            step_common.Omission.new("bore-edge-chamfer", "not modeled by this builder"),
+            step_common.Omission.new("thread-runout", "not modeled by this builder"),
+        ],
+    )
+    let with_chamfer = if policy.include_small_features {
+        if thread_rep == cad.ThreadRepresentation.Helical {
+            base
+                .add_modeled("nut-face-chamfer")
+                .add_approximated(
+                    step_common.Approximation.new(
+                        "nut-face-chamfer-band",
+                        step_common.ApproximationKind.PolygonRevolve,
+                        nut_chamfer_deviation_mm(across_flats),
+                        "parallel-inset hexagon ruled chamfer on the helical body; the detailed body carries a true conical washer face",
+                    ),
+                )
+        } else {
+            base.add_modeled("nut-face-chamfer")
+        }
+    } else {
+        base.add_omitted(
+            step_common.Omission.new(
+                "nut-face-chamfer", "omitted at Simplified detail level",
+            ),
+        )
+    }
+    fastener_thread_features(
+        with_chamfer, thread_rep, policy, thread.pitch_diameter_mm() / 2.0,
+    )
+}
+
+/// Validate an ISO 4032 request and build the component.
+pub fn iso4032_nut(
+    size: standards.MetricSize, detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    threads: Option<cad.ThreadRepresentation> = Option.None, clearance_mm: f64 = 0.0,
+) -> Result<step_common.Component, common.SpecError> {
+    match standards.iso4032_spec(size, clearance_mm) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { value: spec } =>
+            Result.Ok { value: hex_nut(spec, detail, threads, Option.None) }
+    }
+}
+
+/// ISO 4035 thin hexagon nut: 75-degree conical washer face on both ends and a straight bore.
+pub fn iso4035_nut(
+    size: standards.MetricSize, detail: cad.DetailLevel = cad.DetailLevel.Detailed,
+    clearance_mm: f64 = 0.0, color: geom.Rgb = geom.Rgb.gray(),
+) -> Result<step_common.Component, common.SpecError> {
+    let _ = detail
+    match standards.iso4035_spec(size, clearance_mm) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { value: spec } => {
+            let dims = spec.size_dims
+            let d = dims.thread.nominal_diameter_mm
+            let bore_d = d + 2.0 * spec.clearance_mm
+            let body = brep.ConicalNut.new(
+                dims.width_across_flats_mm, dims.height_mm, bore_d, 75.0, 0.0, 0.0,
+            ).as_shape()
+            let features = step_common.FeatureRecord.new(
+                ["hex-body", "conical-washer-faces", "through-bore"],
+                [
+                    step_common.Approximation.new(
+                        "washer-face-angle",
+                        step_common.ApproximationKind.EngineeringDefault,
+                        0.0,
+                        "75-degree conical washer face on both ends, taken from the thin-nut reference family; ISO 4035 does not fix it",
+                    ),
+                ],
+                [
+                    step_common.Omission.new(
+                        "thread",
+                        "the bore is the nominal thread envelope; the internal thread form is not modeled",
+                    ),
+                    step_common.Omission.new(
+                        "corner-break",
+                        "the reference family rounds each vertical corner by about 0.001 mm; the model keeps sharp corners",
+                    ),
+                ],
+            )
+            Result.Ok {
+                value: with_nut_connectors(
+                    step_common.Component.new(
+                        "ISO4035-${size.designation()}", spec.metadata(),
+                        "Thin hexagon nut: one closed solid with a hexagon body, a 75-degree conical washer face on each end, and a circular through bore.",
+                        Option.Some(features),
+                    ).add_layer(body, "body", color),
+                    d, dims.height_mm, dims.width_across_flats_mm,
+                )
+            }
+        }
+    }
+}

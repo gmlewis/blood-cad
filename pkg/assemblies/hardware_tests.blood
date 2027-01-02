@@ -1,0 +1,546 @@
+namespace assemblies
+
+fn hw_close(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 1.0e-9 }
+
+fn hw_kit() -> Assembly {
+    match metric_hardware_kit(standards.MetricSize.M4, 20.0) {
+        Result.Ok { value } => value
+        Result.Err { .. } => { assert false; Assembly.new("x") }
+    }
+}
+
+fn hw_item_z_span(
+    assembly: Assembly, instance_name: str,
+) -> (f64, f64) needs { kernel.Solidcore } {
+    let items = assembly.items()
+    for i in 0..items.len() {
+        if items[i].instance_name == instance_name {
+            let (_x0, _x1, _y0, _y1, z0, z1) = items[i].component.bounding_box()
+            let tz = items[i].placement.trans.z
+            return (tz + z0, tz + z1)
+        }
+    }
+    (0.0, 0.0)
+}
+
+test "hardware kit has three separate component instances" {
+    let assembly = hw_kit()
+    assert assembly.count() == 3
+    let names = assembly.component_names()
+    assert names.contains("screw")
+    assert names.contains("washer")
+    assert names.contains("nut")
+    assert assembly.name() == "hardware-kit-M4-20"
+}
+
+test "hardware kit placement bounding box" {
+    provide { kernel.Solidcore } {
+        let assembly = hw_kit()
+        let (x0, x1, y0, y1, z0, z1) = assembly.bounding_box()
+        assert hw_close(x0, -4.5)
+        assert hw_close(x1, 4.5)
+        assert hw_close(y0, -4.5)
+        assert hw_close(y1, 4.5)
+        assert hw_close(z0, 0.0)
+        assert hw_close(z1, 24.0)
+    }
+}
+
+test "fastener grid has three components per position" {
+    provide { kernel.Solidcore } {
+        let assembly = match fastener_grid_plate(
+            standards.MetricSize.M4, 16.0, 2, 2, 20.0, 20.0,
+        ) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        assert assembly.count() == 12
+        let (x0, x1, _y0, _y1, _z0, _z1) = assembly.bounding_box()
+        assert x1 - x0 >= 20.0
+    }
+}
+
+test "extrusion frame has four posts and eight rails" {
+    provide { kernel.Solidcore } {
+        let frame = match extrusion_frame(
+            400.0, 300.0, 500.0, profiles.TSlotProfile.generic_2020(),
+        ) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        assert frame.count() == 12
+        let (x0, x1, y0, y1, z0, z1) = frame.bounding_box()
+        assert std.f64.abs(x0 + 200.0) < 1.0e-6
+        assert std.f64.abs(x1 - 200.0) < 1.0e-6
+        assert std.f64.abs(y0 + 150.0) < 1.0e-6
+        assert std.f64.abs(y1 - 150.0) < 1.0e-6
+        assert std.f64.abs(z0) < 1.0e-6
+        assert std.f64.abs(z1 - 500.0) < 1.0e-6
+    }
+}
+
+test "extrusion frame rejects undersized dimensions" {
+    assert extrusion_frame(
+        10.0, 300.0, 500.0, profiles.TSlotProfile.generic_2020(),
+    ).is_err()
+}
+
+test "hardware kit coaxial clearance fit and engagement" {
+    for size in [standards.MetricSize.M3, standards.MetricSize.M4, standards.MetricSize.M5] {
+        let length = 20.0
+        let assembly = match metric_hardware_kit(size, length) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        let washer = match standards.iso7089_size(size) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        let nut = match standards.iso4032_size(size) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        let d = size.nominal_diameter_mm()
+        assert washer.inner_diameter_mm > d
+        let washer_z = -1.0
+        let nut_z = -1.0
+        let items = assembly.items()
+        for i in 0..items.len() {
+            let euler = items[i].placement.to_euler_deg()
+            assert hw_close(euler.x, 0.0)
+            assert hw_close(euler.y, 0.0)
+            assert hw_close(euler.z, 0.0)
+            assert hw_close(items[i].placement.trans.x, 0.0)
+            assert hw_close(items[i].placement.trans.y, 0.0)
+            if items[i].instance_name == "washer" {
+                washer_z = items[i].placement.trans.z
+            } else if items[i].instance_name == "nut" {
+                nut_z = items[i].placement.trans.z
+            }
+        }
+        assert hw_close(washer_z + washer.thickness_mm, length)
+        assert hw_close(nut_z, 0.0)
+        assert nut_z + nut.height_mm < length
+    }
+}
+
+test "hardware kit envelope overlap is a nested-bore false positive" {
+    provide { kernel.Solidcore } {
+        let assembly = hw_kit()
+        assert !assembly.collisions().is_empty()
+        assert assembly.is_connected()
+    }
+}
+
+test "bolted joint is a connected mixed-family assembly" {
+    provide { kernel.Solidcore } {
+        let assembly = match bolted_joint(standards.MetricSize.M4, 40.0, 30.0, 5.0) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        assert assembly.count() == 5
+        let (x0, x1, y0, y1, z0, z1) = assembly.bounding_box()
+        assert hw_close(x0, -20.0)
+        assert hw_close(x1, 20.0)
+        assert hw_close(y0, -15.0)
+        assert hw_close(y1, 15.0)
+        assert hw_close(z0, -3.2)
+        assert hw_close(z1, 14.8)
+        assert assembly.is_connected()
+        assert !assembly.contacts().is_empty()
+        assert !assembly.collisions().is_empty()
+        let step = assembly.to_step(true)?
+        assert step.contains("MANIFOLD_SOLID_BREP")
+    }
+}
+
+test "bolted joint part schedule groups identical parts" {
+    let assembly = match bolted_joint(standards.MetricSize.M4, 40.0, 30.0, 5.0) {
+        Result.Ok { value } => value
+        Result.Err { .. } => { assert false; Assembly.new("x") }
+    }
+    let schedule = assembly.schedule()
+    assert schedule.len() == 4
+    let total = 0u64
+    let plate_quantity = 0u64
+    for i in 0..schedule.len() {
+        total += schedule[i].quantity
+        if schedule[i].part_name.contains("plate") {
+            plate_quantity = schedule[i].quantity
+        }
+    }
+    assert total == 5
+    assert plate_quantity == 2
+    let text = assembly.schedule_text()
+    assert text.contains("2 x")
+    assert text.contains("ISO 4762")
+}
+
+test "disconnected instances do not depend on insertion order" {
+    provide { kernel.Solidcore } {
+        let plate = match plate_with_hole(40.0, 30.0, 5.0, 4.4) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        let screw = match fasteners.iso4762_screw(standards.MetricSize.M4, 20.0) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        let assembly = Assembly.new("floating-first")
+            .add(screw, geom.Transform.from_translation(100.0, 0.0, 0.0), "floating-screw")
+            .add(plate.clone(), geom.Transform.identity(), "plate-bottom")
+            .add(
+                plate.clone(),
+                geom.Transform.from_translation(0.0, 0.0, 5.0),
+                "plate-top",
+            )
+        let floating = assembly.disconnected_instances()
+        assert floating.len() == 1
+        assert floating[0] == "floating-screw"
+        assert !assembly.is_connected()
+    }
+}
+
+test "hardware kit nut at the free end clears the washer for a short screw" {
+    provide { kernel.Solidcore } {
+        let assembly = match metric_hardware_kit(standards.MetricSize.M2, 3.0) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        let (nut0, nut1) = hw_item_z_span(assembly, "nut")
+        let (washer0, _washer1) = hw_item_z_span(assembly, "washer")
+        assert hw_close(nut0, 0.0)
+        assert hw_close(nut1, 1.6)
+        assert nut1 <= washer0
+    }
+}
+
+test "fastener grid nut sits at the free end for a short screw" {
+    provide { kernel.Solidcore } {
+        let assembly = match fastener_grid_plate(
+            standards.MetricSize.M4, 6.0, 1, 1, 20.0, 20.0,
+        ) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        let (nut0, nut1) = hw_item_z_span(assembly, "nut-1")
+        let (washer0, _washer1) = hw_item_z_span(assembly, "washer-1")
+        assert hw_close(nut0, -6.0)
+        assert hw_close(nut1, -2.8)
+        assert nut1 <= washer0
+    }
+}
+
+test "collisions honors a declared interference policy" {
+    provide { kernel.Solidcore } {
+        let assembly = hw_kit()
+        let policy = collision.ContactPolicy.none().permit("screw", "washer")
+        let collisions = assembly.collisions(collision.TolerancePolicy.default(), policy)
+        let still_reported = false
+        for i in 0..collisions.len() {
+            let r = collisions[i].clone()
+            if (r.instance_a == "screw" && r.instance_b == "washer") ||
+                (r.instance_a == "washer" && r.instance_b == "screw") {
+                still_reported = true
+            }
+        }
+        assert !still_reported
+        let fits = assembly.interference_fits(collision.TolerancePolicy.default(), policy)
+        let has_fit = false
+        for i in 0..fits.len() {
+            let r = fits[i].clone()
+            if (r.instance_a == "screw" && r.instance_b == "washer") ||
+                (r.instance_a == "washer" && r.instance_b == "screw") {
+                has_fit = true
+            }
+        }
+        assert has_fit
+    }
+}
+
+test "bolted joint accepts an explicit standard screw length" {
+    assert bolted_joint(standards.MetricSize.M3, 40.0, 30.0, 1.0).is_err()
+    assert bolted_joint(
+        standards.MetricSize.M3, 40.0, 30.0, 1.0, Option.Some(5.0),
+    ).is_ok()
+    assert bolted_joint(
+        standards.MetricSize.M3, 40.0, 30.0, 1.0, Option.Some(4.0),
+    ).is_err()
+}
+
+fn hw_find_item(assembly: Assembly, name: str) -> Option<AssemblyItem> {
+    let items = assembly.items()
+    for i in 0..items.len() {
+        if items[i].instance_name == name {
+            return Option.Some(items[i].clone())
+        }
+    }
+    Option.None
+}
+
+fn hw_item_cut_length(item: AssemblyItem) -> f64 needs { kernel.Solidcore } {
+    let layers = item.component.layers()
+    let (_x0, _x1, _y0, _y1, z0, z1) = layers[0].shape.bounding_box()
+    z1 - z0
+}
+
+fn hw_item_world_aabb(
+    item: AssemblyItem,
+) -> (f64, f64, f64, f64, f64, f64) needs { kernel.Solidcore } {
+    let shapes = collision.placed_shapes(item.instance_name, item.component, item.placement)
+    let aabb = shapes[0].obb.aabb()
+    (aabb.min.x, aabb.max.x, aabb.min.y, aabb.max.y, aabb.min.z, aabb.max.z)
+}
+
+test "frame members have explicit cut lengths" {
+    provide { kernel.Solidcore } {
+        let frame = match extrusion_frame(
+            400.0, 300.0, 500.0, profiles.TSlotProfile.generic_2020(),
+        ) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        let (pw, ph) = profiles.TSlotProfile.size(profiles.TSlotProfile.generic_2020())
+        let post = match hw_find_item(frame, "post-ws") {
+            Option.Some(item) => item
+            Option.None => { assert false; return }
+        }
+        assert std.f64.abs(hw_item_cut_length(post) - 500.0) < 1.0e-6
+        let rail_x = match hw_find_item(frame, "rail-x-bottom-s") {
+            Option.Some(item) => item
+            Option.None => { assert false; return }
+        }
+        assert std.f64.abs(hw_item_cut_length(rail_x) - (400.0 - 2.0 * pw)) < 1.0e-6
+        let rail_y = match hw_find_item(frame, "rail-y-bottom-w") {
+            Option.Some(item) => item
+            Option.None => { assert false; return }
+        }
+        assert std.f64.abs(hw_item_cut_length(rail_y) - (300.0 - 2.0 * ph)) < 1.0e-6
+    }
+}
+
+test "frame rails land between post inner faces" {
+    provide { kernel.Solidcore } {
+        let frame = match extrusion_frame(
+            400.0, 300.0, 500.0, profiles.TSlotProfile.generic_2020(),
+        ) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        let rx = match hw_find_item(frame, "rail-x-bottom-s") {
+            Option.Some(item) => item
+            Option.None => { assert false; return }
+        }
+        let (x0, x1, y0, y1, z0, z1) = hw_item_world_aabb(rx)
+        assert std.f64.abs(x0 + 180.0) < 1.0e-6
+        assert std.f64.abs(x1 - 180.0) < 1.0e-6
+        assert std.f64.abs(y0 + 150.0) < 1.0e-6
+        assert std.f64.abs(y1 + 130.0) < 1.0e-6
+        assert std.f64.abs(z0) < 1.0e-6
+        assert std.f64.abs(z1 - 20.0) < 1.0e-6
+        let ry = match hw_find_item(frame, "rail-y-bottom-w") {
+            Option.Some(item) => item
+            Option.None => { assert false; return }
+        }
+        let (yx0, yx1, yy0, yy1, yz0, yz1) = hw_item_world_aabb(ry)
+        assert std.f64.abs(yx0 + 200.0) < 1.0e-6
+        assert std.f64.abs(yx1 + 180.0) < 1.0e-6
+        assert std.f64.abs(yy0 + 130.0) < 1.0e-6
+        assert std.f64.abs(yy1 - 130.0) < 1.0e-6
+        assert std.f64.abs(yz0) < 1.0e-6
+        assert std.f64.abs(yz1 - 20.0) < 1.0e-6
+    }
+}
+
+test "frame has no unintended positive-volume interpenetration" {
+    provide { kernel.Solidcore } {
+        let frame = match extrusion_frame(
+            400.0, 300.0, 500.0, profiles.TSlotProfile.generic_2020(),
+        ) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        assert frame.collisions().is_empty()
+    }
+}
+
+test "frame members touch at intended joints and remain connected" {
+    provide { kernel.Solidcore } {
+        let frame = match extrusion_frame(
+            400.0, 300.0, 500.0, profiles.TSlotProfile.generic_2020(),
+        ) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        assert frame.contacts().len() > 0
+        assert frame.is_connected()
+        assert frame.disconnected_instances().is_empty()
+    }
+}
+
+test "frame overall dimensions are the declared outside dimensions" {
+    provide { kernel.Solidcore } {
+        let cases: Vec<(f64, f64, f64)> = [
+            (400.0, 300.0, 500.0), (600.0, 300.0, 400.0),
+        ]
+        for i in 0..cases.len() {
+            let (w, d, h) = cases[i]
+            let frame = match extrusion_frame(
+                w, d, h, profiles.TSlotProfile.generic_2020(),
+            ) {
+                Result.Ok { value } => value
+                Result.Err { .. } => { assert false; return }
+            }
+            let (x0, x1, y0, y1, z0, z1) = frame.bounding_box()
+            assert std.f64.abs((x1 - x0) - w) < 1.0e-6
+            assert std.f64.abs((y1 - y0) - d) < 1.0e-6
+            assert std.f64.abs((z1 - z0) - h) < 1.0e-6
+            assert frame.collisions().is_empty()
+            assert frame.is_connected()
+        }
+    }
+}
+
+test "frame rejects spans that leave no rail length" {
+    let profile = profiles.TSlotProfile.generic_2020()
+    let (pw, ph) = profiles.TSlotProfile.size(profile)
+    let taller = if pw > ph { pw } else { ph }
+    assert extrusion_frame(2.0 * pw, 300.0, 500.0, profile).is_err()
+    assert extrusion_frame(400.0, 2.0 * ph, 500.0, profile).is_err()
+    assert extrusion_frame(400.0, 300.0, 2.0 * taller, profile).is_err()
+}
+
+test "frame STEP export preserves twelve separate solids" {
+    provide { kernel.Solidcore } {
+        let frame = match extrusion_frame(
+            400.0, 300.0, 500.0, profiles.TSlotProfile.generic_2020(),
+        ) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        let step = frame.to_step(true)?
+        let solids = step.split("MANIFOLD_SOLID_BREP(").len() - 1
+        assert solids == 12
+    }
+}
+
+test "a screw mates a nut by named connectors" {
+    let nut = match fasteners.iso4032_nut(standards.MetricSize.M4) {
+        Result.Ok { value } => value
+        Result.Err { .. } => { assert false; return }
+    }
+    let screw = match fasteners.iso4762_screw(standards.MetricSize.M4, 20.0) {
+        Result.Ok { value } => value
+        Result.Err { .. } => { assert false; return }
+    }
+    let pair = common.MatePair.new(
+        "bore", "shaft", 0.0, 0.0, false, sketch.Fit.Nominal, "M4 screw through an M4 nut",
+    )
+    let assembly = Assembly.new("screw-and-nut").add(nut, geom.Transform.identity(), "nut")
+    let result = assembly.add_mate_pair("nut", screw, pair, "screw")
+    let (placed, alignment) = match result {
+        Result.Ok { value } => value
+        Result.Err { .. } => { assert false; return }
+    }
+    assert placed.count() == 2
+    assert hw_close(alignment.placement.trans.z, 20.0)
+    assert alignment.insertion_anti_parallel
+    assert hw_close(alignment.nominal_diameter_gap_mm(), 0.0)
+    assert hw_close(alignment.declared_clearance_mm(), 0.0)
+}
+
+test "mate pair reports missing instances and connectors" {
+    let part = match fasteners.iso4032_nut(standards.MetricSize.M4) {
+        Result.Ok { value } => value
+        Result.Err { .. } => { assert false; return }
+    }
+    let pair = common.MatePair.new(
+        "bore", "shaft", 0.0, 0.0, false, sketch.Fit.Nominal, "",
+    )
+    let empty = Assembly.new("empty")
+    match empty.add_mate_pair("nope", part.clone(), pair.clone(), "") {
+        Result.Err { error: common.MatePairError.MissingInstance(name) } =>
+            assert name == "nope"
+        _ => assert false
+    }
+    let assembly = Assembly.new("one").add(part.clone(), geom.Transform.identity(), "nut")
+    match assembly.add_mate_pair("nut", part, pair, "") {
+        Result.Err { error: common.MatePairError.MissingConnector(name) } =>
+            assert name == "shaft"
+        _ => assert false
+    }
+}
+
+test "plate_with_hole exposes its two faces and central bore" {
+    let plate = match plate_with_hole(50.0, 40.0, 5.0, 6.6) {
+        Result.Ok { value } => value
+        Result.Err { .. } => { assert false; return }
+    }
+    let connectors = plate.connectors()
+    assert connectors.len() == 3
+    let names = plate_connector_names(connectors)
+    assert names.contains("face-top")
+    assert names.contains("face-bottom")
+    assert names.contains("hole-1")
+    let hole = match plate.connector("hole-1") {
+        Result.Ok { value } => value
+        Result.Err { .. } => { assert false; return }
+    }
+    assert std.f64.abs(hole.diameter_mm - 6.6) < 1.0e-6
+}
+
+fn plate_connector_names(connectors: Vec<common.MateConnector>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..connectors.len() {
+        out.push(connectors[i].name.clone())
+    }
+    out
+}
+
+test "frame near-minimum span is collision free" {
+    provide { kernel.Solidcore } {
+        let profile = profiles.TSlotProfile.generic_2020()
+        let (pw, ph) = profiles.TSlotProfile.size(profile)
+        let width = 2.0 * pw + 5.0
+        let depth = 2.0 * ph + 5.0
+        let taller = if pw > ph { pw } else { ph }
+        let height = 2.0 * taller + 5.0
+        let frame = match extrusion_frame(width, depth, height, profile) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        assert frame.collisions().is_empty()
+        assert frame.is_connected()
+    }
+}
+
+test "non-square 2040 profile frame is collision free" {
+    provide { kernel.Solidcore } {
+        let frame = match extrusion_frame(
+            400.0, 300.0, 500.0, profiles.TSlotProfile.generic_2040(),
+        ) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        let (x0, x1, y0, y1, z0, z1) = frame.bounding_box()
+        assert std.f64.abs((x1 - x0) - 400.0) < 1.0e-6
+        assert std.f64.abs((y1 - y0) - 300.0) < 1.0e-6
+        assert std.f64.abs((z1 - z0) - 500.0) < 1.0e-6
+        assert frame.collisions().is_empty()
+        assert frame.is_connected()
+        let rx = match hw_find_item(frame, "rail-x-bottom-s") {
+            Option.Some(item) => item
+            Option.None => { assert false; return }
+        }
+        let (_, _, _, _, xz0, xz1) = hw_item_world_aabb(rx)
+        assert std.f64.abs(xz0) < 1.0e-6
+        assert std.f64.abs(xz1 - 20.0) < 1.0e-6
+        let ry = match hw_find_item(frame, "rail-y-bottom-w") {
+            Option.Some(item) => item
+            Option.None => { assert false; return }
+        }
+        let (_, _, _, _, yz0, yz1) = hw_item_world_aabb(ry)
+        assert std.f64.abs(yz0) < 1.0e-6
+        assert std.f64.abs(yz1 - 40.0) < 1.0e-6
+    }
+}

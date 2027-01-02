@@ -1,0 +1,164 @@
+namespace fasteners
+
+// Maker Store M5 low-profile socket screws.
+
+/// Published Maker Store M5 low-profile screw lengths, in millimeters.
+pub fn low_profile_lengths_mm() -> Vec<f64> {
+    [
+        6.0, 8.0, 10.0, 12.0, 15.0, 20.0, 25.0, 27.0, 30.0, 35.0, 40.0, 45.0, 50.0, 55.0,
+        60.0, 65.0,
+    ]
+}
+
+const low_profile_head_height_mm: f64 = 1.5
+const low_profile_head_diameter_mm: f64 = 8.9
+const low_profile_socket_af_mm: f64 = 3.0
+const low_profile_socket_depth_mm: f64 = 1.0
+const low_profile_edge_mm: f64 = 0.15
+const low_profile_tip_mm: f64 = 0.5
+
+/// Maker Store M5 low-profile socket screw. Axis +Z, origin on the head underside: head
+/// occupies z = 0..1.5 and the shank z = -length..0. Head is 8.9 mm diameter with a 3 mm hex
+/// socket; the shank is a plain nominal-diameter envelope.
+pub fn low_profile_screw(
+    length_mm: f64 = 16.0, color: geom.Rgb = geom.Rgb.gray(),
+) -> Result<step_common.Component, common.SpecError> {
+    match common.require_positive("low-profile screw length", length_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    if length_mm < 2.0 * low_profile_tip_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidDimension(
+                "low-profile screw is too short for its tip break",
+            )
+        }
+    }
+    let r = 5.0 / 2.0
+    let dk_r = low_profile_head_diameter_mm / 2.0
+    let k = low_profile_head_height_mm
+    let edge = low_profile_edge_mm
+    let tip = low_profile_tip_mm
+    let segs: Vec<brep.RevSegment> = [
+        rev_line(0.0, 0.0, r - tip, 0.0),
+        rev_line(r - tip, 0.0, r, tip),
+        rev_line(r, tip, r, length_mm),
+        rev_line(r, length_mm, dk_r, length_mm),
+        rev_line(dk_r, length_mm, dk_r, length_mm + k - edge),
+        rev_arc(
+            dk_r, length_mm + k - edge, dk_r - edge, length_mm + k,
+            dk_r - edge, length_mm + k - edge,
+        ),
+        rev_line(dk_r - edge, length_mm + k, 0.0, length_mm + k),
+    ]
+    let body = brep.RevolvedProfile.new(segs)
+    let floor_local = length_mm + k - low_profile_socket_depth_mm
+    let socket = brep.SocketedSolid.new(
+        body, low_profile_socket_af_mm, floor_local,
+    )
+    let features = step_common.FeatureRecord.new(
+        ["low-profile-head", "blind-hex-socket", "head-top-edge-break", "shank-tip-chamfer"],
+        [
+            step_common.Approximation.new(
+                "thread-envelope",
+                step_common.ApproximationKind.EngineeringDefault,
+                0.0,
+                "the M5 x 0.8 shank is a nominal-diameter envelope; the thread helix is declared by a Threaded connector",
+            ),
+        ],
+        [],
+    )
+    let length_text = geom.fmt_num(length_mm)
+    let name = "SCREWS-M5-LP-${length_text}"
+    let component = step_common.Component.new(
+        name,
+        step_common.Metadata.new(
+            "Maker Store M5 low-profile screw (SCREWS-M5-LP) ${length_text} mm",
+            "Maker Store low-profile head socket screw",
+            "Maker Store M5 low-profile screw",
+            "M5x${length_text}",
+            Option.Some(length_mm),
+            Option.Some("alloy steel, black oxide"),
+            "https://makerstore.cc/product/m5-low-profile-screws/ | SKU SCREWS-M5-LP | M5 x 0.8, 1.5 mm low-profile head, 3 mm hex, 8.9 mm head diameter | lengths 6-65 mm",
+        ),
+        "Maker Store M5 low-profile socket screw: 1.5 mm thick, 8.9 mm head with a 3 mm hex socket, and an M5 x 0.8 shank envelope.",
+        Option.Some(features),
+    ).add_layer(socket.as_shape(), "body", color).translate(0.0, 0.0, -length_mm)
+    Result.Ok {
+        value: component
+            .with_connector_unchecked(
+                common.MateConnector.new("head-seat")
+                    .with_placement(geom.Transform.from_translation(0.0, 0.0, 0.0))
+                    .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                    .with_kind(common.MateKind.PlaneFace)
+                    .with_diameter(low_profile_head_diameter_mm)
+                    .with_description("head bearing face on the part surface, normal -Z"),
+            )
+            .with_connector_unchecked(
+                common.MateConnector.new("shaft")
+                    .with_placement(geom.Transform.from_translation(0.0, 0.0, -length_mm))
+                    .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                    .with_kind(common.MateKind.CylindricalShaft)
+                    .with_gender(common.MateGender.Male)
+                    .with_diameter(5.0)
+                    .with_depth(length_mm)
+                    .with_description("free end of the shank; axis points out of the screw"),
+            )
+            .with_connector_unchecked(
+                common.MateConnector.new("thread")
+                    .with_placement(geom.Transform.from_translation(0.0, 0.0, -length_mm))
+                    .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                    .with_kind(common.MateKind.Threaded)
+                    .with_gender(common.MateGender.Male)
+                    .with_diameter(5.0)
+                    .with_depth(length_mm)
+                    .with_description("M5 x 0.8 threaded shank, measured from the free end"),
+            )
+            .with_connector_unchecked(
+                common.MateConnector.new("head-top")
+                    .with_placement(
+                        geom.Transform.from_translation(0.0, 0.0, low_profile_head_height_mm),
+                    )
+                    .with_axis(geom.Vec3.unit_z())
+                    .with_kind(common.MateKind.PlaneFace)
+                    .with_diameter(low_profile_head_diameter_mm)
+                    .with_description("outer top face of the head"),
+            )
+    }
+}
+
+fn low_profile_build(move parameters: step_common.ParamSet) -> Result<step_common.Component, common.SpecError> {
+    match parameters.get("length") {
+        Result.Ok { value: length } => low_profile_screw(length)
+        Result.Err { error } => Result.Err { error }
+    }
+}
+
+/// Design family exposing the 16 published SCREWS-M5-LP lengths.
+pub fn low_profile_screw_family() -> Result<step_common.DesignFamily, common.SpecError> {
+    let specs: Vec<step_common.ParamSpec> = [
+        step_common.ParamSpec.new(
+            "length", 16.0, 6.0, 65.0, "mm", "screw length under the head",
+        ),
+    ]
+    let family = match step_common.DesignFamily.new(
+        "makerstore-m5-low-profile", specs,
+        low_profile_build,
+        "Maker Store M5 low-profile socket screws, 6-65 mm.",
+    ) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let out = family
+    let lengths = low_profile_lengths_mm()
+    for i in 0..lengths.len() {
+        let length = lengths[i]
+        match out.clone().with_variant(
+            "${geom.fmt_num(length)}mm", [("length", length)],
+        ) {
+            Result.Ok { value: next } => out = next
+            Result.Err { error } => return Result.Err { error }
+        }
+    }
+    Result.Ok { value: out }
+}

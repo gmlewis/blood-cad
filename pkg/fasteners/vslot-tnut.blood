@@ -1,0 +1,166 @@
+namespace fasteners
+
+// Slot-6 V-Slot drop-in T-nuts.
+
+/// Boundary dimensions of a slot-6 V-Slot T-nut. The nut body is an obround plate:
+/// `length_mm` along the slot, `width_mm` through the slot neck, `height_mm` insertion depth.
+pub struct SlotTNutSpec {
+    pub designation: str
+    pub length_mm: f64
+    pub width_mm: f64
+    pub height_mm: f64
+    pub thread_diameter_mm: f64
+    pub tap_drill_mm: f64
+}
+
+/// OpenBuilds drop-in T-nut boundary dimensions for the 6 mm V-Slot: 10 mm long, 6 mm wide,
+/// 4.4 mm high, M5 thread with a 4.2 mm tap drill.
+pub fn SlotTNutSpec.openbuilds_m5() -> SlotTNutSpec {
+    SlotTNutSpec {
+        designation: "OpenBuilds drop-in T-nut M5 (6 mm slot)"
+        length_mm: 10.0
+        width_mm: 6.0
+        height_mm: 4.4
+        thread_diameter_mm: 5.0
+        tap_drill_mm: 4.2
+    }
+}
+
+fn slot_t_nut_validate(spec: SlotTNutSpec) -> Result<(), common.SpecError> {
+    let checks: Vec<(str, f64)> = [
+        ("T-nut length", spec.length_mm),
+        ("T-nut width", spec.width_mm),
+        ("T-nut height", spec.height_mm),
+        ("T-nut thread diameter", spec.thread_diameter_mm),
+        ("T-nut tap drill", spec.tap_drill_mm),
+    ]
+    for i in 0..checks.len() {
+        let (label, value) = checks[i]
+        match common.require_positive(label, value) {
+            Result.Err { error } => return Result.Err { error }
+            Result.Ok { .. } => ()
+        }
+    }
+    if spec.length_mm <= spec.width_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("T-nut length must exceed its width")
+        }
+    }
+    if spec.tap_drill_mm >= spec.width_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "T-nut bore must be smaller than the body width",
+            )
+        }
+    }
+    Result.Ok { value: () }
+}
+
+fn vslot_obround_loop(length_mm: f64, width_mm: f64) -> Vec<sketch.Seg2> {
+    let r = width_mm / 2.0
+    let lcx = -(length_mm / 2.0 - r)
+    let rcx = length_mm / 2.0 - r
+    let lc = geom.Vec2.new(lcx, 0.0)
+    let rc = geom.Vec2.new(rcx, 0.0)
+    [
+        sketch.Seg2.Line { a: geom.Vec2.new(lcx, -r), b: geom.Vec2.new(rcx, -r) },
+        common.arc_seg(geom.Vec2.new(rcx, -r), geom.Vec2.new(rcx, r), rc),
+        sketch.Seg2.Line { a: geom.Vec2.new(rcx, r), b: geom.Vec2.new(lcx, r) },
+        common.arc_seg(geom.Vec2.new(lcx, r), geom.Vec2.new(lcx, -r), lc),
+    ]
+}
+
+fn vslot_circle_segments(cx: f64, cy: f64, radius: f64) -> Vec<sketch.Seg2> {
+    common.circle_loop(cx, cy, radius)
+}
+
+fn with_slot_t_nut_connectors(
+    move component: step_common.Component, spec: SlotTNutSpec,
+) -> step_common.Component {
+    component
+        .with_connector_unchecked(
+            common.MateConnector.new("thread")
+                .with_placement(
+                    geom.Transform.from_translation(0.0, 0.0, spec.height_mm),
+                )
+                .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                .with_kind(common.MateKind.Threaded)
+                .with_gender(common.MateGender.Female)
+                .with_diameter(spec.thread_diameter_mm)
+                .with_depth(spec.height_mm)
+                .with_description("M5 threaded interface; modeled as the tap drill"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("seat-face")
+                .with_placement(
+                    geom.Transform.from_translation(0.0, 0.0, spec.height_mm),
+                )
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(spec.width_mm)
+                .with_description("face that seats against the slot lip"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("slot-engagement")
+                .with_placement(geom.Transform.from_translation(0.0, 0.0, 0.0))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.ProfileSlot)
+                .with_diameter(spec.width_mm)
+                .with_depth(spec.height_mm)
+                .with_description("insertion envelope through the slot neck; long axis is X"),
+        )
+}
+
+/// Slot-6 V-Slot drop-in T-nut. Obround body spans z = 0 to z = height; long axis is X and
+/// insertion axis is +Z. The thread is a tap-drill bore with a documented thread omission.
+pub fn vslot_t_nut(
+    spec: SlotTNutSpec, detail: cad.DetailLevel = cad.DetailLevel.Detailed,
+    color: geom.Rgb = geom.Rgb.gray(),
+) -> Result<step_common.Component, common.SpecError> {
+    match slot_t_nut_validate(spec) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    let _ = detail
+    let r = spec.tap_drill_mm / 2.0
+    let hole = vslot_circle_segments(0.0, 0.0, r)
+    let body = brep.ExtrudedArcProfile.new(
+        vslot_obround_loop(spec.length_mm, spec.width_mm),
+        spec.height_mm,
+        Option.None,
+        [hole],
+    ).as_shape()
+    let features = step_common.FeatureRecord.new(
+        ["body", "obround-plan", "tap-drill-bore"],
+        [],
+        [
+            step_common.Omission.new(
+                "thread",
+                "M5 helical thread is represented by the 4.2 mm tap drill; thread form is not generated",
+            ),
+            step_common.Omission.new(
+                "retention-teeth",
+                "the serrated teeth that bite the anodizing are not modeled",
+            ),
+        ],
+    )
+    Result.Ok {
+        value: with_slot_t_nut_connectors(
+            step_common.Component.new(
+                "vslot-t-nut-${geom.fmt_num(spec.length_mm)}x${geom.fmt_num(spec.width_mm)}",
+                step_common.Metadata.new(
+                    spec.designation.clone(),
+                    "OpenBuilds 6 mm V-Slot drop-in T-nut",
+                    "extrusion T-nut",
+                    "M${geom.fmt_num(spec.thread_diameter_mm)}",
+                    Option.None,
+                    Option.None,
+                    "OpenBuilds published T-nut bounding dimensions 6 x 10 x 4.4 mm, M5 thread, 4.2 mm tap drill.",
+                ),
+                "Drop-in T-nut for the 6 mm V-Slot: obround body that passes the slot neck and turns in the cavity. The M5 thread is represented by its tap drill.",
+                Option.Some(features),
+            ).add_layer(body, "body", color),
+            spec,
+        )
+    }
+}

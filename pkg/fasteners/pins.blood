@@ -1,0 +1,127 @@
+namespace fasteners
+
+// ISO 2338 parallel dowel pins and ISO 8752 slotted spring pins.
+
+/// ISO 2338 parallel dowel pin: one analytic cylinder with 45-degree conical end breaks,
+/// centered on the origin.
+pub fn iso2338_pin(
+    size: standards.MetricSize, length_mm: f64,
+    detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    color: geom.Rgb = geom.Rgb.orange(),
+) -> Result<step_common.Component, common.SpecError> {
+    let _ = detail
+    let dims = match standards.iso2338_size(size) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { value } => value
+    }
+    if length_mm < dims.min_length_mm - 1.0e-9 || length_mm > dims.max_length_mm + 1.0e-9 {
+        return Result.Err {
+            error: common.SpecError.UnsupportedLength(
+                "ISO 2338 ${size.designation()}: length ${geom.fmt_num(length_mm)} is outside ${geom.fmt_num(dims.min_length_mm)}..${geom.fmt_num(dims.max_length_mm)}",
+            )
+        }
+    }
+    let r = dims.diameter_mm / 2.0
+    let c = dims.chamfer_mm
+    if c <= 0.0 || c >= r {
+        return Result.Err {
+            error: common.SpecError.InvalidDimension(
+                "ISO 2338 chamfer must be below the pin radius",
+            )
+        }
+    }
+    let z0 = -length_mm / 2.0
+    let z1 = length_mm / 2.0
+    let pts: Vec<geom.Vec2> = [
+        geom.Vec2.new(0.0, z0),
+        geom.Vec2.new(r - c, z0),
+        geom.Vec2.new(r, z0 + c),
+        geom.Vec2.new(r, z1 - c),
+        geom.Vec2.new(r - c, z1),
+        geom.Vec2.new(0.0, z1),
+    ]
+    let body = brep.RevolvedProfile.polyline(pts)
+    let features = step_common.FeatureRecord.new(
+        ["body", "outer-cylinder", "end-chamfers"],
+        [],
+        [
+            step_common.Omission.new(
+                "tolerance-class", "nominal geometry only; no h/g tolerance class",
+            ),
+        ],
+    )
+    Result.Ok {
+        value: with_pin_connectors(
+            step_common.Component.new(
+                "ISO2338-${size.designation()}x${geom.fmt_num(length_mm)}",
+                standards.iso2338_metadata(dims, length_mm),
+                "Parallel dowel pin: one closed solid of revolution, a cylinder with 45-degree conical end breaks; the nominal diameter follows ISO 2338 and the chamfer is the reference 0.08 d, retained at every detail level.",
+                Option.Some(features),
+            ).add_layer(body.as_shape(), "body", color),
+            dims.diameter_mm, length_mm,
+        )
+    }
+}
+
+const SPRING_PIN_INNER_RATIO: f64 = 0.68
+const SPRING_PIN_SLOT_RATIO: f64 = 0.18
+
+/// ISO 8752 slotted spring pin: a straight tube with a full-length parallel-sided slot,
+/// centered on the origin along Z.
+pub fn iso8752_spring_pin(
+    size: standards.MetricSize, length_mm: f64,
+    detail: cad.DetailLevel = cad.DetailLevel.Detailed,
+    color: geom.Rgb = geom.Rgb.gray(),
+) -> Result<step_common.Component, common.SpecError> {
+    let _ = detail
+    let d = size.nominal_diameter_mm()
+    if length_mm < 2.0 || length_mm > 200.0 {
+        return Result.Err {
+            error: common.SpecError.UnsupportedLength(
+                "ISO 8752 ${size.designation()}: length ${geom.fmt_num(length_mm)} is outside 2..200 mm",
+            )
+        }
+    }
+    let tube = brep.SlitTube.new(
+        d, SPRING_PIN_INNER_RATIO * d, length_mm, SPRING_PIN_SLOT_RATIO * d,
+    )
+    let features = step_common.FeatureRecord.new(
+        ["slit-tube", "outer-cylinder", "inner-cylinder", "longitudinal-slot", "flat-ends"],
+        [
+            step_common.Approximation.new(
+                "slot-width",
+                step_common.ApproximationKind.EngineeringDefault,
+                0.0,
+                "parallel-sided slot of width 0.18 d, measured from the reference family; ISO 8752 does not fix it",
+            ),
+        ],
+        [
+            step_common.Omission.new(
+                "end-chamfer",
+                "ISO 8752 pins normally carry a chamfered end; a chamfer on the C-shaped slit section is not modeled yet, so the ends are square",
+            ),
+        ],
+    )
+    let name = "ISO8752-${size.designation()}x${geom.fmt_num(length_mm)}"
+    Result.Ok {
+        value: with_pin_connectors(
+            step_common.Component.new(
+                name.clone(),
+                step_common.Metadata.new(
+                    name,
+                    "ISO 8752:2009",
+                    "slotted spring pin, heavy duty",
+                    size.designation(),
+                    Option.Some(length_mm),
+                    Option.None,
+                    "ISO 8752:2009 d and length; internal diameter 0.68 d and slot 0.18 d measured from the reference family (engineering defaults)",
+                ),
+                "Slotted spring pin: one closed solid, a straight tube with a full-length parallel-sided slot (outer and inner analytic cylinders, two slot-wall planes and two C-shaped end planes). The ends are square; the customary end chamfer is a typed omission.",
+                Option.Some(features),
+            )
+                .add_layer(tube.as_shape(), "body", color)
+                .translate(0.0, 0.0, -length_mm / 2.0),
+            d, length_mm,
+        )
+    }
+}

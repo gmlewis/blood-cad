@@ -1,0 +1,176 @@
+namespace profiles
+
+fn close(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 1.0e-9 }
+
+fn section_orient(a: geom.Vec2, b: geom.Vec2, c: geom.Vec2) -> f64 {
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}
+
+fn section_crosses(
+    a0: geom.Vec2, a1: geom.Vec2, b0: geom.Vec2, b1: geom.Vec2,
+) -> bool {
+    let o1 = section_orient(a0, a1, b0)
+    let o2 = section_orient(a0, a1, b1)
+    let o3 = section_orient(b0, b1, a0)
+    let o4 = section_orient(b0, b1, a1)
+    o1 * o2 < -1.0e-9 && o3 * o4 < -1.0e-9
+}
+
+fn section_area(points: Vec<geom.Vec2>) -> f64 {
+    let sum = 0.0
+    let n = points.len()
+    for i in 0..n {
+        let a = points[i]
+        let b = points[(i + 1) % n]
+        sum += a.x * b.y - b.x * a.y
+    }
+    std.f64.abs(sum / 2.0)
+}
+
+fn has_profile_connector(part: step_common.Component, name: str) -> bool {
+    let connectors = part.connectors()
+    for i in 0..connectors.len() {
+        if connectors[i].name == name {
+            return true
+        }
+    }
+    false
+}
+
+test "generic 2020 section outline" {
+    let profile = TSlotProfile.generic_2020()
+    let outline = profile.outline()
+    assert outline.len() > 32
+    let holes = profile.holes()
+    assert holes.len() == 1
+    let min_x = 1.0e300
+    let max_x = -1.0e300
+    for i in 0..outline.len() {
+        if outline[i].x < min_x { min_x = outline[i].x }
+        if outline[i].x > max_x { max_x = outline[i].x }
+    }
+    assert close(min_x, -10.0)
+    assert close(max_x, 10.0)
+}
+
+test "custom profile validation" {
+    assert TSlotProfile.custom(
+        "bad", 20.0, 20.0, 6.0, 2.5, 6.0, 5.0, 4.2, 1.8,
+    ).is_err()
+    assert TSlotProfile.custom(
+        "good", 20.0, 20.0, 6.0, 2.5, 6.0, 11.0, 4.2, 1.8,
+    ).is_ok()
+}
+
+test "extrusion cut length and bounds" {
+    provide { kernel.Solidcore } {
+        let profile = TSlotProfile.generic_2020()
+        let part = match extrusion(profile, 100.0) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        let (x0, x1, y0, y1, z0, z1) = part.bounding_box()
+        assert close(x0, -10.0)
+        assert close(x1, 10.0)
+        assert close(y0, -10.0)
+        assert close(y1, 10.0)
+        assert close(z0, 0.0)
+        assert close(z1, 100.0)
+        assert part.layers().len() == 1
+    }
+}
+
+test "extrusion rejects invalid lengths" {
+    let profile = TSlotProfile.generic_2020()
+    assert extrusion(profile, 0.0).is_err()
+    assert extrusion(profile, -5.0).is_err()
+}
+
+test "T-slot section outlines are simple polygons with corner arrows" {
+    let profiles: Vec<TSlotProfile> = [
+        TSlotProfile.generic_2020(), TSlotProfile.generic_2040(),
+        TSlotProfile.generic_2060(), TSlotProfile.generic_2080(),
+        TSlotProfile.generic_3030(), TSlotProfile.generic_3060(),
+        TSlotProfile.generic_4040(), TSlotProfile.generic_4080(),
+    ]
+    for p in profiles {
+        let points = p.outline()
+        let n = points.len()
+        assert n >= 36
+        let crossings: u64 = 0
+        for i in 0..n {
+            let a0 = points[i]
+            let a1 = points[(i + 1) % n]
+            for j in (i + 1)..n {
+                if j == (i + 1) % n || i == (j + 1) % n {
+                    continue
+                }
+                let b0 = points[j]
+                let b1 = points[(j + 1) % n]
+                if section_crosses(a0, a1, b0, b1) {
+                    crossings += 1
+                }
+            }
+        }
+        assert crossings == 0
+        assert section_area(points) > 0.0
+    }
+}
+
+test "generic 2020 outer section area includes four corner arrows" {
+    let outline = TSlotProfile.generic_2020().outline()
+    assert std.f64.abs(section_area(outline) - 206.16) < 1.0e-6
+}
+
+test "profile corner radius rounds the outer corners and records it" {
+    provide { kernel.Solidcore } {
+        let base = TSlotProfile.generic_2020()
+        let rounded = match base.clone().with_corner_radius(1.5) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        let outline = rounded.outline()
+        assert sketch.Profile2D.is_simple_points(outline)
+        let base_area = section_area(base.outline())
+        let rounded_area = section_area(outline)
+        assert rounded_area < base_area
+        assert rounded_area > base_area - 4.0 * 0.2146 * 1.5 * 1.5 * 1.1
+        let part = match extrusion(rounded, 50.0) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; return }
+        }
+        assert part.features().has_modeled("corner-radii")
+        assert !part.features().has_approximated("corner-radius-arc")
+        assert part.layers()[0].shape.surface_inventory().cylinder >= 5
+        assert base.clone().with_corner_radius(6.0).is_err()
+        assert base.clone().with_corner_radius(-1.0).is_err()
+    }
+}
+
+test "generic 2020 is explicitly not a manufacturer-specific section" {
+    let profile = TSlotProfile.generic_2020()
+    let outer = section_area(profile.outline())
+    let bore_radius = profile.core_bore_diameter_mm / 2.0
+    let bore = 0.5 * 48.0 * bore_radius * bore_radius *
+        std.f64.sin(2.0 * std.f64.PI / 48.0)
+    let solid = outer - bore
+    assert std.f64.abs(solid - 192.345108) < 0.01
+    let reference_section_area = 174.3364
+    assert std.f64.abs(solid - reference_section_area) >
+        0.05 * reference_section_area
+}
+
+test "extrusion exposes four face slots, two ends, and a core-bore datum" {
+    let profile = TSlotProfile.generic_2020()
+    let part = match extrusion(profile, 100.0) {
+        Result.Ok { value } => value
+        Result.Err { .. } => { assert false; return }
+    }
+    assert has_profile_connector(part, "slot-x-plus")
+    assert has_profile_connector(part, "slot-x-minus")
+    assert has_profile_connector(part, "slot-y-plus")
+    assert has_profile_connector(part, "slot-y-minus")
+    assert has_profile_connector(part, "end-a")
+    assert has_profile_connector(part, "end-b")
+    assert has_profile_connector(part, "core-bore")
+}

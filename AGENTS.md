@@ -60,6 +60,8 @@ blood lint                                # gating: keep at 0 findings
 | `pkg/pvc` | `pvc` | ASTM D1785/D2466 Schedule 40/80 PVC pipe, socket fittings, box-frame cut lists/assemblies, and snapped spigot/socket mates |
 | `pkg/gobilda` | `gobilda` | goBILDA 8 mm-pattern grid plates, square beams, U-channel, measured 1309 Sonic hub, and design families |
 | `pkg/standards` | `standards` | ISO/DIN metric thread sizes (`MetricSize`, `ThreadSpec`) and fastener dimension tables (ISO 4762/4014/4017/4032/4035/7089/709x/10642/7380/2338, DIN 125/127/440/471/472/557/913/916/7349/976/93) |
+| `pkg/fasteners` | `fasteners` | ISO/DIN screws, bolts, nuts, washers, pins, rods, rivets, T-nuts, heat-set inserts, thread ridges, connectors, and patterns |
+| `pkg/profiles` | `profiles` | generic metric T-slot extrusion profiles, cut-to-length extrusions, and slot connectors |
 | `pkg/urdf` | `urdf` | robot model, inertia, FK, diagnostics, URDF XML parser/writer, MJCF |
 | `pkg/step` | `step` | STEP Part-21 parser/repository, `ImportedStep` queries/edits, text helpers: quoting, conforming reals, tolerances, ids, raw entities |
 | `pkg/mechanisms` | `mechanisms` | Ackermann steering, four-bar and five-bar kinematics, sweeps, workspaces, belt/lead-screw helpers |
@@ -68,7 +70,7 @@ blood lint                                # gating: keep at 0 findings
 | `pkg/jsondoc` | `jsondoc` | ordered JSON value, parser and serializer for artifact contracts (`explode-offsets.json`, `explode-plan.json`) |
 | `pkg/cad` | `cad` | Component intent tree, mates, joints, compile, BOM, inspect, analysis |
 | `pkg/components` | `components` | gears, cycloidal disks, gearbox topologies, motors, actuators |
-| `pkg/assemblies` | `assemblies` | placed component instances, patterns, flat/AP242 STEP, feature aggregation, part schedule, connector sidecar, `plate_with_hole` |
+| `pkg/assemblies` | `assemblies` | placed component instances, patterns, flat/AP242 STEP, feature aggregation, part schedule, connector sidecar, `plate_with_hole`, `bolted_joint`, `metric_hardware_kit`, `fastener_grid_plate`, `extrusion_frame` |
 | `pkg/gears` | `gears` | involute outlines with fillet/chamfer, exact internal ring gears, spur/bevel/hyperboloid gear components, gear pairs, planetary sets, print-in-place hyperboloid fidget |
 | `pkg/differential` | `differential` | 2-motor, 2-DOF bevel gear differential layout, kinematics, and component |
 | `pkg/herringbone` | `herringbone` | herringbone outline and true-helix swept gear shape helpers |

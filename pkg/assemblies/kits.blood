@@ -1,0 +1,103 @@
+namespace assemblies
+
+/// Metric hardware kit: one socket head cap screw, one flat washer under its head, and one
+/// hex nut near the free end. The screw axis is +Z and the kit stands on the z = 0 plane.
+pub fn metric_hardware_kit(
+    size: standards.MetricSize, screw_length_mm: f64,
+    detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+) -> Result<Assembly, common.SpecError> {
+    let screw = match fasteners.iso4762_screw(size, screw_length_mm, detail) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { value } => value
+    }
+    let nut = match fasteners.iso4032_nut(size, detail) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { value } => value
+    }
+    let washer = match fasteners.iso7089_washer(size, detail) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { value } => value
+    }
+    let washer_dims = match standards.iso7089_size(size) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { value } => value
+    }
+    let washer_height = washer_dims.thickness_mm
+    let nut_z = 0.0
+    let name = "hardware-kit-${size.designation()}-${fasteners.format_length(screw_length_mm)}"
+    let assembly = Assembly.new(
+        name,
+        "Socket head cap screw with flat washer and hex nut, separated along the screw axis.",
+        "",
+    )
+        .add(
+            screw.clone(),
+            geom.Transform.from_translation(0.0, 0.0, screw_length_mm),
+            "screw",
+        )
+        .add(
+            washer.clone(),
+            geom.Transform.from_translation(0.0, 0.0, screw_length_mm - washer_height),
+            "washer",
+        )
+        .add(nut.clone(), geom.Transform.from_translation(0.0, 0.0, nut_z), "nut")
+    Result.Ok { value: assembly }
+}
+
+/// Plate-like fastener pattern: an ISO 4762 screw, ISO 7089 washer, and ISO 4032 nut per grid
+/// position. The plate itself is not modeled.
+pub fn fastener_grid_plate(
+    size: standards.MetricSize, screw_length_mm: f64, cols: i64, rows: i64,
+    pitch_x_mm: f64, pitch_y_mm: f64,
+    detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+) -> Result<Assembly, common.SpecError> {
+    let screw = match fasteners.iso4762_screw(size, screw_length_mm, detail) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { value } => value
+    }
+    let nut = match fasteners.iso4032_nut(size, detail) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { value } => value
+    }
+    let washer = match fasteners.iso7089_washer(size, detail) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { value } => value
+    }
+    let washer_dims = match standards.iso7089_size(size) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { value } => value
+    }
+    let washer_height = washer_dims.thickness_mm
+    let name = "fastener-grid-${size.designation()}-${cols}x${rows}"
+    let start = Assembly.new(
+        name,
+        "Rectangular fastener pattern with an ISO 4762 screw, ISO 7089 washer, and ISO 4032 nut per position.",
+        "",
+    )
+    let assembly = start
+    let x0 = -((cols - 1).to_f64() * pitch_x_mm) / 2.0
+    let y0 = -((rows - 1).to_f64() * pitch_y_mm) / 2.0
+    for iy in 0..rows {
+        for ix in 0..cols {
+            let x = x0 + ix.to_f64() * pitch_x_mm
+            let y = y0 + iy.to_f64() * pitch_y_mm
+            let index = iy * cols + ix + 1
+            assembly = assembly.add(
+                screw.clone(),
+                geom.Transform.from_translation(x, y, 0.0),
+                "screw-${index}",
+            )
+            assembly = assembly.add(
+                washer.clone(),
+                geom.Transform.from_translation(x, y, -washer_height),
+                "washer-${index}",
+            )
+            assembly = assembly.add(
+                nut.clone(),
+                geom.Transform.from_translation(x, y, -screw_length_mm),
+                "nut-${index}",
+            )
+        }
+    }
+    Result.Ok { value: assembly }
+}

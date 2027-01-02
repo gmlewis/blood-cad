@@ -1,0 +1,74 @@
+namespace assemblies
+
+/// Through-bolted joint: two plates clamped by an ISO 4762 screw, an ISO 7089 washer under
+/// the head, and an ISO 4032 nut below the bottom plate.
+///
+/// The screw axis is +Z, the bottom plate is at z = 0..t, the top plate at z = t..2t, the
+/// washer sits on the top plate, and the nut sits below the bottom plate. The plate holes are
+/// 0.4 mm larger than the screw so the shank clears them; the nut bore matches the nominal
+/// shank and is a contact, not a collision.
+///
+/// The default screw length is exactly the nut + plates + washer stack.
+pub fn bolted_joint(
+    size: standards.MetricSize, plate_width_mm: f64, plate_depth_mm: f64,
+    plate_thickness_mm: f64, screw_length_mm: Option<f64> = Option.None,
+    detail: cad.DetailLevel = cad.DetailLevel.Detailed,
+) -> Result<Assembly, common.SpecError> {
+    let nut = match fasteners.iso4032_nut(size, detail) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { value } => value
+    }
+    let washer = match fasteners.iso7089_washer(size, detail) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { value } => value
+    }
+    let nut_dims = match standards.iso4032_size(size) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { value } => value
+    }
+    let washer_dims = match standards.iso7089_size(size) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { value } => value
+    }
+    let nut_height = nut_dims.height_mm
+    let washer_height = washer_dims.thickness_mm
+    let diameter = size.nominal_diameter_mm()
+    let required_length = nut_height + 2.0 * plate_thickness_mm + washer_height
+    let screw_length = match screw_length_mm {
+        Option.Some(l) => l
+        Option.None => required_length
+    }
+    if screw_length < required_length {
+        return Result.Err {
+            error: common.SpecError.InvalidDimension(
+                "screw length ${geom.fmt_num(screw_length)} mm is shorter than the nut + plates + washer stack ${geom.fmt_num(required_length)} mm",
+            )
+        }
+    }
+    let screw = match fasteners.iso4762_screw(size, screw_length, detail) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { value } => value
+    }
+    let hole_diameter = diameter + 0.4
+    let plate = match plate_with_hole(
+        plate_width_mm, plate_depth_mm, plate_thickness_mm, hole_diameter, "plate",
+    ) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { value } => value
+    }
+    let screw_z = 2.0 * plate_thickness_mm + washer_height
+    let top_plate_z = plate_thickness_mm
+    let washer_z = 2.0 * plate_thickness_mm
+    let name = "bolted-joint-${size.designation()}-${fasteners.format_length(plate_thickness_mm)}"
+    let assembly = Assembly.new(
+        name,
+        "Through-bolted joint: two plates, an ISO 4762 screw, an ISO 7089 washer, and an ISO 4032 nut.",
+        "",
+    )
+        .add(plate.clone(), geom.Transform.identity(), "plate-bottom")
+        .add(plate.clone(), geom.Transform.from_translation(0.0, 0.0, top_plate_z), "plate-top")
+        .add(washer.clone(), geom.Transform.from_translation(0.0, 0.0, washer_z), "washer")
+        .add(screw.clone(), geom.Transform.from_translation(0.0, 0.0, screw_z), "screw")
+        .add(nut.clone(), geom.Transform.from_translation(0.0, 0.0, -nut_height), "nut")
+    Result.Ok { value: assembly }
+}

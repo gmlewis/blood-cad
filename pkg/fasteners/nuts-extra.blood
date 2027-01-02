@@ -1,0 +1,131 @@
+namespace fasteners
+
+// DIN 557 square nuts and DIN 1587 hexagon domed cap nuts.
+
+const SQUARE_NUT_FACE_ANGLE_DEG: f64 = 75.0
+const ACORN_NUT_WALL_MM: f64 = 1.0
+const ACORN_NUT_FACE_ANGLE_DEG: f64 = 75.0
+
+/// DIN 557 square nut. Axis +Z, flat bearing face at z = 0, single conical washer face on the
+/// top face trimmed by the four flats.
+pub fn din557_square_nut(
+    size: standards.MetricSize, detail: cad.DetailLevel = cad.DetailLevel.Detailed,
+    clearance_mm: f64 = 0.0, color: geom.Rgb = geom.Rgb.gray(),
+) -> Result<step_common.Component, common.SpecError> {
+    let _ = detail
+    match standards.din557_spec(size, clearance_mm) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { value: spec } => {
+            let dims = spec.size_dims
+            let d = dims.thread.nominal_diameter_mm
+            let bore_d = d + 2.0 * spec.clearance_mm
+            let body = brep.SquareNut.new(
+                dims.width_across_flats_mm, dims.height_mm, bore_d,
+                SQUARE_NUT_FACE_ANGLE_DEG,
+            ).as_shape()
+            let features = step_common.FeatureRecord.new(
+                ["square-body", "conical-washer-face", "through-bore", "flat-bearing-face"],
+                [
+                    step_common.Approximation.new(
+                        "washer-face-angle",
+                        step_common.ApproximationKind.EngineeringDefault,
+                        0.0,
+                        "75-degree conical washer face on the top bearing face, taken from the reference family; DIN 557 does not fix it",
+                    ),
+                ],
+                [
+                    step_common.Omission.new(
+                        "thread",
+                        "the bore is the nominal thread envelope; the internal thread form is not modeled",
+                    ),
+                ],
+            )
+            Result.Ok {
+                value: with_nut_connectors(
+                    step_common.Component.new(
+                        "DIN557-${size.designation()}",
+                        step_common.Metadata.new(
+                            spec.designation(),
+                            standards.DIN557Spec.standard(),
+                            "square nut",
+                            size.designation(),
+                            Option.None,
+                            Option.None,
+                            standards.DIN557Spec.source(),
+                        ),
+                        "Square nut: one closed solid with a square prism body, a 75-degree conical washer face on the top bearing face trimmed by the four flats, a flat bottom bearing face, and a circular through bore.",
+                        Option.Some(features),
+                    ).add_layer(body, "body", color),
+                    d, dims.height_mm, dims.width_across_flats_mm,
+                )
+            }
+        }
+    }
+}
+
+/// DIN 1587 hexagon domed cap nut. Axis +Z with the bearing face at z = 0; a spherical cap
+/// over a concentric spherical cavity leaves a uniform 1.0 mm wall.
+pub fn din1587_acorn_nut(
+    size: standards.MetricSize, detail: cad.DetailLevel = cad.DetailLevel.Detailed,
+    clearance_mm: f64 = 0.0, color: geom.Rgb = geom.Rgb.gray(),
+) -> Result<step_common.Component, common.SpecError> {
+    let _ = detail
+    match standards.din1587_spec(size, clearance_mm) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { value: spec } => {
+            let dims = spec.size_dims
+            let d = dims.thread.nominal_diameter_mm
+            let bore_d = d + 2.0 * spec.clearance_mm
+            let body = brep.AcornNut.new(
+                dims.width_across_flats_mm, dims.body_height_mm, bore_d,
+                dims.overall_height_mm, dims.dome_diameter_mm,
+                ACORN_NUT_WALL_MM, ACORN_NUT_FACE_ANGLE_DEG,
+            ).as_shape()
+            let features = step_common.FeatureRecord.new(
+                [
+                    "hexagon-body", "conical-washer-faces", "through-bore",
+                    "spherical-cap", "spherical-cavity",
+                ],
+                [
+                    step_common.Approximation.new(
+                        "cap-radius",
+                        step_common.ApproximationKind.EngineeringDefault,
+                        0.0,
+                        "spherical cap fitted to dk at the body top and h at the apex; DIN 1587 does not fix the cap radius",
+                    ),
+                    step_common.Approximation.new(
+                        "cap-wall",
+                        step_common.ApproximationKind.EngineeringDefault,
+                        0.0,
+                        "uniform 1.0 mm cap wall, taken from the reference family; DIN 1587 does not fix it",
+                    ),
+                ],
+                [
+                    step_common.Omission.new(
+                        "thread",
+                        "the bore is the nominal thread envelope; the internal thread form is not modeled",
+                    ),
+                ],
+            )
+            Result.Ok {
+                value: with_nut_connectors(
+                    step_common.Component.new(
+                        "DIN1587-${size.designation()}",
+                        step_common.Metadata.new(
+                            spec.designation(),
+                            standards.DIN1587Spec.standard(),
+                            "hexagon domed cap nut",
+                            size.designation(),
+                            Option.None,
+                            Option.None,
+                            standards.DIN1587Spec.source(),
+                        ),
+                        "Hexagon domed cap nut: one closed solid with a hexagon body, a 75-degree conical washer face on each end, a circular through bore, and a spherical cap over a concentric spherical cavity.",
+                        Option.Some(features),
+                    ).add_layer(body, "body", color),
+                    d, dims.body_height_mm, dims.width_across_flats_mm,
+                )
+            }
+        }
+    }
+}

@@ -47,7 +47,7 @@ run_packages() {
     echo "== packages"
     blood check
     blood lint
-    blood test pkg/geom pkg/sketch pkg/step pkg/collision pkg/motion pkg/common pkg/standards pkg/sensors pkg/step_common pkg/jsondoc pkg/mechanisms pkg/urdf pkg/brep pkg/cad pkg/view pkg/cli pkg/kernel templates/starter tools/step-stats tools/validate-step tools/schema-test tools/gearbox_studio tools/actuator_studio examples/bracket examples/flange examples/planetary examples/robot_arm examples/tree-repair
+    blood test pkg/geom pkg/sketch pkg/step pkg/collision pkg/motion pkg/common pkg/standards pkg/sensors pkg/step_common pkg/jsondoc pkg/mechanisms pkg/urdf pkg/brep pkg/cad pkg/view pkg/cli pkg/kernel pkg/fasteners pkg/profiles templates/starter tools/step-stats tools/validate-step tools/schema-test tools/gearbox_studio tools/actuator_studio examples/bracket examples/flange examples/planetary examples/robot_arm examples/tree-repair
     # The herringbone gearbox volume test builds three multi-elbow gears and runs close to the
     # default per-test limit on a cold native build; give the component suite headroom.
     blood test pkg/components --timeout 120

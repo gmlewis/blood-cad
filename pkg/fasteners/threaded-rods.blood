@@ -1,0 +1,106 @@
+namespace fasteners
+
+// DIN 976-1 metric threaded rods.
+
+/// DIN 976-1 metric threaded rod. Axis +Z, origin at one end. Simplified and Detailed modes
+/// build a plain nominal-diameter cylinder; FullyModeled uses a minor-diameter core plus a
+/// swept helical ridge over the full length.
+pub fn din976_rod(
+    spec: standards.DIN976Spec, detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    threads: Option<cad.ThreadRepresentation> = Option.None,
+) -> step_common.Component {
+    let policy = cad.DetailPolicy.for_level(detail)
+    let thread_rep = match threads {
+        Option.Some(t) => t
+        Option.None => policy.threads
+    }
+    let thread = spec.thread
+    let d = thread.nominal_diameter_mm
+    let length = spec.length_mm
+    let segments = clamp_segments(policy.circle_segments.to_i64())
+    let name = "DIN976-${thread.size.designation()}x${format_length(length)}"
+    let features = din976_feature_record(policy, thread_rep, thread, segments)
+    let base = step_common.Component.new(
+        name,
+        spec.metadata(),
+        "Metric threaded rod; no plain end sections are modeled.${din976_chamfer_note(policy)}${thread_note(thread_rep)}",
+        Option.Some(features),
+    )
+    let lead = if policy.include_small_features {
+        let raw = shank_tip_chamfer_mm(d)
+        if raw < length / 4.0 { raw } else { length / 4.0 }
+    } else {
+        0.0
+    }
+    let component = if thread_rep == cad.ThreadRepresentation.Helical {
+        let d3 = thread.external_minor_diameter_mm()
+        let with_core = base.add_layer(
+            chamfered_cylinder_ends(d3, length, lead, lead),
+            "thread-core", geom.Rgb.orange(),
+        )
+        match external_thread_ridge(thread, length, policy.segments_per_turn, 0.10) {
+            Option.Some(shape) =>
+                with_core.add_layer(shape, "helical-thread", geom.Rgb.cyan())
+            Option.None => with_core
+        }
+    } else {
+        base.add_layer(
+            chamfered_cylinder_ends(d, length, lead, lead),
+            "rod", geom.Rgb.orange(),
+        )
+    }
+    with_rod_connectors(component, d, length)
+}
+
+fn din976_chamfer_note(policy: cad.DetailPolicy) -> str {
+    if policy.include_small_features {
+        " Both ends carry 45-degree engineering lead-in chamfers; this is not a standards-defined thread runout."
+    } else {
+        " End chamfers are omitted at this detail level; the ends are square."
+    }
+}
+
+fn din976_feature_record(
+    policy: cad.DetailPolicy, thread_rep: cad.ThreadRepresentation,
+    thread: standards.ThreadSpec, segments: i64,
+) -> step_common.FeatureRecord {
+    let base = step_common.FeatureRecord.new(
+        ["rod-envelope"],
+        [
+            polyline_circle_approximation(
+                "rod-envelope-circle", thread.nominal_diameter_mm / 2.0, segments,
+            ),
+        ],
+        [
+            step_common.Omission.new(
+                "thread-runout",
+                "no standards-defined runout is modeled; the ends carry an engineering lead-in chamfer only",
+            ),
+        ],
+    )
+    let with_lead_in = if policy.include_small_features {
+        base.add_modeled("thread-lead-in-chamfer")
+    } else {
+        base.add_omitted(
+            step_common.Omission.new(
+                "thread-lead-in-chamfer",
+                "omitted at Simplified detail level; the ends are square",
+            ),
+        )
+    }
+    fastener_thread_features(
+        with_lead_in, thread_rep, policy, thread.pitch_diameter_mm() / 2.0,
+    )
+}
+
+/// Validate a DIN 976 request and build the component.
+pub fn din976(
+    size: standards.MetricSize, length_mm: f64,
+    detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    threads: Option<cad.ThreadRepresentation> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    match standards.din976_spec(size, length_mm) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { value: spec } => Result.Ok { value: din976_rod(spec, detail, threads) }
+    }
+}

@@ -1,0 +1,101 @@
+namespace fasteners
+
+// DIN 127 B split helical spring washers.
+
+const DIN127_COVERAGE_TURNS: f64 = 0.970
+const DIN127_START_ANGLE_DEG: f64 = 6.26
+const DIN127_BSPLINE_DEVIATION_MM: f64 = 1.0e-4
+
+fn din127_corners_opt(
+    size: standards.MetricSize,
+) -> Option<(Vec<geom.Vec3>, Vec<geom.Vec3>)> {
+    match standards.din127_reference_corners(size) {
+        Option.None => Option.None
+        Option.Some((hi, lo)) => {
+            let hi_v: Vec<geom.Vec3> = []
+            for i in 0..hi.len() {
+                let p = hi[i]
+                hi_v.push(geom.Vec3.new(p.0, p.1, p.2))
+            }
+            let lo_v: Vec<geom.Vec3> = []
+            for i in 0..lo.len() {
+                let p = lo[i]
+                lo_v.push(geom.Vec3.new(p.0, p.1, p.2))
+            }
+            Option.Some((hi_v, lo_v))
+        }
+    }
+}
+
+/// DIN 127 B spring washer: a helical split ring with a rectangular radial-vertical section
+/// and a split gap.
+pub fn din127_washer(
+    size: standards.MetricSize, detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    color: geom.Rgb = geom.Rgb.green(),
+) -> Result<step_common.Component, common.SpecError> {
+    match standards.din127_spec(size) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { value: spec } => {
+            let dims = spec.size_dims
+            let r_inner = dims.inner_diameter_mm / 2.0
+            let r_outer = dims.outer_diameter_mm / 2.0
+            let width = r_outer - r_inner
+            let radius_mid = (r_inner + r_outer) / 2.0
+            let thickness = dims.thickness_mm
+            let pitch = dims.free_height_mm - thickness
+            let segments = match detail {
+                cad.DetailLevel.Simplified => 72u64
+                cad.DetailLevel.Detailed => 144u64
+                cad.DetailLevel.FullyModeled => 288u64
+            }
+            let path = brep.helix_path(
+                geom.Vec3.new(0.0, 0.0, thickness / 2.0 + pitch * DIN127_COVERAGE_TURNS),
+                geom.Vec3.new(radius_mid, radius_mid, -pitch),
+                DIN127_COVERAGE_TURNS, segments, DIN127_START_ANGLE_DEG, true,
+            )
+            let profile = brep.SweepProfile.new(
+                [
+                    geom.Vec3.new(-width / 2.0, 0.0, thickness / 2.0),
+                    geom.Vec3.new(-width / 2.0, 0.0, -thickness / 2.0),
+                    geom.Vec3.new(width / 2.0, 0.0, -thickness / 2.0),
+                    geom.Vec3.new(width / 2.0, 0.0, thickness / 2.0),
+                ],
+                geom.Vec3.zero(), Vec.new(), geom.Vec3.unit_y(), geom.Vec3.unit_x(),
+            )
+            let body = brep.SweptProfile.new(
+                brep.SweepPath.from_helix(path), profile,
+                true, true, false, [], false, true, false, false, [],
+                din127_corners_opt(size), [], [],
+            )
+            Result.Ok {
+                value: with_washer_connectors(
+                    step_common.Component.new(
+                        "DIN127-${dims.size.designation()}",
+                        spec.metadata(),
+                        "DIN 127 B spring washer, form B: a helical split ring with a rectangular radial-vertical section and a 10.8-degree split gap. The four sides are native cubic B-spline surfaces (24 spans per turn) between the corner helices, with two planar end caps; the DIN edge radius r is not modeled.",
+                        Option.Some(
+                            step_common.FeatureRecord.new(
+                                ["rectangular-section", "split-gap", "end-faces", "b-spline-helicoid"],
+                                [
+                                    step_common.Approximation.new(
+                                        "helical-body",
+                                        step_common.ApproximationKind.SweptSpline,
+                                        DIN127_BSPLINE_DEVIATION_MM,
+                                        "cubic B-spline, 24 spans per turn",
+                                    ),
+                                ],
+                                [
+                                    step_common.Omission.new(
+                                        "edge-radius",
+                                        "DIN 127 B specifies an edge radius r; the square-cut section is the nominal representation and no edge radius is modeled",
+                                    ),
+                                ],
+                            ),
+                        ),
+                    ).add_layer(body.as_shape(), "body", color),
+                    dims.inner_diameter_mm, dims.outer_diameter_mm, dims.free_height_mm,
+                )
+            }
+        }
+    }
+}

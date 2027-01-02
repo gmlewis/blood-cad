@@ -1,0 +1,285 @@
+namespace fasteners
+
+// Shared profile, thread-ridge, chamfer, and segment helpers for fastener builders.
+
+const FASTENER_EPS: f64 = 1.0e-9
+
+fn fastener_reverse(points: Vec<geom.Vec2>) -> Vec<geom.Vec2> {
+    let out: Vec<geom.Vec2> = []
+    let n = points.len()
+    let i = n
+    while i > 0 {
+        out.push(points[i - 1])
+        i -= 1
+    }
+    out
+}
+
+/// Counter-clockwise circular profile of `diameter` sampled into `segments` chords.
+pub fn circle_profile(diameter: f64, segments: u64 = 64) -> Vec<geom.Vec2> {
+    let n = if segments < 3 { 3 } else { segments }
+    let radius = diameter / 2.0
+    let pts: Vec<geom.Vec2> = []
+    for i in 0..n {
+        pts.push(geom.Vec2.polar(radius, 360.0 * i.to_f64() / n.to_f64()))
+    }
+    pts
+}
+
+/// Clockwise circular hole profile.
+pub fn hole_profile(diameter: f64, segments: u64 = 64) -> Vec<geom.Vec2> {
+    fastener_reverse(circle_profile(diameter, segments))
+}
+
+/// Counter-clockwise regular hexagon with the requested width across flats. With
+/// `rotation_deg = 30` the flats are normal to the X axis.
+pub fn hex_profile_across_flats(
+    across_flats: f64, rotation_deg: f64 = 30.0,
+) -> Vec<geom.Vec2> {
+    let radius = across_flats / (2.0 * std.f64.cos(std.f64.PI / 6.0))
+    let pts: Vec<geom.Vec2> = []
+    for i in 0..6 {
+        pts.push(geom.Vec2.polar(radius, rotation_deg + 60.0 * i.to_f64()))
+    }
+    pts
+}
+
+/// Clockwise hexagonal hole profile.
+pub fn hex_hole_across_flats(
+    across_flats: f64, rotation_deg: f64 = 30.0,
+) -> Vec<geom.Vec2> {
+    fastener_reverse(hex_profile_across_flats(across_flats, rotation_deg))
+}
+
+/// Basic external-thread crest (major) radius, `d / 2`.
+pub fn external_thread_crest_radius_mm(thread: standards.ThreadSpec) -> f64 {
+    thread.nominal_diameter_mm / 2.0
+}
+
+/// Basic external-thread root (minor) radius, `d3 / 2`.
+pub fn external_thread_root_radius_mm(thread: standards.ThreadSpec) -> f64 {
+    thread.external_minor_diameter_mm() / 2.0
+}
+
+/// Radius of the crest-to-root midpoint used to place an external swept ridge.
+pub fn external_thread_ridge_center_radius_mm(thread: standards.ThreadSpec) -> f64 {
+    (external_thread_crest_radius_mm(thread) + external_thread_root_radius_mm(thread)) / 2.0
+}
+
+/// Basic internal-thread crest (minor) radius, `D1 / 2`.
+pub fn internal_thread_crest_radius_mm(thread: standards.ThreadSpec) -> f64 {
+    thread.internal_minor_diameter_mm() / 2.0
+}
+
+/// Basic internal-thread root (major) radius, `D / 2`.
+pub fn internal_thread_root_radius_mm(thread: standards.ThreadSpec) -> f64 {
+    thread.nominal_diameter_mm / 2.0
+}
+
+/// Radius of the crest-to-root midpoint for an internal ridge, shifted outward by
+/// `radial_offset_mm`.
+pub fn internal_thread_ridge_center_radius_mm(
+    thread: standards.ThreadSpec, radial_offset_mm: f64 = 0.0,
+) -> f64 {
+    (internal_thread_crest_radius_mm(thread) + internal_thread_root_radius_mm(thread)) / 2.0 +
+        radial_offset_mm
+}
+
+/// Helical swept ridge for an external metric thread, or `None` when the requested length is
+/// too short for one thread turn.
+pub fn external_thread_ridge(
+    thread: standards.ThreadSpec, length_mm: f64, segments_per_turn: u64 = 48,
+    embed_mm: f64 = 0.10,
+) -> Option<brep.Shape> {
+    let pitch = thread.pitch_mm
+    let depth = thread.external_thread_depth_mm()
+    let half_depth = depth / 2.0
+    let crest_half = thread.external_thread_crest_width_mm() / 2.0
+    let root_half = thread.external_thread_root_width_mm() / 2.0
+    let axial_inset = root_half
+    let axial_span = length_mm - 2.0 * axial_inset
+    if axial_span <= 0.0 {
+        return Option.None
+    }
+    let turns = axial_span / pitch
+    let r_mid = external_thread_ridge_center_radius_mm(thread)
+    let vertices: Vec<geom.Vec3> = [
+        geom.Vec3.new(half_depth, 0.0, crest_half),
+        geom.Vec3.new(-half_depth - embed_mm, 0.0, root_half),
+        geom.Vec3.new(-half_depth - embed_mm, 0.0, -root_half),
+        geom.Vec3.new(half_depth, 0.0, -crest_half),
+    ]
+    let profile = brep.SweepProfile.new(
+        vertices, geom.Vec3.zero(), Vec.new(), geom.Vec3.unit_y(), geom.Vec3.unit_x(),
+    )
+    let clockwise = match thread.hand {
+        standards.ThreadHand.Left => true
+        standards.ThreadHand.Right => false
+    }
+    let path = brep.helix_path(
+        geom.Vec3.new(0.0, 0.0, axial_inset),
+        geom.Vec3.new(r_mid, r_mid, pitch),
+        turns, segments_per_turn, 0.0, clockwise,
+    )
+    Option.Some(
+        brep.SweptProfile.new(brep.SweepPath.from_helix(path), profile)
+            .with_straight_outline(false)
+            .with_smooth_sides(true)
+            .as_shape(),
+    )
+}
+
+/// Helical swept ridge for an internal metric thread, or `None` when the nut is too short.
+pub fn internal_thread_ridge(
+    thread: standards.ThreadSpec, length_mm: f64, segments_per_turn: u64 = 48,
+    embed_mm: f64 = 0.10, radial_offset_mm: f64 = 0.0,
+) -> Option<brep.Shape> {
+    let pitch = thread.pitch_mm
+    let depth = thread.internal_thread_depth_mm()
+    let half_depth = depth / 2.0
+    let crest_half = thread.internal_thread_crest_width_mm() / 2.0
+    let root_half = thread.internal_thread_root_width_mm() / 2.0
+    let axial_inset = root_half
+    let axial_span = length_mm - 2.0 * axial_inset
+    if axial_span <= 0.0 {
+        return Option.None
+    }
+    let turns = axial_span / pitch
+    let r_mid = internal_thread_ridge_center_radius_mm(thread, radial_offset_mm)
+    let vertices: Vec<geom.Vec3> = [
+        geom.Vec3.new(-half_depth, 0.0, -crest_half),
+        geom.Vec3.new(half_depth + embed_mm, 0.0, -root_half),
+        geom.Vec3.new(half_depth + embed_mm, 0.0, root_half),
+        geom.Vec3.new(-half_depth, 0.0, crest_half),
+    ]
+    let profile = brep.SweepProfile.new(
+        vertices, geom.Vec3.zero(), Vec.new(), geom.Vec3.unit_y(), geom.Vec3.unit_x(),
+    )
+    let clockwise = match thread.hand {
+        standards.ThreadHand.Left => true
+        standards.ThreadHand.Right => false
+    }
+    let path = brep.helix_path(
+        geom.Vec3.new(0.0, 0.0, axial_inset),
+        geom.Vec3.new(r_mid, r_mid, pitch),
+        turns, segments_per_turn, 0.0, clockwise,
+    )
+    Option.Some(
+        brep.SweptProfile.new(brep.SweepPath.from_helix(path), profile)
+            .with_straight_outline(false)
+            .with_smooth_sides(true)
+            .as_shape(),
+    )
+}
+
+/// Stable, compact millimeter token for names.
+pub fn format_length(v: f64) -> str { geom.fmt_num(v) }
+
+/// Engineering-default 45-degree chamfer leg for a shank tip of nominal diameter `d`:
+/// `0.1 d` capped at 0.5 mm.
+pub fn shank_tip_chamfer_mm(d: f64) -> f64 {
+    let c = 0.1 * d
+    if c > 0.5 { 0.5 } else { c }
+}
+
+/// Engineering-default 45-degree lead-in leg at a hexagon socket rim: `0.1 * across_flats`
+/// capped at half the socket depth.
+pub fn socket_lead_in_chamfer_mm(across_flats: f64, socket_depth_mm: f64) -> f64 {
+    let c = 0.1 * across_flats
+    let cap = 0.5 * socket_depth_mm
+    if c > cap { cap } else { c }
+}
+
+/// Radial inset of the standard conical washer face on a hexagon head:
+/// `across_flats * (1/sqrt(3) - 1/2)`.
+pub fn hex_head_chamfer_mm(across_flats: f64, head_height: f64) -> f64 {
+    let _ = head_height
+    across_flats * (1.0 / std.f64.sqrt(3.0) - 0.5)
+}
+
+/// `(z, inset)` hole ring stack for a hexagon socket lead-in over `z_bottom..z_top`.
+pub fn socket_lead_in_hole_levels(
+    z_bottom: f64, z_top: f64, lead_mm: f64,
+) -> Vec<(f64, f64)> {
+    if lead_mm <= 0.0 || z_top - z_bottom <= lead_mm {
+        [(z_bottom, lead_mm), (z_top, lead_mm)]
+    } else {
+        [(z_bottom, lead_mm), (z_top - lead_mm, lead_mm), (z_top, 0.0)]
+    }
+}
+
+/// Largest hexagon hole profile for a socket lead-in, clockwise.
+pub fn socket_lead_in_hole(across_flats: f64, lead_mm: f64) -> Vec<geom.Vec2> {
+    hex_hole_across_flats(across_flats + 2.0 * lead_mm)
+}
+
+/// Cylinder of `diameter` and `height` with a 45-degree ruled chamfer of `chamfer_mm` on the
+/// bottom (tip) edge. Base at z = 0.
+pub fn tip_chamfered_cylinder(diameter: f64, height: f64, chamfer_mm: f64) -> brep.Shape {
+    if chamfer_mm <= 0.0 || chamfer_mm >= height / 2.0 {
+        brep.RevolvedProfile.cylinder(diameter, height).as_shape()
+    } else {
+        brep.RevolvedProfile.chamfered_cylinder(diameter, height, chamfer_mm, 0.0).as_shape()
+    }
+}
+
+/// Cylinder with 45-degree ruled chamfers at either or both end edges. Base at z = 0.
+pub fn chamfered_cylinder_ends(
+    diameter: f64, height: f64, bottom_chamfer: f64, top_chamfer: f64,
+) -> brep.Shape {
+    let bottom = if bottom_chamfer > 0.0 && bottom_chamfer < height / 2.0 {
+        bottom_chamfer
+    } else {
+        0.0
+    }
+    let top = if top_chamfer > 0.0 && top_chamfer < height / 2.0 {
+        top_chamfer
+    } else {
+        0.0
+    }
+    if bottom <= 0.0 && top <= 0.0 {
+        brep.RevolvedProfile.cylinder(diameter, height).as_shape()
+    } else {
+        brep.RevolvedProfile.chamfered_cylinder(diameter, height, bottom, top).as_shape()
+    }
+}
+
+/// Usable segment count at least `minimum`.
+pub fn clamp_segments(n: i64, minimum: i64 = 12) -> i64 {
+    if n < minimum { minimum } else { n }
+}
+
+/// Description fragment stating exactly what thread geometry was emitted.
+pub fn thread_note(rep: cad.ThreadRepresentation) -> str {
+    match rep {
+        cad.ThreadRepresentation.ThreadNone => " No thread geometry is modeled."
+        cad.ThreadRepresentation.Cosmetic =>
+            " Cosmetic thread representation was requested, but this builder emits no thread geometry; the shank or bore is plain."
+        cad.ThreadRepresentation.Helical =>
+            " A swept helical thread ridge is modeled."
+    }
+}
+
+/// Hexagonal socket band that turns an analytic circular socket bore into a real hexagon
+/// socket with an optional ruled lead-in.
+pub fn hex_socket_ring(
+    across_flats: f64, height: f64, outer_radius: f64, lead_mm: f64,
+) -> brep.Shape {
+    let outer_af = outer_radius * std.f64.sqrt(3.0)
+    if lead_mm > 0.0 && lead_mm < height / 2.0 {
+        brep.ChamferedPrism.new(
+            hex_profile_across_flats(outer_af),
+            [(0.0, 0.0), (height, 0.0)],
+            Option.Some(socket_lead_in_hole(across_flats, lead_mm)),
+            Option.Some(socket_lead_in_hole_levels(0.0, height, lead_mm)),
+            Option.None,
+        ).as_shape()
+    } else {
+        brep.ExtrudedProfile.new(
+            hex_profile_across_flats(outer_af),
+            height,
+            [hex_hole_across_flats(across_flats)],
+            Option.None,
+        ).as_shape()
+    }
+}
