@@ -1,0 +1,84 @@
+namespace pvc
+
+/// Outer deburr chamfer leg applied to both cut pipe ends at `Detailed` or higher.
+const PvcPipeChamferMm: f64 = 0.5
+
+/// Cut-to-length Schedule 40 or Schedule 80 PVC pipe along +Z from `z = 0` to
+/// `z = length_mm`. The outside diameter follows ASTM D1785 IPS sizing so Schedule 40 and
+/// Schedule 80 pipes share identical mating sockets; `end-a` and `end-b` carry
+/// `CylindricalShaft` connectors sized for `snap_connectors` insertion into any fitting
+/// socket.
+pub fn pvc_pipe(
+    size: PvcSize, length_mm: f64, detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    match common.require_positive("PVC pipe length", length_mm) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { .. } => {
+            let policy = cad.DetailPolicy.for_level(detail)
+            let chamfer = if policy.include_small_features {
+                let max_c = (size.pipe_od_mm - size.pipe_id_mm) * 0.25
+                let len_cap = length_mm * 0.2
+                let c1 = if PvcPipeChamferMm < max_c {
+                    PvcPipeChamferMm
+                } else {
+                    max_c
+                }
+                if c1 < len_cap { c1 } else { len_cap }
+            } else {
+                0.0
+            }
+            let body = if chamfer > 0.0 {
+                brep.RevolvedProfile.chamfered_tube(
+                    size.pipe_od_mm, size.pipe_id_mm, length_mm, chamfer, chamfer,
+                ).as_shape()
+            } else {
+                brep.RevolvedProfile.tube(size.pipe_od_mm, size.pipe_id_mm, length_mm).as_shape()
+            }
+            let modeled: Vec<str> = ["body", "outside-cylinder", "inside-cylinder"]
+            if chamfer > 0.0 {
+                modeled.push("end-chamfer")
+            }
+            let part_color = match color {
+                Option.Some(c) => c
+                Option.None => pvc_default_color(size.schedule)
+            }
+            let len_tok = geom.fmt_num(length_mm)
+            let tag_lower = size.schedule.tag().lower()
+            let designation = "PVC ${size.schedule.label()} ${size.trade_size} in x ${len_tok} mm"
+            let source = "ASTM D1785: OD ${geom.fmt_num(size.pipe_od_mm)} mm, wall ${geom.fmt_num(size.pipe_wall_mm)} mm"
+            let description = "Cut-length ${size.schedule.label()} PVC pipe along +Z with ASTM D1785 IPS outside and inside diameters and CylindricalShaft spigot mates at both ends."
+            let features = step_common.FeatureRecord.new(
+                modeled,
+                [],
+                [
+                    step_common.Omission.new(
+                        "ink-marking",
+                        "printed pipe sidewall lettering is non-geometric",
+                    ),
+                    step_common.Omission.new(
+                        "pressure-rating",
+                        "geometry alone does not establish hydraulic pressure rating",
+                    ),
+                ],
+            )
+            let component = step_common.Component.new(
+                "pvc-pipe-${size.trade_size}-${tag_lower}-${len_tok}",
+                step_common.Metadata.new(
+                    designation,
+                    "ASTM D1785 IPS pipe dimensions",
+                    "PVC pipe",
+                    "${size.trade_size} ${size.schedule.tag()}",
+                    Option.Some(length_mm),
+                    Option.Some("rigid PVC"),
+                    source,
+                ),
+                description,
+                Option.Some(features),
+            ).add_layer(body, "body", part_color)
+            Result.Ok {
+                value: add_origin(add_pipe_connectors(move component, size, length_mm))
+            }
+        }
+    }
+}

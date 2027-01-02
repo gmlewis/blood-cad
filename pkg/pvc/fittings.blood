@@ -1,0 +1,696 @@
+namespace pvc
+
+/// Default PVC fitting center-stop wall length (mm).
+const PvcStopLenMm: f64 = 4.0
+
+/// End-cap end-wall thickness as a multiple of the pipe wall (mm).
+const PvcCapEndWallFactor: f64 = 1.35
+
+/// Outer/mouth chamfer leg at `Detailed` (mm).
+const PvcFittingChamferMm: f64 = 0.5
+
+fn resolve_pvc_color(size: PvcSize, color: Option<geom.Rgb>) -> geom.Rgb {
+    match color {
+        Option.Some(c) => c
+        Option.None => pvc_default_color(size.schedule)
+    }
+}
+
+fn pvc_fitting_metadata(
+    size: PvcSize, designation: str, family: str, detail: str,
+) -> step_common.Metadata {
+    let source = "ASTM D1785 / D2466: socket bore ${geom.fmt_num(size.socket_bore_mm)} mm, depth ${geom.fmt_num(size.socket_depth_mm)} mm; ${detail}"
+    step_common.Metadata.new(
+        designation.clone(),
+        "ASTM D2466 Schedule 40 IPS socket fitting envelope",
+        family.clone(),
+        "${size.trade_size} ${size.schedule.tag()}",
+        Option.None,
+        Option.Some("molded rigid PVC"),
+        source,
+    )
+}
+
+fn pvc_fitting_features(
+    modeled: Vec<str>, approximated: Vec<step_common.Approximation>,
+) -> step_common.FeatureRecord {
+    step_common.FeatureRecord.new(
+        modeled,
+        approximated,
+        [
+            step_common.Omission.new(
+                "draft-and-fillets",
+                "injection-mold draft taper (about 0.5 deg) and external gusset fillets are represented by nominal cylindrical collars",
+            ),
+            step_common.Omission.new(
+                "pressure-rating",
+                "geometry alone does not establish hydraulic pressure rating",
+            ),
+        ],
+    )
+}
+
+fn detailed_chamfer(size: PvcSize, detail: cad.DetailLevel) -> f64 {
+    let policy = cad.DetailPolicy.for_level(detail)
+    if !policy.include_small_features {
+        return 0.0
+    }
+    let wall = (size.socket_outer_mm - size.socket_bore_mm) / 2.0
+    let max_c = wall * 0.25
+    if PvcFittingChamferMm < max_c {
+        PvcFittingChamferMm
+    } else {
+        max_c
+    }
+}
+
+/// Revolved socket sleeve along +Z starting at `z = 0` through `reach + socket_depth`, with
+/// internal bore `through_bore_mm` up to `reach` and `socket_bore_mm` from `reach` to the
+/// mouth (forming a pipe-stop shoulder).
+fn pvc_socket_sleeve_shape(size: PvcSize, reach_mm: f64, chamfer_mm: f64) -> brep.Shape {
+    let r_in_flow = size.through_bore_mm / 2.0
+    let r_in_sock = size.socket_bore_mm / 2.0
+    let r_out = size.socket_outer_mm / 2.0
+    let z_seat = reach_mm
+    let z_mouth = reach_mm + size.socket_depth_mm
+    let pts: Vec<geom.Vec2> = [geom.Vec2.new(r_in_flow, 0.0)]
+    if z_seat > 1.0e-6 {
+        pts.push(geom.Vec2.new(r_in_flow, z_seat))
+    }
+    pts.push(geom.Vec2.new(r_in_sock, z_seat))
+    if chamfer_mm > 0.0 {
+        pts.push(geom.Vec2.new(r_in_sock, z_mouth - chamfer_mm))
+        pts.push(geom.Vec2.new(r_in_sock + chamfer_mm, z_mouth))
+        pts.push(geom.Vec2.new(r_out - chamfer_mm, z_mouth))
+        pts.push(geom.Vec2.new(r_out, z_mouth - chamfer_mm))
+    } else {
+        pts.push(geom.Vec2.new(r_in_sock, z_mouth))
+        pts.push(geom.Vec2.new(r_out, z_mouth))
+    }
+    pts.push(geom.Vec2.new(r_out, 0.0))
+    brep.RevolvedProfile.polyline(pts, true).as_shape()
+}
+
+/// Curved sweep barrel outside diameter between the thicker socket collars.
+fn elbow_bend_barrel_od(size: PvcSize) -> f64 {
+    let barrel_wall = (size.pipe_od_mm - size.through_bore_mm) / 2.0 * 1.15
+    let od = size.through_bore_mm + 2.0 * barrel_wall
+    if od < size.socket_outer_mm - 0.5 {
+        od
+    } else {
+        size.socket_outer_mm - 0.5
+    }
+}
+
+/// Straight slip-to-slip PVC coupling centered on `z = 0` with an internal pipe-stop ridge
+/// (`through_bore_mm` over `stop_length_mm`).
+pub fn coupling(
+    size: PvcSize, stop_length_mm: f64 = PvcStopLenMm,
+    detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    if !common.is_finite(stop_length_mm) || stop_length_mm <= 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "PVC coupling internal stop length must be positive",
+            )
+        }
+    }
+    let c = detailed_chamfer(size, detail)
+    let half_stop = stop_length_mm / 2.0
+    let half_len = half_stop + size.socket_depth_mm
+    let r_flow = size.through_bore_mm / 2.0
+    let r_sock = size.socket_bore_mm / 2.0
+    let r_out = size.socket_outer_mm / 2.0
+    let pts: Vec<geom.Vec2> = [
+        geom.Vec2.new(r_flow, -half_stop),
+        geom.Vec2.new(r_flow, half_stop),
+        geom.Vec2.new(r_sock, half_stop),
+    ]
+    if c > 0.0 {
+        pts.push(geom.Vec2.new(r_sock, half_len - c))
+        pts.push(geom.Vec2.new(r_sock + c, half_len))
+        pts.push(geom.Vec2.new(r_out - c, half_len))
+        pts.push(geom.Vec2.new(r_out, half_len - c))
+        pts.push(geom.Vec2.new(r_out, -half_len + c))
+        pts.push(geom.Vec2.new(r_out - c, -half_len))
+        pts.push(geom.Vec2.new(r_sock + c, -half_len))
+        pts.push(geom.Vec2.new(r_sock, -half_len + c))
+    } else {
+        pts.push(geom.Vec2.new(r_sock, half_len))
+        pts.push(geom.Vec2.new(r_out, half_len))
+        pts.push(geom.Vec2.new(r_out, -half_len))
+        pts.push(geom.Vec2.new(r_sock, -half_len))
+    }
+    pts.push(geom.Vec2.new(r_sock, -half_stop))
+    let body = brep.RevolvedProfile.polyline(pts, true).as_shape()
+    let modeled: Vec<str> = ["socket-a", "socket-b", "pipe-stop-ridge"]
+    if c > 0.0 {
+        modeled.push("mouth-chamfers")
+    }
+    let part_color = resolve_pvc_color(size, color)
+    let tag_lower = size.schedule.tag().lower()
+    let designation = "PVC coupling ${size.trade_size} in (${size.schedule.label()})"
+    let detail_note = "internal stop width ${geom.fmt_num(stop_length_mm)} mm"
+    let features = pvc_fitting_features(modeled, [])
+    let base = step_common.Component.new(
+        "pvc-coupling-${size.trade_size}-${tag_lower}",
+        pvc_fitting_metadata(size, designation, "PVC coupling", detail_note),
+        "Straight PVC slip-to-slip socket coupling centered at z = 0 with internal pipe-stop ridge.",
+        Option.Some(features),
+    ).add_layer(body, "body", part_color)
+    let with_a = add_pvc_socket(
+        move base, size, "socket-a", "mouth-a", geom.Vec3.new(0.0, 0.0, -half_stop),
+        geom.Vec3.new(0.0, 0.0, -1.0), size.socket_depth_mm,
+    )
+    let with_b = add_pvc_socket(
+        move with_a, size, "socket-b", "mouth-b", geom.Vec3.new(0.0, 0.0, half_stop),
+        geom.Vec3.unit_z(), size.socket_depth_mm,
+    )
+    Result.Ok {
+        value: add_origin(
+            with_b.with_connector_unchecked(
+                common.MateConnector.new("seam")
+                    .with_placement(geom.Transform.identity())
+                    .with_axis(geom.Vec3.unit_x())
+                    .with_kind(common.MateKind.Datum)
+                    .with_description("center datum plane of the internal pipe stop"),
+            ),
+        )
+    }
+}
+
+/// Closed PVC socket end cap whose closed face lies at `z = 0` and whose socket mouth opens
+/// toward +Z.
+pub fn cap(
+    size: PvcSize, detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    let end_wall = size.pipe_wall_mm * PvcCapEndWallFactor
+    let total_len = end_wall + size.socket_depth_mm
+    let r_sock = size.socket_bore_mm / 2.0
+    let r_out = size.socket_outer_mm / 2.0
+    let c = detailed_chamfer(size, detail)
+    let pts: Vec<geom.Vec2> = [geom.Vec2.new(0.0, 0.0)]
+    if c > 0.0 {
+        pts.push(geom.Vec2.new(r_out - c, 0.0))
+        pts.push(geom.Vec2.new(r_out, c))
+        pts.push(geom.Vec2.new(r_out, total_len - c))
+        pts.push(geom.Vec2.new(r_out - c, total_len))
+        pts.push(geom.Vec2.new(r_sock + c, total_len))
+        pts.push(geom.Vec2.new(r_sock, total_len - c))
+    } else {
+        pts.push(geom.Vec2.new(r_out, 0.0))
+        pts.push(geom.Vec2.new(r_out, total_len))
+        pts.push(geom.Vec2.new(r_sock, total_len))
+    }
+    pts.push(geom.Vec2.new(r_sock, end_wall))
+    pts.push(geom.Vec2.new(0.0, end_wall))
+    let body = brep.RevolvedProfile.polyline(pts, false).as_shape()
+    let modeled: Vec<str> = ["cap-end-wall", "socket"]
+    if c > 0.0 {
+        modeled.push("outer-chamfer")
+    }
+    let part_color = resolve_pvc_color(size, color)
+    let tag_lower = size.schedule.tag().lower()
+    let designation = "PVC cap ${size.trade_size} in (${size.schedule.label()})"
+    let detail_note = "closed end wall ${geom.fmt_num(end_wall)} mm"
+    let features = pvc_fitting_features(modeled, [])
+    let comp = step_common.Component.new(
+        "pvc-cap-${size.trade_size}-${tag_lower}",
+        pvc_fitting_metadata(size, designation, "PVC end cap", detail_note),
+        "Closed PVC slip end cap: solid end wall at z = 0 with a single female pipe socket opening along +Z.",
+        Option.Some(features),
+    ).add_layer(body, "body", part_color).with_connector_unchecked(
+        common.MateConnector.new("cap-face")
+            .with_placement(geom.Transform.from_rotation_x_deg(180.0))
+            .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+            .with_kind(common.MateKind.PlaneFace)
+            .with_diameter(size.socket_outer_mm)
+            .with_description("closed outer end face at z = 0"),
+    )
+    Result.Ok {
+        value: add_origin(
+            add_pvc_socket(
+                move comp, size, "socket", "mouth", geom.Vec3.new(0.0, 0.0, end_wall),
+                geom.Vec3.unit_z(), size.socket_depth_mm,
+            ),
+        )
+    }
+}
+
+/// Concentric reducing coupling joining `large` (-Z) to `small` (+Z) with a tapered
+/// transition zone between internal pipe stops.
+pub fn reducer_coupling(
+    large: PvcSize, small: PvcSize, transition_mm: f64 = 0.0,
+    detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    if large.pipe_od_mm <= small.pipe_od_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "PVC reducer requires large size OD (${large.trade_size}) > small size OD (${small.trade_size})",
+            )
+        }
+    }
+    let trans = if transition_mm > 0.0 {
+        transition_mm
+    } else {
+        let raw = (large.socket_outer_mm - small.socket_outer_mm) * 0.9
+        if raw > 6.0 { raw } else { 6.0 }
+    }
+    let half_t = trans / 2.0
+    let z_a_mouth = -half_t - large.socket_depth_mm
+    let z_b_mouth = half_t + small.socket_depth_mm
+    let r_a_flow = large.through_bore_mm / 2.0
+    let r_b_flow = small.through_bore_mm / 2.0
+    let r_a_sock = large.socket_bore_mm / 2.0
+    let r_b_sock = small.socket_bore_mm / 2.0
+    let r_a_out = large.socket_outer_mm / 2.0
+    let r_b_out = small.socket_outer_mm / 2.0
+    let c = detailed_chamfer(small, detail)
+    let pts: Vec<geom.Vec2> = [
+        geom.Vec2.new(r_a_flow, -half_t),
+        geom.Vec2.new(r_b_flow, half_t),
+        geom.Vec2.new(r_b_sock, half_t),
+    ]
+    if c > 0.0 {
+        pts.push(geom.Vec2.new(r_b_sock, z_b_mouth - c))
+        pts.push(geom.Vec2.new(r_b_sock + c, z_b_mouth))
+        pts.push(geom.Vec2.new(r_b_out - c, z_b_mouth))
+        pts.push(geom.Vec2.new(r_b_out, z_b_mouth - c))
+    } else {
+        pts.push(geom.Vec2.new(r_b_sock, z_b_mouth))
+        pts.push(geom.Vec2.new(r_b_out, z_b_mouth))
+    }
+    pts.push(geom.Vec2.new(r_b_out, half_t))
+    pts.push(geom.Vec2.new(r_a_out, -half_t))
+    if c > 0.0 {
+        pts.push(geom.Vec2.new(r_a_out, z_a_mouth + c))
+        pts.push(geom.Vec2.new(r_a_out - c, z_a_mouth))
+        pts.push(geom.Vec2.new(r_a_sock + c, z_a_mouth))
+        pts.push(geom.Vec2.new(r_a_sock, z_a_mouth + c))
+    } else {
+        pts.push(geom.Vec2.new(r_a_out, z_a_mouth))
+        pts.push(geom.Vec2.new(r_a_sock, z_a_mouth))
+    }
+    pts.push(geom.Vec2.new(r_a_sock, -half_t))
+    let body = brep.RevolvedProfile.polyline(pts, true).as_shape()
+    let modeled: Vec<str> = ["large-socket", "small-socket", "conical-reducer-transition"]
+    if c > 0.0 {
+        modeled.push("mouth-chamfers")
+    }
+    let part_color = resolve_pvc_color(large, color)
+    let designation = "PVC reducer coupling ${large.trade_size} x ${small.trade_size} in"
+    let detail_note = "reduces to ${small.trade_size} in"
+    let description = "Concentric PVC reducer coupling from ${large.trade_size} in (-Z) to ${small.trade_size} in (+Z) with internal pipe stops at both ends."
+    let features = pvc_fitting_features(modeled, [])
+    let comp = step_common.Component.new(
+        "pvc-reducer-${large.trade_size}-to-${small.trade_size}",
+        pvc_fitting_metadata(large, designation, "PVC reducer coupling", detail_note),
+        description,
+        Option.Some(features),
+    ).add_layer(body, "body", part_color)
+    let with_a = add_pvc_socket(
+        move comp, large, "socket-a", "mouth-a", geom.Vec3.new(0.0, 0.0, -half_t),
+        geom.Vec3.new(0.0, 0.0, -1.0), large.socket_depth_mm,
+    )
+    let with_b = add_pvc_socket(
+        move with_a, small, "socket-b", "mouth-b", geom.Vec3.new(0.0, 0.0, half_t),
+        geom.Vec3.unit_z(), small.socket_depth_mm,
+    )
+    Result.Ok { value: add_origin(move with_b) }
+}
+
+/// Analytic toroidal hollow bend for a 45- or 90-degree PVC elbow in the XY plane around +Z
+/// (sweeping from `(R, 0, 0)` along `+Y`), to be placed into the XZ plane at `(0, 0, -lay_mm)`.
+fn elbow_bend_shape(
+    size: PvcSize, angle_deg: f64, lay_mm: f64,
+) -> (brep.Shape, geom.Transform) {
+    let alpha = geom.deg_to_rad(angle_deg)
+    let r_bend = lay_mm / std.f64.tan(alpha / 2.0)
+    let bend = brep.ToroidalBend.new(
+        r_bend, elbow_bend_barrel_od(size), angle_deg, size.through_bore_mm,
+    )
+    let placement = geom.Transform.from_euler_deg(90.0, 0.0, 180.0)
+        .with_translation(r_bend, 0.0, -lay_mm)
+    (bend.as_shape(), placement)
+}
+
+/// Socket collar with a small overlap skirt buried strictly inside the swept bend wall so the
+/// collar and bend join without coincident cylindrical inner bore faces.
+fn pvc_elbow_collar_shape(size: PvcSize, overlap_mm: f64, chamfer_mm: f64) -> brep.Shape {
+    let r_in_flow = size.through_bore_mm / 2.0
+    let r_in_sock = size.socket_bore_mm / 2.0
+    let r_mid = (r_in_flow + r_in_sock) / 2.0
+    let r_out = size.socket_outer_mm / 2.0
+    let z_seat = overlap_mm
+    let z_mouth = overlap_mm + size.socket_depth_mm
+    let pts: Vec<geom.Vec2> = [
+        geom.Vec2.new(r_mid, 0.0),
+        geom.Vec2.new(r_mid, z_seat),
+        geom.Vec2.new(r_in_sock, z_seat),
+    ]
+    if chamfer_mm > 0.0 {
+        pts.push(geom.Vec2.new(r_in_sock, z_mouth - chamfer_mm))
+        pts.push(geom.Vec2.new(r_in_sock + chamfer_mm, z_mouth))
+        pts.push(geom.Vec2.new(r_out - chamfer_mm, z_mouth))
+        pts.push(geom.Vec2.new(r_out, z_mouth - chamfer_mm))
+    } else {
+        pts.push(geom.Vec2.new(r_in_sock, z_mouth))
+        pts.push(geom.Vec2.new(r_out, z_mouth))
+    }
+    pts.push(geom.Vec2.new(r_out, 0.0))
+    brep.RevolvedProfile.polyline(pts, true).as_shape()
+}
+
+/// 45- or 90-degree socket-to-socket PVC elbow whose bend corner datum is at (0, 0, 0).
+fn elbow_fitting(
+    size: PvcSize, angle_deg: f64, lay_mm: f64, kind_tag: str, detail: cad.DetailLevel,
+    color: Option<geom.Rgb>,
+) -> Result<step_common.Component, common.SpecError> {
+    let alpha = geom.deg_to_rad(angle_deg)
+    let seat_a = geom.Vec3.new(0.0, 0.0, -lay_mm)
+    let axis_a = geom.Vec3.new(0.0, 0.0, -1.0)
+    let axis_b = geom.Vec3.new(std.f64.sin(alpha), 0.0, std.f64.cos(alpha))
+    let seat_b = geom.Vec3.new(
+        lay_mm * axis_b.x, lay_mm * axis_b.y, lay_mm * axis_b.z,
+    )
+    let c = detailed_chamfer(size, detail)
+    let overlap = 0.4
+    let socket_shape = pvc_elbow_collar_shape(size, overlap, c)
+    let (bend, bend_placement) = elbow_bend_shape(size, angle_deg, lay_mm)
+    let collar_a_pos = geom.Vec3.new(
+        seat_a.x - overlap * axis_a.x, seat_a.y - overlap * axis_a.y,
+        seat_a.z - overlap * axis_a.z,
+    )
+    let collar_b_pos = geom.Vec3.new(
+        seat_b.x - overlap * axis_b.x, seat_b.y - overlap * axis_b.y,
+        seat_b.z - overlap * axis_b.z,
+    )
+    let part_color = resolve_pvc_color(size, color)
+    let modeled: Vec<str> = ["swept-hollow-bend", "socket-a", "socket-b", "pipe-stops"]
+    if c > 0.0 {
+        modeled.push("mouth-chamfers")
+    }
+    let tag_lower = size.schedule.tag().lower()
+    let ang_tok = geom.fmt_num(angle_deg)
+    let designation = "PVC ${ang_tok} deg elbow ${size.trade_size} in (${size.schedule.label()})"
+    let family = "PVC ${ang_tok}-degree elbow"
+    let detail_note = "center-to-seat ${geom.fmt_num(lay_mm)} mm"
+    let description = "Analytic toroidal hollow ${ang_tok}-degree PVC socket elbow in the XZ plane with socket collars at both ends."
+    let features = pvc_fitting_features(modeled, [])
+    let comp = step_common.Component.new(
+        "pvc-${kind_tag}-${size.trade_size}-${tag_lower}",
+        pvc_fitting_metadata(size, designation, family, detail_note),
+        description.clone(),
+        Option.Some(features),
+    )
+        .add_layer(bend, "bend", part_color, bend_placement)
+        .add_layer(
+            socket_shape.clone(), "socket-a-collar", part_color,
+            tube_frame(collar_a_pos, axis_a),
+        )
+        .add_layer(
+            socket_shape, "socket-b-collar", part_color, tube_frame(collar_b_pos, axis_b),
+        )
+    let with_a = add_pvc_socket(
+        move comp, size, "socket-a", "mouth-a", seat_a, axis_a, size.socket_depth_mm,
+    )
+    let with_b = add_pvc_socket(
+        move with_a, size, "socket-b", "mouth-b", seat_b, axis_b, size.socket_depth_mm,
+    )
+    Result.Ok { value: add_origin(move with_b) }
+}
+
+/// Standard 90-degree PVC socket elbow in the XZ plane.
+pub fn elbow_90(
+    size: PvcSize, detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    elbow_fitting(size, 90.0, size.center_to_seat_90_mm, "elbow-90", detail, color)
+}
+
+/// Standard 45-degree PVC socket elbow in the XZ plane.
+pub fn elbow_45(
+    size: PvcSize, detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    elbow_fitting(size, 45.0, size.center_to_seat_45_mm, "elbow-45", detail, color)
+}
+
+/// Symmetric multi-branch PVC fitting (`tee`, `cross`, `corner_3way`, `four_way_tee`,
+/// `five_way`) as one trimmed analytic `PipeJunction` solid with open intersecting bores,
+/// pipe-stop shoulders, and socket connectors along each port's outward unit axis.
+fn multi_port_fitting(
+    size: PvcSize, kind_tag: str, designation: str, family: str, description: str,
+    ports: Vec<(str, str, geom.Vec3)>, detail: cad.DetailLevel, color: Option<geom.Rgb>,
+) -> Result<step_common.Component, common.SpecError> {
+    let lay = size.center_to_seat_90_mm
+    let c = detailed_chamfer(size, detail)
+    let axes: Vec<geom.Vec3> = []
+    for i in 0..ports.len() {
+        let (_, _, raw_axis) = ports[i].clone()
+        axes.push(unit3(raw_axis))
+    }
+    let body = brep.PipeJunction.new(
+        axes, size.socket_outer_mm, size.through_bore_mm, size.socket_bore_mm, lay,
+        size.socket_depth_mm, c,
+    ).as_shape()
+    let part_color = resolve_pvc_color(size, color)
+    let modeled: Vec<str> = ["junction-hub", "pipe-stops"]
+    for i in 0..ports.len() {
+        let (port_name, _, _) = ports[i].clone()
+        modeled.push(port_name)
+    }
+    if c > 0.0 {
+        modeled.push("mouth-chamfers")
+    }
+    let tag_lower = size.schedule.tag().lower()
+    let detail_note = "center-to-seat ${geom.fmt_num(lay)} mm"
+    let features = pvc_fitting_features(modeled, [])
+    let comp = step_common.Component.new(
+        "pvc-${kind_tag}-${size.trade_size}-${tag_lower}",
+        pvc_fitting_metadata(size, designation, family, detail_note),
+        description.clone(),
+        Option.Some(features),
+    ).add_layer(body, "body", part_color)
+    for i in 0..ports.len() {
+        let (sock_name, mouth_name, raw_axis) = ports[i].clone()
+        let u = unit3(raw_axis)
+        let seat = geom.Vec3.new(lay * u.x, lay * u.y, lay * u.z)
+        comp = add_pvc_socket(
+            move comp, size, sock_name, mouth_name, seat, u, size.socket_depth_mm,
+        )
+    }
+    Result.Ok { value: add_origin(move comp) }
+}
+
+/// Three-way PVC tee (through run along Z, 90-degree branch along +X).
+pub fn tee(
+    size: PvcSize, detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    let designation = "PVC tee ${size.trade_size} in (${size.schedule.label()})"
+    multi_port_fitting(
+        size, "tee", designation, "PVC tee",
+        "Three-way PVC tee fitting: run ports along -Z and +Z with a 90-degree branch along +X.",
+        [
+            ("socket-a", "mouth-a", geom.Vec3.new(0.0, 0.0, -1.0)),
+            ("socket-b", "mouth-b", geom.Vec3.new(0.0, 0.0, 1.0)),
+            ("branch", "mouth-branch", geom.Vec3.new(1.0, 0.0, 0.0)),
+        ],
+        detail, color,
+    )
+}
+
+/// Four-way planar PVC cross fitting along -Z, +Z, +X, and -X.
+pub fn cross(
+    size: PvcSize, detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    let designation = "PVC 4-way cross ${size.trade_size} in (${size.schedule.label()})"
+    multi_port_fitting(
+        size, "cross", designation, "PVC cross",
+        "Four-way planar PVC cross fitting along -Z, +Z, +X, and -X.",
+        [
+            ("socket-a", "mouth-a", geom.Vec3.new(0.0, 0.0, -1.0)),
+            ("socket-b", "mouth-b", geom.Vec3.new(0.0, 0.0, 1.0)),
+            ("branch-a", "mouth-branch-a", geom.Vec3.new(1.0, 0.0, 0.0)),
+            ("branch-b", "mouth-branch-b", geom.Vec3.new(-1.0, 0.0, 0.0)),
+        ],
+        detail, color,
+    )
+}
+
+/// Furniture-grade 3-way PVC corner elbow along +X, +Y, +Z.
+pub fn corner_3way(
+    size: PvcSize, detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    let designation = "PVC 3-way corner elbow ${size.trade_size} in (${size.schedule.label()})"
+    multi_port_fitting(
+        size, "corner-3way", designation, "PVC 3-way corner",
+        "Furniture-grade 3-way structural PVC corner elbow with sockets along +X, +Y, and +Z.",
+        [
+            ("socket-x", "mouth-x", geom.Vec3.new(1.0, 0.0, 0.0)),
+            ("socket-y", "mouth-y", geom.Vec3.new(0.0, 1.0, 0.0)),
+            ("socket-z", "mouth-z", geom.Vec3.new(0.0, 0.0, 1.0)),
+        ],
+        detail, color,
+    )
+}
+
+/// Furniture-grade 4-way structural PVC tee along +X, -X, +Y, and +Z.
+pub fn four_way_tee(
+    size: PvcSize, detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    let designation = "PVC 4-way structural tee ${size.trade_size} in (${size.schedule.label()})"
+    multi_port_fitting(
+        size, "four-way-tee", designation, "PVC 4-way tee",
+        "Furniture-grade 4-way structural PVC tee with sockets along +X, -X, +Y, and +Z.",
+        [
+            ("socket-x", "mouth-x", geom.Vec3.new(1.0, 0.0, 0.0)),
+            ("socket-nx", "mouth-nx", geom.Vec3.new(-1.0, 0.0, 0.0)),
+            ("socket-y", "mouth-y", geom.Vec3.new(0.0, 1.0, 0.0)),
+            ("socket-z", "mouth-z", geom.Vec3.new(0.0, 0.0, 1.0)),
+        ],
+        detail, color,
+    )
+}
+
+/// Furniture-grade 5-way structural PVC cross along +X, -X, +Y, -Y, and +Z.
+pub fn five_way(
+    size: PvcSize, detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    let designation = "PVC 5-way structural cross ${size.trade_size} in (${size.schedule.label()})"
+    multi_port_fitting(
+        size, "five-way", designation, "PVC 5-way cross",
+        "Furniture-grade 5-way structural PVC cross with sockets along +X, -X, +Y, -Y, and +Z.",
+        [
+            ("socket-x", "mouth-x", geom.Vec3.new(1.0, 0.0, 0.0)),
+            ("socket-nx", "mouth-nx", geom.Vec3.new(-1.0, 0.0, 0.0)),
+            ("socket-y", "mouth-y", geom.Vec3.new(0.0, 1.0, 0.0)),
+            ("socket-ny", "mouth-ny", geom.Vec3.new(0.0, -1.0, 0.0)),
+            ("socket-z", "mouth-z", geom.Vec3.new(0.0, 0.0, 1.0)),
+        ],
+        detail, color,
+    )
+}
+
+/// Surface-mounting PVC floor/table flange with 4 mounting bolt holes at `z = 0` and a female
+/// pipe socket opening toward +Z.
+pub fn flange(
+    size: PvcSize, base_diameter_mm: f64 = 0.0, base_thickness_mm: f64 = 6.0,
+    bolt_circle_mm: f64 = 0.0, bolt_hole_mm: f64 = 5.5,
+    detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    let base_d = if base_diameter_mm > 0.0 {
+        base_diameter_mm
+    } else {
+        size.socket_outer_mm + 36.0
+    }
+    let bc = if bolt_circle_mm > 0.0 {
+        bolt_circle_mm
+    } else {
+        (size.socket_outer_mm + base_d) / 2.0
+    }
+    match common.require_positive("PVC flange base thickness", base_thickness_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    match common.require_positive("PVC flange base diameter", base_d) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    match common.require_positive("PVC flange bolt circle", bc) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    match common.require_positive("PVC flange bolt hole diameter", bolt_hole_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    if bc - bolt_hole_mm <= size.socket_outer_mm || bc + bolt_hole_mm >= base_d {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "PVC flange bolt holes must sit cleanly between the socket hub and base outer rim",
+            )
+        }
+    }
+    let outer = common.circle_loop(0.0, 0.0, base_d / 2.0)
+    let holes: Vec<Vec<sketch.Seg2>> = [
+        common.circle_loop(0.0, 0.0, size.through_bore_mm / 2.0),
+    ]
+    let hole_r = bc / 2.0
+    for i in 0..4 {
+        let ang = geom.deg_to_rad(45.0 + 90.0 * i.to_f64())
+        holes.push(
+            common.circle_loop(
+                hole_r * std.f64.cos(ang), hole_r * std.f64.sin(ang), bolt_hole_mm / 2.0,
+            ),
+        )
+    }
+    let base_shape = brep.ExtrudedArcProfile.new(
+        outer, base_thickness_mm, Option.None, holes,
+    ).as_shape()
+    let c = detailed_chamfer(size, detail)
+    let collar_shape = pvc_socket_sleeve_shape(size, 0.0, c)
+    let part_color = resolve_pvc_color(size, color)
+    let modeled: Vec<str> = [
+        "mounting-base", "bolt-holes", "through-bore", "socket-collar",
+    ]
+    if c > 0.0 {
+        modeled.push("mouth-chamfer")
+    }
+    let tag_lower = size.schedule.tag().lower()
+    let designation = "PVC floor flange ${size.trade_size} in (${size.schedule.label()})"
+    let detail_note = "base OD ${geom.fmt_num(base_d)} mm, 4x M5/#10 bolt circle ${geom.fmt_num(bc)} mm"
+    let features = pvc_fitting_features(modeled, [])
+    let comp = step_common.Component.new(
+        "pvc-flange-${size.trade_size}-${tag_lower}",
+        pvc_fitting_metadata(size, designation, "PVC floor flange", detail_note),
+        "Surface-mounting PVC floor/table flange with 4 mounting bolt holes at z = 0 and a socket collar along +Z.",
+        Option.Some(features),
+    )
+        .add_layer(base_shape, "base", part_color)
+        .add_layer(
+            collar_shape, "socket-collar", part_color,
+            geom.Transform.from_translation(0.0, 0.0, base_thickness_mm),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("mount-face")
+                .with_placement(geom.Transform.from_rotation_x_deg(180.0))
+                .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(base_d)
+                .with_description("flat mounting face at z = 0; outward normal is -Z"),
+        )
+    for i in 0..4 {
+        let ang = geom.deg_to_rad(45.0 + 90.0 * i.to_f64())
+        let pos = geom.Vec3.new(hole_r * std.f64.cos(ang), hole_r * std.f64.sin(ang), 0.0)
+        comp = comp.with_connector_unchecked(
+            common.MateConnector.new("mount-hole-${i + 1}")
+                .with_placement(socket_frame(pos, geom.Vec3.new(0.0, 0.0, -1.0)))
+                .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                .with_kind(common.MateKind.CylindricalBore)
+                .with_gender(common.MateGender.Female)
+                .with_diameter(bolt_hole_mm)
+                .with_depth(base_thickness_mm)
+                .with_fit(sketch.Fit.Free)
+                .with_description("mounting bolt clearance bore through the flange base"),
+        )
+    }
+    Result.Ok {
+        value: add_origin(
+            add_pvc_socket(
+                move comp, size, "socket", "mouth",
+                geom.Vec3.new(0.0, 0.0, base_thickness_mm), geom.Vec3.unit_z(),
+                size.socket_depth_mm,
+            ),
+        )
+    }
+}

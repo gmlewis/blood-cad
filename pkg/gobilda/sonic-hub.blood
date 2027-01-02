@@ -1,0 +1,246 @@
+namespace gobilda
+
+/// Measured flange thickness of the goBILDA 1309 Sonic hub, in millimeters.
+const SonicHubFlangeMm: f64 = 8.0
+
+/// Measured boss height of the goBILDA 1309 Sonic hub, in millimeters.
+const SonicHubBossMm: f64 = 2.0
+
+/// Published 8 mm REX hex bore, across flats, in millimeters.
+const SonicHubBoreFlatsMm: f64 = 7.0
+
+/// Published 16 mm bolt-square half-span (holes at +/-8 mm), in millimeters.
+const SonicHubBoltSpanMm: f64 = 8.0
+
+/// M4 x 0.7 tap drill used for the four mounting holes, in millimeters.
+const SonicHubBoltDrillMm: f64 = gobilda_m4_tap_drill_mm
+
+/// Measured perpendicular offset of each tangential clamp screw from the hub axis, in mm.
+const SonicHubScrewOffsetMm: f64 = 6.409
+
+/// Clamp screw thread size (M4), in millimeters.
+const SonicHubScrewMm: f64 = 4.0
+
+/// Measured socket-head counterbore at each clamp-screw entry, in millimeters.
+const SonicHubScrewCboreMm: f64 = 7.2
+
+/// Measured length of each clamp-screw counterbore, in millimeters.
+const SonicHubScrewCboreLenMm: f64 = 10.0
+
+/// Measured axial distance from the hub center to each clamp-screw entry, in millimeters.
+const SonicHubScrewEntryMm: f64 = 15.06
+
+/// goBILDA 1309 Sonic hub as a measured B-rep. Frame: the hub axis is +Z, the flange sits on
+/// `z = 0` and the two raised boss halves end at `z = 10`. The flange outline, the central
+/// flexure void (a 7 mm across-flats hex bore with 0.75 mm corner rounds that opens into two
+/// crescent slots), and the two boss halves are the exact measured profiles of the vendor
+/// solid (`1309-0016-4008`).
+///
+/// The four M4 x 0.7 mounting holes on the 16 mm square are modeled as 3.3 mm tap drills with
+/// `Threaded` connectors. The two tangential clamp screws have a measured perpendicular offset
+/// of 6.409 mm, a 4 mm shank bore and a 7.2 mm socket-head counterbore, 10 mm long, at the
+/// entry end. The thread helices themselves are not modeled.
+///
+/// Source: https://www.gobilda.com/1309-series-sonic-hub-8mm-rex-bore.
+pub fn gobilda_sonic_hub(
+    bore_flats_mm: f64 = SonicHubBoreFlatsMm, color: geom.Rgb = geom.Rgb.gray(),
+) -> Result<step_common.Component, common.SpecError> {
+    if std.f64.abs(bore_flats_mm - SonicHubBoreFlatsMm) > 1.0e-9 {
+        return Result.Err {
+            error: common.SpecError.InvalidDimension(
+                "the measured 1309 Sonic hub profile has a 7 mm across-flats bore",
+            )
+        }
+    }
+    let holes: Vec<Vec<sketch.Seg2>> = [hub_loop(gobilda_sonic_hub_void())]
+    let spans: Vec<f64> = [-SonicHubBoltSpanMm, SonicHubBoltSpanMm]
+    for i in 0..spans.len() {
+        for j in 0..spans.len() {
+            holes.push(
+                common.circle_loop(
+                    spans[i], spans[j], SonicHubBoltDrillMm / 2.0,
+                ),
+            )
+        }
+    }
+    let flange = brep.ExtrudedArcProfile.new(
+        hub_loop(gobilda_sonic_hub_outer()), SonicHubFlangeMm, Option.None, holes,
+    ).as_shape().with_name("flange")
+    let u = 1.0 / std.f64.sqrt(2.0)
+    let entry_mm = SonicHubScrewEntryMm
+    let screw_cutters: Vec<brep.SceneNode> = []
+    let offsets: Vec<f64> = [-SonicHubScrewOffsetMm, SonicHubScrewOffsetMm]
+    for i in 0..offsets.len() {
+        let offset = offsets[i]
+        let px = -offset * u
+        let py = offset * u
+        let entry_sign = if offset < 0.0 { 1.0 } else { -1.0 }
+        let entry_s = entry_sign * entry_mm
+        let bore = brep.Shape.cylinder(SonicHubScrewMm, 2.0 * entry_mm + 4.0)
+            .with_name("clamp-bore")
+            .rotate_y(90.0)
+            .rotate_z(45.0)
+            .translate(px, py, SonicHubFlangeMm / 2.0)
+        let cb_s = entry_s - entry_sign * SonicHubScrewCboreLenMm / 2.0
+        let counterbore = brep.Shape.cylinder(
+            SonicHubScrewCboreMm, SonicHubScrewCboreLenMm,
+        )
+            .with_name("clamp-counterbore")
+            .rotate_y(90.0)
+            .rotate_z(45.0)
+            .translate(px + cb_s * u, py + cb_s * u, SonicHubFlangeMm / 2.0)
+        screw_cutters.push(bore)
+        screw_cutters.push(counterbore)
+    }
+    let flange_body = brep.difference(flange, screw_cutters, "flange-body").shape
+    let boss_a = brep.ExtrudedArcProfile.new(
+        hub_loop(gobilda_sonic_hub_boss_a()), SonicHubBossMm, Option.None, Vec.new(),
+    ).as_shape()
+    let boss_b = brep.ExtrudedArcProfile.new(
+        hub_loop(gobilda_sonic_hub_boss_b()), SonicHubBossMm, Option.None, Vec.new(),
+    ).as_shape()
+    let boss_placement = geom.Transform.from_translation(0.0, 0.0, SonicHubFlangeMm)
+    let features = step_common.FeatureRecord.new(
+        [
+            "measured-flange-outline", "measured-flexure-void-and-hex-bore",
+            "measured-boss-halves", "m4-tap-drills", "tangential-clamp-screws",
+        ],
+        [],
+        [
+            step_common.Omission.new(
+                "thread-helices",
+                "the M4 x 0.7 mounting and clamp threads are declared by Threaded connectors; their 3.3 mm tap drills and the 4 mm clamp bores are modeled",
+            ),
+        ],
+    )
+    let source = "https://www.gobilda.com/1309-series-sonic-hub-8mm-rex-bore | Ø32 x 10 mm hub, 7 mm across-flats hex bore with 0.75 mm rounds, 4 x M4 on a 16 mm square, two tangential M4 clamp screws | measured from vendor STEP 1309-0016-4008"
+    let component = step_common.Component.new(
+        "gobilda-sonic-hub-1309",
+        step_common.Metadata.new(
+            "goBILDA 1309 Sonic hub (8 mm REX bore)",
+            "goBILDA 8 mm pattern",
+            "goBILDA Sonic hub",
+            "1309",
+            Option.None,
+            Option.Some("aluminum, clear anodized"),
+            source,
+        ),
+        "goBILDA 1309 Sonic hub: measured Ø32 flange with the flexure void and hex bore, two boss halves, four M4 mounting holes on a 16 mm square, and two tangential clamp screws with 7.2 mm socket-head counterbores.",
+        Option.Some(features),
+    )
+        .add_layer(flange_body, "flange", color)
+        .add_layer(boss_a, "boss-a", color, boss_placement)
+        .add_layer(boss_b, "boss-b", color, boss_placement)
+    let out = component
+        .with_connector_unchecked(
+            common.MateConnector.new("flange-face")
+                .with_placement(geom.Transform.from_translation(0.0, 0.0, 0.0))
+                .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(2.0 * SonicHubBoreFlatsMm)
+                .with_description("flange mounting face on -Z"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("boss-face")
+                .with_placement(
+                    geom.Transform.from_translation(
+                        0.0, 0.0, SonicHubFlangeMm + SonicHubBossMm,
+                    ),
+                )
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(2.0 * SonicHubBoreFlatsMm)
+                .with_description("raised boss face on +Z"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("rex-bore")
+                .with_placement(geom.Transform.from_translation(0.0, 0.0, 0.0))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.CylindricalBore)
+                .with_gender(common.MateGender.Female)
+                .with_diameter(SonicHubBoreFlatsMm)
+                .with_depth(SonicHubFlangeMm + SonicHubBossMm)
+                .with_description("7 mm across-flats hex bore for an 8 mm REX shaft"),
+        )
+    let bolt_index: i64 = 0
+    let with_bolts = out
+    for i in 0..spans.len() {
+        for j in 0..spans.len() {
+            bolt_index += 1
+            with_bolts = with_bolts.with_connector_unchecked(
+                common.MateConnector.new("bolt-hole-${bolt_index}")
+                    .with_placement(
+                        geom.Transform.from_translation(spans[i], spans[j], 0.0),
+                    )
+                    .with_axis(geom.Vec3.unit_z())
+                    .with_kind(common.MateKind.Threaded)
+                    .with_gender(common.MateGender.Female)
+                    .with_diameter(SonicHubScrewMm)
+                    .with_depth(SonicHubFlangeMm)
+                    .with_description("M4 x 0.7 tapped mounting hole on the 16 mm square"),
+            )
+        }
+    }
+    let screw_index: i64 = 0
+    let with_screws = with_bolts
+    for i in 0..offsets.len() {
+        let offset = offsets[i]
+        screw_index += 1
+        let px = -offset * u
+        let py = offset * u
+        let entry_sign = if offset < 0.0 { 1.0 } else { -1.0 }
+        let entry_s = entry_sign * entry_mm
+        with_screws = with_screws.with_connector_unchecked(
+            common.MateConnector.new("clamp-screw-${screw_index}")
+                .with_placement(
+                    geom.Transform.from_translation(
+                        px + entry_s * u, py + entry_s * u, SonicHubFlangeMm / 2.0,
+                    ),
+                )
+                .with_axis(
+                    geom.Vec3.new(entry_sign * u, entry_sign * u, 0.0),
+                )
+                .with_kind(common.MateKind.Threaded)
+                .with_gender(common.MateGender.Female)
+                .with_diameter(SonicHubScrewMm)
+                .with_depth(SonicHubScrewCboreLenMm)
+                .with_description(
+                    "M4 x 0.7 tangential clamp screw, entered through a 7.2 mm counterbore",
+                ),
+        )
+    }
+    Result.Ok { value: with_screws }
+}
+
+fn gobilda_sonic_hub_build(
+    move parameters: step_common.ParamSet,
+) -> Result<step_common.Component, common.SpecError> {
+    let flats = match parameters.get("boreFlats") {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    gobilda_sonic_hub(flats, geom.Rgb.gray())
+}
+
+/// Exposes the measured 1309 Sonic hub as a validated design family.
+pub fn gobilda_sonic_hub_family() -> Result<step_common.DesignFamily, common.SpecError> {
+    let specs: Vec<step_common.ParamSpec> = [
+        step_common.ParamSpec.new(
+            "boreFlats", SonicHubBoreFlatsMm, SonicHubBoreFlatsMm, SonicHubBoreFlatsMm,
+            "mm", "hex bore across flats (fixed by the measured 1309 profile)",
+        ),
+    ]
+    let family = match step_common.DesignFamily.new(
+        "gobilda-sonic-hub",
+        specs,
+        gobilda_sonic_hub_build,
+        "goBILDA 1309 Sonic hub (8 mm REX bore) with the measured flexure profile.",
+    ) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    match family.with_variant("1309-8mm-rex", []) {
+        Result.Ok { value } => Result.Ok { value }
+        Result.Err { error } => Result.Err { error }
+    }
+}

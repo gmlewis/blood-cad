@@ -1,0 +1,220 @@
+namespace gobilda
+
+/// Counter-clockwise rectangular loop through the given corners.
+fn gobilda_rect_loop_xy(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<sketch.Seg2> {
+    [
+        sketch.Seg2.Line {
+            a: geom.Vec2.new(x0, y0)
+            b: geom.Vec2.new(x1, y0)
+        },
+        sketch.Seg2.Line {
+            a: geom.Vec2.new(x1, y0)
+            b: geom.Vec2.new(x1, y1)
+        },
+        sketch.Seg2.Line {
+            a: geom.Vec2.new(x1, y1)
+            b: geom.Vec2.new(x0, y1)
+        },
+        sketch.Seg2.Line {
+            a: geom.Vec2.new(x0, y1)
+            b: geom.Vec2.new(x0, y0)
+        },
+    ]
+}
+
+/// goBILDA 1106-series square beam. Frame: an 8 x 8 mm solid bar along Y (`x = -4 .. 4`,
+/// `y = -length/2 .. length/2`, `z = -4 .. 4`). The length follows the part numbering
+/// `1106-00NN-LLLL`: `holes * 8` mm (4-hole = 32 mm). Each hole station carries a 4 mm
+/// through hole through Z and a crossing 4 mm through hole through X, plus a 3.3 mm M4 tap
+/// drill 10 mm deep at each end (real kernel booleans). The M4 x 0.7 end threads are declared
+/// by `Threaded` connectors, not modeled.
+/// Source: https://www.gobilda.com/1106-series-square-beam-4-hole-32mm-length.
+pub fn gobilda_square_beam(
+    holes: i64 = 4, length_mm: Option<f64> = Option.None,
+    color: geom.Rgb = geom.Rgb.gray(),
+) -> Result<step_common.Component, common.SpecError> {
+    if holes < 1 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "goBILDA square beam needs at least one hole",
+            )
+        }
+    }
+    let length = match length_mm {
+        Option.Some(value) => match common.require_positive(
+            "goBILDA square beam length", value,
+        ) {
+            Result.Err { error } => return Result.Err { error }
+            Result.Ok { .. } => value
+        }
+        Option.None => holes.to_f64() * gobilda_grid_mm
+    }
+    let half_len = length / 2.0
+    let half = gobilda_grid_mm / 2.0
+    let stations: Vec<f64> = []
+    for i in 0..holes {
+        stations.push(-half_len + gobilda_grid_mm / 2.0 + i.to_f64() * gobilda_grid_mm)
+    }
+    let beam = brep.ExtrudedArcProfile.new(
+        gobilda_rect_loop_xy(-half, -half_len, half, half_len),
+        gobilda_grid_mm,
+        Option.None,
+        Vec.new(),
+    ).as_shape().with_name("beam").translate(0.0, 0.0, -half)
+    let margin = 1.0
+    let cutters: Vec<brep.SceneNode> = []
+    // 4 mm through holes through Z at each station.
+    for i in 0..stations.len() {
+        let y = stations[i]
+        cutters.push(
+            brep.Shape.cylinder_between(
+                geom.Vec3.new(0.0, y, -(half + margin)),
+                geom.Vec3.new(0.0, y, half + margin),
+                gobilda_hole_diameter_mm,
+            ).with_name("z-hole-cutter"),
+        )
+    }
+    // Crossing 4 mm holes through X at each station.
+    for i in 0..stations.len() {
+        let y = stations[i]
+        cutters.push(
+            brep.Shape.cylinder_between(
+                geom.Vec3.new(-(half + margin), y, 0.0),
+                geom.Vec3.new(half + margin, y, 0.0),
+                gobilda_hole_diameter_mm,
+            ).with_name("cross-hole-cutter"),
+        )
+    }
+    // M4 tap drills, 10 mm deep from each end with 1 mm overshoot.
+    let tap_a = brep.Shape.cylinder_between(
+        geom.Vec3.new(0.0, -(half_len + margin), 0.0),
+        geom.Vec3.new(0.0, -(half_len - gobilda_end_tap_depth_mm), 0.0),
+        gobilda_m4_tap_drill_mm,
+    ).with_name("end-tap-cutter")
+    let tap_b = brep.Shape.cylinder_between(
+        geom.Vec3.new(0.0, half_len + margin, 0.0),
+        geom.Vec3.new(0.0, half_len - gobilda_end_tap_depth_mm, 0.0),
+        gobilda_m4_tap_drill_mm,
+    ).with_name("end-tap-cutter")
+    cutters.push(tap_a)
+    cutters.push(tap_b)
+    let body = brep.difference(beam, cutters, "body").shape
+    let features = step_common.FeatureRecord.new(
+        ["body", "z-through-holes", "crossing-x-holes", "end-tap-drills"],
+        [],
+        [
+            step_common.Omission.new(
+                "cross-hole-trim",
+                "the crossing X holes and end tap drills are evaluated as one kernel boolean difference",
+            ),
+            step_common.Omission.new(
+                "end-thread-helix",
+                "the M4 x 0.7 end threads are declared by Threaded connectors; the 3.3 mm tap drill that the thread cuts is modeled",
+            ),
+        ],
+    )
+    let name = "gobilda-square-beam-${holes}-hole"
+    let designation = "goBILDA square beam ${holes} hole (${geom.fmt_num(length)} mm)"
+    let source = "https://www.gobilda.com/1106-series-square-beam-4-hole-32mm-length | 8 x 8 mm bar, 4 mm holes on an 8 mm grid, M4 x 0.7 tapped ends 10 mm deep | length = holes x 8 mm"
+    let component = step_common.Component.new(
+        name,
+        step_common.Metadata.new(
+            designation,
+            "goBILDA 8 mm pattern",
+            "goBILDA square beam",
+            "${holes}-hole",
+            Option.Some(length),
+            Option.Some("aluminum, clear anodized"),
+            source,
+        ),
+        "goBILDA 1106-series square beam: an 8 x 8 mm bar with a 4 mm through hole and a crossing 4 mm hole per 8 mm station, plus a 3.3 mm M4 tap drill 10 mm deep at each end. The threads themselves are declared by connectors.",
+        Option.Some(features),
+    ).add_layer(body, "body", color)
+    let out = component
+        .with_connector_unchecked(
+            common.MateConnector.new("end-thread-a")
+                .with_placement(geom.Transform.from_translation(0.0, -half_len, 0.0))
+                .with_axis(geom.Vec3.new(0.0, -1.0, 0.0))
+                .with_kind(common.MateKind.Threaded)
+                .with_gender(common.MateGender.Female)
+                .with_diameter(gobilda_hole_diameter_mm)
+                .with_depth(10.0)
+                .with_description("M4 x 0.7 end thread, 10 mm deep"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("end-thread-b")
+                .with_placement(geom.Transform.from_translation(0.0, half_len, 0.0))
+                .with_axis(geom.Vec3.new(0.0, 1.0, 0.0))
+                .with_kind(common.MateKind.Threaded)
+                .with_gender(common.MateGender.Female)
+                .with_diameter(gobilda_hole_diameter_mm)
+                .with_depth(10.0)
+                .with_description("M4 x 0.7 end thread, 10 mm deep"),
+        )
+    let indexed = out
+    for i in 0..stations.len() {
+        let index = i + 1
+        let y = stations[i]
+        indexed = indexed.with_connector_unchecked(
+            common.MateConnector.new("hole-${index}")
+                .with_placement(geom.Transform.from_translation(0.0, y, -half))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.CylindricalBore)
+                .with_gender(common.MateGender.Female)
+                .with_diameter(gobilda_hole_diameter_mm)
+                .with_depth(gobilda_grid_mm)
+                .with_description("4 mm through hole on the goBILDA 8 mm pattern"),
+        )
+        indexed = indexed.with_connector_unchecked(
+            common.MateConnector.new("cross-hole-${index}")
+                .with_placement(geom.Transform.from_translation(-half, y, 0.0))
+                .with_axis(geom.Vec3.new(-1.0, 0.0, 0.0))
+                .with_kind(common.MateKind.CylindricalBore)
+                .with_gender(common.MateGender.Female)
+                .with_diameter(gobilda_hole_diameter_mm)
+                .with_depth(gobilda_grid_mm)
+                .with_description("crossing 4 mm hole through X on this station"),
+        )
+    }
+    Result.Ok { value: indexed }
+}
+
+fn gobilda_square_beam_build(
+    move parameters: step_common.ParamSet,
+) -> Result<step_common.Component, common.SpecError> {
+    let holes = match parameters.get("holes") {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    gobilda_square_beam(holes.to_i64(), Option.None, geom.Rgb.gray())
+}
+
+/// Exposes the goBILDA square beam as a validated design family with one preset per published
+/// hole count.
+pub fn gobilda_square_beam_family() -> Result<step_common.DesignFamily, common.SpecError> {
+    let specs: Vec<step_common.ParamSpec> = [
+        step_common.ParamSpec.new(
+            "holes", 4.0, 1.0, 24.0, "count", "hole count (length = holes x 8 mm)",
+        ),
+    ]
+    let family = match step_common.DesignFamily.new(
+        "gobilda-square-beam",
+        specs,
+        gobilda_square_beam_build,
+        "goBILDA 1106-series square beam envelopes.",
+    ) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let counts: Vec<i64> = [2, 3, 4, 6, 8, 12, 16]
+    let out = family
+    for i in 0..counts.len() {
+        let count = counts[i]
+        let name = "${count}-hole"
+        out = match out.with_variant(name, [("holes", count.to_f64())]) {
+            Result.Ok { value } => value
+            Result.Err { error } => return Result.Err { error }
+        }
+    }
+    Result.Ok { value: out }
+}

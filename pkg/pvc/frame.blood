@@ -1,0 +1,197 @@
+namespace pvc
+
+/// One row of a PVC frame cut list / bill of materials.
+@derive(Show)
+pub struct PvcFrameItem {
+    /// Role of the member in the frame (for example "x-rail", "y-rail", "z-post", "corner-3way").
+    pub role: str
+    /// IPS trade size of the pipe or fitting.
+    pub trade_size: str
+    /// Cut length in millimeters; zero for corner fittings.
+    pub length_mm: f64
+    /// Number of identical pieces required.
+    pub count: u64
+}
+
+/// Computes exact cut lengths for a rectangular box frame assembled from 8 furniture-grade
+/// 3-way corner elbows (`corner_3way`). Outside frame dimensions (`width_mm`, `depth_mm`,
+/// `height_mm`) run between corner fitting centerlines (`center_to_seat_90_mm` offset from
+/// each pipe end to the corner hub center). Each pipe therefore spans
+/// `axis_span - 2 * center_to_seat_90_mm` between the opposite pipe-stop shoulders.
+pub fn pvc_box_frame_cut_list(
+    width_mm: f64, depth_mm: f64, height_mm: f64, size: PvcSize,
+) -> Result<Vec<PvcFrameItem>, common.SpecError> {
+    match common.require_positive("PVC frame width", width_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    match common.require_positive("PVC frame depth", depth_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    match common.require_positive("PVC frame height", height_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    let deduction = 2.0 * size.center_to_seat_90_mm
+    let x_len = width_mm - deduction
+    let y_len = depth_mm - deduction
+    let z_len = height_mm - deduction
+    if x_len <= 0.0 || y_len <= 0.0 || z_len <= 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "frame width, depth, and height must exceed twice center_to_seat_90_mm (${geom.fmt_num(deduction)} mm)",
+            )
+        }
+    }
+    Result.Ok {
+        value: [
+            PvcFrameItem {
+                role: "x-rail", trade_size: size.trade_size.clone(), length_mm: x_len, count: 4,
+            },
+            PvcFrameItem {
+                role: "y-rail", trade_size: size.trade_size.clone(), length_mm: y_len, count: 4,
+            },
+            PvcFrameItem {
+                role: "z-post", trade_size: size.trade_size.clone(), length_mm: z_len, count: 4,
+            },
+            PvcFrameItem {
+                role: "corner-3way",
+                trade_size: size.trade_size.clone(),
+                length_mm: 0.0,
+                count: 8,
+            },
+        ]
+    }
+}
+
+fn add_placed_layers(
+    move target: step_common.Component, part: step_common.Component, placement: geom.Transform,
+    prefix: str,
+) -> step_common.Component {
+    let out = target
+    let layers = part.layers()
+    for i in 0..layers.len() {
+        let layer = layers[i].clone()
+        out = out.add_layer(
+            layer.shape, "${prefix}-${i}", layer.color,
+            geom.Transform.compose(placement, layer.placement),
+        )
+    }
+    out
+}
+
+/// Complete 3D PVC box frame assembly (`8` 3-way corner elbows and `12` cut pipes) spanning
+/// `[0, width_mm]` x `[0, depth_mm]` x `[0, height_mm]` between corner centerlines.
+pub fn pvc_box_frame_assembly(
+    width_mm: f64, depth_mm: f64, height_mm: f64, size: PvcSize,
+    detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    let items = match pvc_box_frame_cut_list(width_mm, depth_mm, height_mm, size) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { value } => value
+    }
+    let x_len = items[0].length_mm
+    let y_len = items[1].length_mm
+    let z_len = items[2].length_mm
+    let pipe_x = match pvc_pipe(size, x_len, detail, color) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let pipe_y = match pvc_pipe(size, y_len, detail, color) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let pipe_z = match pvc_pipe(size, z_len, detail, color) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let corner = match corner_3way(size, detail, color) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let seat = size.center_to_seat_90_mm
+    let wtok = geom.fmt_num(width_mm)
+    let dtok = geom.fmt_num(depth_mm)
+    let htok = geom.fmt_num(height_mm)
+    let designation = "PVC box frame ${size.trade_size} in (${size.schedule.label()})"
+    let detail_note = "${wtok} x ${dtok} x ${htok} mm centerline"
+    let features = step_common.FeatureRecord.new(
+        ["corner-3way-fittings", "x-rails", "y-rails", "z-posts"],
+        [],
+        [
+            step_common.Omission.new(
+                "solvent-cement-fillet",
+                "assembled dry-fit nominal envelope without cement bead",
+            ),
+        ],
+    )
+    let out = step_common.Component.new(
+        "pvc-box-frame-${size.trade_size}-${wtok}x${dtok}x${htok}",
+        pvc_fitting_metadata(size, designation, "PVC prototype box frame", detail_note),
+        "Complete 3D rectangular PVC prototype frame consisting of 8 corner_3way fittings and 12 cut pipe rails/posts.",
+        Option.Some(features),
+    )
+    // Place all 8 3-way corner fittings oriented inward toward the box interior.
+    let corners: Vec<(f64, f64, f64, geom.Transform)> = [
+        (0.0, 0.0, 0.0, geom.Transform.identity()),
+        (width_mm, 0.0, 0.0, geom.Transform.from_rotation_z_deg(90.0)),
+        (width_mm, depth_mm, 0.0, geom.Transform.from_rotation_z_deg(180.0)),
+        (0.0, depth_mm, 0.0, geom.Transform.from_rotation_z_deg(270.0)),
+        (0.0, 0.0, height_mm, geom.Transform.compose(
+            geom.Transform.from_rotation_z_deg(90.0),
+            geom.Transform.from_rotation_x_deg(180.0),
+        )),
+        (width_mm, 0.0, height_mm, geom.Transform.compose(
+            geom.Transform.from_rotation_z_deg(180.0),
+            geom.Transform.from_rotation_x_deg(180.0),
+        )),
+        (width_mm, depth_mm, height_mm, geom.Transform.compose(
+            geom.Transform.from_rotation_z_deg(270.0),
+            geom.Transform.from_rotation_x_deg(180.0),
+        )),
+        (0.0, depth_mm, height_mm, geom.Transform.from_rotation_x_deg(180.0)),
+    ]
+    for i in 0..corners.len() {
+        let (cx, cy, cz, rot) = corners[i]
+        let pl = geom.Transform.compose(
+            geom.Transform.from_translation(cx, cy, cz), rot,
+        )
+        out = add_placed_layers(move out, corner, pl, "corner-${i}")
+    }
+    // Four X rails (pipes along +X, rotated +90 deg about +Y from +Z).
+    let rot_to_x = geom.Transform.from_rotation_y_deg(90.0)
+    let x_rails: Vec<(f64, f64)> = [
+        (0.0, 0.0), (depth_mm, 0.0), (0.0, height_mm), (depth_mm, height_mm),
+    ]
+    for idx in 0..x_rails.len() {
+        let yz = x_rails[idx]
+        let pl = geom.Transform.compose(
+            geom.Transform.from_translation(seat, yz.0, yz.1), rot_to_x,
+        )
+        out = add_placed_layers(move out, pipe_x, pl, "x-rail-${idx}")
+    }
+    // Four Y rails (pipes along +Y, rotated -90 deg about +X from +Z).
+    let rot_to_y = geom.Transform.from_rotation_x_deg(-90.0)
+    let y_rails: Vec<(f64, f64)> = [
+        (0.0, 0.0), (width_mm, 0.0), (0.0, height_mm), (width_mm, height_mm),
+    ]
+    for idx in 0..y_rails.len() {
+        let xz = y_rails[idx]
+        let pl = geom.Transform.compose(
+            geom.Transform.from_translation(xz.0, seat, xz.1), rot_to_y,
+        )
+        out = add_placed_layers(move out, pipe_y, pl, "y-rail-${idx}")
+    }
+    // Four Z posts (pipes along +Z).
+    let z_posts: Vec<(f64, f64)> = [
+        (0.0, 0.0), (width_mm, 0.0), (0.0, depth_mm), (width_mm, depth_mm),
+    ]
+    for idx in 0..z_posts.len() {
+        let xy = z_posts[idx]
+        let pl = geom.Transform.from_translation(xy.0, xy.1, seat)
+        out = add_placed_layers(move out, pipe_z, pl, "z-post-${idx}")
+    }
+    Result.Ok { value: add_origin(move out) }
+}

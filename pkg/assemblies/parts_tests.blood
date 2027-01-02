@@ -1,0 +1,68 @@
+namespace assemblies
+
+test "plate with hole rejects an oversized hole" {
+    assert plate_with_hole(20.0, 20.0, 3.0, 25.0) is Result.Err(_)
+    assert plate_with_hole(20.0, 20.0, 3.0, 6.0) is Result.Ok(_)
+}
+
+test "plate_with_hole exposes face and hole connectors" {
+    let part = match plate_with_hole(50.0, 40.0, 6.0, 5.5) {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            return
+        }
+    }
+    let names: Vec<str> = []
+    for i in 0..part.connectors().len() {
+        names.push(part.connectors()[i].name.clone())
+    }
+    assert names.contains("face-top")
+    assert names.contains("face-bottom")
+    assert names.contains("hole-1")
+    let hole = match part.connector("hole-1") {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            return
+        }
+    }
+    assert hole.kind == common.MateKind.CylindricalBore
+    assert hole.gender == common.MateGender.Female
+    assert assem_close(hole.diameter_mm, 5.5)
+    assert assem_close(hole.depth_mm, 6.0)
+    assert part.features().has_modeled("through-hole")
+    assert part.features().has_omitted("edge-chamfer")
+    assert part.name() == "plate"
+}
+
+test "plate_with_hole bounds and volume follow the plate with its central bore" {
+    provide { kernel.Solidcore } {
+        let part = match plate_with_hole(50.0, 40.0, 6.0, 5.5) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let (x0, x1, y0, y1, z0, z1) = part.bounding_box()
+        assert assem_close(x0, -25.0)
+        assert assem_close(x1, 25.0)
+        assert assem_close(y0, -20.0)
+        assert assem_close(y1, 20.0)
+        assert assem_close(z0, 0.0)
+        assert assem_close(z1, 6.0)
+        let volume = match part.layers()[0].shape.analysis_volume() {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let expected = (50.0 * 40.0 - std.f64.PI * 2.75 * 2.75) * 6.0
+        assert std.f64.abs(volume - expected) < 1.0e-6 * expected
+        let step = part.to_step()?
+        assert step.contains("CLOSED_SHELL(")
+        assert step.contains("CYLINDRICAL_SURFACE(")
+    }
+}

@@ -51,7 +51,7 @@ run_packages() {
     # The herringbone gearbox volume test builds three multi-elbow gears and runs close to the
     # default per-test limit on a cold native build; give the component suite headroom.
     blood test pkg/components --timeout 120
-    blood test pkg/assemblies pkg/gears pkg/differential pkg/herringbone pkg/stepped pkg/wolfrom pkg/cycloidal pkg/harmonic --timeout 120
+    blood test pkg/assemblies pkg/gears pkg/differential pkg/herringbone pkg/stepped pkg/wolfrom pkg/cycloidal pkg/harmonic pkg/pvc pkg/gobilda --timeout 120
 }
 
 run_examples() {

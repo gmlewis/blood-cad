@@ -1,0 +1,61 @@
+namespace gobilda
+
+// The goBILDA build system is metric and pattern based: 4 mm through holes on an 8 mm
+// grid, with 14 mm bearing holes spaced every 24 mm down most structural parts.
+// Source: https://www.gobilda.com/pattern
+
+/// The goBILDA grid hole diameter, in millimeters.
+pub const gobilda_hole_diameter_mm: f64 = 4.0
+
+/// The goBILDA grid pitch, in millimeters.
+pub const gobilda_grid_mm: f64 = 8.0
+
+/// The goBILDA bearing-hole diameter, in millimeters.
+pub const gobilda_bearing_hole_mm: f64 = 14.0
+
+/// The goBILDA bearing-hole pitch (down most structural parts), in millimeters.
+pub const gobilda_bearing_pitch_mm: f64 = 24.0
+
+/// The goBILDA aluminum sheet thickness, in millimeters.
+pub const gobilda_sheet_thickness_mm: f64 = 2.5
+
+/// The goBILDA U-channel outside width, in millimeters.
+pub const gobilda_channel_width_mm: f64 = 48.0
+
+/// The goBILDA U-channel outside height, in millimeters.
+pub const gobilda_channel_height_mm: f64 = 48.0
+
+/// sqrt(2), named so the measured 45-degree pattern offsets stay exact.
+pub const gobilda_sqrt2: f64 = 1.4142135623730951
+
+/// The measured 45-degree "clocked" hole offset from a station, in millimeters
+/// (6*sqrt(2), i.e. a 12 mm diagonal).
+pub const gobilda_diagonal_offset_mm: f64 = 8.485281374238571
+
+/// The measured inner cap center of a long station slot, in millimeters from the center line
+/// (8*sqrt(2)).
+pub const gobilda_slot_inner_offset_mm: f64 = 11.313708498984761
+
+/// The measured half-distance between the cap centers of a short center slot, in millimeters
+/// (12 - 8*sqrt(2), measured from the vendor STEP).
+pub const gobilda_slot_cap_offset_mm: f64 = 0.6862915010152391
+
+/// Tolerance used when matching a grid row to a 24 mm bearing station.
+const GobildaStationEps: f64 = 1.0e-9
+
+/// The tap drill that precedes an M4 x 0.7 thread, in millimeters.
+pub const gobilda_m4_tap_drill_mm: f64 = 3.3
+
+/// The published depth of the M4 x 0.7 end taps in structural parts, in millimeters.
+pub const gobilda_end_tap_depth_mm: f64 = 10.0
+
+/// `count` hole centers centered on zero at the goBILDA 8 mm grid pitch. A plate with `count`
+/// holes along an axis spans `count * 8` mm with one half-pitch (4 mm) margin at each end.
+pub fn gobilda_grid_positions(count: i64) -> Vec<f64> {
+    let mid = (count - 1).to_f64() / 2.0
+    let out: Vec<f64> = []
+    for i in 0..count {
+        out.push((i.to_f64() - mid) * gobilda_grid_mm)
+    }
+    out
+}

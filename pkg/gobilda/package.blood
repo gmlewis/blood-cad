@@ -1,0 +1,16 @@
+/// `gobilda`: goBILDA 8 mm-pattern structural parts (grid plates, square beams, U-channel,
+/// and the measured 1309 Sonic hub) with kernel-backed geometry, mate connectors, and
+/// design families.
+Package {
+    name: "gobilda"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "geom" }
+        Dep { name: "sketch" }
+        Dep { name: "brep", allow_ffi: true }
+        Dep { name: "common" }
+        Dep { name: "step_common", allow_ffi: true }
+        Dep { name: "kernel", allow_ffi: true }
+    ]
+    caps: []
+}

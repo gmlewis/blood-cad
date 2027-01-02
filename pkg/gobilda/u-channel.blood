@@ -1,0 +1,327 @@
+namespace gobilda
+
+/// Interior bearing-hole centers, in millimeters from the channel center.
+pub fn gobilda_u_channel_stations(length_mm: f64) -> Vec<f64> {
+    let half = length_mm / 2.0
+    let stations: Vec<f64> = []
+    let count = (length_mm / gobilda_bearing_pitch_mm).to_i64()
+    for k in 1..count {
+        stations.push(-half + gobilda_bearing_pitch_mm * k.to_f64())
+    }
+    stations
+}
+
+/// The measured goBILDA plate pattern as hole loops in pattern coordinates: `a` is the cross
+/// axis (the base's X or the legs' height) and `b` runs along the part. The same loops serve
+/// the base and both legs.
+pub fn gobilda_u_channel_pattern(length_mm: f64) -> Vec<Vec<sketch.Seg2>> {
+    let half = length_mm / 2.0
+    let pitch = gobilda_bearing_pitch_mm
+    let grid = gobilda_grid_mm
+    let radius = gobilda_hole_diameter_mm / 2.0
+    let bearing_radius = gobilda_bearing_hole_mm / 2.0
+    let intervals = (length_mm / pitch).to_i64()
+    let loops: Vec<Vec<sketch.Seg2>> = []
+    // 45-degree clocked pairs around every station; each merges with the grid hole one grid
+    // step toward it, so the pair is authored as one union loop and that grid hole is not
+    // emitted separately.
+    let consumed: Vec<(f64, f64)> = []
+    for k in 0..(intervals + 1) {
+        let station = -half + pitch * k.to_f64()
+        for da in [gobilda_diagonal_offset_mm, -gobilda_diagonal_offset_mm] {
+            for db in [gobilda_diagonal_offset_mm, -gobilda_diagonal_offset_mm] {
+                let b = station + db
+                if b > -half && b < half {
+                    let ga = if da > 0.0 { grid } else { -grid }
+                    let gb = station + (if db > 0.0 { grid } else { -grid })
+                    consumed.push((ga, gb))
+                    loops.push(common.disc_pair_loop((ga, gb), (da, b), radius))
+                }
+            }
+        }
+    }
+    // Grid columns. The 8 mm columns drop the holes that would break into a bearing seat;
+    // the 16 mm columns drop the holes absorbed by a long slot.
+    for a in [-2.0 * grid, -grid, grid, 2.0 * grid] {
+        let row_count = (length_mm / grid).to_i64() - 1
+        for i in 0..row_count {
+            let b = -half + grid * (i.to_f64() + 1.0)
+            let station_index = (b + half) / pitch
+            let on_station = std.f64.abs(
+                station_index - std.f64.round(station_index),
+            ) < GobildaStationEps
+            if on_station {
+                continue
+            }
+            let absorbed = false
+            for c in 0..consumed.len() {
+                let center = consumed[c]
+                if std.f64.abs(a - center.0) < GobildaStationEps &&
+                    std.f64.abs(b - center.1) < GobildaStationEps {
+                    absorbed = true
+                }
+            }
+            if !absorbed {
+                loops.push(common.circle_loop(a, b, radius))
+            }
+        }
+    }
+    // 14 mm bearing seats at interior stations.
+    let stations = gobilda_u_channel_stations(length_mm)
+    for i in 0..stations.len() {
+        loops.push(common.circle_loop(0.0, stations[i], bearing_radius))
+    }
+    // Short obround slots on the center line between stations.
+    for k in 0..intervals {
+        let center = -half + pitch * k.to_f64() + pitch / 2.0
+        loops.push(
+            common.obround_loop(0.0, center, 0.0, 1.0, gobilda_slot_cap_offset_mm, radius),
+        )
+    }
+    // Long slots through each station, outward to the 16 mm grid holes.
+    for i in 0..stations.len() {
+        let station = stations[i]
+        let center_abs = (gobilda_slot_inner_offset_mm + 2.0 * grid) / 2.0
+        let half_span = (2.0 * grid - gobilda_slot_inner_offset_mm) / 2.0
+        loops.push(
+            common.obround_loop(center_abs, station, 1.0, 0.0, half_span, radius),
+        )
+        loops.push(
+            common.obround_loop(-center_abs, station, 1.0, 0.0, half_span, radius),
+        )
+    }
+    loops
+}
+
+/// goBILDA 1120-series U-channel as a single, exact B-rep: the U-section is one base plate
+/// plus two leg plates, each with its full hole pattern as analytic profile holes, fused by
+/// the kernel (`union_all`).
+///
+/// Frame: the channel opens along +Z. The base spans `x = -24 .. 24`,
+/// `y = -length/2 .. length/2`, `z = 0 .. thickness`; the legs rise from `z = 0` to
+/// `z = 48`, giving the published 48 x 48 mm outside, 43 mm inside and 2.5 mm wall. The
+/// length follows `1120-00NN-LLLL`: `(holes + 1) * 24 mm` (8 holes = 216 mm) unless
+/// `length_mm` is supplied.
+///
+/// Every measured feature of the vendor part is present on both the base and the legs:
+/// 4 mm holes on the 8 mm grid in the `x = +/- 8, +/- 16` columns; 14 mm bearing holes on
+/// the center line at each interior 24 mm station; 45-degree "clocked" hole pairs on a
+/// 6*sqrt(2) mm diagonal around every station; short obround slots between stations on the
+/// center line; and long obround slots at every station.
+///
+/// Source: https://www.gobilda.com/1120-series-u-channel.
+pub fn gobilda_u_channel(
+    holes: i64 = 8, length_mm: Option<f64> = Option.None,
+    thickness_mm: f64 = gobilda_sheet_thickness_mm, color: geom.Rgb = geom.Rgb.gray(),
+) -> Result<step_common.Component, common.SpecError> {
+    if holes < 1 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "goBILDA U-channel needs at least one bearing hole",
+            )
+        }
+    }
+    match common.require_positive("goBILDA U-channel thickness", thickness_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    let length = match length_mm {
+        Option.Some(value) => match common.require_positive(
+            "goBILDA U-channel length", value,
+        ) {
+            Result.Err { error } => return Result.Err { error }
+            Result.Ok { .. } => value
+        }
+        Option.None => (holes.to_f64() + 1.0) * gobilda_bearing_pitch_mm
+    }
+    if length < 2.0 * gobilda_bearing_pitch_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidDimension(
+                "goBILDA U-channel is too short for its bearing holes",
+            )
+        }
+    }
+    let half_len = length / 2.0
+    let half_width = gobilda_channel_width_mm / 2.0
+    let inner_half = half_width - thickness_mm
+    let pattern = gobilda_u_channel_pattern(length)
+    let base = brep.ExtrudedArcProfile.new(
+        gobilda_rect_loop_xy(-half_width, -half_len, half_width, half_len),
+        thickness_mm,
+        Option.None,
+        pattern.clone(),
+    ).as_shape().with_name("base")
+    let leg_profile_height = gobilda_channel_height_mm
+    let leg_loops = common.translate_loops(pattern, -leg_profile_height / 2.0, 0.0)
+    let leg = brep.ExtrudedArcProfile.new(
+        gobilda_rect_loop_xy(-leg_profile_height, -half_len, 0.0, half_len),
+        thickness_mm,
+        Option.None,
+        leg_loops,
+    ).as_shape().with_name("leg").rotate_y(90.0)
+    let body = brep.union_all(
+        [
+            base,
+            leg.clone().translate(inner_half, 0.0, 0.0),
+            leg.translate(-half_width, 0.0, 0.0),
+        ],
+        "u-channel",
+    ).shape
+    let features = step_common.FeatureRecord.new(
+        [
+            "u-section", "base-grid-holes", "leg-grid-holes", "14mm-bearing-holes",
+            "clocked-diagonal-holes", "short-center-slots", "long-station-slots",
+        ],
+        [],
+        [],
+    )
+    let name = "gobilda-u-channel-${holes}-hole"
+    let designation = "goBILDA U-channel ${holes} hole (${geom.fmt_num(length)} mm)"
+    let source = "https://www.gobilda.com/1120-series-u-channel | 48 x 48 x 2.5 mm U-section (43 mm inside) | 4 mm holes on an 8 mm grid, 14 mm bearing holes on a 24 mm pitch, 45-degree clocked holes and slots | length (holes+1)x24 mm"
+    let component = step_common.Component.new(
+        name,
+        step_common.Metadata.new(
+            designation,
+            "goBILDA 8 mm pattern",
+            "goBILDA U-channel",
+            "${holes}-hole",
+            Option.Some(length),
+            Option.Some("aluminum, clear anodized"),
+            source,
+        ),
+        "goBILDA 1120-series U-channel: exact 48 x 48 x 2.5 mm U-section with the full measured base and leg patterns (8 mm grid, 14 mm bearings, 45-degree clocked holes, short center slots and long station slots).",
+        Option.Some(features),
+    ).add_layer(body, "body", color)
+    let out = component
+        .with_connector_unchecked(
+            common.MateConnector.new("base-outer")
+                .with_placement(geom.Transform.from_translation(0.0, 0.0, 0.0))
+                .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(2.0 * half_width)
+                .with_description("base outer face; outward normal is -Z"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("base-inner")
+                .with_placement(geom.Transform.from_translation(0.0, 0.0, thickness_mm))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(2.0 * inner_half)
+                .with_description("base inner face; outward normal is +Z"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("end-a")
+                .with_placement(geom.Transform.from_translation(0.0, -half_len, 0.0))
+                .with_axis(geom.Vec3.new(0.0, -1.0, 0.0))
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(2.0 * half_width)
+                .with_description("-Y end face"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("end-b")
+                .with_placement(geom.Transform.from_translation(0.0, half_len, 0.0))
+                .with_axis(geom.Vec3.new(0.0, 1.0, 0.0))
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(2.0 * half_width)
+                .with_description("+Y end face"),
+        )
+    let indexed = out
+    let stations = gobilda_u_channel_stations(length)
+    for i in 0..stations.len() {
+        let index = i + 1
+        let station = stations[i]
+        indexed = indexed
+            .with_connector_unchecked(
+                common.MateConnector.new("bearing-hole-${index}")
+                    .with_placement(
+                        geom.Transform.from_translation(0.0, station, 0.0),
+                    )
+                    .with_axis(geom.Vec3.unit_z())
+                    .with_kind(common.MateKind.CylindricalBore)
+                    .with_gender(common.MateGender.Female)
+                    .with_diameter(gobilda_bearing_hole_mm)
+                    .with_depth(thickness_mm)
+                    .with_description("14 mm bearing seat through the base"),
+            )
+            .with_connector_unchecked(
+                common.MateConnector.new("leg-hole-left-${index}")
+                    .with_placement(
+                        geom.Transform.from_translation(
+                            -half_width, station, gobilda_channel_height_mm / 2.0,
+                        ),
+                    )
+                    .with_axis(geom.Vec3.new(-1.0, 0.0, 0.0))
+                    .with_kind(common.MateKind.CylindricalBore)
+                    .with_gender(common.MateGender.Female)
+                    .with_diameter(gobilda_bearing_hole_mm)
+                    .with_depth(thickness_mm)
+                    .with_description("14 mm bearing seat through the -X leg"),
+            )
+            .with_connector_unchecked(
+                common.MateConnector.new("leg-hole-right-${index}")
+                    .with_placement(
+                        geom.Transform.from_translation(
+                            half_width, station, gobilda_channel_height_mm / 2.0,
+                        ),
+                    )
+                    .with_axis(geom.Vec3.unit_x())
+                    .with_kind(common.MateKind.CylindricalBore)
+                    .with_gender(common.MateGender.Female)
+                    .with_diameter(gobilda_bearing_hole_mm)
+                    .with_depth(thickness_mm)
+                    .with_description("14 mm bearing seat through the +X leg"),
+            )
+    }
+    Result.Ok { value: indexed }
+}
+
+fn gobilda_u_channel_build(
+    move parameters: step_common.ParamSet,
+) -> Result<step_common.Component, common.SpecError> {
+    let holes = match parameters.get("holes") {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let thickness = match parameters.get("thickness") {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    gobilda_u_channel(holes.to_i64(), Option.None, thickness, geom.Rgb.gray())
+}
+
+/// Exposes the goBILDA U-channel as a validated design family with one preset per published
+/// bearing-hole count.
+pub fn gobilda_u_channel_family() -> Result<step_common.DesignFamily, common.SpecError> {
+    let specs: Vec<step_common.ParamSpec> = [
+        step_common.ParamSpec.new(
+            "holes", 8.0, 1.0, 49.0, "count",
+            "bearing-hole count (length = (holes+1) x 24 mm)",
+        ),
+        step_common.ParamSpec.new(
+            "thickness", gobilda_sheet_thickness_mm, 1.0, 6.0, "mm", "wall thickness",
+        ),
+    ]
+    let family = match step_common.DesignFamily.new(
+        "gobilda-u-channel",
+        specs,
+        gobilda_u_channel_build,
+        "goBILDA 1120-series U-channels with the measured 8 mm pattern.",
+    ) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let counts: Vec<i64> = [
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 21, 25, 29, 33, 37, 41,
+        45, 49,
+    ]
+    let out = family
+    for i in 0..counts.len() {
+        let count = counts[i]
+        let name = "${count}-hole"
+        out = match out.with_variant(name, [("holes", count.to_f64())]) {
+            Result.Ok { value } => value
+            Result.Err { error } => return Result.Err { error }
+        }
+    }
+    Result.Ok { value: out }
+}

@@ -1,0 +1,147 @@
+namespace common
+
+/// Converts a radius and an angle in degrees to an XY point.
+pub fn polar_deg(radius: f64, angle_deg: f64) -> (f64, f64) {
+    let angle = geom.deg_to_rad(angle_deg)
+    (radius * std.f64.cos(angle), radius * std.f64.sin(angle))
+}
+
+/// Normalizes an angular difference to `(-pi, pi]`: positive sweeps are counter-clockwise
+/// minor arcs, negative sweeps are clockwise minor arcs.
+fn common_signed_sweep(a: f64) -> f64 {
+    let two_pi = 2.0 * std.f64.PI
+    let x = a
+    while x > std.f64.PI {
+        x = x - two_pi
+    }
+    while x <= -std.f64.PI {
+        x = x + two_pi
+    }
+    x
+}
+
+/// Counter-clockwise circular arc from `a` to `b` about `c` following the minor signed sweep.
+pub fn arc_seg(a: geom.Vec2, b: geom.Vec2, c: geom.Vec2) -> sketch.Seg2 {
+    let dx = a.x - c.x
+    let dy = a.y - c.y
+    let radius = std.f64.sqrt(dx * dx + dy * dy)
+    let a0 = std.f64.atan2(a.y - c.y, a.x - c.x)
+    let a1 = std.f64.atan2(b.y - c.y, b.x - c.x)
+    let delta = common_signed_sweep(a1 - a0)
+    sketch.Seg2.Arc {
+        center: c
+        radius
+        start_deg: geom.rad_to_deg(a0)
+        sweep_deg: geom.rad_to_deg(delta)
+    }
+}
+
+/// Counter-clockwise full circle as four minor arcs.
+pub fn circle_loop(cx: f64, cy: f64, radius: f64) -> Vec<sketch.Seg2> {
+    let c = geom.Vec2.new(cx, cy)
+    [
+        arc_seg(
+            geom.Vec2.new(cx + radius, cy), geom.Vec2.new(cx, cy + radius), c,
+        ),
+        arc_seg(
+            geom.Vec2.new(cx, cy + radius), geom.Vec2.new(cx - radius, cy), c,
+        ),
+        arc_seg(
+            geom.Vec2.new(cx - radius, cy), geom.Vec2.new(cx, cy - radius), c,
+        ),
+        arc_seg(
+            geom.Vec2.new(cx, cy - radius), geom.Vec2.new(cx + radius, cy), c,
+        ),
+    ]
+}
+
+/// Counter-clockwise obround (stadium) hole loop: two semicircular end caps of `radius`
+/// whose centers are `half_cap_distance` either side of `(cx, cy)` along `(dir_x, dir_y)`.
+/// The long axis is exactly `(dir_x, dir_y)`.
+pub fn obround_loop(
+    cx: f64, cy: f64, dir_x: f64, dir_y: f64, half_cap_distance: f64, radius: f64,
+) -> Vec<sketch.Seg2> {
+    let len = std.f64.sqrt(dir_x * dir_x + dir_y * dir_y)
+    let dx = if len > 0.0 { dir_x / len } else { 1.0 }
+    let dy = if len > 0.0 { dir_y / len } else { 0.0 }
+    let nx = -dy
+    let ny = dx
+    let left = geom.Vec2.new(cx - dx * half_cap_distance, cy - dy * half_cap_distance)
+    let right = geom.Vec2.new(cx + dx * half_cap_distance, cy + dy * half_cap_distance)
+    let low_left = geom.Vec2.new(left.x - nx * radius, left.y - ny * radius)
+    let high_left = geom.Vec2.new(left.x + nx * radius, left.y + ny * radius)
+    let low_right = geom.Vec2.new(right.x - nx * radius, right.y - ny * radius)
+    let high_right = geom.Vec2.new(right.x + nx * radius, right.y + ny * radius)
+    [
+        sketch.Seg2.Line { a: low_left, b: low_right },
+        arc_seg(low_right, high_right, right),
+        sketch.Seg2.Line { a: high_right, b: high_left },
+        arc_seg(high_left, low_left, left),
+    ]
+}
+
+/// Counter-clockwise boundary of the union of two equal overlapping circles; the exact hole
+/// loop for two near-coincident bores. Each circle contributes a major arc split into two
+/// minor arcs at the point farthest from the other center. Non-overlapping circles fall back
+/// to a single circle.
+pub fn disc_pair_loop(
+    c1: (f64, f64), c2: (f64, f64), radius: f64,
+) -> Vec<sketch.Seg2> {
+    let vx = c2.0 - c1.0
+    let vy = c2.1 - c1.1
+    let d = std.f64.sqrt(vx * vx + vy * vy)
+    if d <= 1.0e-12 || d >= 2.0 * radius - 1.0e-12 {
+        return circle_loop(c1.0, c1.1, radius)
+    }
+    let ux = vx / d
+    let uy = vy / d
+    let nx = -uy
+    let ny = ux
+    let midx = 0.5 * (c1.0 + c2.0)
+    let midy = 0.5 * (c1.1 + c2.1)
+    let h = std.f64.sqrt(radius * radius - 0.25 * d * d)
+    let p1 = geom.Vec2.new(midx + nx * h, midy + ny * h)
+    let p2 = geom.Vec2.new(midx - nx * h, midy - ny * h)
+    let q1 = geom.Vec2.new(c1.0 - ux * radius, c1.1 - uy * radius)
+    let q2 = geom.Vec2.new(c2.0 + ux * radius, c2.1 + uy * radius)
+    let cc1 = geom.Vec2.new(c1.0, c1.1)
+    let cc2 = geom.Vec2.new(c2.0, c2.1)
+    [
+        arc_seg(p1, q1, cc1),
+        arc_seg(q1, p2, cc1),
+        arc_seg(p2, q2, cc2),
+        arc_seg(q2, p1, cc2),
+    ]
+}
+
+/// Offsets every point of every loop by `(dx, dy)`.
+pub fn translate_loops(
+    loops: Vec<Vec<sketch.Seg2>>, dx: f64, dy: f64,
+) -> Vec<Vec<sketch.Seg2>> {
+    let out: Vec<Vec<sketch.Seg2>> = []
+    for i in 0..loops.len() {
+        let loop_segs = loops[i].clone()
+        let shifted: Vec<sketch.Seg2> = []
+        for j in 0..loop_segs.len() {
+            match loop_segs[j] {
+                sketch.Seg2.Line { a, b } => shifted.push(
+                    sketch.Seg2.Line {
+                        a: geom.Vec2.new(a.x + dx, a.y + dy)
+                        b: geom.Vec2.new(b.x + dx, b.y + dy)
+                    },
+                )
+                sketch.Seg2.Arc { center, radius, start_deg, sweep_deg } => shifted.push(
+                    sketch.Seg2.Arc {
+                        center: geom.Vec2.new(center.x + dx, center.y + dy)
+                        radius
+                        start_deg
+                        sweep_deg
+                    },
+                )
+                sketch.Seg2.Cubic { .. } => shifted.push(loop_segs[j])
+            }
+        }
+        out.push(shifted)
+    }
+    out
+}

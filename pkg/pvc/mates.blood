@@ -1,0 +1,127 @@
+namespace pvc
+
+/// Normalizes a 3-vector, returning +Z for a zero vector.
+fn unit3(v: geom.Vec3) -> geom.Vec3 {
+    let len = v.length()
+    if len < 1.0e-12 {
+        geom.Vec3.unit_z()
+    } else {
+        v.scale(1.0 / len)
+    }
+}
+
+/// Rotation mapping local +Z to `axis`.
+fn frame_z_along(axis: geom.Vec3) -> geom.Transform {
+    let u = unit3(axis)
+    let planar = std.f64.sqrt(u.x * u.x + u.y * u.y)
+    if planar < 1.0e-12 {
+        if u.z >= 0.0 {
+            geom.Transform.identity()
+        } else {
+            geom.Transform.from_rotation_x_deg(180.0)
+        }
+    } else {
+        let clamped = if u.z > 1.0 {
+            1.0
+        } else if u.z < -1.0 {
+            -1.0
+        } else {
+            u.z
+        }
+        let angle = std.f64.acos(clamped)
+        geom.Transform.from_axis_angle_deg(
+            geom.Vec3 { x: -u.y / planar, y: u.x / planar, z: 0.0 },
+            geom.rad_to_deg(angle),
+        )
+    }
+}
+
+/// Places a +Z tube so its `z = 0` face sits at `seat` and runs along `axis_out`.
+fn tube_frame(seat: geom.Vec3, axis_out: geom.Vec3) -> geom.Transform {
+    geom.Transform.compose(
+        geom.Transform.from_translation(seat.x, seat.y, seat.z),
+        frame_z_along(axis_out),
+    )
+}
+
+/// Orients a female bore mate at `seat` with outward mouth axis `axis_out` and placement +Z
+/// pointing inward into the socket so `snap_connectors` seats pipes outward through the mouth.
+fn socket_frame(seat: geom.Vec3, axis_out: geom.Vec3) -> geom.Transform {
+    let u = unit3(axis_out)
+    tube_frame(seat, u.neg())
+}
+
+/// Attaches the nominal `origin` datum at (0, 0, 0).
+fn add_origin(move component: step_common.Component) -> step_common.Component {
+    component.with_connector_unchecked(
+        common.MateConnector.new("origin")
+            .with_placement(geom.Transform.identity())
+            .with_axis(geom.Vec3.unit_z())
+            .with_kind(common.MateKind.Datum)
+            .with_description("fitting or pipe datum origin"),
+    )
+}
+
+/// Attaches a female `CylindricalBore` mate at the pipe-stop seat and a `PlaneFace` mouth mate
+/// at the opening face.
+fn add_pvc_socket(
+    move component: step_common.Component, size: PvcSize, sock_name: str, mouth_name: str,
+    seat: geom.Vec3, axis: geom.Vec3, depth_mm: f64,
+) -> step_common.Component {
+    let u = unit3(axis)
+    let mouth = geom.Vec3 {
+        x: seat.x + depth_mm * u.x
+        y: seat.y + depth_mm * u.y
+        z: seat.z + depth_mm * u.z
+    }
+    component
+        .with_connector_unchecked(
+            common.MateConnector.new(sock_name.clone())
+                .with_placement(socket_frame(seat, u))
+                .with_axis(u)
+                .with_kind(common.MateKind.CylindricalBore)
+                .with_gender(common.MateGender.Female)
+                .with_diameter(size.socket_bore_mm)
+                .with_depth(depth_mm)
+                .with_fit(sketch.Fit.Close)
+                .with_description("PVC socket bore; origin at internal pipe stop, axis out of mouth"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new(mouth_name.clone())
+                .with_placement(tube_frame(mouth, u))
+                .with_axis(u)
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(size.socket_outer_mm)
+                .with_description("PVC socket entrance rim plane facing outward"),
+        )
+}
+
+/// Attaches `end-a` (-Z at z = 0) and `end-b` (+Z at z = length_mm) `CylindricalShaft`
+/// connectors suitable for seating into any PVC socket.
+fn add_pipe_connectors(
+    move component: step_common.Component, size: PvcSize, length_mm: f64,
+) -> step_common.Component {
+    component
+        .with_connector_unchecked(
+            common.MateConnector.new("end-a")
+                .with_placement(geom.Transform.from_rotation_x_deg(180.0))
+                .with_axis(geom.Vec3 { x: 0.0, y: 0.0, z: -1.0 })
+                .with_kind(common.MateKind.CylindricalShaft)
+                .with_gender(common.MateGender.Male)
+                .with_diameter(size.pipe_od_mm)
+                .with_depth(size.socket_depth_mm)
+                .with_fit(sketch.Fit.Close)
+                .with_description("pipe spigot end at z = 0; outward axis -Z"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("end-b")
+                .with_placement(geom.Transform.from_translation(0.0, 0.0, length_mm))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.CylindricalShaft)
+                .with_gender(common.MateGender.Male)
+                .with_diameter(size.pipe_od_mm)
+                .with_depth(size.socket_depth_mm)
+                .with_fit(sketch.Fit.Close)
+                .with_description("pipe spigot end at z = length; outward axis +Z"),
+        )
+}

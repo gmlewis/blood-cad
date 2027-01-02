@@ -22,5 +22,8 @@ Ordered lists of placed `step_common.Component` instances.
   between a placed parent connector and a child connector and places the child.
 - `with_motion(s)` / `motions()` / `motions_json()` attach kinematic clips and serialize
   them as `blood-cad/motions@1` JSON.
+- `plate_with_hole(width_mm, depth_mm, thickness_mm, hole_diameter_mm, name)` builds a
+  centered rectangular plate with an analytic central through hole and `face-top`,
+  `face-bottom`, and `hole-1` connectors.
 
 Run the tests with `blood test pkg/assemblies`.

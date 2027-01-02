@@ -2171,6 +2171,63 @@ pub fn RevolvedProfile.tube(
     ], true)
 }
 
+/// Annular solid whose outer and inner rims carry optional 45-degree chamfers. Each
+/// chamfer is clamped to the wall thickness; values outside `(0, ro - ri)` are ignored.
+pub fn RevolvedProfile.chamfered_tube(
+    outer_diameter: f64, inner_diameter: f64, height: f64, outer_bottom_chamfer: f64 = 0.0,
+    outer_top_chamfer: f64 = 0.0, inner_bottom_chamfer: f64 = 0.0, inner_top_chamfer: f64 = 0.0,
+) -> RevolvedProfile {
+    let ro = outer_diameter / 2.0
+    let ri = inner_diameter / 2.0
+    let wall = ro - ri
+    let ob = if outer_bottom_chamfer > 0.0 && outer_bottom_chamfer < wall {
+        outer_bottom_chamfer
+    } else {
+        0.0
+    }
+    let ot = if outer_top_chamfer > 0.0 && outer_top_chamfer < wall {
+        outer_top_chamfer
+    } else {
+        0.0
+    }
+    let ib = if inner_bottom_chamfer > 0.0 && inner_bottom_chamfer < wall {
+        inner_bottom_chamfer
+    } else {
+        0.0
+    }
+    let it = if inner_top_chamfer > 0.0 && inner_top_chamfer < wall {
+        inner_top_chamfer
+    } else {
+        0.0
+    }
+    let pts: Vec<geom.Vec2> = []
+    if ob > 0.0 {
+        pts.push(geom.Vec2 { x: ro - ob, y: 0.0 })
+        pts.push(geom.Vec2 { x: ro, y: ob })
+    } else {
+        pts.push(geom.Vec2 { x: ro, y: 0.0 })
+    }
+    if ot > 0.0 {
+        pts.push(geom.Vec2 { x: ro, y: height - ot })
+        pts.push(geom.Vec2 { x: ro - ot, y: height })
+    } else {
+        pts.push(geom.Vec2 { x: ro, y: height })
+    }
+    if it > 0.0 {
+        pts.push(geom.Vec2 { x: ri + it, y: height })
+        pts.push(geom.Vec2 { x: ri, y: height - it })
+    } else {
+        pts.push(geom.Vec2 { x: ri, y: height })
+    }
+    if ib > 0.0 {
+        pts.push(geom.Vec2 { x: ri, y: ib })
+        pts.push(geom.Vec2 { x: ri + ib, y: 0.0 })
+    } else {
+        pts.push(geom.Vec2 { x: ri, y: 0.0 })
+    }
+    RevolvedProfile.polyline(pts, true)
+}
+
 pub fn RevolvedProfile.cylinder(diameter: f64, height: f64) -> RevolvedProfile {
     let r = diameter / 2.0
     RevolvedProfile.polyline([

@@ -860,3 +860,42 @@ test "PipeJunction bounds, validation and STEP for tee, corner, 4way and 5way" {
         assert !short_seat.validate()
     }
 }
+
+test "chamfered tube matches plain tube volume and exposes conical rims" {
+    provide { kernel.Solidcore } {
+        let plain = RevolvedProfile.tube(26.67, 21.0, 150.0)
+        let chamfered = RevolvedProfile.chamfered_tube(26.67, 21.0, 150.0, 0.5, 0.5)
+        assert plain.validate() == Result.Ok { value: () }
+        assert chamfered.validate() == Result.Ok { value: () }
+        let plain_shape = plain.as_shape()
+        let chamfered_shape = chamfered.as_shape()
+        let plain_vol = match plain_shape.analysis_volume() {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        let chamfered_vol = match chamfered_shape.analysis_volume() {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        // Two 45-degree rim chamfers each remove an annular conical turn of area c^2/2 per rim
+        // at the mean radius, far less than one percent of the tube volume.
+        assert chamfered_vol < plain_vol
+        assert plain_vol - chamfered_vol < plain_vol * 0.01
+        let (x0, x1, y0, y1, z0, z1) = chamfered_shape.bounding_box()
+        assert shp_near(x0, -13.335, 1.0e-6)
+        assert shp_near(x1, 13.335, 1.0e-6)
+        assert shp_near(y0, -13.335, 1.0e-6)
+        assert shp_near(y1, 13.335, 1.0e-6)
+        assert shp_near(z0, 0.0, 1.0e-6)
+        assert shp_near(z1, 150.0, 1.0e-6)
+        let inv = chamfered_shape.surface_inventory()
+        assert inv.cone >= 2
+        assert inv.cylinder >= 2
+    }
+}

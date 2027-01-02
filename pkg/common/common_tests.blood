@@ -389,3 +389,35 @@ test "mate pair validation rejects incompatible kinds genders and diameters" {
         .with_kind(MateKind.CylindricalShaft)
         .with_gender(MateGender.Male)).is_err()
 }
+
+test "common geometry loops enclose exact analytic areas" {
+    let (px, py) = polar_deg(10.0, 90.0)
+    assert std.f64.abs(px) < 1.0e-9
+    assert std.f64.abs(py - 10.0) < 1.0e-9
+    let circle = circle_loop(0.0, 0.0, 2.0)
+    assert circle.len() == 4
+    let circle_area = sketch.Loop2.new(circle).signed_area()
+    assert std.f64.abs(circle_area - std.f64.PI * 4.0) < 1.0e-9
+    // Stadium 2 mm radius with cap centers 3 mm either side: 4*3*2 + pi*4.
+    let slot = obround_loop(1.0, 0.0, 1.0, 0.0, 3.0, 2.0)
+    assert slot.len() == 4
+    let slot_area = sketch.Loop2.new(slot).signed_area()
+    assert std.f64.abs(slot_area - (24.0 + std.f64.PI * 4.0)) < 1.0e-9
+    // Overlapping equal circles of radius 2 with center distance 2: 16*pi/3 + 2*sqrt(3).
+    let pair = disc_pair_loop((0.0, 0.0), (2.0, 0.0), 2.0)
+    assert pair.len() == 4
+    let pair_area = sketch.Loop2.new(pair).signed_area()
+    let expected = 16.0 * std.f64.PI / 3.0 + 2.0 * std.f64.sqrt(3.0)
+    assert std.f64.abs(pair_area - expected) < 1.0e-9
+    let disjoint = disc_pair_loop((0.0, 0.0), (10.0, 0.0), 2.0)
+    assert disjoint.len() == 4
+    let shifted = translate_loops([circle_loop(0.0, 0.0, 2.0)], 3.0, 4.0)
+    assert shifted.len() == 1
+    let moved_area = sketch.Loop2.new(shifted[0].clone()).signed_area()
+    assert std.f64.abs(moved_area - std.f64.PI * 4.0) < 1.0e-9
+    let bounds = sketch.Loop2.new(shifted[0].clone()).bounds(16)
+    assert std.f64.abs(bounds.0 - 1.0) < 1.0e-6
+    assert std.f64.abs(bounds.1 - 2.0) < 1.0e-6
+    assert std.f64.abs(bounds.2 - 5.0) < 1.0e-6
+    assert std.f64.abs(bounds.3 - 6.0) < 1.0e-6
+}

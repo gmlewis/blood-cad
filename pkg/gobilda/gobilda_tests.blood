@@ -1,0 +1,345 @@
+namespace gobilda
+
+fn gobilda_part(
+    result: Result<step_common.Component, common.SpecError>,
+) -> step_common.Component {
+    match result {
+        Result.Ok { value } => value.clone()
+        Result.Err { error } => {
+            assert false
+            let _ = error.message()
+            step_common.Component.new("invalid", step_common.Metadata.new("invalid"))
+        }
+    }
+}
+
+fn gobilda_family(
+    result: Result<step_common.DesignFamily, common.SpecError>,
+) -> step_common.DesignFamily {
+    match result {
+        Result.Ok { value } => value.clone()
+        Result.Err { error } => {
+            assert false
+            let _ = error.message()
+            step_common.DesignFamily {
+                name: "invalid"
+                description: ""
+                specs: []
+                build_fn: gobilda_grid_plate_build
+                variants: []
+            }
+        }
+    }
+}
+
+fn gobilda_ok(
+    result: Result<step_common.Component, common.SpecError>,
+) -> step_common.Component {
+    gobilda_part(result)
+}
+
+fn gobilda_vol(part: step_common.Component) -> f64 needs { kernel.Solidcore } {
+    match part.layers()[0].shape.analysis_volume() {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            0.0
+        }
+    }
+}
+
+fn gobilda_near(a: f64, b: f64, tol: f64) -> bool { std.f64.abs(a - b) < tol }
+
+test "goBILDA 5x5 grid plate matches the 8 mm pattern" {
+    provide { kernel.Solidcore } {
+        let part = gobilda_ok(gobilda_grid_plate())
+        let (x0, x1, y0, y1, z0, z1) = part.bounding_box()
+        assert gobilda_near(x0, -20.0, 1.0e-6)
+        assert gobilda_near(x1, 20.0, 1.0e-6)
+        assert gobilda_near(y0, -20.0, 1.0e-6)
+        assert gobilda_near(y1, 20.0, 1.0e-6)
+        assert gobilda_near(z0, -1.25, 1.0e-6)
+        assert gobilda_near(z1, 1.25, 1.0e-6)
+        assert part.layers().len() == 1
+        // Two faces plus 5 x 5 holes.
+        assert part.connectors().len() == 27
+        let hole = match part.connector("hole-1") {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        assert hole.kind == common.MateKind.CylindricalBore
+        assert gobilda_near(hole.diameter_mm, 4.0, 1.0e-6)
+        assert gobilda_near(hole.placement.trans.x, -16.0, 1.0e-6)
+        let volume = gobilda_vol(part)
+        let expected = (40.0 * 40.0 - 25.0 * std.f64.PI * 2.0 * 2.0) * 2.5
+        assert gobilda_near(volume, expected, 1.0e-6 * expected)
+    }
+}
+
+test "goBILDA 3x5 grid plate is 24 x 40 mm" {
+    provide { kernel.Solidcore } {
+        let part = gobilda_ok(gobilda_grid_plate(3, 5))
+        let (x0, x1, y0, y1, _z0, _z1) = part.bounding_box()
+        assert gobilda_near(x1 - x0, 24.0, 1.0e-6)
+        assert gobilda_near(y1 - y0, 40.0, 1.0e-6)
+        assert part.connectors().len() == 2 + 15
+    }
+}
+
+test "goBILDA grid plate family presets" {
+    provide { kernel.Solidcore } {
+        let family = gobilda_family(gobilda_grid_plate_family())
+        let names = family.variant_names()
+        let expected: Vec<str> = [
+            "3x5", "5x5", "5x7", "5x9", "5x11", "5x17", "7x7", "7x11", "11x29",
+        ]
+        for i in 0..expected.len() {
+            assert names.contains(expected[i])
+        }
+        let part = gobilda_ok(family.build_variant("11x29"))
+        let (x0, x1, y0, y1, _z0, _z1) = part.bounding_box()
+        assert gobilda_near(x1 - x0, 88.0, 1.0e-6)
+        assert gobilda_near(y1 - y0, 232.0, 1.0e-6)
+    }
+}
+
+test "goBILDA grid plate rejects invalid counts" {
+    assert gobilda_grid_plate(0, 5) is Result.Err(_)
+    assert gobilda_grid_plate(5, 0) is Result.Err(_)
+    assert gobilda_grid_plate(5, 5, 0.0) is Result.Err(_)
+}
+
+test "goBILDA Sonic hub matches the measured 1309 envelope" {
+    provide { kernel.Solidcore } {
+        let part = gobilda_ok(gobilda_sonic_hub())
+        let (x0, x1, y0, y1, z0, z1) = part.bounding_box()
+        assert gobilda_near(x0, -12.686292, 1.0e-4)
+        assert gobilda_near(x1, 12.686292, 1.0e-4)
+        assert y0 > -16.1 && y1 < 16.1
+        assert gobilda_near(y1 - y0, 32.0, 0.2)
+        assert std.f64.abs(z0) < 1.0e-6
+        assert gobilda_near(z1, 10.0, 1.0e-6)
+        assert part.layers().len() == 3
+        // Two faces, the hex bore, four tapped holes and two clamp screws.
+        assert part.connectors().len() == 3 + 4 + 2
+        let bore = match part.connector("rex-bore") {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        assert gobilda_near(bore.diameter_mm, 7.0, 1.0e-6)
+        let bolt = match part.connector("bolt-hole-1") {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        assert bolt.kind == common.MateKind.Threaded
+        assert gobilda_near(bolt.placement.trans.x, -8.0, 1.0e-6)
+        assert gobilda_near(bolt.placement.trans.y, -8.0, 1.0e-6)
+        let screw = match part.connector("clamp-screw-1") {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        assert screw.kind == common.MateKind.Threaded
+        assert gobilda_near(screw.placement.trans.z, 4.0, 1.0e-6)
+    }
+}
+
+test "goBILDA Sonic hub evaluates its clamp-screw boolean and exports STEP" {
+    provide { kernel.Solidcore } {
+        let part = gobilda_ok(gobilda_sonic_hub())
+        // The clamp-screw bores are a real kernel difference over the flange node.
+        let volume = gobilda_vol(part)
+        assert volume > 0.0
+        let step = part.to_step()?
+        assert step.contains("ADVANCED_BREP_SHAPE_REPRESENTATION")
+        assert step.contains("CLOSED_SHELL(")
+    }
+}
+
+test "goBILDA Sonic hub family preset" {
+    provide { kernel.Solidcore } {
+        let family = gobilda_family(gobilda_sonic_hub_family())
+        assert family.variant_names().contains("1309-8mm-rex")
+        let part = gobilda_ok(family.build_variant("1309-8mm-rex"))
+        let (_x0, _x1, _y0, _y1, _z0, z1) = part.bounding_box()
+        assert gobilda_near(z1, 10.0, 1.0e-6)
+    }
+}
+
+test "goBILDA Sonic hub rejects a bore that does not fit the boss" {
+    assert gobilda_sonic_hub(14.0) is Result.Err(_)
+}
+
+test "goBILDA 4-hole square beam is 8 x 8 x 32 mm" {
+    provide { kernel.Solidcore } {
+        let part = gobilda_ok(gobilda_square_beam())
+        let (x0, x1, y0, y1, z0, z1) = part.bounding_box()
+        assert gobilda_near(x0, -4.0, 1.0e-6)
+        assert gobilda_near(x1, 4.0, 1.0e-6)
+        assert gobilda_near(y0, -16.0, 1.0e-6)
+        assert gobilda_near(y1, 16.0, 1.0e-6)
+        assert gobilda_near(z0, -4.0, 1.0e-6)
+        assert gobilda_near(z1, 4.0, 1.0e-6)
+        assert part.layers().len() == 1
+        // Two end threads, four through holes, and four crossing X holes.
+        assert part.connectors().len() == 10
+        let thread = match part.connector("end-thread-b") {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        assert thread.kind == common.MateKind.Threaded
+        assert gobilda_near(thread.diameter_mm, 4.0, 1.0e-6)
+    }
+}
+
+test "goBILDA square beam crossing holes evaluate through the kernel" {
+    provide { kernel.Solidcore } {
+        let part = gobilda_ok(gobilda_square_beam())
+        // The crossing X holes and end tap drills are a real kernel boolean difference:
+        // the evaluated solid is smaller than the 8 x 8 x 32 mm blank and stays closed.
+        let total = 0.0
+        let layers = part.layers()
+        for i in 0..layers.len() {
+            total += match layers[i].shape.analysis_volume() {
+                Result.Ok { value } => value
+                Result.Err { .. } => 0.0
+            }
+        }
+        let blank = 8.0 * 8.0 * 32.0
+        assert total > 0.0
+        assert total < blank
+        assert total > blank * 0.6
+        assert total < blank * 0.7
+        let step = part.to_step()?
+        assert step.contains("CLOSED_SHELL(")
+    }
+}
+
+test "goBILDA square beam family presets" {
+    provide { kernel.Solidcore } {
+        let family = gobilda_family(gobilda_square_beam_family())
+        let names = family.variant_names()
+        assert names.contains("4-hole")
+        assert names.contains("16-hole")
+        let part = gobilda_ok(family.build_variant("4-hole"))
+        let (_x0, _x1, y0, y1, _z0, _z1) = part.bounding_box()
+        assert gobilda_near(y1 - y0, 32.0, 1.0e-6)
+        assert gobilda_square_beam(0) is Result.Err(_)
+    }
+}
+
+test "goBILDA U-channel matches the 48 x 48 x 216 envelope" {
+    provide { kernel.Solidcore } {
+        let part = gobilda_ok(gobilda_u_channel())
+        let (x0, x1, y0, y1, z0, z1) = part.bounding_box()
+        assert gobilda_near(x0, -24.0, 1.0e-6)
+        assert gobilda_near(x1, 24.0, 1.0e-6)
+        assert gobilda_near(y0, -108.0, 1.0e-6)
+        assert gobilda_near(y1, 108.0, 1.0e-6)
+        assert std.f64.abs(z0) < 1.0e-6
+        assert gobilda_near(z1, 48.0, 1.0e-6)
+        assert part.layers().len() == 1
+        // Four faces plus eight bearing seats on the base and on each leg.
+        assert part.connectors().len() == 4 + 3 * 8
+        let bearing = match part.connector("bearing-hole-1") {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        assert bearing.kind == common.MateKind.CylindricalBore
+        assert gobilda_near(bearing.diameter_mm, 14.0, 1.0e-6)
+        assert gobilda_near(bearing.placement.trans.y, -84.0, 1.0e-6)
+        let leg = match part.connector("leg-hole-right-8") {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        assert gobilda_near(leg.placement.trans.y, 84.0, 1.0e-6)
+        assert gobilda_near(leg.placement.trans.x, 24.0, 1.0e-6)
+        assert gobilda_near(leg.placement.trans.z, 24.0, 1.0e-6)
+    }
+}
+
+test "goBILDA U-channel pattern volume matches the measured 8-hole part" {
+    provide { kernel.Solidcore } {
+        let part = gobilda_ok(gobilda_u_channel())
+        let union_volume = gobilda_vol(part)
+        assert gobilda_near(union_volume, 53324.124, 1.0e-3)
+        assert gobilda_near(union_volume, 53320.471, 0.0001 * 53320.471)
+    }
+}
+
+test "goBILDA 1-hole U-channel is 48 mm long" {
+    provide { kernel.Solidcore } {
+        let part = gobilda_ok(gobilda_u_channel(1))
+        let (_x0, _x1, y0, y1, _z0, _z1) = part.bounding_box()
+        assert gobilda_near(y1 - y0, 48.0, 1.0e-6)
+        // One interior station carries a bearing seat on the base and each leg.
+        assert part.connectors().len() == 4 + 3
+    }
+}
+
+test "goBILDA U-channel family presets" {
+    provide { kernel.Solidcore } {
+        let family = gobilda_family(gobilda_u_channel_family())
+        let names = family.variant_names()
+        assert names.contains("8-hole")
+        assert names.contains("49-hole")
+        let part = gobilda_ok(family.build_variant("8-hole"))
+        let (_x0, _x1, y0, y1, _z0, _z1) = part.bounding_box()
+        assert gobilda_near(y1 - y0, 216.0, 1.0e-6)
+        assert gobilda_u_channel(0) is Result.Err(_)
+    }
+}
+
+test "goBILDA 1309 measured hub loops are valid profiles" {
+    provide { kernel.Solidcore } {
+        let outer = brep.ExtrudedArcProfile.new(
+            hub_loop(gobilda_sonic_hub_outer()), 8.0, Option.None, Vec.new(),
+        )
+        assert outer.validate()
+        let void_loop = hub_loop(gobilda_sonic_hub_void())
+        let flange = brep.ExtrudedArcProfile.new(
+            hub_loop(gobilda_sonic_hub_outer()), 8.0, Option.None,
+            [void_loop, common.circle_loop(8.0, 8.0, 1.65)],
+        )
+        assert flange.validate()
+        assert brep.ExtrudedArcProfile.new(
+            hub_loop(gobilda_sonic_hub_boss_a()), 2.0, Option.None, Vec.new(),
+        ).validate()
+        assert brep.ExtrudedArcProfile.new(
+            hub_loop(gobilda_sonic_hub_boss_b()), 2.0, Option.None, Vec.new(),
+        ).validate()
+    }
+}
+
+test "goBILDA 1309 measured hub loop areas match the vendor sections" {
+    provide { kernel.Solidcore } {
+        let outer = brep.ExtrudedArcProfile.new(
+            hub_loop(gobilda_sonic_hub_outer()), 1.0, Option.None, Vec.new(),
+        )
+        assert gobilda_near(outer.volume(), 618.422, 0.01)
+        let boss_a = brep.ExtrudedArcProfile.new(
+            hub_loop(gobilda_sonic_hub_boss_a()), 1.0, Option.None, Vec.new(),
+        )
+        assert gobilda_near(boss_a.volume(), 52.432, 0.01)
+    }
+}

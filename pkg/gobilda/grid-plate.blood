@@ -1,0 +1,189 @@
+namespace gobilda
+
+/// Counter-clockwise rectangular outer loop centered on the origin.
+fn gobilda_rect_loop(width_mm: f64, height_mm: f64) -> Vec<sketch.Seg2> {
+    let hw = width_mm / 2.0
+    let hh = height_mm / 2.0
+    [
+        sketch.Seg2.Line {
+            a: geom.Vec2.new(-hw, -hh)
+            b: geom.Vec2.new(hw, -hh)
+        },
+        sketch.Seg2.Line { a: geom.Vec2.new(hw, -hh), b: geom.Vec2.new(hw, hh) },
+        sketch.Seg2.Line { a: geom.Vec2.new(hw, hh), b: geom.Vec2.new(-hw, hh) },
+        sketch.Seg2.Line { a: geom.Vec2.new(-hw, hh), b: geom.Vec2.new(-hw, -hh) },
+    ]
+}
+
+/// goBILDA grid plate: a rectangular aluminum plate with a full grid of 4 mm through holes on
+/// the 8 mm pattern. A plate named `cols x rows` is `cols * 8` by `rows * 8` mm with one
+/// half-pitch (4 mm) margin around the hole grid, so 5 x 5 = 40 x 40 mm and 11 x 29 =
+/// 88 x 232 mm. The plate is centered on the XY origin and on `z = 0`; every hole is a true
+/// analytic cylinder.
+/// Source: https://www.gobilda.com/grid-plates and https://www.gobilda.com/pattern.
+pub fn gobilda_grid_plate(
+    cols: i64 = 5, rows: i64 = 5, thickness_mm: f64 = gobilda_sheet_thickness_mm,
+    color: geom.Rgb = geom.Rgb.gray(),
+) -> Result<step_common.Component, common.SpecError> {
+    if cols < 1 || rows < 1 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "goBILDA grid plate needs at least one hole per axis",
+            )
+        }
+    }
+    match common.require_positive("goBILDA grid plate thickness", thickness_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    let width = cols.to_f64() * gobilda_grid_mm
+    let height = rows.to_f64() * gobilda_grid_mm
+    let xs = gobilda_grid_positions(cols)
+    let ys = gobilda_grid_positions(rows)
+    let radius = gobilda_hole_diameter_mm / 2.0
+    let holes: Vec<Vec<sketch.Seg2>> = []
+    for i in 0..xs.len() {
+        for j in 0..ys.len() {
+            holes.push(common.circle_loop(xs[i], ys[j], radius))
+        }
+    }
+    let body = brep.ExtrudedArcProfile.new(
+        gobilda_rect_loop(width, height), thickness_mm, Option.None, holes,
+    ).as_shape()
+    let features = step_common.FeatureRecord.new(
+        ["body", "through-holes"],
+        [],
+        [
+            step_common.Omission.new(
+                "edge-chamfers", "no edge treatment is asserted",
+            ),
+            step_common.Omission.new(
+                "material-and-tolerances", "the plate is a nominal geometric blank",
+            ),
+        ],
+    )
+    let size = "${cols}x${rows}"
+    let name = "gobilda-grid-plate-${size}"
+    let source = "https://www.gobilda.com/grid-plates | goBILDA 8 mm pattern: 4 mm holes on an 8 mm grid | aluminum, clear anodized, 2.5 mm | sizes match the 1116 Series Grid Plate Bundle"
+    let designation = "goBILDA Grid Plate ${size} (${geom.fmt_num(width)} x ${geom.fmt_num(height)} x ${geom.fmt_num(thickness_mm)})"
+    let component = step_common.Component.new(
+        name,
+        step_common.Metadata.new(
+            designation,
+            "goBILDA 8 mm pattern",
+            "goBILDA grid plate",
+            size.clone(),
+            Option.None,
+            Option.None,
+            source,
+        ),
+        "goBILDA grid plate with a full 4 mm hole grid on the 8 mm pattern. Holes are exact analytic cylinders; edge chamfers and material tolerances are omitted.",
+        Option.Some(features),
+    )
+        .add_layer(
+            body, "body", color,
+            geom.Transform.from_translation(0.0, 0.0, -thickness_mm / 2.0),
+        )
+    let half = thickness_mm / 2.0
+    let face_size = if width < height { width } else { height }
+    let out = component
+        .with_connector_unchecked(
+            common.MateConnector.new("face-top")
+                .with_placement(geom.Transform.from_translation(0.0, 0.0, half))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(face_size)
+                .with_description("top face; outward normal is +Z"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("face-bottom")
+                .with_placement(geom.Transform.from_translation(0.0, 0.0, -half))
+                .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(face_size)
+                .with_description("bottom face; outward normal is -Z"),
+        )
+    let index: i64 = 0
+    let indexed = out
+    for i in 0..xs.len() {
+        for j in 0..ys.len() {
+            index += 1
+            indexed = indexed.with_connector_unchecked(
+                common.MateConnector.new("hole-${index}")
+                    .with_placement(
+                        geom.Transform.from_translation(xs[i], ys[j], -half),
+                    )
+                    .with_axis(geom.Vec3.unit_z())
+                    .with_kind(common.MateKind.CylindricalBore)
+                    .with_gender(common.MateGender.Female)
+                    .with_diameter(gobilda_hole_diameter_mm)
+                    .with_depth(thickness_mm)
+                    .with_description("4 mm through hole on the goBILDA 8 mm pattern"),
+            )
+        }
+    }
+    Result.Ok { value: indexed }
+}
+
+fn gobilda_grid_plate_build(
+    move parameters: step_common.ParamSet,
+) -> Result<step_common.Component, common.SpecError> {
+    let cols = match parameters.get("cols") {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let rows = match parameters.get("rows") {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let thickness = match parameters.get("thickness") {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    gobilda_grid_plate(cols.to_i64(), rows.to_i64(), thickness, geom.Rgb.gray())
+}
+
+/// Exposes the goBILDA grid plate as a validated design family with one preset per size in
+/// the 1116 Series bundle.
+pub fn gobilda_grid_plate_family() -> Result<step_common.DesignFamily, common.SpecError> {
+    let specs: Vec<step_common.ParamSpec> = [
+        step_common.ParamSpec.new(
+            "cols", 5.0, 2.0, 12.0, "count", "hole columns along X",
+        ),
+        step_common.ParamSpec.new(
+            "rows", 5.0, 2.0, 30.0, "count", "hole rows along Y",
+        ),
+        step_common.ParamSpec.new(
+            "thickness", gobilda_sheet_thickness_mm, 1.0, 6.0, "mm", "plate thickness",
+        ),
+    ]
+    let family = match step_common.DesignFamily.new(
+        "gobilda-grid-plate",
+        specs,
+        gobilda_grid_plate_build,
+        "goBILDA grid plate: 4 mm holes on an 8 mm grid.",
+    ) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let sizes: Vec<(str, f64, f64)> = [
+        ("3x5", 3.0, 5.0),
+        ("5x5", 5.0, 5.0),
+        ("5x7", 5.0, 7.0),
+        ("5x9", 5.0, 9.0),
+        ("5x11", 5.0, 11.0),
+        ("5x17", 5.0, 17.0),
+        ("7x7", 7.0, 7.0),
+        ("7x11", 7.0, 11.0),
+        ("11x29", 11.0, 29.0),
+    ]
+    let out = family
+    for i in 0..sizes.len() {
+        let (variant, cols, rows) = sizes[i].clone()
+        out = match out.with_variant(variant, [("cols", cols), ("rows", rows)]) {
+            Result.Ok { value } => value
+            Result.Err { error } => return Result.Err { error }
+        }
+    }
+    Result.Ok { value: out }
+}

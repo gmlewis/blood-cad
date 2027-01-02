@@ -1,0 +1,156 @@
+namespace step_common
+
+fn probe_bar_build(
+    move parameters: ParamSet,
+) -> Result<Component, common.SpecError> {
+    let length = match parameters.get("length") {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let width = match parameters.get("width") {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let part = Component.new("probe-bar", Metadata.new("Probe bar")).add_layer(
+        brep.Shape.box(length, width, 5.0), "bar",
+    )
+    Result.Ok { value: part }
+}
+
+fn probe_family() -> DesignFamily {
+    let specs: Vec<ParamSpec> = [
+        ParamSpec.new("length", 80.0, 20.0, 200.0, "mm", "bar length"),
+        ParamSpec.new("width", 16.0, 4.0, 60.0, "mm", "bar width"),
+    ]
+    match DesignFamily.new(
+        "probe-bar", specs, probe_bar_build, "A test design family.",
+    ) {
+        Result.Ok { value } => value
+        Result.Err { error } => {
+            assert false
+            let _ = error.message()
+            DesignFamily {
+                name: "invalid"
+                description: ""
+                specs: []
+                build_fn: probe_bar_build
+                variants: []
+            }
+        }
+    }
+}
+
+test "param specs validate their own declarations" {
+    let spec = ParamSpec.new("length", 10.0, 0.0, 20.0)
+    assert spec.validate() is Result.Ok(_)
+    let bad = ParamSpec.new("length", 30.0, 0.0, 20.0)
+    assert bad.validate() is Result.Err(_)
+    let empty = ParamSpec.new("", 1.0)
+    assert empty.validate() is Result.Err(_)
+    assert spec.documentation().contains("length = 10")
+}
+
+test "param set validates defaults, overrides, and unknown names" {
+    let specs: Vec<ParamSpec> = [
+        ParamSpec.new("a", 1.0, 0.0, 5.0),
+        ParamSpec.new("b", 2.0, 0.0, 5.0),
+    ]
+    let defaults = match ParamSet.defaults(specs) {
+        Result.Ok { value } => value
+        Result.Err { error } => {
+            assert false
+            let _ = error.message()
+            return
+        }
+    }
+    match defaults.get("a") {
+        Result.Ok { value } => assert sc_close(value, 1.0)
+        Result.Err { .. } => assert false
+    }
+    assert defaults.get("missing") is Result.Err(_)
+    assert defaults.set_value("a", 3.0) is Result.Ok(_)
+    assert defaults.set_value("a", 9.0) is Result.Err(_)
+    let overridden = match ParamSet.from_values(specs, [("b", 4.0)]) {
+        Result.Ok { value } => value
+        Result.Err { error } => {
+            assert false
+            let _ = error.message()
+            return
+        }
+    }
+    match overridden.get("b") {
+        Result.Ok { value } => assert sc_close(value, 4.0)
+        Result.Err { .. } => assert false
+    }
+    assert ParamSet.from_values(specs, [("c", 1.0)]) is Result.Err(_)
+    assert ParamSet.defaults(specs) is Result.Ok(_)
+    let length = match defaults.length("a") {
+        Result.Ok { value } => value
+        Result.Err { error } => {
+            assert false
+            let _ = error.message()
+            return
+        }
+    }
+    assert sc_close(length.to_mm(), 1.0)
+}
+
+test "design family builds defaults, variants, and rejects bad values" {
+    provide { kernel.Solidcore } {
+        let family = probe_family()
+        assert family.parameter_names().len() == 2
+        let no_values: Vec<(str, f64)> = []
+        let part = match family.build_values(no_values) {
+            Result.Ok { value } => value
+            Result.Err { error } => {
+                assert false
+                let _ = error.message()
+                return
+            }
+        }
+        let (x0, x1, y0, y1, _z0, _z1) = part.bounding_box()
+        assert sc_close(x1 - x0, 80.0)
+        assert sc_close(y1 - y0, 16.0)
+        let variant = match family.clone().with_variant(
+            "short", [("length", 40.0), ("width", 10.0)],
+        ) {
+            Result.Ok { value } => value
+            Result.Err { error } => {
+                assert false
+                let _ = error.message()
+                return
+            }
+        }
+        assert variant.variant_names().contains("short")
+        let short = match variant.build_variant("short") {
+            Result.Ok { value } => value
+            Result.Err { error } => {
+                assert false
+                let _ = error.message()
+                return
+            }
+        }
+        let (sx0, sx1, sy0, sy1, _sz0, _sz1) = short.bounding_box()
+        assert sc_close(sx1 - sx0, 40.0)
+        assert sc_close(sy1 - sy0, 10.0)
+        assert variant.variant("missing") is Result.Err(_)
+        assert family.build_values([("length", 500.0)]) is Result.Err(_)
+        assert family.build_values([("unknown", 1.0)]) is Result.Err(_)
+        assert family.documentation().contains("probe-bar")
+        assert family.documentation().contains("length")
+    }
+}
+
+test "param set documents units and rejects non-length unit conversion" {
+    let specs: Vec<ParamSpec> = [ParamSpec.new("angle", 30.0, 0.0, 1.0e9, "deg")]
+    let set = match ParamSet.defaults(specs) {
+        Result.Ok { value } => value
+        Result.Err { error } => {
+            assert false
+            let _ = error.message()
+            return
+        }
+    }
+    assert set.length("angle") is Result.Err(_)
+    assert set.documentation().contains("deg")
+}

@@ -1,0 +1,137 @@
+namespace pvc
+
+/// Wall-thickness schedule per ASTM D1785. Both Schedule 40 and Schedule 80 share the same
+/// Iron Pipe Size (IPS) outside diameters, so pipe of either schedule mates with the same
+/// socket fittings.
+@derive(Copy, Show, Eq)
+pub enum PvcSchedule {
+    Schedule40
+    Schedule80
+}
+
+/// Human-readable schedule label.
+pub fn PvcSchedule.label(s: PvcSchedule) -> str {
+    match s {
+        PvcSchedule.Schedule40 => "Schedule 40"
+        PvcSchedule.Schedule80 => "Schedule 80"
+    }
+}
+
+/// Short uppercase token for part names.
+pub fn PvcSchedule.tag(s: PvcSchedule) -> str {
+    match s {
+        PvcSchedule.Schedule40 => "SCH40"
+        PvcSchedule.Schedule80 => "SCH80"
+    }
+}
+
+/// Nominal dimensions in millimeters for one IPS PVC pipe and socket fitting trade size.
+/// Outside diameters and pipe walls follow ASTM D1785; socket engagement depths and
+/// center-to-seat lay lengths follow ASTM D2466 Schedule 40 socket fittings.
+@derive(Show)
+pub struct PvcSize {
+    /// IPS trade size string, for example "1/2", "3/4", "1", "1-1/4", "1-1/2" or "2".
+    pub trade_size: str
+    /// Wall-thickness schedule; selects `pipe_wall_mm` (40 or 80).
+    pub schedule: PvcSchedule
+    /// ASTM D1785 IPS outside diameter.
+    pub pipe_od_mm: f64
+    /// Pipe wall thickness for the selected schedule.
+    pub pipe_wall_mm: f64
+    /// Pipe inside diameter (`pipe_od_mm - 2 * pipe_wall_mm`).
+    pub pipe_id_mm: f64
+    /// Socket bore accepting the pipe (`pipe_od_mm + bore_clearance_mm`).
+    pub socket_bore_mm: f64
+    /// Socket collar outside diameter.
+    pub socket_outer_mm: f64
+    /// Socket engagement depth from mouth to internal pipe-stop seat.
+    pub socket_depth_mm: f64
+    /// Internal through-bore diameter at the pipe-stop shoulder (Schedule 40 ID).
+    pub through_bore_mm: f64
+    /// Center-of-fitting to pipe-stop seat distance for 90-degree tees, elbows, and crosses.
+    pub center_to_seat_90_mm: f64
+    /// Center-of-fitting to pipe-stop seat distance for 45-degree elbows.
+    pub center_to_seat_45_mm: f64
+}
+
+/// Default solvent-cement / prototyping slip clearance on socket bore (mm).
+pub const pvc_default_bore_clearance_mm: f64 = 0.25
+
+/// Default white color for Schedule 40 PVC and industrial gray for Schedule 80.
+pub fn pvc_default_color(schedule: PvcSchedule) -> geom.Rgb {
+    match schedule {
+        PvcSchedule.Schedule40 => geom.Rgb.new(0.95, 0.95, 0.96)
+        PvcSchedule.Schedule80 => geom.Rgb.new(0.48, 0.50, 0.53)
+    }
+}
+
+/// Every supported IPS PVC trade size.
+pub fn pvc_trade_sizes() -> Vec<str> {
+    ["1/2", "3/4", "1", "1-1/4", "1-1/2", "2"]
+}
+
+/// Looks up ASTM D1785 / ASTM D2466 dimensions for one trade size. Dimensions convert exact
+/// published inch nominals at 25.4 mm/in: `(od_in, sch40_wall_in, sch80_wall_in,
+/// socket_depth_in, socket_wall_in, center_to_seat_90_in, center_to_seat_45_in)`.
+pub fn pvc_size(
+    trade_size: str, schedule: PvcSchedule = PvcSchedule.Schedule40,
+    bore_clearance_mm: f64 = pvc_default_bore_clearance_mm,
+) -> Result<PvcSize, common.SpecError> {
+    if !common.is_finite(bore_clearance_mm) || bore_clearance_mm < 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "PVC socket bore clearance must be finite and non-negative",
+            )
+        }
+    }
+    let raw: (f64, f64, f64, f64, f64, f64, f64) = if trade_size == "1/2" {
+        (0.840, 0.109, 0.147, 0.750, 0.140, 0.500, 0.250)
+    } else if trade_size == "3/4" {
+        (1.050, 0.113, 0.154, 0.875, 0.145, 0.562, 0.312)
+    } else if trade_size == "1" {
+        (1.315, 0.133, 0.179, 1.000, 0.170, 0.688, 0.375)
+    } else if trade_size == "1-1/4" {
+        (1.660, 0.140, 0.191, 1.125, 0.180, 0.875, 0.438)
+    } else if trade_size == "1-1/2" {
+        (1.900, 0.145, 0.200, 1.250, 0.190, 1.000, 0.500)
+    } else if trade_size == "2" {
+        (2.375, 0.154, 0.218, 1.375, 0.205, 1.250, 0.625)
+    } else {
+        return Result.Err {
+            error: common.SpecError.InvalidSize(
+                "unsupported PVC trade size '${trade_size}' (supported: 1/2, 3/4, 1, 1-1/4, 1-1/2, 2)",
+            )
+        }
+    }
+    let (od_in, wall40_in, wall80_in, depth_in, socket_wall_in, lay90_in, lay45_in) = raw
+    let mm = 25.4
+    let pipe_od_mm = od_in * mm
+    let sch40_wall_mm = wall40_in * mm
+    let sch80_wall_mm = wall80_in * mm
+    let pipe_wall_mm = match schedule {
+        PvcSchedule.Schedule40 => sch40_wall_mm
+        PvcSchedule.Schedule80 => sch80_wall_mm
+    }
+    let pipe_id_mm = pipe_od_mm - 2.0 * pipe_wall_mm
+    let through_bore_mm = pipe_od_mm - 2.0 * sch40_wall_mm
+    let socket_bore_mm = pipe_od_mm + bore_clearance_mm
+    let socket_outer_mm = socket_bore_mm + 2.0 * (socket_wall_in * mm)
+    let socket_depth_mm = depth_in * mm
+    let center_to_seat_90_mm = lay90_in * mm
+    let center_to_seat_45_mm = lay45_in * mm
+    Result.Ok {
+        value: PvcSize {
+            trade_size: trade_size.clone()
+            schedule
+            pipe_od_mm
+            pipe_wall_mm
+            pipe_id_mm
+            socket_bore_mm
+            socket_outer_mm
+            socket_depth_mm
+            through_bore_mm
+            center_to_seat_90_mm
+            center_to_seat_45_mm
+        }
+    }
+}

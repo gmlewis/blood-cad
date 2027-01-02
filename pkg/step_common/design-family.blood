@@ -1,0 +1,352 @@
+namespace step_common
+
+/// One named, unit-tagged, bounded design parameter. The unit is a label only (`"mm"`,
+/// `"deg"`, `"count"`); the numeric value is stored as a bare `f64`.
+@derive(Show)
+pub struct ParamSpec {
+    /// Parameter name; unique within a family.
+    pub name: str
+    /// Unit label only (`"mm"`, `"deg"`, `"count"`); the value is a bare `f64`.
+    pub unit: str
+    /// Default value used by `ParamSet.defaults`; must lie within `[min_mm, max_mm]`.
+    pub default_mm: f64
+    /// Inclusive lower bound for the parameter value.
+    pub min_mm: f64
+    /// Inclusive upper bound for the parameter value.
+    pub max_mm: f64
+    /// Human-readable note shown in `documentation` output.
+    pub description: str
+}
+
+/// Builds a parameter declaration. `min_mm` is inclusive and `default_mm` must lie inside the
+/// range; `ParamSpec.validate` checks that.
+pub fn ParamSpec.new(
+    move name: str, default_mm: f64, min_mm: f64 = 0.0, max_mm: f64 = 1.0e9,
+    move unit: str = "mm", move description: str = "",
+) -> ParamSpec {
+    ParamSpec { name, unit, default_mm, min_mm, max_mm, description }
+}
+
+/// Checks a spec declaration itself.
+pub fn ParamSpec.validate(s: ParamSpec) -> Result<(), common.SpecError> {
+    if s.name == "" {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("parameter spec has an empty name")
+        }
+    }
+    if s.min_mm > s.max_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "parameter '${s.name}' has min > max (${geom.fmt_num(s.min_mm)} > ${geom.fmt_num(s.max_mm)})",
+            )
+        }
+    }
+    match common.require_in_range(
+        "parameter '${s.name}' default", s.default_mm, s.min_mm, s.max_mm,
+    ) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    Result.Ok { value: () }
+}
+
+/// One human-readable spec line.
+pub fn ParamSpec.documentation(s: ParamSpec) -> str {
+    let unit = if s.unit == "" { "" } else { " ${s.unit}" }
+    let range = if s.min_mm == 0.0 && s.max_mm == 1.0e9 {
+        ""
+    } else {
+        " [${geom.fmt_num(s.min_mm)}, ${geom.fmt_num(s.max_mm)}]"
+    }
+    let note = if s.description == "" { "" } else { " — ${s.description}" }
+    "${s.name} = ${geom.fmt_num(s.default_mm)}${unit}${range}${note}"
+}
+
+/// A validated name-to-value set declared by a list of specs. Every spec is present exactly
+/// once. Values are validated against their spec on construction and on every `set_value`.
+pub struct ParamSet {
+    /// The parameter declarations this set was built from; order is preserved.
+    pub specs: Vec<ParamSpec>
+    /// Validated value for every declared name; every spec appears exactly once.
+    pub values: Map<str, f64>
+}
+
+/// Builds a set using every spec's default value.
+pub fn ParamSet.defaults(specs: Vec<ParamSpec>) -> Result<ParamSet, common.SpecError> {
+    let values: Map<str, f64> = Map.new()
+    for i in 0..specs.len() {
+        let spec = specs[i].clone()
+        match spec.validate() {
+            Result.Err { error } => return Result.Err { error }
+            Result.Ok { .. } => ()
+        }
+        if values.lookup(spec.name.clone()).is_some() {
+            return Result.Err {
+                error: common.SpecError.InvalidParameter(
+                    "duplicate parameter '${spec.name}'",
+                )
+            }
+        }
+        values.insert(spec.name.clone(), spec.default_mm)
+    }
+    Result.Ok { value: ParamSet { specs: specs.clone(), values } }
+}
+
+/// Builds a set from defaults plus named overrides. Unknown names are rejected.
+pub fn ParamSet.from_values(
+    specs: Vec<ParamSpec>, values: Vec<(str, f64)>,
+) -> Result<ParamSet, common.SpecError> {
+    let set = match ParamSet.defaults(specs) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    for i in 0..values.len() {
+        let (name, value) = values[i].clone()
+        match set.set_value(name, value) {
+            Result.Ok { value: next } => set = next
+            Result.Err { error } => return Result.Err { error }
+        }
+    }
+    Result.Ok { value: set }
+}
+
+/// The declaration for a name.
+pub fn ParamSet.spec(s: ParamSet, name: str) -> Result<ParamSpec, common.SpecError> {
+    for i in 0..s.specs.len() {
+        if s.specs[i].name == name {
+            return Result.Ok { value: s.specs[i].clone() }
+        }
+    }
+    Result.Err {
+        error: common.SpecError.InvalidParameter("unknown parameter '${name}'")
+    }
+}
+
+/// A validated value.
+pub fn ParamSet.get(s: ParamSet, name: str) -> Result<f64, common.SpecError> {
+    match s.values.lookup(name) {
+        Option.Some(v) => Result.Ok { value: v }
+        Option.None => Result.Err {
+            error: common.SpecError.InvalidParameter("unknown parameter '${name}'")
+        }
+    }
+}
+
+/// A copy with one parameter replaced and validated.
+pub fn ParamSet.set_value(
+    s: ParamSet, name: str, value: f64,
+) -> Result<ParamSet, common.SpecError> {
+    let spec = match s.spec(name) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { value: spec_value } => spec_value
+    }
+    match common.require_in_range("parameter '${name}'", value, spec.min_mm, spec.max_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    let values = s.values.clone()
+    values.insert(name.clone(), value)
+    Result.Ok { value: ParamSet { specs: s.specs.clone(), values } }
+}
+
+/// A parameter as a typed `geom.Length`. The parameter's unit must be `"mm"` or empty.
+pub fn ParamSet.length(s: ParamSet, name: str) -> Result<geom.Length, common.SpecError> {
+    let spec = match s.spec(name) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { value: spec_value } => spec_value
+    }
+    if spec.unit != "mm" && spec.unit != "" {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "parameter '${name}' has unit '${spec.unit}', not a length",
+            )
+        }
+    }
+    match s.get(name) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { value } => Result.Ok { value: geom.Length.mm(value) }
+    }
+}
+
+/// The declared parameter names in order.
+pub fn ParamSet.names(s: ParamSet) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..s.specs.len() {
+        out.push(s.specs[i].name.clone())
+    }
+    out
+}
+
+/// One line per parameter.
+pub fn ParamSet.documentation(s: ParamSet) -> str {
+    let lines: Vec<str> = []
+    for i in 0..s.specs.len() {
+        let spec = s.specs[i].clone()
+        let value = match s.values.lookup(spec.name.clone()) {
+            Option.Some(v) => v
+            Option.None => spec.default_mm
+        }
+        let unit = if spec.unit == "" { "" } else { " ${spec.unit}" }
+        lines.push("${spec.name} = ${geom.fmt_num(value)}${unit}")
+    }
+    std.text.join(lines, "\n")
+}
+
+/// A named parametric design with a validated parameter schema and a builder from a
+/// `ParamSet` to a `Component`.
+pub struct DesignFamily {
+    /// Family name; unique per family and shown in `documentation` output.
+    pub name: str
+    /// Human-readable summary of what the family builds.
+    pub description: str
+    /// Parameter declarations, in declaration order.
+    pub specs: Vec<ParamSpec>
+    /// Builder invoked by `build` after values are validated against `specs`.
+    pub build_fn: fn(move ParamSet) -> Result<Component, common.SpecError>
+    /// Named parameter presets registered with `with_variant`, in registration order.
+    pub variants: Vec<(str, ParamSet)>
+}
+
+/// Builds a design family and validates its parameter schema.
+pub fn DesignFamily.new(
+    move name: str, specs: Vec<ParamSpec>,
+    build_fn: fn(move ParamSet) -> Result<Component, common.SpecError>,
+    move description: str = "",
+) -> Result<DesignFamily, common.SpecError> {
+    if name == "" {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("design family has an empty name")
+        }
+    }
+    match ParamSet.defaults(specs) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { .. } => Result.Ok {
+            value: DesignFamily {
+                name
+                description
+                specs: specs.clone()
+                build_fn
+                variants: []
+            }
+        }
+    }
+}
+
+/// The declared parameter names.
+pub fn DesignFamily.parameter_names(f: DesignFamily) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..f.specs.len() {
+        out.push(f.specs[i].name.clone())
+    }
+    out
+}
+
+/// The default parameter set.
+pub fn DesignFamily.defaults(f: DesignFamily) -> Result<ParamSet, common.SpecError> {
+    ParamSet.defaults(f.specs)
+}
+
+/// Validates a named override list.
+pub fn DesignFamily.from_values(
+    f: DesignFamily, values: Vec<(str, f64)>,
+) -> Result<ParamSet, common.SpecError> {
+    ParamSet.from_values(f.specs, values)
+}
+
+/// Validates and builds a component from a parameter set.
+pub fn DesignFamily.build(
+    f: DesignFamily, move parameters: ParamSet,
+) -> Result<Component, common.SpecError> {
+    for i in 0..f.specs.len() {
+        let spec = f.specs[i].clone()
+        match parameters.get(spec.name) {
+            Result.Err { error } => return Result.Err { error }
+            Result.Ok { value } => match common.require_in_range(
+                spec.name, value, spec.min_mm, spec.max_mm,
+            ) {
+                Result.Err { error } => return Result.Err { error }
+                Result.Ok { .. } => ()
+            }
+        }
+    }
+    let builder = f.build_fn
+    builder(parameters)
+}
+
+/// Validates overrides and builds in one step.
+pub fn DesignFamily.build_values(
+    f: DesignFamily, values: Vec<(str, f64)>,
+) -> Result<Component, common.SpecError> {
+    let parameters = match f.from_values(values) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { value } => value
+    }
+    f.build(move parameters)
+}
+
+/// Registers a named parameter preset.
+pub fn DesignFamily.with_variant(
+    move f: DesignFamily, variant_name: str, values: Vec<(str, f64)>,
+) -> Result<DesignFamily, common.SpecError> {
+    let parameters = match f.from_values(values) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { value } => value
+    }
+    let variants = f.variants.clone()
+    variants.push((variant_name.clone(), parameters))
+    Result.Ok { value: DesignFamily { variants, ..f } }
+}
+
+/// A named preset, or an error when absent.
+pub fn DesignFamily.variant(
+    f: DesignFamily, variant_name: str,
+) -> Result<ParamSet, common.SpecError> {
+    for i in 0..f.variants.len() {
+        let (name, parameters) = f.variants[i].clone()
+        if name == variant_name {
+            return Result.Ok { value: parameters }
+        }
+    }
+    Result.Err {
+        error: common.SpecError.InvalidParameter(
+            "unknown variant '${variant_name}' in family '${f.name}'",
+        )
+    }
+}
+
+/// The registered preset names.
+pub fn DesignFamily.variant_names(f: DesignFamily) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..f.variants.len() {
+        let (name, _) = f.variants[i].clone()
+        out.push(name)
+    }
+    out
+}
+
+/// Builds a registered preset.
+pub fn DesignFamily.build_variant(
+    f: DesignFamily, variant_name: str,
+) -> Result<Component, common.SpecError> {
+    let parameters = match f.variant(variant_name) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { value } => value
+    }
+    f.build(move parameters)
+}
+
+/// The family description and every parameter spec with its current default.
+pub fn DesignFamily.documentation(f: DesignFamily) -> str {
+    let lines: Vec<str> = ["Design family: ${f.name}"]
+    if f.description != "" {
+        lines.push(f.description.clone())
+    }
+    for i in 0..f.specs.len() {
+        lines.push("  ${f.specs[i].documentation()}")
+    }
+    let names = f.variant_names()
+    if names.len() > 0 {
+        lines.push("Variants: ${std.text.join(names, ", ")}")
+    }
+    std.text.join(lines, "\n")
+}

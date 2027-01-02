@@ -1,0 +1,106 @@
+namespace assemblies
+
+/// Rectangular plate with a central through hole, centered on the origin in X and Y with its
+/// base at `z = 0`. The plate is a parametric engineering envelope, not a standard part; the
+/// central hole is an exact analytic cylinder.
+pub fn plate_with_hole(
+    width_mm: f64, depth_mm: f64, thickness_mm: f64, hole_diameter_mm: f64,
+    name: str = "plate",
+) -> Result<step_common.Component, common.SpecError> {
+    match common.require_positive("plate width", width_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    match common.require_positive("plate depth", depth_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    match common.require_positive("plate thickness", thickness_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    if hole_diameter_mm <= 0.0 || hole_diameter_mm >= width_mm || hole_diameter_mm >= depth_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidDimension(
+                "plate hole diameter must be positive and smaller than the plate",
+            )
+        }
+    }
+    let hw = width_mm / 2.0
+    let hh = depth_mm / 2.0
+    let segments: Vec<sketch.Seg2> = [
+        sketch.Seg2.Line {
+            a: geom.Vec2.new(-hw, -hh)
+            b: geom.Vec2.new(hw, -hh)
+        },
+        sketch.Seg2.Line { a: geom.Vec2.new(hw, -hh), b: geom.Vec2.new(hw, hh) },
+        sketch.Seg2.Line { a: geom.Vec2.new(hw, hh), b: geom.Vec2.new(-hw, hh) },
+        sketch.Seg2.Line { a: geom.Vec2.new(-hw, hh), b: geom.Vec2.new(-hw, -hh) },
+    ]
+    let body = brep.ExtrudedArcProfile.new(
+        segments,
+        thickness_mm,
+        Option.Some((geom.Vec2.zero(), hole_diameter_mm)),
+        Vec.new(),
+    ).as_shape()
+    let face_diameter = if width_mm < depth_mm { width_mm } else { depth_mm }
+    let wtok = geom.fmt_num(width_mm)
+    let dtok = geom.fmt_num(depth_mm)
+    let ttok = geom.fmt_num(thickness_mm)
+    let designation = "Plate ${wtok} x ${dtok} x ${ttok}"
+    let size = "${wtok}x${dtok}x${ttok}"
+    let features = step_common.FeatureRecord.new(
+        ["body", "through-hole"],
+        [],
+        [
+            step_common.Omission.new(
+                "edge-chamfer", "not modeled by this builder",
+            ),
+        ],
+    )
+    Result.Ok {
+        value: step_common.Component.new(
+            name.clone(),
+            step_common.Metadata.new(
+                designation,
+                "",
+                "plate with hole",
+                size,
+                Option.None,
+                Option.None,
+                "Parametric plate envelope with a central analytic cylindrical through hole; no standard table is implied.",
+            ),
+            "Rectangular plate with a central through hole.",
+            Option.Some(features),
+        )
+            .add_layer(body, "body", geom.Rgb.gray())
+            .with_connector_unchecked(
+                common.MateConnector.new("face-top")
+                    .with_placement(
+                        geom.Transform.from_translation(0.0, 0.0, thickness_mm),
+                    )
+                    .with_axis(geom.Vec3.unit_z())
+                    .with_kind(common.MateKind.PlaneFace)
+                    .with_diameter(face_diameter)
+                    .with_description("top face; outward normal is +Z"),
+            )
+            .with_connector_unchecked(
+                common.MateConnector.new("face-bottom")
+                    .with_placement(geom.Transform.from_translation(0.0, 0.0, 0.0))
+                    .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                    .with_kind(common.MateKind.PlaneFace)
+                    .with_diameter(face_diameter)
+                    .with_description("bottom face; outward normal is -Z"),
+            )
+            .with_connector_unchecked(
+                common.MateConnector.new("hole-1")
+                    .with_placement(geom.Transform.from_translation(0.0, 0.0, 0.0))
+                    .with_axis(geom.Vec3.unit_z())
+                    .with_kind(common.MateKind.CylindricalBore)
+                    .with_gender(common.MateGender.Female)
+                    .with_diameter(hole_diameter_mm)
+                    .with_depth(thickness_mm)
+                    .with_description("central through hole"),
+            )
+    }
+}

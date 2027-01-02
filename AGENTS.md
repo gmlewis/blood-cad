@@ -56,17 +56,19 @@ blood lint                                # gating: keep at 0 findings
 | `pkg/sketch` | `sketch` | segment loops, profiles, Sketch2D fluent kit, patterns, fit/hole patterns, 2D polygon/constraint helpers and fitted Profile2D hole helpers |
 | `pkg/kernel` | `kernel` | C ABI bindings (`kernel.Solidcore`) and error helpers |
 | `pkg/brep` | `brep` | fluent solid tree, evaluator, STEP/STL/glTF, mass/bounds/tessellation, kernel analysis/section/planar-face queries, `ExtrudedArcProfile`, analytic shape library (`shapes.blood`, `sweep.blood`), text embossing (`text.blood`), instanced assembly export |
-| `pkg/common` | `common` | shared mate connector types/validation (`MateKind`, `MateGender`, `MateConnector`, `MatePair`, `MateError`) and `SpecError` dimension validators |
+| `pkg/common` | `common` | shared mate connector types/validation (`MateKind`, `MateGender`, `MateConnector`, `MatePair`, `MateError`), `SpecError` dimension validators, and 2D profile helpers (`common.circle_loop`, `common.obround_loop`, `common.disc_pair_loop`, `common.translate_loops`, `common.arc_seg`, `common.polar_deg`) |
+| `pkg/pvc` | `pvc` | ASTM D1785/D2466 Schedule 40/80 PVC pipe, socket fittings, box-frame cut lists/assemblies, and snapped spigot/socket mates |
+| `pkg/gobilda` | `gobilda` | goBILDA 8 mm-pattern grid plates, square beams, U-channel, measured 1309 Sonic hub, and design families |
 | `pkg/standards` | `standards` | ISO/DIN metric thread sizes (`MetricSize`, `ThreadSpec`) and fastener dimension tables (ISO 4762/4014/4017/4032/4035/7089/709x/10642/7380/2338, DIN 125/127/440/471/472/557/913/916/7349/976/93) |
 | `pkg/urdf` | `urdf` | robot model, inertia, FK, diagnostics, URDF XML parser/writer, MJCF |
 | `pkg/step` | `step` | STEP Part-21 parser/repository, `ImportedStep` queries/edits, text helpers: quoting, conforming reals, tolerances, ids, raw entities |
 | `pkg/mechanisms` | `mechanisms` | Ackermann steering, four-bar and five-bar kinematics, sweeps, workspaces, belt/lead-screw helpers |
-| `pkg/step_common` | `step_common` | shared component model (`Metadata`, `FeatureRecord`, `Component`, `ComponentLayer`) over kernel `brep.Shape` geometry |
+| `pkg/step_common` | `step_common` | shared component model (`Metadata`, `FeatureRecord`, `Component`, `ComponentLayer`) over kernel `brep.Shape` geometry, plus design families (`ParamSpec`, `ParamSet`, `DesignFamily`) |
 | `pkg/sensors` | `sensors` | sensor component packages (`Bmi270Params`, `bmi270_layout`, `sparkfun_bmi270`) |
 | `pkg/jsondoc` | `jsondoc` | ordered JSON value, parser and serializer for artifact contracts (`explode-offsets.json`, `explode-plan.json`) |
 | `pkg/cad` | `cad` | Component intent tree, mates, joints, compile, BOM, inspect, analysis |
 | `pkg/components` | `components` | gears, cycloidal disks, gearbox topologies, motors, actuators |
-| `pkg/assemblies` | `assemblies` | placed component instances, patterns, flat/AP242 STEP, feature aggregation, part schedule, connector sidecar |
+| `pkg/assemblies` | `assemblies` | placed component instances, patterns, flat/AP242 STEP, feature aggregation, part schedule, connector sidecar, `plate_with_hole` |
 | `pkg/gears` | `gears` | involute outlines with fillet/chamfer, exact internal ring gears, spur/bevel/hyperboloid gear components, gear pairs, planetary sets, print-in-place hyperboloid fidget |
 | `pkg/differential` | `differential` | 2-motor, 2-DOF bevel gear differential layout, kinematics, and component |
 | `pkg/herringbone` | `herringbone` | herringbone outline and true-helix swept gear shape helpers |

@@ -1,0 +1,231 @@
+namespace pvc
+
+fn unwrap_pvc_size(
+    trade: str, schedule: PvcSchedule = PvcSchedule.Schedule40,
+) -> PvcSize {
+    match pvc_size(trade, schedule) {
+        Result.Ok { value } => value
+        Result.Err { error } => {
+            assert false
+            let _ = error.message()
+            PvcSize {
+                trade_size: trade.clone()
+                schedule
+                pipe_od_mm: 0.0
+                pipe_wall_mm: 0.0
+                pipe_id_mm: 0.0
+                socket_bore_mm: 0.0
+                socket_outer_mm: 0.0
+                socket_depth_mm: 0.0
+                through_bore_mm: 0.0
+                center_to_seat_90_mm: 0.0
+                center_to_seat_45_mm: 0.0
+            }
+        }
+    }
+}
+
+fn unwrap_pvc_comp(
+    res: Result<step_common.Component, common.SpecError>,
+) -> step_common.Component {
+    match res {
+        Result.Ok { value } => value.clone()
+        Result.Err { error } => {
+            assert false
+            let _ = error.message()
+            step_common.Component.new("invalid", step_common.Metadata.new("invalid"))
+        }
+    }
+}
+
+fn pvc_close(a: f64, b: f64, tol: f64 = 1.0e-5) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+fn pvc_close_vec(a: geom.Vec3, b: geom.Vec3, tol: f64 = 1.0e-4) -> bool {
+    pvc_close(a.x, b.x, tol) && pvc_close(a.y, b.y, tol) && pvc_close(a.z, b.z, tol)
+}
+
+test "pvc_size covers all supported ASTM D1785 IPS trade sizes and schedules" {
+    let sizes = pvc_trade_sizes()
+    assert sizes.len() == 6
+    for i in 0..sizes.len() {
+        let trade = sizes[i].clone()
+        let s40 = unwrap_pvc_size(trade, PvcSchedule.Schedule40)
+        let s80 = unwrap_pvc_size(trade, PvcSchedule.Schedule80)
+        // ASTM D1785 IPS: Sch 40 and Sch 80 share identical OD so fittings interchange.
+        assert pvc_close(s40.pipe_od_mm, s80.pipe_od_mm)
+        assert s80.pipe_wall_mm > s40.pipe_wall_mm
+        assert s80.pipe_id_mm < s40.pipe_id_mm
+        assert s40.socket_bore_mm > s40.pipe_od_mm
+        assert s40.socket_outer_mm > s40.socket_bore_mm
+        assert s40.socket_depth_mm > 0.0
+        assert s40.center_to_seat_90_mm > s40.center_to_seat_45_mm
+    }
+    // Exact published 3/4 in IPS OD = 1.050 in = 26.670 mm.
+    let s34 = unwrap_pvc_size("3/4")
+    assert pvc_close(s34.pipe_od_mm, 26.670)
+    assert pvc_size("5/8") is Result.Err(common.SpecError.InvalidSize(_))
+    assert pvc_size("3/4", PvcSchedule.Schedule40, -0.1) is Result.Err(
+        common.SpecError.InvalidParameter(_),
+    )
+}
+
+test "pvc_pipe exports closed shell STEP and valid volume" {
+    provide { kernel.Solidcore } {
+        let s34 = unwrap_pvc_size("3/4", PvcSchedule.Schedule40)
+        let pipe = unwrap_pvc_comp(pvc_pipe(s34, 150.0, cad.DetailLevel.Detailed))
+        let (x0, x1, y0, y1, z0, z1) = pipe.bounding_box()
+        let r_out = s34.pipe_od_mm / 2.0
+        assert pvc_close(x0, -r_out)
+        assert pvc_close(x1, r_out)
+        assert pvc_close(y0, -r_out)
+        assert pvc_close(y1, r_out)
+        assert pvc_close(z0, 0.0)
+        assert pvc_close(z1, 150.0)
+        let step = pipe.to_step()?
+        assert step.contains("CLOSED_SHELL(")
+        assert pipe.features().has_modeled("end-chamfer")
+        assert pvc_pipe(s34, 0.0) is Result.Err(common.SpecError.InvalidDimension(_))
+    }
+}
+
+test "coupling, cap, and reducer_coupling build closed solids with internal pipe stops" {
+    provide { kernel.Solidcore } {
+        let s1 = unwrap_pvc_size("1")
+        let s34 = unwrap_pvc_size("3/4")
+        let coup = unwrap_pvc_comp(coupling(s34, PvcStopLenMm, cad.DetailLevel.Detailed))
+        let cap_part = unwrap_pvc_comp(cap(s34, cad.DetailLevel.Detailed))
+        let red = unwrap_pvc_comp(
+            reducer_coupling(s1, s34, 0.0, cad.DetailLevel.Detailed),
+        )
+        for part in [coup, cap_part, red] {
+            let step = part.to_step()?
+            assert step.contains("CLOSED_SHELL(")
+            let inv = part.layers()[0].shape.surface_inventory()
+            assert inv.cone >= 1
+        }
+        assert reducer_coupling(s34, s1) is Result.Err(common.SpecError.InvalidParameter(_))
+    }
+}
+
+test "elbow_90 and elbow_45 build analytic toroidal bends with valid ports" {
+    provide { kernel.Solidcore } {
+        let s34 = unwrap_pvc_size("3/4")
+        let e90 = unwrap_pvc_comp(elbow_90(s34, cad.DetailLevel.Detailed))
+        let e45 = unwrap_pvc_comp(elbow_45(s34, cad.DetailLevel.Detailed))
+        let step90 = e90.to_step()?
+        let step45 = e45.to_step()?
+        assert step90.contains("TOROIDAL_SURFACE(")
+        assert step45.contains("TOROIDAL_SURFACE(")
+        assert !step90.contains("B_SPLINE_SURFACE_WITH_KNOTS(")
+        assert !step45.contains("B_SPLINE_SURFACE_WITH_KNOTS(")
+        assert e90.connector("socket-a") is Result.Ok(_)
+        assert e90.connector("socket-b") is Result.Ok(_)
+        assert e45.connector("socket-b") is Result.Ok(_)
+    }
+}
+
+test "tee, cross, corner_3way, four_way_tee, five_way, and flange assemble cleanly" {
+    provide { kernel.Solidcore } {
+        let s34 = unwrap_pvc_size("3/4")
+        let tee_part = unwrap_pvc_comp(tee(s34))
+        let cross_part = unwrap_pvc_comp(cross(s34))
+        let c3 = unwrap_pvc_comp(corner_3way(s34))
+        let f4 = unwrap_pvc_comp(four_way_tee(s34))
+        let f5 = unwrap_pvc_comp(five_way(s34))
+        let fl = unwrap_pvc_comp(flange(s34, 0.0, 6.0, 0.0, 5.5, cad.DetailLevel.Detailed))
+        assert tee_part.layers().len() == 1
+        assert cross_part.layers().len() == 1
+        assert c3.layers().len() == 1
+        assert f4.layers().len() == 1
+        assert f5.layers().len() == 1
+        assert fl.layers().len() == 2
+        let tee_step = tee_part.to_step()?
+        assert tee_step.contains("ELLIPSE(")
+        let c3_step = c3.to_step()?
+        assert c3_step.contains("SPHERICAL_SURFACE(")
+        assert fl.connector("mount-hole-4") is Result.Ok(_)
+        for part in [tee_part, cross_part, c3, f4, f5, fl] {
+            let step = part.to_step()?
+            assert step.contains("CLOSED_SHELL(")
+        }
+    }
+}
+
+test "snap_connectors seats pvc_pipe ends flush inside elbow_90 and coupling sockets" {
+    let s34 = unwrap_pvc_size("3/4")
+    let pipe = unwrap_pvc_comp(pvc_pipe(s34, 120.0))
+    let coup = unwrap_pvc_comp(coupling(s34))
+    let e90 = unwrap_pvc_comp(elbow_90(s34))
+    let c_sock_b = match coup.connector("socket-b") {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            return
+        }
+    }
+    let p_end_a = match pipe.connector("end-a") {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            return
+        }
+    }
+    let (snapped_a, _) = common.snap_connectors(c_sock_b, p_end_a)
+    // Pipe z = 0 sits on seat (0, 0, +2.0); pipe z = 120 extends to +122.0.
+    assert pvc_close_vec(
+        snapped_a.apply_point(geom.Vec3.new(0.0, 0.0, 0.0)), geom.Vec3.new(0.0, 0.0, 2.0),
+    )
+    assert pvc_close_vec(
+        snapped_a.apply_point(geom.Vec3.new(0.0, 0.0, 120.0)), geom.Vec3.new(0.0, 0.0, 122.0),
+    )
+    let e_sock_b = match e90.connector("socket-b") {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            return
+        }
+    }
+    let p_end_b = match pipe.connector("end-b") {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            return
+        }
+    }
+    let (snapped_e, _) = common.snap_connectors(e_sock_b, p_end_b)
+    let lay = s34.center_to_seat_90_mm
+    assert pvc_close_vec(
+        snapped_e.apply_point(geom.Vec3.new(0.0, 0.0, 120.0)), geom.Vec3.new(lay, 0.0, 0.0),
+    )
+    assert pvc_close_vec(
+        snapped_e.apply_point(geom.Vec3.new(0.0, 0.0, 0.0)),
+        geom.Vec3.new(lay + 120.0, 0.0, 0.0),
+    )
+}
+
+test "pvc_box_frame_cut_list and pvc_box_frame_assembly compute exact frame spans" {
+    provide { kernel.Solidcore } {
+        let s12 = unwrap_pvc_size("1/2")
+        let items = match pvc_box_frame_cut_list(300.0, 200.0, 150.0, s12) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                return
+            }
+        }
+        assert items.len() == 4
+        assert items[0].count == 4
+        assert pvc_close(items[0].length_mm, 300.0 - 2.0 * s12.center_to_seat_90_mm)
+        let frame = unwrap_pvc_comp(pvc_box_frame_assembly(300.0, 200.0, 150.0, s12))
+        let (x0, x1, y0, y1, z0, z1) = frame.bounding_box()
+        let half_out = s12.socket_outer_mm / 2.0
+        assert pvc_close(x0, -half_out, 0.05)
+        assert pvc_close(x1, 300.0 + half_out, 0.05)
+        assert pvc_close(y0, -half_out, 0.05)
+        assert pvc_close(y1, 200.0 + half_out, 0.05)
+        assert pvc_close(z0, -half_out, 0.05)
+        assert pvc_close(z1, 150.0 + half_out, 0.05)
+    }
+}
