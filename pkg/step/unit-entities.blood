@@ -1,0 +1,112 @@
+namespace step
+
+/// STEP `CONVERSION_BASED_UNIT` entity: a unit defined by conversion from a base unit.
+pub struct ConversionBasedUnit {
+    pub name: str
+    pub conversion_factor: Ref
+}
+
+pub fn ConversionBasedUnit.new(move name: str, conversion_factor: Ref) -> ConversionBasedUnit {
+    ConversionBasedUnit { name, conversion_factor }
+}
+
+pub fn ConversionBasedUnit.to_step(u: ConversionBasedUnit) -> str {
+    "CONVERSION_BASED_UNIT(${step_str(u.name)},${ref_to_step(u.conversion_factor)})"
+}
+
+/// STEP `NAMED_UNIT` entity: a named unit, usually part of a complex unit instance.
+pub struct NamedUnit {
+    pub dimensions: str
+}
+
+pub fn NamedUnit.new(move dimensions: str) -> NamedUnit {
+    NamedUnit { dimensions }
+}
+
+pub fn NamedUnit.to_step(u: NamedUnit) -> str {
+    "NAMED_UNIT(${u.dimensions})"
+}
+
+/// STEP `SI_UNIT` entity: an SI unit with optional prefix.
+pub struct SiUnit {
+    pub prefix: str
+    pub name: str
+}
+
+pub fn SiUnit.new(move prefix: str, move name: str) -> SiUnit {
+    SiUnit { prefix, name }
+}
+
+pub fn SiUnit.to_step(u: SiUnit) -> str {
+    "SI_UNIT(${u.prefix},${u.name})"
+}
+
+/// STEP `LENGTH_UNIT` marker used inside complex unit instances.
+pub struct LengthUnit {}
+
+pub fn LengthUnit.new() -> LengthUnit {
+    LengthUnit {}
+}
+
+pub fn LengthUnit.to_step(_: LengthUnit) -> str {
+    "LENGTH_UNIT()"
+}
+
+/// STEP `MASS_UNIT` marker used inside complex unit instances.
+pub struct MassUnit {}
+
+pub fn MassUnit.new() -> MassUnit {
+    MassUnit {}
+}
+
+pub fn MassUnit.to_step(_: MassUnit) -> str {
+    "MASS_UNIT()"
+}
+
+/// STEP `PLANE_ANGLE_UNIT` marker used inside complex unit instances.
+pub struct PlaneAngleUnit {}
+
+pub fn PlaneAngleUnit.new() -> PlaneAngleUnit {
+    PlaneAngleUnit {}
+}
+
+pub fn PlaneAngleUnit.to_step(_: PlaneAngleUnit) -> str {
+    "PLANE_ANGLE_UNIT()"
+}
+
+/// STEP `SOLID_ANGLE_UNIT` marker used inside complex unit instances.
+pub struct SolidAngleUnit {}
+
+pub fn SolidAngleUnit.new() -> SolidAngleUnit {
+    SolidAngleUnit {}
+}
+
+pub fn SolidAngleUnit.to_step(_: SolidAngleUnit) -> str {
+    "SOLID_ANGLE_UNIT()"
+}
+
+/// STEP `DERIVED_UNIT` entity: a unit derived from powers of other units.
+pub struct DerivedUnit {
+    pub elements: Vec<Ref>
+}
+
+pub fn DerivedUnit.new(move elements: Vec<Ref>) -> DerivedUnit {
+    DerivedUnit { elements }
+}
+
+pub fn DerivedUnit.to_step(u: DerivedUnit) -> str {
+    "DERIVED_UNIT((${refs_to_step(u.elements)}))"
+}
+
+/// Inline `POSITIVE_RATIO_MEASURE(<value>)` literal; not a standalone STEP entity row.
+pub struct PositiveRatioMeasure {
+    pub value: str
+}
+
+pub fn PositiveRatioMeasure.new(move value: str) -> PositiveRatioMeasure {
+    PositiveRatioMeasure { value: value.trim().clone() }
+}
+
+pub fn PositiveRatioMeasure.to_step(m: PositiveRatioMeasure) -> str {
+    "POSITIVE_RATIO_MEASURE(${m.value})"
+}

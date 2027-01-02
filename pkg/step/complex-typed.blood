@@ -4,17 +4,17 @@ namespace step
 /// are parsed into typed entity structs carry those structs; unparsed parts keep their raw
 /// argument text in `args`; marker parts carry no payload.
 pub enum TypedComplexPart {
-    GeomRepCtx { args: str }
-    RepCtx { args: str }
-    GlobUncCtx { args: str }
-    GlobUnitCtx { args: str }
-    ConversionBasedUnit { args: str }
-    NamedUnit { args: str }
-    SiUnit { args: str }
-    LengthUnit { args: str }
-    MassUnit { args: str }
-    PlaneAngleUnit { args: str }
-    SolidAngleUnit { args: str }
+    GeomRepCtx(GeometricRepresentationContext)
+    RepCtx(RepresentationContext)
+    GlobUncCtx(GlobalUncertaintyAssignedContext)
+    GlobUnitCtx(GlobalUnitAssignedContext)
+    ConversionBasedUnit(ConversionBasedUnit)
+    NamedUnit(NamedUnit)
+    SiUnit(SiUnit)
+    LengthUnit(LengthUnit)
+    MassUnit(MassUnit)
+    PlaneAngleUnit(PlaneAngleUnit)
+    SolidAngleUnit(SolidAngleUnit)
     RepRel { args: str }
     RepRelWT { args: str }
     ShapeRepRel
@@ -74,32 +74,190 @@ fn try_parse_rational_b_spline_surface(args: str) -> Option<RationalBSplineSurfa
     parsed
 }
 
+fn strip_outer_parens_opt(s: str) -> Option<str> {
+    let t = s.trim()
+    if t.len() >= 2 && t.byte(0) == 40u8 && t.byte(t.len() - 1) == 41u8 {
+        Option.Some(t[1..t.len() - 1].clone())
+    } else {
+        Option.None
+    }
+}
+
+fn empty_parens_ok(s: str) -> bool {
+    match strip_outer_parens_opt(s) {
+        Option.Some(inner) => inner.trim().is_empty()
+        Option.None => false
+    }
+}
+
+fn ref_int_opt(s: str) -> Option<EntityId> {
+    let t = s.trim()
+    if t.len() < 2 || t.byte(0) != 35u8 {
+        return Option.None
+    }
+    let digits = t[1..].clone()
+    if !all_decimal_digits(digits) {
+        return Option.None
+    }
+    Option.Some(EntityId { value: parse_int_dec(digits) })
+}
+
+fn parse_ids_opt(arg: str) -> Option<Vec<EntityId>> {
+    let out: Vec<EntityId> = []
+    for p in split_args(arg) {
+        match ref_int_opt(p) {
+            Option.Some(id) => out.push(id)
+            Option.None => return Option.None
+        }
+    }
+    Option.Some(out)
+}
+
+fn try_typed_geom_rep_ctx(args: str) -> Option<GeometricRepresentationContext> {
+    match strip_outer_parens_opt(args) {
+        Option.Some(inner) => {
+            Option.Some(GeometricRepresentationContext.new(parse_int_dec(inner.trim())))
+        }
+        Option.None => Option.None
+    }
+}
+
+fn try_typed_rep_ctx(args: str) -> Option<RepresentationContext> {
+    match strip_outer_parens_opt(args) {
+        Option.Some(inner) => {
+            let parts = split_args(inner)
+            if parts.len() != 2 {
+                return Option.None
+            }
+            Option.Some(RepresentationContext.new(
+                strip_quotes(parts[0]), strip_quotes(parts[1]),
+            ))
+        }
+        Option.None => Option.None
+    }
+}
+
+fn try_typed_named_unit(args: str) -> Option<NamedUnit> {
+    match strip_outer_parens_opt(args) {
+        Option.Some(inner) => Option.Some(NamedUnit.new(inner.trim().clone()))
+        Option.None => Option.None
+    }
+}
+
+fn try_typed_si_unit(args: str) -> Option<SiUnit> {
+    match strip_outer_parens_opt(args) {
+        Option.Some(inner) => {
+            let parts = split_args(inner)
+            if parts.len() != 2 {
+                return Option.None
+            }
+            Option.Some(SiUnit.new(parts[0].trim().clone(), parts[1].trim().clone()))
+        }
+        Option.None => Option.None
+    }
+}
+
+fn try_typed_conversion_based_unit(args: str) -> Option<ConversionBasedUnit> {
+    match strip_outer_parens_opt(args) {
+        Option.Some(inner) => {
+            let parts = split_args(inner)
+            if parts.len() != 2 {
+                return Option.None
+            }
+            match ref_int_opt(parts[1]) {
+                Option.Some(id) => Option.Some(ConversionBasedUnit.new(
+                    strip_quotes(parts[0]), Ref { id },
+                ))
+                Option.None => Option.None
+            }
+        }
+        Option.None => Option.None
+    }
+}
+
+fn try_typed_global_unc_ctx(args: str) -> Option<GlobalUncertaintyAssignedContext> {
+    match strip_outer_parens_opt(args) {
+        Option.Some(inner) => match parse_ids_opt(inner) {
+            Option.Some(ids) => Option.Some(GlobalUncertaintyAssignedContext.new(ids))
+            Option.None => Option.None
+        }
+        Option.None => Option.None
+    }
+}
+
+fn try_typed_global_unit_ctx(args: str) -> Option<GlobalUnitAssignedContext> {
+    match strip_outer_parens_opt(args) {
+        Option.Some(inner) => match parse_ids_opt(inner) {
+            Option.Some(ids) => Option.Some(GlobalUnitAssignedContext.new(ids))
+            Option.None => Option.None
+        }
+        Option.None => Option.None
+    }
+}
+
 /// Decode one complex part by its STEP type name.
 pub fn ComplexPart.typed(c: ComplexPart) -> TypedComplexPart {
     let name = c.name.clone()
     let args = c.args.clone()
     if name == "GEOMETRIC_REPRESENTATION_CONTEXT" {
-        TypedComplexPart.GeomRepCtx { args }
+        match try_typed_geom_rep_ctx(args) {
+            Option.Some(v) => TypedComplexPart.GeomRepCtx(v)
+            Option.None => TypedComplexPart.Raw { name: name.clone(), args: args.clone() }
+        }
     } else if name == "REPRESENTATION_CONTEXT" {
-        TypedComplexPart.RepCtx { args }
+        match try_typed_rep_ctx(args) {
+            Option.Some(v) => TypedComplexPart.RepCtx(v)
+            Option.None => TypedComplexPart.Raw { name: name.clone(), args: args.clone() }
+        }
     } else if name == "GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT" {
-        TypedComplexPart.GlobUncCtx { args }
+        match try_typed_global_unc_ctx(args) {
+            Option.Some(v) => TypedComplexPart.GlobUncCtx(v)
+            Option.None => TypedComplexPart.Raw { name: name.clone(), args: args.clone() }
+        }
     } else if name == "GLOBAL_UNIT_ASSIGNED_CONTEXT" {
-        TypedComplexPart.GlobUnitCtx { args }
+        match try_typed_global_unit_ctx(args) {
+            Option.Some(v) => TypedComplexPart.GlobUnitCtx(v)
+            Option.None => TypedComplexPart.Raw { name: name.clone(), args: args.clone() }
+        }
     } else if name == "CONVERSION_BASED_UNIT" {
-        TypedComplexPart.ConversionBasedUnit { args }
+        match try_typed_conversion_based_unit(args) {
+            Option.Some(v) => TypedComplexPart.ConversionBasedUnit(v)
+            Option.None => TypedComplexPart.Raw { name: name.clone(), args: args.clone() }
+        }
     } else if name == "NAMED_UNIT" {
-        TypedComplexPart.NamedUnit { args }
+        match try_typed_named_unit(args) {
+            Option.Some(v) => TypedComplexPart.NamedUnit(v)
+            Option.None => TypedComplexPart.Raw { name: name.clone(), args: args.clone() }
+        }
     } else if name == "SI_UNIT" {
-        TypedComplexPart.SiUnit { args }
+        match try_typed_si_unit(args) {
+            Option.Some(v) => TypedComplexPart.SiUnit(v)
+            Option.None => TypedComplexPart.Raw { name: name.clone(), args: args.clone() }
+        }
     } else if name == "LENGTH_UNIT" {
-        TypedComplexPart.LengthUnit { args }
+        if empty_parens_ok(args) {
+            TypedComplexPart.LengthUnit(LengthUnit.new())
+        } else {
+            TypedComplexPart.Raw { name: name.clone(), args: args.clone() }
+        }
     } else if name == "MASS_UNIT" {
-        TypedComplexPart.MassUnit { args }
+        if empty_parens_ok(args) {
+            TypedComplexPart.MassUnit(MassUnit.new())
+        } else {
+            TypedComplexPart.Raw { name: name.clone(), args: args.clone() }
+        }
     } else if name == "PLANE_ANGLE_UNIT" {
-        TypedComplexPart.PlaneAngleUnit { args }
+        if empty_parens_ok(args) {
+            TypedComplexPart.PlaneAngleUnit(PlaneAngleUnit.new())
+        } else {
+            TypedComplexPart.Raw { name: name.clone(), args: args.clone() }
+        }
     } else if name == "SOLID_ANGLE_UNIT" {
-        TypedComplexPart.SolidAngleUnit { args }
+        if empty_parens_ok(args) {
+            TypedComplexPart.SolidAngleUnit(SolidAngleUnit.new())
+        } else {
+            TypedComplexPart.Raw { name: name.clone(), args: args.clone() }
+        }
     } else if name == "REPRESENTATION_RELATIONSHIP" {
         TypedComplexPart.RepRel { args }
     } else if name == "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION" {
@@ -161,17 +319,17 @@ pub fn ComplexInstance.typed_part(c: ComplexInstance, i: u64) -> Option<TypedCom
 /// Emit a typed complex part back to its STEP text.
 pub fn TypedComplexPart.to_step(p: TypedComplexPart) -> str {
     match p {
-        TypedComplexPart.GeomRepCtx { args } => "GEOMETRIC_REPRESENTATION_CONTEXT${args}"
-        TypedComplexPart.RepCtx { args } => "REPRESENTATION_CONTEXT${args}"
-        TypedComplexPart.GlobUncCtx { args } => "GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT${args}"
-        TypedComplexPart.GlobUnitCtx { args } => "GLOBAL_UNIT_ASSIGNED_CONTEXT${args}"
-        TypedComplexPart.ConversionBasedUnit { args } => "CONVERSION_BASED_UNIT${args}"
-        TypedComplexPart.NamedUnit { args } => "NAMED_UNIT${args}"
-        TypedComplexPart.SiUnit { args } => "SI_UNIT${args}"
-        TypedComplexPart.LengthUnit { args } => "LENGTH_UNIT${args}"
-        TypedComplexPart.MassUnit { args } => "MASS_UNIT${args}"
-        TypedComplexPart.PlaneAngleUnit { args } => "PLANE_ANGLE_UNIT${args}"
-        TypedComplexPart.SolidAngleUnit { args } => "SOLID_ANGLE_UNIT${args}"
+        TypedComplexPart.GeomRepCtx(v) => v.to_step()
+        TypedComplexPart.RepCtx(v) => v.to_step()
+        TypedComplexPart.GlobUncCtx(v) => v.to_step()
+        TypedComplexPart.GlobUnitCtx(v) => v.to_step()
+        TypedComplexPart.ConversionBasedUnit(v) => v.to_step()
+        TypedComplexPart.NamedUnit(v) => v.to_step()
+        TypedComplexPart.SiUnit(v) => v.to_step()
+        TypedComplexPart.LengthUnit(v) => v.to_step()
+        TypedComplexPart.MassUnit(v) => v.to_step()
+        TypedComplexPart.PlaneAngleUnit(v) => v.to_step()
+        TypedComplexPart.SolidAngleUnit(v) => v.to_step()
         TypedComplexPart.RepRel { args } => "REPRESENTATION_RELATIONSHIP${args}"
         TypedComplexPart.RepRelWT { args } => "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION${args}"
         TypedComplexPart.ShapeRepRel => "SHAPE_REPRESENTATION_RELATIONSHIP()"

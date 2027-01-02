@@ -599,6 +599,8 @@ pub enum AnyEntity {
     ApplicationProtocolDefinition(ApplicationProtocolDefinition)
     ProductContext(ProductContext)
     DerivedUnitElement(DerivedUnitElement)
+    DerivedUnit(DerivedUnit)
+    CtxWrap(CtxWrap)
     DimensionalExponents(DimensionalExponents)
     UncertaintyMeasureWithUnit(UncertaintyMeasureWithUnit)
     PlaneAngleMeasureWithUnit(PlaneAngleMeasureWithUnit)
@@ -849,6 +851,10 @@ pub fn any_entity_derived_unit_element(move d: DerivedUnitElement) -> AnyEntity 
     AnyEntity.DerivedUnitElement(d)
 }
 
+pub fn any_entity_derived_unit(move d: DerivedUnit) -> AnyEntity { AnyEntity.DerivedUnit(d) }
+
+pub fn any_entity_ctx_wrap(move c: CtxWrap) -> AnyEntity { AnyEntity.CtxWrap(c) }
+
 pub fn any_entity_dimensional_exponents(move d: DimensionalExponents) -> AnyEntity {
     AnyEntity.DimensionalExponents(d)
 }
@@ -943,6 +949,8 @@ pub fn AnyEntity.to_step(e: AnyEntity) -> str {
         AnyEntity.ApplicationProtocolDefinition(v) => v.to_step()
         AnyEntity.ProductContext(v) => v.to_step()
         AnyEntity.DerivedUnitElement(v) => v.to_step()
+        AnyEntity.DerivedUnit(v) => v.to_step()
+        AnyEntity.CtxWrap(v) => v.to_step()
         AnyEntity.DimensionalExponents(v) => v.to_step()
         AnyEntity.UncertaintyMeasureWithUnit(v) => v.to_step()
         AnyEntity.PlaneAngleMeasureWithUnit(v) => v.to_step()

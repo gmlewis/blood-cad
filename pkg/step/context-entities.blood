@@ -1,0 +1,87 @@
+namespace step
+
+/// STEP `GEOMETRIC_REPRESENTATION_CONTEXT` entity: declares the dimensionality of the
+/// geometric context models are defined in.
+pub struct GeometricRepresentationContext {
+    pub dimension: i64
+}
+
+pub fn GeometricRepresentationContext.new(dimension: i64) -> GeometricRepresentationContext {
+    GeometricRepresentationContext { dimension }
+}
+
+pub fn GeometricRepresentationContext.to_step(c: GeometricRepresentationContext) -> str {
+    "GEOMETRIC_REPRESENTATION_CONTEXT(${c.dimension})"
+}
+
+/// STEP `REPRESENTATION_CONTEXT` entity: names the context a representation is defined in.
+pub struct RepresentationContext {
+    pub context_identifier: str
+    pub context_type: str
+}
+
+pub fn RepresentationContext.new(
+    move context_identifier: str, move context_type: str,
+) -> RepresentationContext {
+    RepresentationContext { context_identifier, context_type }
+}
+
+pub fn RepresentationContext.to_step(c: RepresentationContext) -> str {
+    "REPRESENTATION_CONTEXT(${step_str(c.context_identifier)},${step_str(c.context_type)})"
+}
+
+/// STEP `GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT` entity: assigns uncertainty measures to a
+/// representation context.
+pub struct GlobalUncertaintyAssignedContext {
+    pub uncertainties: Vec<EntityId>
+}
+
+pub fn GlobalUncertaintyAssignedContext.new(
+    move uncertainties: Vec<EntityId>,
+) -> GlobalUncertaintyAssignedContext {
+    GlobalUncertaintyAssignedContext { uncertainties }
+}
+
+fn ids_to_step(ids: Vec<EntityId>) -> str {
+    let out = ""
+    let n = ids.len()
+    for i in 0..n {
+        if i > 0 {
+            out.push(",")
+        }
+        out.push("#${ids[i].value}")
+    }
+    out
+}
+
+pub fn GlobalUncertaintyAssignedContext.to_step(
+    c: GlobalUncertaintyAssignedContext,
+) -> str {
+    "GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((${ids_to_step(c.uncertainties)}))"
+}
+
+/// STEP `GLOBAL_UNIT_ASSIGNED_CONTEXT` entity: assigns the units a representation uses.
+pub struct GlobalUnitAssignedContext {
+    pub units: Vec<EntityId>
+}
+
+pub fn GlobalUnitAssignedContext.new(move units: Vec<EntityId>) -> GlobalUnitAssignedContext {
+    GlobalUnitAssignedContext { units }
+}
+
+pub fn GlobalUnitAssignedContext.to_step(c: GlobalUnitAssignedContext) -> str {
+    "GLOBAL_UNIT_ASSIGNED_CONTEXT((${ids_to_step(c.units)}))"
+}
+
+/// STEP Part 21 complex entity instance wrapper storing the raw parenthesized body verbatim.
+pub struct CtxWrap {
+    pub raw: str
+}
+
+pub fn CtxWrap.new(move raw: str) -> CtxWrap {
+    CtxWrap { raw }
+}
+
+pub fn CtxWrap.to_step(w: CtxWrap) -> str {
+    w.raw.clone()
+}
