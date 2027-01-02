@@ -1,0 +1,550 @@
+namespace profiles
+
+// P1000-style strut channel sections, cut lengths, and channel nuts.
+
+const CHANNEL_EPS: f64 = 1.0e-9
+
+/// One strut-channel cross-section: a C-shaped section with inward-returned front lips and a
+/// punched back wall. Dimensions are millimeters. `width_mm` and `height_mm` are the outside
+/// envelope, `thickness_mm` is the uniform wall, and `slot_width_mm` is the front opening
+/// between the lips. `hole_diameter_mm`, `hole_pitch_mm`, and `hole_start_mm` describe the
+/// back-wall hole pattern.
+pub struct ChannelSection {
+    pub name: str
+    pub width_mm: f64
+    pub height_mm: f64
+    pub thickness_mm: f64
+    pub slot_width_mm: f64
+    pub hole_diameter_mm: f64
+    pub hole_pitch_mm: f64
+    pub hole_start_mm: f64
+}
+
+/// P1000-style 41.3 mm strut-channel section with the published 1-5/8 in channel boundary:
+/// a 41.3 mm square envelope, a 2.6 mm (12 gauge) wall, a 22.2 mm (7/8 in) front opening,
+/// and 14.3 mm (9/16 in) back-wall holes on 47.6 mm (1-7/8 in) centers with the first hole
+/// 23.8 mm from the end. Manufacturer geometry, not a universal standard.
+pub fn ChannelSection.p1000() -> ChannelSection {
+    ChannelSection {
+        name: "P1000-style-41.3"
+        width_mm: 41.3
+        height_mm: 41.3
+        thickness_mm: 2.6
+        slot_width_mm: 22.2
+        hole_diameter_mm: 14.3
+        hole_pitch_mm: 47.6
+        hole_start_mm: 23.8
+    }
+}
+
+/// Validate a caller-supplied strut-channel section.
+pub fn ChannelSection.custom(
+    move name: str, width_mm: f64, height_mm: f64, thickness_mm: f64, slot_width_mm: f64,
+    hole_diameter_mm: f64, hole_pitch_mm: f64, hole_start_mm: f64,
+) -> Result<ChannelSection, common.SpecError> {
+    let positive: Vec<(str, f64)> = [
+        ("channel width", width_mm),
+        ("channel height", height_mm),
+        ("channel wall thickness", thickness_mm),
+        ("channel slot width", slot_width_mm),
+        ("channel hole diameter", hole_diameter_mm),
+        ("channel hole pitch", hole_pitch_mm),
+    ]
+    for pair in positive {
+        let (label, value) = pair
+        match common.require_positive(label, value) {
+            Result.Err { error } => return Result.Err { error }
+            Result.Ok { .. } => ()
+        }
+    }
+    match common.require_non_negative("channel first hole offset", hole_start_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    if 2.0 * thickness_mm >= height_mm || 2.0 * thickness_mm >= width_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "channel wall is too thick for its envelope",
+            ),
+        }
+    }
+    if slot_width_mm >= width_mm - 2.0 * thickness_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "channel slot leaves no front lip to carry a nut",
+            ),
+        }
+    }
+    if hole_diameter_mm >= width_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "channel hole does not fit the back wall",
+            ),
+        }
+    }
+    Result.Ok {
+        value: ChannelSection {
+            name
+            width_mm
+            height_mm
+            thickness_mm
+            slot_width_mm
+            hole_diameter_mm
+            hole_pitch_mm
+            hole_start_mm
+        }
+    }
+}
+
+/// Section name used in part labels.
+pub fn ChannelSection.designation(s: ChannelSection) -> str {
+    s.name.clone()
+}
+
+/// Clear height inside the walls.
+pub fn ChannelSection.cavity_height(s: ChannelSection) -> f64 {
+    s.height_mm - 2.0 * s.thickness_mm
+}
+
+/// Exact cross-section area of the C section: the outer rectangle minus the inner cavity
+/// and the slot channel through the lips.
+pub fn ChannelSection.material_area(s: ChannelSection) -> f64 {
+    let inner_w = s.width_mm - 2.0 * s.thickness_mm
+    let inner_h = s.height_mm - 2.0 * s.thickness_mm
+    s.width_mm * s.height_mm - inner_w * inner_h - s.slot_width_mm * s.thickness_mm
+}
+
+fn channel_polygon_loop(points: Vec<geom.Vec2>) -> Vec<sketch.Seg2> {
+    let out: Vec<sketch.Seg2> = []
+    for i in 0..points.len() {
+        out.push(
+            sketch.Seg2.Line { a: points[i], b: points[(i + 1) % points.len()] },
+        )
+    }
+    out
+}
+
+/// Full C section as a counter-clockwise line loop.
+fn channel_c_loop(section: ChannelSection) -> Vec<sketch.Seg2> {
+    let hw = section.width_mm / 2.0
+    let hh = section.height_mm / 2.0
+    let t = section.thickness_mm
+    let hs = section.slot_width_mm / 2.0
+    channel_polygon_loop(
+        [
+            geom.Vec2.new(-hs, hh),
+            geom.Vec2.new(-hw, hh),
+            geom.Vec2.new(-hw, -hh),
+            geom.Vec2.new(hw, -hh),
+            geom.Vec2.new(hw, hh),
+            geom.Vec2.new(hs, hh),
+            geom.Vec2.new(hs, hh - t),
+            geom.Vec2.new(hw - t, hh - t),
+            geom.Vec2.new(hw - t, -hh + t),
+            geom.Vec2.new(-hw + t, -hh + t),
+            geom.Vec2.new(-hw + t, hh - t),
+            geom.Vec2.new(-hs, hh - t),
+        ],
+    )
+}
+
+/// Left wall plus left front lip as a counter-clockwise loop.
+fn channel_left_l_loop(section: ChannelSection) -> Vec<sketch.Seg2> {
+    let hw = section.width_mm / 2.0
+    let hh = section.height_mm / 2.0
+    let t = section.thickness_mm
+    let hs = section.slot_width_mm / 2.0
+    channel_polygon_loop(
+        [
+            geom.Vec2.new(-hw + t, -hh + t),
+            geom.Vec2.new(-hw + t, hh - t),
+            geom.Vec2.new(-hs, hh - t),
+            geom.Vec2.new(-hs, hh),
+            geom.Vec2.new(-hw, hh),
+            geom.Vec2.new(-hw, -hh + t),
+        ],
+    )
+}
+
+/// Right wall plus right front lip as a counter-clockwise loop.
+fn channel_right_l_loop(section: ChannelSection) -> Vec<sketch.Seg2> {
+    let hw = section.width_mm / 2.0
+    let hh = section.height_mm / 2.0
+    let t = section.thickness_mm
+    let hs = section.slot_width_mm / 2.0
+    channel_polygon_loop(
+        [
+            geom.Vec2.new(hw, -hh + t),
+            geom.Vec2.new(hw, hh),
+            geom.Vec2.new(hs, hh),
+            geom.Vec2.new(hs, hh - t),
+            geom.Vec2.new(hw - t, hh - t),
+            geom.Vec2.new(hw - t, -hh + t),
+        ],
+    )
+}
+
+/// Back-wall rectangle in the (x, z) plane.
+fn channel_back_rect_loop(width_mm: f64, length_mm: f64) -> Vec<sketch.Seg2> {
+    let hw = width_mm / 2.0
+    channel_polygon_loop(
+        [
+            geom.Vec2.new(-hw, 0.0),
+            geom.Vec2.new(hw, 0.0),
+            geom.Vec2.new(hw, length_mm),
+            geom.Vec2.new(-hw, length_mm),
+        ],
+    )
+}
+
+/// Back-wall hole centers along the cut length: `hole_start + k * hole_pitch`, leaving at
+/// least `hole_start` of material at both ends. A length shorter than two hole-start offsets
+/// has no holes.
+pub fn ChannelSection.hole_positions(s: ChannelSection, length_mm: f64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    if length_mm <= 0.0 {
+        return out
+    }
+    let z = s.hole_start_mm
+    while z <= length_mm - s.hole_start_mm + CHANNEL_EPS {
+        out.push(z)
+        z += s.hole_pitch_mm
+    }
+    out
+}
+
+/// Build a cut length of P1000-style strut channel.
+///
+/// Frame: the section is centered on the XY origin, the front opening faces +Y, the back face
+/// is at `y = -height/2`, and the length runs along +Z from `z = 0`. With `punched = true`
+/// the back wall carries the published hole pattern and the section is built as three
+/// layered solids (back wall, left wall plus lip, right wall plus lip). With
+/// `punched = false` the C section is one extrusion.
+pub fn strut_channel(
+    section: ChannelSection, length_mm: f64, punched: bool = true,
+    color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    match common.require_positive("strut channel length", length_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    let holes = section.hole_positions(length_mm)
+    if punched && holes.is_empty() {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "strut channel is too short for its hole pattern; use punched=false or a longer cut",
+            ),
+        }
+    }
+    let features = if punched {
+        step_common.FeatureRecord.new(
+            ["body", "front-slot", "returned-lips", "back-wall", "back-wall-holes"],
+            [
+                step_common.Approximation.new(
+                    "lip-profile",
+                    step_common.ApproximationKind.EngineeringDefault,
+                    0.0,
+                    "straight wall-thickness lips; the brand's shaped lip teeth and serrations are not modeled",
+                ),
+            ],
+            [
+                step_common.Omission.new(
+                    "end-treatment",
+                    "cut burrs, end caps, and tapped ends are not modeled",
+                ),
+                step_common.Omission.new(
+                    "strength-and-rating",
+                    "geometry alone does not establish load capacity or structural suitability",
+                ),
+            ],
+        )
+    } else {
+        step_common.FeatureRecord.new(
+            ["body", "front-slot", "returned-lips"],
+            [
+                step_common.Approximation.new(
+                    "lip-profile",
+                    step_common.ApproximationKind.EngineeringDefault,
+                    0.0,
+                    "straight wall-thickness lips; the brand's shaped lip teeth and serrations are not modeled",
+                ),
+            ],
+            [
+                step_common.Omission.new(
+                    "back-wall-holes", "the unpunched channel has no hole pattern",
+                ),
+                step_common.Omission.new(
+                    "end-treatment",
+                    "cut burrs, end caps, and tapped ends are not modeled",
+                ),
+                step_common.Omission.new(
+                    "strength-and-rating",
+                    "geometry alone does not establish load capacity or structural suitability",
+                ),
+            ],
+        )
+    }
+    let metal = match color {
+        Option.Some(c) => c
+        Option.None => geom.Rgb.gray()
+    }
+    let base = step_common.Component.new(
+        "strut-channel-${geom.fmt_num(section.width_mm)}-L${geom.fmt_num(length_mm)}",
+        step_common.Metadata.new(
+            "Strut channel P1000-style ${geom.fmt_num(section.width_mm)} x ${geom.fmt_num(length_mm)}",
+            "Generic 41.3 mm strut channel (P1000-style manufacturer geometry, not a universal standard)",
+            "strut channel",
+            "${geom.fmt_num(section.width_mm)}x${geom.fmt_num(section.height_mm)}x${geom.fmt_num(section.thickness_mm)}",
+            Option.Some(length_mm),
+            Option.None,
+            "Published 1-5/8 in channel boundary: 41.3 mm envelope, 2.6 mm (12 ga) wall, 22.2 mm front opening, 14.3 mm holes on 47.6 mm centers. Other brands and gauges differ.",
+        ),
+        "P1000-style C strut channel with returned front lips and, when punched, a back-wall hole pattern. Layered wall solids for the punched form. No serrated lip teeth, end treatment, or load rating is modeled.",
+        Option.Some(features),
+    )
+    let component = if punched {
+        let hole_loops: Vec<Vec<sketch.Seg2>> = []
+        for z in holes {
+            hole_loops.push(common.circle_loop(0.0, z, section.hole_diameter_mm / 2.0))
+        }
+        let back = brep.ExtrudedArcProfile.new(
+            channel_back_rect_loop(section.width_mm, length_mm),
+            section.thickness_mm, Option.None, hole_loops,
+        ).as_shape()
+        let back_placement = geom.Transform.from_rotation_x_deg(90.0)
+            .with_translation(
+                0.0, -section.height_mm / 2.0 + section.thickness_mm, 0.0,
+            )
+        let left = brep.ExtrudedArcProfile.new(
+            channel_left_l_loop(section), length_mm,
+        ).as_shape()
+        let right = brep.ExtrudedArcProfile.new(
+            channel_right_l_loop(section), length_mm,
+        ).as_shape()
+        base
+            .add_layer(back, "back-wall", metal, back_placement)
+            .add_layer(left, "left-wall", metal)
+            .add_layer(right, "right-wall", metal)
+    } else {
+        let body = brep.ExtrudedArcProfile.new(
+            channel_c_loop(section), length_mm,
+        ).as_shape()
+        base.add_layer(body, "body", metal)
+    }
+    let half_h = section.height_mm / 2.0
+    let face_size = if section.width_mm < section.height_mm {
+        section.width_mm
+    } else {
+        section.height_mm
+    }
+    let out = component
+        .with_connector_unchecked(
+            common.MateConnector.new("slot-open")
+                .with_placement(profile_translation(0.0, half_h, 0.0))
+                .with_axis(geom.Vec3.unit_y())
+                .with_kind(common.MateKind.ProfileSlot)
+                .with_diameter(section.slot_width_mm)
+                .with_depth(length_mm)
+                .with_description("front opening between the lips; runs along +Z"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("back-face")
+                .with_placement(profile_translation(0.0, -half_h, 0.0))
+                .with_axis(geom.Vec3.new(0.0, -1.0, 0.0))
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(face_size)
+                .with_description("back face; outward normal is -Y"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("end-a")
+                .with_placement(profile_translation(0.0, 0.0, 0.0))
+                .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(face_size)
+                .with_description("negative-Z cut end"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("end-b")
+                .with_placement(profile_translation(0.0, 0.0, length_mm))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(face_size)
+                .with_description("positive-Z cut end"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("centerline")
+                .with_placement(profile_translation(0.0, 0.0, 0.0))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.Datum)
+                .with_description("section centerline; runs along +Z"),
+        )
+    if punched {
+        for i in 0..holes.len() {
+            let z = holes[i]
+            out = out.with_connector_unchecked(
+                common.MateConnector.new("hole-${i + 1}")
+                    .with_placement(profile_translation(0.0, -half_h, z))
+                    .with_axis(geom.Vec3.unit_y())
+                    .with_kind(common.MateKind.CylindricalBore)
+                    .with_gender(common.MateGender.Female)
+                    .with_diameter(section.hole_diameter_mm)
+                    .with_depth(section.thickness_mm)
+                    .with_description("punched back-wall hole; entered from the back face"),
+            )
+        }
+    }
+    Result.Ok { value: out }
+}
+
+/// Build a generic rectangular channel nut with a central nominal thread bore.
+///
+/// Frame: the nut is centered on the origin; its width runs along X, its length along Z, and
+/// its thickness along Y. The thread axis is -Y, so a screw enters through the channel
+/// opening (+Y) and threads into the nut. The nut width must be smaller than the channel
+/// opening so it can enter, and the nut length must exceed the opening so it bears on the
+/// lips. The spring leaf, serrations, and thread form are not modeled.
+pub fn channel_nut(
+    section: ChannelSection, thread_diameter_mm: f64, nut_length_mm: f64 = 30.0,
+    nut_width_mm: f64 = 20.0, nut_thickness_mm: f64 = 6.0,
+    color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    let checks: Vec<(str, f64)> = [
+        ("channel nut thread diameter", thread_diameter_mm),
+        ("channel nut length", nut_length_mm),
+        ("channel nut width", nut_width_mm),
+        ("channel nut thickness", nut_thickness_mm),
+    ]
+    for check in checks {
+        let (label, value) = check
+        match common.require_positive(label, value) {
+            Result.Err { error } => return Result.Err { error }
+            Result.Ok { .. } => ()
+        }
+    }
+    if nut_width_mm >= section.slot_width_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "channel nut width must be smaller than the channel opening",
+            ),
+        }
+    }
+    if nut_length_mm <= section.slot_width_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "channel nut length must exceed the channel opening so it bears on the lips",
+            ),
+        }
+    }
+    if nut_thickness_mm >= section.cavity_height() {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "channel nut is thicker than the channel cavity",
+            ),
+        }
+    }
+    if thread_diameter_mm / 2.0 >= nut_width_mm / 2.0 ||
+        thread_diameter_mm / 2.0 >= nut_length_mm / 2.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "channel nut thread does not fit the nut",
+            ),
+        }
+    }
+    let hw = nut_width_mm / 2.0
+    let hl = nut_length_mm / 2.0
+    let outer = channel_polygon_loop(
+        [
+            geom.Vec2.new(-hw, -hl),
+            geom.Vec2.new(hw, -hl),
+            geom.Vec2.new(hw, hl),
+            geom.Vec2.new(-hw, hl),
+        ],
+    )
+    let thread_loop = common.circle_loop(0.0, 0.0, thread_diameter_mm / 2.0)
+    let body = brep.ExtrudedArcProfile.new(
+        outer, nut_thickness_mm, Option.None, [thread_loop],
+    ).as_shape()
+    let body_placement = geom.Transform.from_rotation_x_deg(90.0)
+        .with_translation(0.0, nut_thickness_mm / 2.0, 0.0)
+    let features = step_common.FeatureRecord.new(
+        ["nut-body", "thread-bore", "front-face", "back-face"],
+        [
+            step_common.Approximation.new(
+                "thread-form",
+                step_common.ApproximationKind.EngineeringDefault,
+                0.0,
+                "the thread is a nominal cylindrical bore; no helix or thread class is modeled",
+            ),
+        ],
+        [
+            step_common.Omission.new(
+                "spring-leaf-and-serrations",
+                "the nut is a plain block; the vendor spring leaf and lip teeth are not modeled",
+            ),
+            step_common.Omission.new(
+                "grip-and-strength",
+                "geometry alone does not establish grip, slip torque, or load capacity",
+            ),
+        ],
+    )
+    let metal = match color {
+        Option.Some(c) => c
+        Option.None => geom.Rgb.gray()
+    }
+    let component = step_common.Component.new(
+        "channel-nut-M${geom.fmt_num(thread_diameter_mm)}x${geom.fmt_num(nut_length_mm)}",
+        step_common.Metadata.new(
+            "Generic channel nut M${geom.fmt_num(thread_diameter_mm)} x ${geom.fmt_num(nut_length_mm)}",
+            "Generic channel nut (not a vendor spring nut)",
+            "channel nut",
+            "M${geom.fmt_num(thread_diameter_mm)}",
+            Option.Some(nut_length_mm),
+            Option.None,
+            "Parametric channel nut: width ${geom.fmt_num(nut_width_mm)} mm, length ${geom.fmt_num(nut_length_mm)} mm, thickness ${geom.fmt_num(nut_thickness_mm)} mm. Sized to enter the P1000-style opening and bear on the lips; no spring leaf or thread form is claimed.",
+        ),
+        "Generic rectangular channel nut with a nominal central thread bore. Sized to enter the channel opening and bear on the lips; no spring leaf, serration, thread form, grip, or strength claim.",
+        Option.Some(features),
+    ).add_layer(body, "body", metal, body_placement)
+    Result.Ok {
+        value: component
+            .with_connector_unchecked(
+                common.MateConnector.new("thread")
+                    .with_placement(profile_translation(0.0, nut_thickness_mm / 2.0, 0.0))
+                    .with_axis(geom.Vec3.new(0.0, -1.0, 0.0))
+                    .with_kind(common.MateKind.Threaded)
+                    .with_gender(common.MateGender.Female)
+                    .with_diameter(thread_diameter_mm)
+                    .with_depth(nut_thickness_mm)
+                    .with_description(
+                        "nominal thread bore; entered from the channel-opening side (+Y); no thread form is modeled",
+                    ),
+            )
+            .with_connector_unchecked(
+                common.MateConnector.new("face-front")
+                    .with_placement(profile_translation(0.0, nut_thickness_mm / 2.0, 0.0))
+                    .with_axis(geom.Vec3.unit_y())
+                    .with_kind(common.MateKind.PlaneFace)
+                    .with_diameter(nut_width_mm)
+                    .with_description("front face; outward normal is +Y"),
+            )
+            .with_connector_unchecked(
+                common.MateConnector.new("face-back")
+                    .with_placement(profile_translation(0.0, -nut_thickness_mm / 2.0, 0.0))
+                    .with_axis(geom.Vec3.new(0.0, -1.0, 0.0))
+                    .with_kind(common.MateKind.PlaneFace)
+                    .with_diameter(nut_width_mm)
+                    .with_description("back face; outward normal is -Y"),
+            )
+            .with_connector_unchecked(
+                common.MateConnector.new("slot-engagement")
+                    .with_placement(profile_translation(0.0, 0.0, 0.0))
+                    .with_axis(geom.Vec3.new(0.0, -1.0, 0.0))
+                    .with_kind(common.MateKind.ProfileSlot)
+                    .with_diameter(nut_width_mm)
+                    .with_depth(nut_thickness_mm)
+                    .with_description(
+                        "insertion envelope through the channel opening; the nut length of ${geom.fmt_num(nut_length_mm)} mm runs along the slot",
+                    ),
+            ),
+    }
+}

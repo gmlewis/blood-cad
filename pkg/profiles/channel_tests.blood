@@ -1,0 +1,111 @@
+namespace profiles
+
+fn channel_has(part: step_common.Component, name: str) -> bool {
+    has_profile_connector(part, name)
+}
+
+fn channel_connector(part: step_common.Component, name: str) -> common.MateConnector {
+    match part.connector(name) {
+        Result.Ok { value } => value.clone()
+        Result.Err { .. } => { assert false; common.MateConnector.new("missing") }
+    }
+}
+
+fn channel_volume(part: step_common.Component) -> f64 needs { kernel.Solidcore } {
+    let volume = 0.0
+    let layers = part.layers()
+    for i in 0..layers.len() {
+        let shape = layers[i].shape.clone()
+        match shape.analysis_volume() {
+            Result.Ok { value } => { volume += value }
+            Result.Err { .. } => { assert false }
+        }
+    }
+    volume
+}
+
+fn channel_part(
+    result: Result<step_common.Component, common.SpecError>,
+) -> step_common.Component {
+    match result {
+        Result.Ok { value } => value.clone()
+        Result.Err { .. } => {
+            assert false
+            step_common.Component.new("invalid", step_common.Metadata.new("invalid"))
+        }
+    }
+}
+
+test "P1000-style channel has the published boundary and hole pattern" {
+    provide { kernel.Solidcore } {
+        let section = ChannelSection.p1000()
+        assert std.f64.abs(section.material_area() - 344.76) < 1.0e-9
+        let holes = section.hole_positions(100.0)
+        assert holes.len() == 2
+        assert std.f64.abs(holes[0] - 23.8) < 1.0e-9
+        assert std.f64.abs(holes[1] - 71.4) < 1.0e-9
+        let part = channel_part(strut_channel(section, 100.0))
+        let (x0, x1, y0, y1, z0, z1) = part.bounding_box()
+        assert std.f64.abs(x1 - x0 - 41.3) < 1.0e-6
+        assert std.f64.abs(y1 - y0 - 41.3) < 1.0e-6
+        assert std.f64.abs(z0) < 1.0e-6
+        assert std.f64.abs(z1 - 100.0) < 1.0e-6
+        assert part.layers().len() == 3
+        assert std.f64.abs(channel_volume(part) - 33640.848) < 1.0
+        let names: Vec<str> = [
+            "slot-open", "back-face", "end-a", "end-b", "centerline", "hole-1", "hole-2",
+        ]
+        for name in names {
+            assert channel_has(part, name)
+        }
+        let hole = channel_connector(part, "hole-1")
+        assert std.f64.abs(hole.placement.trans.y + 20.65) < 1.0e-9
+        assert std.f64.abs(hole.placement.trans.z - 23.8) < 1.0e-9
+        assert hole.axis.y > 0.99
+        assert std.f64.abs(hole.diameter_mm - 14.3) < 1.0e-9
+    }
+}
+
+test "unpunched strut channel is one C extrusion" {
+    provide { kernel.Solidcore } {
+        let part = channel_part(strut_channel(ChannelSection.p1000(), 100.0, false))
+        assert part.layers().len() == 1
+        assert std.f64.abs(channel_volume(part) - 34476.0) < 1.0
+        assert channel_has(part, "slot-open")
+        assert !channel_has(part, "hole-1")
+    }
+}
+
+test "strut channel rejects short cuts and impossible sections" {
+    assert strut_channel(ChannelSection.p1000(), 20.0).is_err()
+    assert ChannelSection.custom(
+        "bad", 41.3, 41.3, 2.6, 40.0, 14.3, 47.6, 23.8,
+    ).is_err()
+}
+
+test "channel nut fits the opening and bears on the lips" {
+    provide { kernel.Solidcore } {
+        let section = ChannelSection.p1000()
+        let part = channel_part(channel_nut(section, 5.0))
+        let (x0, x1, y0, y1, z0, z1) = part.bounding_box()
+        assert std.f64.abs(x1 - x0 - 20.0) < 1.0e-6
+        assert std.f64.abs(y1 - y0 - 6.0) < 1.0e-6
+        assert std.f64.abs(z1 - z0 - 30.0) < 1.0e-6
+        assert std.f64.abs(channel_volume(part) - 3482.19) < 0.2
+        let names: Vec<str> = ["thread", "face-front", "face-back"]
+        for name in names {
+            assert channel_has(part, name)
+        }
+        let thread = channel_connector(part, "thread")
+        assert std.f64.abs(thread.diameter_mm - 5.0) < 1.0e-9
+        assert thread.kind == common.MateKind.Threaded
+        assert thread.axis.y < -0.99
+    }
+}
+
+test "channel nut rejects a nut that cannot enter the opening" {
+    let section = ChannelSection.p1000()
+    assert channel_nut(section, 5.0, 30.0, 22.2).is_err()
+    assert channel_nut(section, 5.0, 20.0).is_err()
+    assert channel_nut(section, 5.0, 30.0, 20.0, 40.0).is_err()
+}

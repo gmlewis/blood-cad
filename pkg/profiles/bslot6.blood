@@ -1,0 +1,174 @@
+namespace profiles
+
+// B-slot6 2020 vendor profile.
+
+fn bs6_line(ax: f64, ay: f64, bx: f64, by: f64) -> sketch.Seg2 {
+    sketch.Seg2.Line { a: geom.Vec2.new(ax, ay), b: geom.Vec2.new(bx, by) }
+}
+
+fn bs6_arc(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64) -> sketch.Seg2 {
+    common.arc_seg(geom.Vec2.new(ax, ay), geom.Vec2.new(bx, by), geom.Vec2.new(cx, cy))
+}
+
+/// Outer section loop (76 segments): a 20 x 20 square with 1 mm outer corner radii, four
+/// T-slots with a 6 mm neck and a 6.8 mm mouth, and four diagonal corner webs.
+fn b_slot6_2020_outer() -> Vec<sketch.Seg2> {
+    [
+        bs6_line(10.0, 3.4, 10.0, 9.0),
+        bs6_arc(10.0, 9.0, 9.0, 10.0, 9.0, 9.0),
+        bs6_line(9.0, 10.0, 3.4, 10.0),
+        bs6_line(3.4, 10.0, 3.4, 9.6),
+        bs6_line(3.4, 9.6, 3.0, 9.6),
+        bs6_line(3.0, 9.6, 3.0, 8.5),
+        bs6_line(3.0, 8.5, 6.0, 8.5),
+        bs6_line(6.0, 8.5, 6.0, 7.0),
+        bs6_line(6.0, 7.0, 3.35, 4.7),
+        bs6_line(3.35, 4.7, 0.65, 4.7),
+        bs6_line(0.65, 4.7, 0.0, 4.3),
+        bs6_line(0.0, 4.3, -0.65, 4.7),
+        bs6_line(-0.65, 4.7, -3.35, 4.7),
+        bs6_line(-3.35, 4.7, -6.0, 7.0),
+        bs6_line(-6.0, 7.0, -6.0, 8.5),
+        bs6_line(-6.0, 8.5, -3.0, 8.5),
+        bs6_line(-3.0, 8.5, -3.0, 9.6),
+        bs6_line(-3.0, 9.6, -3.4, 9.6),
+        bs6_line(-3.4, 9.6, -3.4, 10.0),
+        bs6_line(-3.4, 10.0, -9.0, 10.0),
+        bs6_arc(-9.0, 10.0, -10.0, 9.0, -9.0, 9.0),
+        bs6_line(-10.0, 9.0, -10.0, 3.4),
+        bs6_line(-10.0, 3.4, -9.6, 3.4),
+        bs6_line(-9.6, 3.4, -9.6, 3.0),
+        bs6_line(-9.6, 3.0, -8.5, 3.0),
+        bs6_line(-8.5, 3.0, -8.5, 6.0),
+        bs6_line(-8.5, 6.0, -7.0, 6.0),
+        bs6_line(-7.0, 6.0, -4.7, 3.35),
+        bs6_line(-4.7, 3.35, -4.7, 0.65),
+        bs6_line(-4.7, 0.65, -4.3, 0.0),
+        bs6_line(-4.3, 0.0, -4.7, -0.65),
+        bs6_line(-4.7, -0.65, -4.7, -3.35),
+        bs6_line(-4.7, -3.35, -7.0, -6.0),
+        bs6_line(-7.0, -6.0, -8.5, -6.0),
+        bs6_line(-8.5, -6.0, -8.5, -3.0),
+        bs6_line(-8.5, -3.0, -9.6, -3.0),
+        bs6_line(-9.6, -3.0, -9.6, -3.4),
+        bs6_line(-9.6, -3.4, -10.0, -3.4),
+        bs6_line(-10.0, -3.4, -10.0, -9.0),
+        bs6_arc(-10.0, -9.0, -9.0, -10.0, -9.0, -9.0),
+        bs6_line(-9.0, -10.0, -3.4, -10.0),
+        bs6_line(-3.4, -10.0, -3.4, -9.6),
+        bs6_line(-3.4, -9.6, -3.0, -9.6),
+        bs6_line(-3.0, -9.6, -3.0, -8.5),
+        bs6_line(-3.0, -8.5, -6.0, -8.5),
+        bs6_line(-6.0, -8.5, -6.0, -7.0),
+        bs6_line(-6.0, -7.0, -3.35, -4.7),
+        bs6_line(-3.35, -4.7, -0.65, -4.7),
+        bs6_line(-0.65, -4.7, 0.0, -4.3),
+        bs6_line(0.0, -4.3, 0.65, -4.7),
+        bs6_line(0.65, -4.7, 3.35, -4.7),
+        bs6_line(3.35, -4.7, 6.0, -7.0),
+        bs6_line(6.0, -7.0, 6.0, -8.5),
+        bs6_line(6.0, -8.5, 3.0, -8.5),
+        bs6_line(3.0, -8.5, 3.0, -9.6),
+        bs6_line(3.0, -9.6, 3.4, -9.6),
+        bs6_line(3.4, -9.6, 3.4, -10.0),
+        bs6_line(3.4, -10.0, 9.0, -10.0),
+        bs6_arc(9.0, -10.0, 10.0, -9.0, 9.0, -9.0),
+        bs6_line(10.0, -9.0, 10.0, -3.4),
+        bs6_line(10.0, -3.4, 9.6, -3.4),
+        bs6_line(9.6, -3.4, 9.6, -3.0),
+        bs6_line(9.6, -3.0, 8.5, -3.0),
+        bs6_line(8.5, -3.0, 8.5, -6.0),
+        bs6_line(8.5, -6.0, 7.0, -6.0),
+        bs6_line(7.0, -6.0, 4.7, -3.35),
+        bs6_line(4.7, -3.35, 4.7, -0.65),
+        bs6_line(4.7, -0.65, 4.3, 0.0),
+        bs6_line(4.3, 0.0, 4.7, 0.65),
+        bs6_line(4.7, 0.65, 4.7, 3.35),
+        bs6_line(4.7, 3.35, 7.0, 6.0),
+        bs6_line(7.0, 6.0, 8.5, 6.0),
+        bs6_line(8.5, 6.0, 8.5, 3.0),
+        bs6_line(8.5, 3.0, 9.6, 3.0),
+        bs6_line(9.6, 3.0, 9.6, 3.4),
+        bs6_line(9.6, 3.4, 10.0, 3.4),
+    ]
+}
+
+/// Lobed central bore loop (20 segments): a 2.75 mm-radius circle with four 1.5 mm-wide,
+/// 3.5 mm-radius notches along the diagonals where the corner webs meet the core.
+fn b_slot6_2020_bore() -> Vec<sketch.Seg2> {
+    [
+        bs6_arc(2.75, 0.0, 2.40115877928, 1.3404986075, 0.0, 0.0),
+        bs6_line(2.40115877928, 1.3404986075, 3.00520382004, 1.94454364826),
+        bs6_line(3.00520382004, 1.94454364826, 1.94454364826, 3.00520382004),
+        bs6_line(1.94454364826, 3.00520382004, 1.3404986075, 2.40115877928),
+        bs6_arc(1.3404986075, 2.40115877928, 0.0, 2.75, 0.0, 0.0),
+        bs6_arc(0.0, 2.75, -1.3404986075, 2.40115877928, 0.0, 0.0),
+        bs6_line(-1.3404986075, 2.40115877928, -1.94454364826, 3.00520382004),
+        bs6_line(-1.94454364826, 3.00520382004, -3.00520382004, 1.94454364826),
+        bs6_line(-3.00520382004, 1.94454364826, -2.40115877928, 1.3404986075),
+        bs6_arc(-2.40115877928, 1.3404986075, -2.75, 0.0, 0.0, 0.0),
+        bs6_arc(-2.75, 0.0, -2.40115877928, -1.3404986075, 0.0, 0.0),
+        bs6_line(-2.40115877928, -1.3404986075, -3.00520382004, -1.94454364826),
+        bs6_line(-3.00520382004, -1.94454364826, -1.94454364826, -3.00520382004),
+        bs6_line(-1.94454364826, -3.00520382004, -1.3404986075, -2.40115877928),
+        bs6_arc(-1.3404986075, -2.40115877928, 0.0, -2.75, 0.0, 0.0),
+        bs6_arc(0.0, -2.75, 1.3404986075, -2.40115877928, 0.0, 0.0),
+        bs6_line(1.3404986075, -2.40115877928, 1.94454364826, -3.00520382004),
+        bs6_line(1.94454364826, -3.00520382004, 3.00520382004, -1.94454364826),
+        bs6_line(3.00520382004, -1.94454364826, 2.40115877928, -1.3404986075),
+        bs6_arc(2.40115877928, -1.3404986075, 2.75, 0.0, 0.0, 0.0),
+    ]
+}
+
+/// Build the 20 x 20 B-slot6 A profile as one closed solid swept along +Z from `z = 0`;
+/// `orient_to_reference = true` lies along -Y with the section in the XZ plane.
+pub fn b_slot6_2020_extrusion(
+    length_mm: f64, detail: cad.DetailLevel = cad.DetailLevel.Detailed,
+    orient_to_reference: bool = false, color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    let _ = detail
+    match common.require_positive("extrusion length", length_mm) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { .. } => {
+            let body = brep.ExtrudedArcProfile.new(
+                b_slot6_2020_outer(), length_mm, Option.None, [b_slot6_2020_bore()],
+            ).as_shape()
+            let features = step_common.FeatureRecord.new(
+                [
+                    "body", "four-t-slot-cavities", "slot-neck-chamfers", "diagonal-webs",
+                    "outer-corner-radii", "lobed-central-bore",
+                ],
+                [],
+                [
+                    step_common.Omission.new(
+                        "end-caps", "end caps and end machining are not modeled",
+                    ),
+                ],
+            )
+            let metal = match color {
+                Option.Some(c) => c
+                Option.None => geom.Rgb.gray()
+            }
+            let component = step_common.Component.new(
+                "BSLOT6-2020-L${geom.fmt_num(length_mm)}",
+                step_common.Metadata.new(
+                    "2020 B-slot6 A extrusion",
+                    "vendor profile (step.parts Profile-20x20-B-Slot6_A)",
+                    "extrusion profile",
+                    "2020",
+                    Option.None,
+                    Option.None,
+                    "step.parts Profile-20x20-B-Slot6_A section; analytic lines and arcs",
+                ),
+                "20 x 20 aluminum T-slot extrusion (B-slot6 A): four 6 mm-neck slots with 6.8 mm mouths, 1 mm rounded outer corners, four diagonal corner webs, and a lobed central bore. No end machining.",
+                Option.Some(features),
+            ).add_layer(body, "body", metal)
+            let connected = with_extrusion_connectors(component, 20.0, 20.0, length_mm, 6.0, 5.0)
+            if orient_to_reference {
+                Result.Ok { value: connected.rotate_x(90.0) }
+            } else {
+                Result.Ok { value: connected }
+            }
+        }
+    }
+}

@@ -1,0 +1,52 @@
+namespace profiles
+
+fn msb_ok(
+    result: Result<step_common.Component, common.SpecError>,
+) -> step_common.Component {
+    match result {
+        Result.Ok { value } => value.clone()
+        Result.Err { .. } => {
+            assert false
+            step_common.Component.new("invalid", step_common.Metadata.new("invalid"))
+        }
+    }
+}
+
+test "Maker Store 20-series corner bracket envelope" {
+    provide { kernel.Solidcore } {
+        let part = msb_ok(makerstore_corner_bracket())
+        let (x0, x1, y0, y1, z0, z1) = part.bounding_box()
+        assert std.f64.abs(x0 + 10.0) < 1.0e-6
+        assert std.f64.abs(x1 - 10.0) < 1.0e-6
+        assert std.f64.abs(y0 + 10.0) < 1.0e-6
+        assert std.f64.abs(y1 - 10.0) < 1.0e-6
+        assert std.f64.abs(z0) < 1.0e-6
+        assert std.f64.abs(z1 - 20.0) < 1.0e-6
+        let names: Vec<str> = ["base-face", "side-face", "base-slot", "side-slot", "inner-corner"]
+        for name in names {
+            let found = false
+            let connectors = part.connectors()
+            for i in 0..connectors.len() {
+                if connectors[i].name == name {
+                    found = true
+                }
+            }
+            assert found
+        }
+        assert part.metadata().source.contains("BRAC-90CAST")
+    }
+}
+
+test "Maker Store corner bracket family presets" {
+    provide { kernel.Solidcore } {
+        let family = makerstore_corner_bracket_family()?
+        let names = family.variant_names()
+        assert names.contains("brac-90cast")
+        assert names.contains("brac-40s-90cast-b")
+        let part = msb_ok(family.build_variant("brac-40s-90cast-b"))
+        let (x0, x1, _y0, _y1, _z0, z1) = part.bounding_box()
+        assert std.f64.abs(x0 + 20.0) < 1.0e-6
+        assert std.f64.abs(x1 - 20.0) < 1.0e-6
+        assert std.f64.abs(z1 - 40.0) < 1.0e-6
+    }
+}

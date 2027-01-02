@@ -1,0 +1,86 @@
+namespace profiles
+
+fn rev_part(
+    result: Result<step_common.Component, common.SpecError>,
+) -> step_common.Component {
+    match result {
+        Result.Ok { value } => value.clone()
+        Result.Err { .. } => {
+            assert false
+            step_common.Component.new("invalid", step_common.Metadata.new("invalid"))
+        }
+    }
+}
+
+fn rev_volume(part: step_common.Component) -> f64 needs { kernel.Solidcore } {
+    let volume = 0.0
+    let layers = part.layers()
+    for i in 0..layers.len() {
+        let shape = layers[i].shape.clone()
+        match shape.analysis_volume() {
+            Result.Ok { value } => { volume += value }
+            Result.Err { .. } => { assert false }
+        }
+    }
+    volume
+}
+
+test "REV 15 mm extrusion reproduces the measured section" {
+    provide { kernel.Solidcore } {
+        let part = rev_part(rev_15mm_extrusion(120.0))
+        let (x0, x1, y0, y1, z0, z1) = part.bounding_box()
+        assert std.f64.abs(x0 + 7.5) < 1.0e-6
+        assert std.f64.abs(x1 - 7.5) < 1.0e-6
+        assert std.f64.abs(y0 + 7.5) < 1.0e-6
+        assert std.f64.abs(y1 - 7.5) < 1.0e-6
+        assert std.f64.abs(z0) < 1.0e-6
+        assert std.f64.abs(z1 - 120.0) < 1.0e-6
+        assert part.layers().len() == 1
+        assert part.connectors().len() == 11
+        assert std.f64.abs(rev_volume(part) - 10895.1) < 1.0
+    }
+}
+
+test "REV 15 mm family presets and end-tap connectors" {
+    provide { kernel.Solidcore } {
+        let family = rev_15mm_family()?
+        assert family.variant_names().contains("1000mm")
+        let part = rev_part(family.build_variant("420mm"))
+        let (_x0, _x1, _y0, _y1, _z0, z1) = part.bounding_box()
+        assert std.f64.abs(z1 - 420.0) < 1.0e-6
+        let tap = match part.connector("end-tap-1") {
+            Result.Ok { value } => value.clone()
+            Result.Err { .. } => { assert false; common.MateConnector.new("missing") }
+        }
+        assert tap.kind == common.MateKind.Threaded
+        assert std.f64.abs(tap.diameter_mm - 2.54) < 1.0e-6
+        assert rev_15mm_extrusion(4.0).is_err()
+    }
+}
+
+test "REV 45 mm U-channel reproduces the measured section" {
+    provide { kernel.Solidcore } {
+        let part = rev_part(rev_45mm_uchannel(440.0))
+        let (x0, x1, y0, y1, z0, z1) = part.bounding_box()
+        assert std.f64.abs(x0 + 22.5) < 1.0e-6
+        assert std.f64.abs(x1 - 22.5) < 1.0e-6
+        assert std.f64.abs(y0 + 22.5) < 1.0e-6
+        assert std.f64.abs(y1 - 22.5) < 1.0e-6
+        assert std.f64.abs(z0) < 1.0e-6
+        assert std.f64.abs(z1 - 440.0) < 1.0e-6
+        assert part.layers().len() == 1
+        assert part.connectors().len() == 5
+        assert std.f64.abs(rev_volume(part) - 149536.3) < 2.0
+    }
+}
+
+test "REV 45 mm family presets" {
+    provide { kernel.Solidcore } {
+        let family = rev_45mm_family()?
+        assert family.variant_names().contains("1000mm")
+        let part = rev_part(family.build_variant("152mm"))
+        let (_x0, _x1, _y0, _y1, _z0, z1) = part.bounding_box()
+        assert std.f64.abs(z1 - 152.0) < 1.0e-6
+        assert rev_45mm_uchannel(4.0).is_err()
+    }
+}

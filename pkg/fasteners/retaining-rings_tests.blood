@@ -1,0 +1,145 @@
+namespace fasteners
+
+fn rr_close(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+fn rr_invalid() -> step_common.Component {
+    step_common.Component.new("invalid", step_common.Metadata.new("invalid"))
+}
+
+fn rr_default_size() -> standards.DIN471Size {
+    standards.DIN471Size {
+        shaft_diameter_mm: 0.0
+        thickness_mm: 0.0
+        free_inner_diameter_mm: 0.0
+        lug_width_mm: 0.0
+        ring_width_mm: 0.0
+        lug_hole_mm: 0.0
+        groove_diameter_mm: 0.0
+        groove_width_mm: 0.0
+        groove_depth_mm: 0.0
+        edge_margin_mm: 0.0
+    }
+}
+
+fn rr_ok(
+    result: Result<step_common.Component, common.SpecError>,
+) -> step_common.Component {
+    match result {
+        Result.Ok { value } => value.clone()
+        Result.Err { .. } => { assert false; rr_invalid() }
+    }
+}
+
+fn rr_connector(part: step_common.Component, name: str) -> common.MateConnector {
+    let connectors = part.connectors()
+    for i in 0..connectors.len() {
+        if connectors[i].name == name {
+            return connectors[i].clone()
+        }
+    }
+    assert false
+    common.MateConnector.new("missing")
+}
+
+test "DIN 471 table carries the type A dimensions" {
+    let s20 = match standards.din471_size(20.0) {
+        Result.Ok { value } => value
+        Result.Err { .. } => { assert false; rr_default_size() }
+    }
+    assert rr_close(s20.thickness_mm, 1.2, 1.0e-12)
+    assert rr_close(s20.free_inner_diameter_mm, 18.5, 1.0e-12)
+    assert rr_close(s20.lug_width_mm, 4.0, 1.0e-12)
+    assert rr_close(s20.ring_width_mm, 2.6, 1.0e-12)
+    assert rr_close(s20.lug_hole_mm, 2.0, 1.0e-12)
+    assert rr_close(s20.groove_diameter_mm, 19.0, 1.0e-12)
+    assert rr_close(s20.groove_width_mm, 1.3, 1.0e-12)
+    assert rr_close(s20.groove_depth_mm, 0.5, 1.0e-12)
+    assert rr_close(s20.edge_margin_mm, 1.5, 1.0e-12)
+    assert s20.designation() == "DIN 471 - A 20"
+    assert standards.din471_size(11.0).is_err()
+    assert standards.din471_size(36.0).is_err()
+}
+
+test "DIN 471 A20 ring matches the reference envelope" {
+    provide { kernel.Solidcore } {
+        let part = rr_ok(din471_ring(20.0))
+        let (x0, x1, y0, y1, z0, z1) = part.bounding_box()
+        assert rr_close(x1 - x0, 25.2, 0.01)
+        assert rr_close(y1 - y0, 22.8, 0.01)
+        assert rr_close(z0, 0.0, 1.0e-9)
+        assert rr_close(z1, 1.2, 1.0e-9)
+        assert part.layers().len() == 1
+        let layers = part.layers()
+        let shape = layers[0].shape.clone()
+        let volume: f64 = match shape.analysis_volume() {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; 0.0 }
+        }
+        assert rr_close(volume, 186.656, 0.01)
+        let inventory = shape.surface_inventory()
+        assert inventory.plane >= 6
+        assert inventory.cylinder >= 8
+    }
+}
+
+test "DIN 471 connectors cover faces, bore, groove, and plier holes" {
+    let part = rr_ok(din471_ring(20.0))
+    let names: Vec<str> = [
+        "face-negative", "face-positive", "bore", "groove-seat", "lug-hole-1", "lug-hole-2",
+    ]
+    for name in names {
+        let connector = rr_connector(part, name)
+        if name == "bore" {
+            assert rr_close(connector.diameter_mm, 18.5, 1.0e-12)
+        }
+        if name == "groove-seat" {
+            assert connector.kind == common.MateKind.Datum
+            assert rr_close(connector.diameter_mm, 19.0, 1.0e-12)
+        }
+        if name == "lug-hole-1" || name == "lug-hole-2" {
+            assert rr_close(connector.diameter_mm, 2.0, 1.0e-12)
+        }
+    }
+}
+
+test "DIN 471 every supported size builds one solid" {
+    provide { kernel.Solidcore } {
+        let expected: Vec<(f64, f64, f64, f64)> = [
+            (10.0, 14.54, 12.3, 61.51),
+            (12.0, 16.06, 14.0, 67.607),
+            (14.0, 18.5, 16.4, 94.503),
+            (16.0, 20.6, 18.34, 109.016),
+            (18.0, 22.9, 20.5, 155.24),
+            (20.0, 25.2, 22.8, 186.656),
+            (22.0, 27.6, 25.2, 224.354),
+            (24.0, 29.58, 27.14, 259.605),
+            (26.0, 31.8, 29.3, 286.417),
+            (28.0, 33.8, 31.1, 396.391),
+            (30.0, 36.6, 33.89, 481.918),
+            (32.0, 38.34, 35.57, 518.566),
+            (34.0, 40.79, 37.92, 571.631),
+        ]
+        for row in expected {
+            let (size, ex, ey, vol) = row
+            let part = rr_ok(din471_ring(size))
+            let (x0, x1, y0, y1, _z0, _z1) = part.bounding_box()
+            assert rr_close(x1 - x0, ex, 0.02)
+            assert rr_close(y1 - y0, ey, 0.02)
+            let layers = part.layers()
+            let shape = layers[0].shape.clone()
+            let volume: f64 = match shape.analysis_volume() {
+                Result.Ok { value } => value
+                Result.Err { .. } => { assert false; 0.0 }
+            }
+            assert rr_close(volume, vol, 0.05)
+        }
+    }
+}
+
+test "DIN 471 ring rejects unsupported and invalid input" {
+    assert din471_ring(11.0).is_err()
+    assert din471_ring(0.0).is_err()
+    assert din471_outline(15.0).is_err()
+}

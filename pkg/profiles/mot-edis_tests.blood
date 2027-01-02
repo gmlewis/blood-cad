@@ -1,0 +1,88 @@
+namespace profiles
+
+fn med_ok(
+    result: Result<step_common.Component, common.SpecError>,
+) -> step_common.Component {
+    match result {
+        Result.Ok { value } => value.clone()
+        Result.Err { .. } => {
+            assert false
+            step_common.Component.new("invalid", step_common.Metadata.new("invalid"))
+        }
+    }
+}
+
+test "MotEDIS 40x40 slot-8 profile is a nominal T-slot extrusion" {
+    provide { kernel.Solidcore } {
+        let part = med_ok(mot_edis_profile())
+        let (x0, x1, y0, y1, z0, z1) = part.bounding_box()
+        assert std.f64.abs(x0 + 20.0) < 1.0e-6
+        assert std.f64.abs(x1 - 20.0) < 1.0e-6
+        assert std.f64.abs(y0 + 20.0) < 1.0e-6
+        assert std.f64.abs(y1 - 20.0) < 1.0e-6
+        assert std.f64.abs(z0) < 1.0e-6
+        assert std.f64.abs(z1 - 100.0) < 1.0e-6
+        assert part.layers().len() == 1
+        assert part.connectors().len() == 7
+        let slot = match part.connector("slot-top") {
+            Result.Ok { value } => value.clone()
+            Result.Err { .. } => { assert false; common.MateConnector.new("missing") }
+        }
+        assert slot.kind == common.MateKind.ProfileSlot
+        assert std.f64.abs(slot.diameter_mm - 8.0) < 1.0e-6
+        let layers = part.layers()
+        let shape = layers[0].shape.clone()
+        // The 40x40 section with four slot cutouts and the core bore.
+        let section = match shape.section_at_local(50.0) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; brep.Section { z_mm: 0.0, area_mm2: 0.0, perimeter_mm: 0.0, outer_radius_mm: 0.0, inner_radius_mm: 0.0, rings: [] } }
+        }
+        assert section.area_mm2 > 600.0 && section.area_mm2 < 916.0
+    }
+}
+
+test "MotEDIS profile family length presets" {
+    provide { kernel.Solidcore } {
+        let family = mot_edis_profile_family()?
+        assert family.variant_names().contains("len-1000")
+        let part = med_ok(family.build_variant("len-500"))
+        let (_x0, _x1, _y0, _y1, z0, z1) = part.bounding_box()
+        assert std.f64.abs(z0) < 1.0e-6
+        assert std.f64.abs(z1 - 500.0) < 1.0e-6
+        assert mot_edis_profile(0.0).is_err()
+    }
+}
+
+test "MotEDIS 20x20 slot-5 and 30x30 slot-6 sections" {
+    provide { kernel.Solidcore } {
+        let p20 = med_ok(mot_edis_profile_20x20())
+        let (a0, a1, b0, b1, _c0, _c1) = p20.bounding_box()
+        assert std.f64.abs(a1 - a0 - 20.0) < 1.0e-6
+        assert std.f64.abs(b1 - b0 - 20.0) < 1.0e-6
+        let p30 = med_ok(mot_edis_profile_30x30())
+        let (d0, d1, e0, e1, _f0, _f1) = p30.bounding_box()
+        assert std.f64.abs(d1 - d0 - 30.0) < 1.0e-6
+        assert std.f64.abs(e1 - e0 - 30.0) < 1.0e-6
+        assert mot_edis_section("50").is_err()
+    }
+}
+
+test "MotEDIS slot-8 T-nut envelope" {
+    provide { kernel.Solidcore } {
+        let section = mot_edis_section("40")?
+        let part = med_ok(mot_edis_tnut(section, "M5"))
+        let (x0, x1, y0, y1, z0, z1) = part.bounding_box()
+        assert std.f64.abs(x1 - x0 - 16.0) < 1.0e-6
+        assert std.f64.abs(y1 - y0 - 15.0) < 1.0e-6
+        assert std.f64.abs(z0) < 1.0e-6
+        assert std.f64.abs(z1 - 7.5) < 1.0e-6
+        assert part.connectors().len() == 4
+        let thread = match part.connector("thread") {
+            Result.Ok { value } => value.clone()
+            Result.Err { .. } => { assert false; common.MateConnector.new("missing") }
+        }
+        assert thread.kind == common.MateKind.Threaded
+        assert std.f64.abs(thread.diameter_mm - 5.0) < 1.0e-6
+        assert mot_edis_tnut(section, "M2").is_err()
+    }
+}

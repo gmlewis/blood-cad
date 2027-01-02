@@ -1,0 +1,291 @@
+namespace profiles
+
+// REV Robotics DUO 15 mm extrusion.
+
+const REV_15_BORE_RADIUS_MM: f64 = 1.25
+
+/// Measured outer section of the REV 15 x 15 mm extrusion (enclosed area 95.701 mm2,
+/// measured clean-room from the vendor STEP REV-41-1568, which is prismatic and carries
+/// only the central bore).
+fn rev_15_outer() -> Vec<RevSeg> {
+    [
+        rv_arc(-6.25, 5.0, -6.163645978, 5.456539197, -5.0, 5.0, 1.25),
+        rv_line(-6.163645978, 5.456539197, -6.646446609, 5.939339828),
+        rv_arc(-6.646446609, 5.939339828, -7.5, 5.585786438, -7.0, 5.585786438, 0.5),
+        rv_line(-7.5, 5.585786438, -7.5, 2.25),
+        rv_arc(-7.5, 2.25, -7.0, 1.75, -7.0, 2.25, 0.5),
+        rv_line(-7.0, 1.75, -6.8, 1.75),
+        rv_arc(-6.8, 1.75, -6.3, 2.25, -6.8, 2.25, 0.5),
+        rv_line(-6.3, 2.25, -6.3, 2.65),
+        rv_arc(-6.3, 2.65, -6.1, 2.85, -6.1, 2.65, 0.2),
+        rv_line(-6.1, 2.85, -4.0, 2.85),
+        rv_arc(-4.0, 2.85, -3.5, 2.35, -4.0, 2.35, 0.5),
+        rv_line(-3.5, 2.35, -3.5, 2.1),
+        rv_arc(-3.5, 2.1, -3.0, 1.6, -3.0, 2.1, 0.5),
+        rv_arc(-3.0, 1.6, -2.0, 0.6, -3.0, 0.6, 1.0),
+        rv_line(-2.0, 0.6, -2.0, -0.6),
+        rv_arc(-2.0, -0.6, -3.0, -1.6, -3.0, -0.6, 1.0),
+        rv_arc(-3.0, -1.6, -3.5, -2.1, -3.0, -2.1, 0.5),
+        rv_line(-3.5, -2.1, -3.5, -2.35),
+        rv_arc(-3.5, -2.35, -4.0, -2.85, -4.0, -2.35, 0.5),
+        rv_line(-4.0, -2.85, -6.1, -2.85),
+        rv_arc(-6.1, -2.85, -6.3, -2.65, -6.1, -2.65, 0.2),
+        rv_line(-6.3, -2.65, -6.3, -2.25),
+        rv_arc(-6.3, -2.25, -6.8, -1.75, -6.8, -2.25, 0.5),
+        rv_line(-6.8, -1.75, -7.0, -1.75),
+        rv_arc(-7.0, -1.75, -7.5, -2.25, -7.0, -2.25, 0.5),
+        rv_line(-7.5, -2.25, -7.5, -5.585786438),
+        rv_arc(-7.5, -5.585786438, -6.646446609, -5.939339828, -7.0, -5.585786438, 0.5),
+        rv_line(-6.646446609, -5.939339828, -6.163645978, -5.456539197),
+        rv_arc(-6.163645978, -5.456539197, -6.25, -5.0, -5.0, -5.0, 1.25),
+        rv_arc(-6.25, -5.0, -5.0, -3.75, -5.0, -5.0, 1.25),
+        rv_arc(-5.0, -3.75, -3.75, -5.0, -5.0, -5.0, 1.25),
+        rv_arc(-3.75, -5.0, -5.456539197, -6.163645978, -5.0, -5.0, 1.25),
+        rv_line(-5.456539197, -6.163645978, -5.939339828, -6.646446609),
+        rv_arc(-5.939339828, -6.646446609, -5.585786438, -7.5, -5.585786438, -7.0, 0.5),
+        rv_line(-5.585786438, -7.5, -2.25, -7.5),
+        rv_arc(-2.25, -7.5, -1.75, -7.0, -2.25, -7.0, 0.5),
+        rv_line(-1.75, -7.0, -1.75, -6.8),
+        rv_arc(-1.75, -6.8, -2.25, -6.3, -2.25, -6.8, 0.5),
+        rv_line(-2.25, -6.3, -2.65, -6.3),
+        rv_arc(-2.65, -6.3, -2.85, -6.1, -2.65, -6.1, 0.2),
+        rv_line(-2.85, -6.1, -2.85, -4.0),
+        rv_arc(-2.85, -4.0, -2.35, -3.5, -2.35, -4.0, 0.5),
+        rv_line(-2.35, -3.5, -2.1, -3.5),
+        rv_arc(-2.1, -3.5, -1.6, -3.0, -2.1, -3.0, 0.5),
+        rv_arc(-1.6, -3.0, -0.6, -2.0, -0.6, -3.0, 1.0),
+        rv_line(-0.6, -2.0, 0.6, -2.0),
+        rv_arc(0.6, -2.0, 1.6, -3.0, 0.6, -3.0, 1.0),
+        rv_arc(1.6, -3.0, 2.1, -3.5, 2.1, -3.0, 0.5),
+        rv_line(2.1, -3.5, 2.35, -3.5),
+        rv_arc(2.35, -3.5, 2.85, -4.0, 2.35, -4.0, 0.5),
+        rv_line(2.85, -4.0, 2.85, -6.1),
+        rv_arc(2.85, -6.1, 2.65, -6.3, 2.65, -6.1, 0.2),
+        rv_line(2.65, -6.3, 2.25, -6.3),
+        rv_arc(2.25, -6.3, 1.75, -6.8, 2.25, -6.8, 0.5),
+        rv_line(1.75, -6.8, 1.75, -7.0),
+        rv_arc(1.75, -7.0, 2.25, -7.5, 2.25, -7.0, 0.5),
+        rv_line(2.25, -7.5, 5.585786438, -7.5),
+        rv_arc(5.585786438, -7.5, 6.085786438, -7.0, 5.585786438, -7.0, 0.5),
+        rv_arc(6.085786438, -7.0, 5.939339828, -6.646446609, 5.585786438, -7.0, 0.5),
+        rv_line(5.939339828, -6.646446609, 5.456539197, -6.163645978),
+        rv_arc(5.456539197, -6.163645978, 3.75, -5.0, 5.0, -5.0, 1.25),
+        rv_arc(3.75, -5.0, 5.0, -3.75, 5.0, -5.0, 1.25),
+        rv_arc(5.0, -3.75, 6.25, -5.0, 5.0, -5.0, 1.25),
+        rv_arc(6.25, -5.0, 6.163645978, -5.456539197, 5.0, -5.0, 1.25),
+        rv_line(6.163645978, -5.456539197, 6.646446609, -5.939339828),
+        rv_arc(6.646446609, -5.939339828, 7.5, -5.585786438, 7.0, -5.585786438, 0.5),
+        rv_line(7.5, -5.585786438, 7.5, -2.25),
+        rv_arc(7.5, -2.25, 7.0, -1.75, 7.0, -2.25, 0.5),
+        rv_line(7.0, -1.75, 6.8, -1.75),
+        rv_arc(6.8, -1.75, 6.3, -2.25, 6.8, -2.25, 0.5),
+        rv_line(6.3, -2.25, 6.3, -2.65),
+        rv_arc(6.3, -2.65, 6.1, -2.85, 6.1, -2.65, 0.2),
+        rv_line(6.1, -2.85, 4.0, -2.85),
+        rv_arc(4.0, -2.85, 3.5, -2.35, 4.0, -2.35, 0.5),
+        rv_line(3.5, -2.35, 3.5, -2.1),
+        rv_arc(3.5, -2.1, 3.0, -1.6, 3.0, -2.1, 0.5),
+        rv_arc(3.0, -1.6, 2.0, -0.6, 3.0, -0.6, 1.0),
+        rv_line(2.0, -0.6, 2.0, 0.6),
+        rv_arc(2.0, 0.6, 3.0, 1.6, 3.0, 0.6, 1.0),
+        rv_arc(3.0, 1.6, 3.5, 2.1, 3.0, 2.1, 0.5),
+        rv_line(3.5, 2.1, 3.5, 2.35),
+        rv_arc(3.5, 2.35, 4.0, 2.85, 4.0, 2.35, 0.5),
+        rv_line(4.0, 2.85, 6.1, 2.85),
+        rv_arc(6.1, 2.85, 6.3, 2.65, 6.1, 2.65, 0.2),
+        rv_line(6.3, 2.65, 6.3, 2.25),
+        rv_arc(6.3, 2.25, 6.8, 1.75, 6.8, 2.25, 0.5),
+        rv_line(6.8, 1.75, 7.0, 1.75),
+        rv_arc(7.0, 1.75, 7.5, 2.25, 7.0, 2.25, 0.5),
+        rv_line(7.5, 2.25, 7.5, 5.585786438),
+        rv_arc(7.5, 5.585786438, 6.646446609, 5.939339828, 7.0, 5.585786438, 0.5),
+        rv_line(6.646446609, 5.939339828, 6.163645978, 5.456539197),
+        rv_arc(6.163645978, 5.456539197, 6.25, 5.0, 5.0, 5.0, 1.25),
+        rv_arc(6.25, 5.0, 5.0, 3.75, 5.0, 5.0, 1.25),
+        rv_arc(5.0, 3.75, 3.75, 5.0, 5.0, 5.0, 1.25),
+        rv_arc(3.75, 5.0, 5.456539197, 6.163645978, 5.0, 5.0, 1.25),
+        rv_line(5.456539197, 6.163645978, 5.939339828, 6.646446609),
+        rv_arc(5.939339828, 6.646446609, 6.085786438, 7.0, 5.585786438, 7.0, 0.5),
+        rv_arc(6.085786438, 7.0, 5.585786438, 7.5, 5.585786438, 7.0, 0.5),
+        rv_line(5.585786438, 7.5, 2.25, 7.5),
+        rv_arc(2.25, 7.5, 1.75, 7.0, 2.25, 7.0, 0.5),
+        rv_line(1.75, 7.0, 1.75, 6.8),
+        rv_arc(1.75, 6.8, 2.25, 6.3, 2.25, 6.8, 0.5),
+        rv_line(2.25, 6.3, 2.65, 6.3),
+        rv_arc(2.65, 6.3, 2.85, 6.1, 2.65, 6.1, 0.2),
+        rv_line(2.85, 6.1, 2.85, 4.0),
+        rv_arc(2.85, 4.0, 2.35, 3.5, 2.35, 4.0, 0.5),
+        rv_line(2.35, 3.5, 2.1, 3.5),
+        rv_arc(2.1, 3.5, 1.6, 3.0, 2.1, 3.0, 0.5),
+        rv_arc(1.6, 3.0, 0.6, 2.0, 0.6, 3.0, 1.0),
+        rv_line(0.6, 2.0, -0.6, 2.0),
+        rv_arc(-0.6, 2.0, -1.6, 3.0, -0.6, 3.0, 1.0),
+        rv_arc(-1.6, 3.0, -2.1, 3.5, -2.1, 3.0, 0.5),
+        rv_line(-2.1, 3.5, -2.35, 3.5),
+        rv_arc(-2.35, 3.5, -2.85, 4.0, -2.35, 4.0, 0.5),
+        rv_line(-2.85, 4.0, -2.85, 6.1),
+        rv_arc(-2.85, 6.1, -2.65, 6.3, -2.65, 6.1, 0.2),
+        rv_line(-2.65, 6.3, -2.25, 6.3),
+        rv_arc(-2.25, 6.3, -1.75, 6.8, -2.25, 6.8, 0.5),
+        rv_line(-1.75, 6.8, -1.75, 7.0),
+        rv_arc(-1.75, 7.0, -2.25, 7.5, -2.25, 7.0, 0.5),
+        rv_line(-2.25, 7.5, -5.585786438, 7.5),
+        rv_arc(-5.585786438, 7.5, -5.939339828, 6.646446609, -5.585786438, 7.0, 0.5),
+        rv_line(-5.939339828, 6.646446609, -5.456539197, 6.163645978),
+        rv_arc(-5.456539197, 6.163645978, -3.75, 5.0, -5.0, 5.0, 1.25),
+        rv_arc(-3.75, 5.0, -5.0, 3.75, -5.0, 5.0, 1.25),
+        rv_arc(-5.0, 3.75, -6.25, 5.0, -5.0, 5.0, 1.25),
+    ]
+}
+
+/// The REV Robotics DUO 15 mm extrusion series: 15 x 15 mm section, a 5.7 mm slot on each
+/// face, and a central 2.5 mm through bore.
+///
+/// Frame: the section is centered on the XY origin and runs along +Z from `z = 0` to
+/// `z = length_mm`. The published 5 x 2.54 mm M3-tappable end holes are declared by
+/// `Threaded` connectors at the end faces.
+pub fn rev_15mm_extrusion(
+    length_mm: f64 = 120.0, color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    match common.require_positive("REV 15 mm extrusion length", length_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    if length_mm < 10.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidDimension("REV 15 mm extrusion is too short"),
+        }
+    }
+    let holes: Vec<Vec<sketch.Seg2>> = [
+        common.circle_loop(0.0, 0.0, REV_15_BORE_RADIUS_MM),
+    ]
+    let shape = brep.ExtrudedArcProfile.new(
+        rev_loop_from(rev_15_outer()), length_mm, Option.None, holes,
+    ).as_shape()
+    let features = step_common.FeatureRecord.new(
+        ["measured-15mm-section", "face-slots", "central-through-bore"],
+        [],
+        [
+            step_common.Omission.new(
+                "end-tap-drills",
+                "the 5 x 2.54 mm M3-tappable end-face holes are declared by Threaded connectors; the vendor extrusion STEP is prismatic and does not carry them",
+            ),
+        ],
+    )
+    let metal = match color {
+        Option.Some(c) => c
+        Option.None => geom.Rgb.gray()
+    }
+    let length_text = geom.fmt_num(length_mm)
+    let component = step_common.Component.new(
+        "rev-15mm-extrusion-${length_text}",
+        step_common.Metadata.new(
+            "REV Robotics 15 mm extrusion (${length_text} mm)",
+            "REV DUO 15 mm build system",
+            "REV 15 mm extrusion",
+            "15x15",
+            Option.Some(length_mm),
+            Option.Some("aluminum 6063-T5, clear anodized"),
+            "https://www.revrobotics.com/15mm-extrusions/ | REV DUO 15 x 15 mm extrusion, 5.7 mm slot, central 2.5 mm bore, 5 x 2.54 mm M3-tappable ends | section measured clean-room from vendor STEP REV-41-1568",
+        ),
+        "REV Robotics 15 x 15 mm extrusion with the measured section (5.7 mm face slots and the central through bore).",
+        Option.Some(features),
+    ).add_layer(shape, "profile", metal)
+    let out = component
+        .with_connector_unchecked(
+            common.MateConnector.new("end-a")
+                .with_placement(profile_translation(0.0, 0.0, 0.0))
+                .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(15.0)
+                .with_description("-Z end face"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("end-b")
+                .with_placement(profile_translation(0.0, 0.0, length_mm))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(15.0)
+                .with_description("+Z end face"),
+        )
+    let z_mid = length_mm / 2.0
+    let half: f64 = 7.5
+    let slot_width: f64 = 5.7
+    let faces: Vec<(str, f64, f64, f64, f64, f64, f64)> = [
+        ("slot-x-plus", half, 0.0, z_mid, 1.0, 0.0, 0.0),
+        ("slot-x-minus", -half, 0.0, z_mid, -1.0, 0.0, 0.0),
+        ("slot-y-plus", 0.0, half, z_mid, 0.0, 1.0, 0.0),
+        ("slot-y-minus", 0.0, -half, z_mid, 0.0, -1.0, 0.0),
+    ]
+    for entry in faces {
+        let (face_name, x, y, z, ax, ay, az) = entry
+        out = out.with_connector_unchecked(
+            common.MateConnector.new(face_name.clone())
+                .with_placement(profile_translation(x, y, z))
+                .with_axis(geom.Vec3.new(ax, ay, az))
+                .with_kind(common.MateKind.ProfileSlot)
+                .with_diameter(slot_width)
+                .with_depth(length_mm)
+                .with_description("5.7 mm slot on this face; axis is the outward normal"),
+        )
+    }
+    let out = out.with_connector_unchecked(
+        common.MateConnector.new("core-bore")
+            .with_placement(profile_translation(0.0, 0.0, z_mid))
+            .with_axis(geom.Vec3.unit_z())
+            .with_kind(common.MateKind.CylindricalBore)
+            .with_gender(common.MateGender.Female)
+            .with_diameter(2.0 * REV_15_BORE_RADIUS_MM)
+            .with_depth(length_mm)
+            .with_description("central 2.5 mm through bore"),
+    )
+    let corners: Vec<(f64, f64)> = [(5.0, 5.0), (-5.0, 5.0), (-5.0, -5.0), (5.0, -5.0)]
+    let index: i64 = 0
+    for corner in corners {
+        index += 1
+        let (cx, cy) = corner
+        out = out.with_connector_unchecked(
+            common.MateConnector.new("end-tap-${index}")
+                .with_placement(profile_translation(cx, cy, length_mm))
+                .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                .with_kind(common.MateKind.Threaded)
+                .with_gender(common.MateGender.Female)
+                .with_diameter(2.54)
+                .with_depth(10.0)
+                .with_description("M3-tappable end hole (2.54 mm)"),
+        )
+    }
+    Result.Ok { value: out }
+}
+
+fn rev_15_build(
+    move parameters: step_common.ParamSet,
+) -> Result<step_common.Component, common.SpecError> {
+    match parameters.get("length") {
+        Result.Ok { value: length } => rev_15mm_extrusion(length),
+        Result.Err { error } => Result.Err { error },
+    }
+}
+
+/// Expose the published REV 15 mm extrusion lengths.
+pub fn rev_15mm_family() -> Result<step_common.DesignFamily, common.SpecError> {
+    let specs: Vec<step_common.ParamSpec> = [
+        step_common.ParamSpec.new("length", 120.0, 10.0, 2000.0, "mm", "extrusion length"),
+    ]
+    let family = match step_common.DesignFamily.new(
+        "rev-15mm-extrusion", specs, rev_15_build,
+        "REV DUO 15 x 15 mm extrusions with the measured section.",
+    ) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let out = family
+    let lengths: Vec<f64> = [120.0, 225.0, 420.0, 1000.0]
+    for length in lengths {
+        match out.clone().with_variant("${geom.fmt_num(length)}mm", [("length", length)]) {
+            Result.Ok { value: next } => out = next
+            Result.Err { error } => return Result.Err { error }
+        }
+    }
+    Result.Ok { value: out }
+}

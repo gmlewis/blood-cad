@@ -1,0 +1,510 @@
+namespace profiles
+
+// OpenBuilds V-Slot 20-series cross-sections.
+
+/// OpenBuilds V-Slot cross-section for the 20-series.
+///
+/// V-Slot is not the generic T-slot envelope and is not interchangeable with a vendor
+/// "B-slot6" section. Its defining feature is a pair of 45-degree V lips: the slot mouth is
+/// wider than the neck, so a V-wheel's 90-degree groove rides the lips while a T-nut passes
+/// the neck into the cavity below.
+///
+/// Published cross-section values (all millimeters): 20 x 20 envelope, 1.8 mm lip, 11 mm
+/// cavity width, 4.3 mm cavity depth, 6.25 mm neck, 9.16 mm V mouth, 90-degree included V
+/// angle, 1.5 mm diagonal webs, 4.2 mm core bore, 0.5 mm outer corner radius. Dimensions are
+/// millimeters, the section is centered on the XY origin, and `vslot_extrusion` sweeps it
+/// along +Z from `z = 0`.
+pub struct VSlotProfile {
+    /// Profile identifier, e.g. "V-Slot-2020".
+    pub name: str
+    /// Outside width of the section, in millimeters.
+    pub width_mm: f64
+    /// Outside height of the section, in millimeters.
+    pub height_mm: f64
+    /// Widest opening of the V at the outer surface (across the two lips).
+    pub slot_mouth_mm: f64
+    /// Narrowest opening between the two lip walls.
+    pub slot_neck_mm: f64
+    /// Axial thickness of the lip from the outer surface to its underside.
+    pub lip_thickness_mm: f64
+    /// Width of the cavity under the lips.
+    pub cavity_width_mm: f64
+    /// Cavity depth below the lip underside.
+    pub cavity_depth_mm: f64
+    /// Diagonal web thickness between adjacent slot cavities.
+    pub corner_web_mm: f64
+    /// Core bore diameter at the center of the section, in millimeters.
+    pub core_bore_diameter_mm: f64
+    /// Outer corner radius of the section, in millimeters.
+    pub corner_radius_mm: f64
+    /// Small central relief at the inner end of each slot floor.
+    pub floor_relief_mm: f64
+    /// Nominal cell pitch of the 20-series.
+    pub cell_pitch_mm: f64
+    /// Number of 20 mm cells along the height.
+    pub cells: i64
+}
+
+/// OpenBuilds V-Slot 20 x 20 section.
+pub fn VSlotProfile.vslot_2020() -> VSlotProfile {
+    VSlotProfile {
+        name: "V-Slot-2020"
+        width_mm: 20.0
+        height_mm: 20.0
+        slot_mouth_mm: 9.16
+        slot_neck_mm: 6.25
+        lip_thickness_mm: 1.8
+        cavity_width_mm: 11.0
+        cavity_depth_mm: 4.3
+        corner_web_mm: 1.5
+        core_bore_diameter_mm: 4.2
+        corner_radius_mm: 0.5
+        floor_relief_mm: 0.21
+        cell_pitch_mm: 20.0
+        cells: 1
+    }
+}
+
+/// OpenBuilds V-Slot 20 x 40 section: two 20 mm cells tall, six slots, two 4.2 mm core bores
+/// on the cell centers, and a central channel bounded by 1.5 mm webs.
+pub fn VSlotProfile.vslot_2040() -> VSlotProfile {
+    VSlotProfile {
+        name: "V-Slot-2040"
+        height_mm: 40.0
+        cells: 2
+        ..VSlotProfile.vslot_2020()
+    }
+}
+
+/// Validate a caller-supplied OpenBuilds-style section. The derived proportions (V angle,
+/// taper start, floor width) are recomputed from these values, so a custom section must
+/// describe a consistent V-Slot geometry.
+pub fn VSlotProfile.custom(
+    move name: str, width_mm: f64, height_mm: f64, slot_mouth_mm: f64 = 9.16,
+    slot_neck_mm: f64 = 6.25, lip_thickness_mm: f64 = 1.8, cavity_width_mm: f64 = 11.0,
+    cavity_depth_mm: f64 = 4.3, corner_web_mm: f64 = 1.5,
+    core_bore_diameter_mm: f64 = 4.2, corner_radius_mm: f64 = 0.5,
+    floor_relief_mm: f64 = 0.21, cell_pitch_mm: f64 = 20.0,
+) -> Result<VSlotProfile, common.SpecError> {
+    let positive: Vec<(str, f64)> = [
+        ("profile width", width_mm),
+        ("profile height", height_mm),
+        ("slot mouth", slot_mouth_mm),
+        ("slot neck", slot_neck_mm),
+        ("lip thickness", lip_thickness_mm),
+        ("cavity width", cavity_width_mm),
+        ("cavity depth", cavity_depth_mm),
+        ("corner web", corner_web_mm),
+        ("core bore diameter", core_bore_diameter_mm),
+        ("cell pitch", cell_pitch_mm),
+    ]
+    for pair in positive {
+        let (label, value) = pair
+        match common.require_positive(label, value) {
+            Result.Err { error } => return Result.Err { error }
+            Result.Ok { .. } => ()
+        }
+    }
+    match common.require_non_negative("corner radius", corner_radius_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    match common.require_non_negative("floor relief", floor_relief_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    if height_mm < width_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "V-Slot height must be at least the width for this section family",
+            ),
+        }
+    }
+    let cells = std.f64.round(height_mm / cell_pitch_mm).to_i64()
+    if cells < 1 || std.f64.abs(height_mm - cells.to_f64() * cell_pitch_mm) > 1.0e-6 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "V-Slot height must be a whole number of 20 mm cells",
+            ),
+        }
+    }
+    if cells > 2 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "only one-cell (20x20) and two-cell (20x40) V-Slot sections are supported; the 20x60/20x80 channel is not modeled",
+            ),
+        }
+    }
+    if slot_mouth_mm <= slot_neck_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("slot mouth must be wider than the neck"),
+        }
+    }
+    if cavity_width_mm <= slot_neck_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("cavity width must exceed the slot neck"),
+        }
+    }
+    if cavity_width_mm >= width_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "cavity width must be smaller than the section width",
+            ),
+        }
+    }
+    let half = width_mm / 2.0
+    let c = corner_web_mm / std.f64.sqrt(2.0)
+    let taper_side_top = half - c - cavity_width_mm / 2.0
+    if taper_side_top <= lip_thickness_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "slot cavity and diagonal web leave no straight lip wall",
+            ),
+        }
+    }
+    let floor_depth = lip_thickness_mm + cavity_depth_mm
+    let floor_inner = half - c - floor_depth
+    if floor_inner <= floor_relief_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "slot cavity depth leaves no core floor (floor half-width ${geom.fmt_num(floor_inner)})",
+            ),
+        }
+    }
+    if core_bore_diameter_mm / 2.0 >= floor_inner {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "core bore does not leave a web between the bore and the slot floor",
+            ),
+        }
+    }
+    if corner_radius_mm >= half - slot_mouth_mm / 2.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "corner radius leaves no flat outer face above the V mouth",
+            ),
+        }
+    }
+    if cells == 2 {
+        let x_wall = half - lip_thickness_mm
+        let shoulder = x_wall - cavity_width_mm / 2.0
+        let c_channel = half - c
+        let top_half = c_channel - floor_depth
+        if shoulder <= 0.0 || top_half <= floor_relief_mm {
+            return Result.Err {
+                error: common.SpecError.InvalidParameter(
+                    "central channel does not fit inside the two-cell section",
+                ),
+            }
+        }
+    }
+    Result.Ok {
+        value: VSlotProfile {
+            name
+            width_mm
+            height_mm
+            slot_mouth_mm
+            slot_neck_mm
+            lip_thickness_mm
+            cavity_width_mm
+            cavity_depth_mm
+            corner_web_mm
+            core_bore_diameter_mm
+            corner_radius_mm
+            floor_relief_mm
+            cell_pitch_mm
+            cells
+        }
+    }
+}
+
+/// Profile name used in part labels.
+pub fn VSlotProfile.designation(p: VSlotProfile) -> str {
+    p.name.clone()
+}
+
+/// Core-bore centers along Y: one bore at y = 0 for a one-cell section; bores at
+/// `y = +/- height/4` for a two-cell section.
+fn vslot_cell_centers(p: VSlotProfile) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let pitch = p.cell_pitch_mm
+    let start = -p.height_mm / 2.0 + pitch / 2.0
+    for i in 0..p.cells {
+        out.push(start + i.to_f64() * pitch)
+    }
+    out
+}
+
+fn vslot_taper_constant(p: VSlotProfile) -> f64 {
+    p.corner_web_mm / std.f64.sqrt(2.0)
+}
+
+fn vslot_floor_depth(p: VSlotProfile) -> f64 {
+    p.lip_thickness_mm + p.cavity_depth_mm
+}
+
+fn vslot_taper_side_top(p: VSlotProfile) -> f64 {
+    p.width_mm / 2.0 - vslot_taper_constant(p) - p.cavity_width_mm / 2.0
+}
+
+fn vslot_floor_inner(p: VSlotProfile) -> f64 {
+    p.width_mm / 2.0 - vslot_taper_constant(p) - vslot_floor_depth(p)
+}
+
+/// Inward notch path for one slot in face-local coordinates `(u, d)` where `u` runs along
+/// the boundary and `d` is the inward depth from the face. Both ends lie on the face.
+fn vslot_slot_points(p: VSlotProfile, u_center: f64) -> Vec<geom.Vec2> {
+    let mouth_half = p.slot_mouth_mm / 2.0
+    let neck_half = p.slot_neck_mm / 2.0
+    let cavity_half = p.cavity_width_mm / 2.0
+    let lip = p.lip_thickness_mm
+    let shoulder = mouth_half - neck_half
+    let side_top = vslot_taper_side_top(p)
+    let floor = vslot_floor_depth(p)
+    let inner = vslot_floor_inner(p)
+    let relief = p.floor_relief_mm
+    [
+        geom.Vec2.new(u_center - mouth_half, 0.0),
+        geom.Vec2.new(u_center - neck_half, shoulder),
+        geom.Vec2.new(u_center - neck_half, lip),
+        geom.Vec2.new(u_center - cavity_half, lip),
+        geom.Vec2.new(u_center - cavity_half, side_top),
+        geom.Vec2.new(u_center - inner, floor),
+        geom.Vec2.new(u_center - relief, floor),
+        geom.Vec2.new(u_center, floor - relief),
+        geom.Vec2.new(u_center + relief, floor),
+        geom.Vec2.new(u_center + inner, floor),
+        geom.Vec2.new(u_center + cavity_half, side_top),
+        geom.Vec2.new(u_center + cavity_half, lip),
+        geom.Vec2.new(u_center + neck_half, lip),
+        geom.Vec2.new(u_center + neck_half, shoulder),
+        geom.Vec2.new(u_center + mouth_half, 0.0),
+    ]
+}
+
+fn vslot_sorted(values: Vec<f64>) -> Vec<f64> {
+    let out = values.clone()
+    let n = out.len()
+    for i in 1..n {
+        let key = out[i]
+        let j = i
+        while j > 0 && out[j - 1] > key {
+            out[j] = out[j - 1]
+            j -= 1
+        }
+        out[j] = key
+    }
+    out
+}
+
+/// Walk one straight outer face from `start` to `end`, inserting each slot notch whose
+/// face-local center is listed in `centers`. Segments cover the edge exactly once with no
+/// corner arcs.
+fn vslot_edge_segments(
+    p: VSlotProfile, start: geom.Vec2, end: geom.Vec2, inward: geom.Vec2,
+    centers: Vec<f64>,
+) -> Vec<sketch.Seg2> {
+    let sx = start.x
+    let sy = start.y
+    let ex = end.x
+    let ey = end.y
+    let ix = inward.x
+    let iy = inward.y
+    let dx = ex - sx
+    let dy = ey - sy
+    let length = std.f64.sqrt(dx * dx + dy * dy)
+    let ux = dx / length
+    let uy = dy / length
+    let ordered = vslot_sorted(centers)
+    let out: Vec<sketch.Seg2> = []
+    let cursor = start
+    for center in ordered {
+        for pt in vslot_slot_points(p, center) {
+            let next = geom.Vec2.new(
+                sx + ux * pt.x + ix * pt.y, sy + uy * pt.x + iy * pt.y,
+            )
+            out.push(sketch.Seg2.Line { a: cursor, b: next })
+            cursor = next
+        }
+    }
+    out.push(sketch.Seg2.Line { a: cursor, b: end })
+    out
+}
+
+/// Outer section loop as a counter-clockwise line/arc chain. The four outer corners are
+/// analytic arcs when `corner_radius_mm > 0`; every V lip and cavity wall is a straight
+/// line. Suitable for `brep.ExtrudedArcProfile`.
+pub fn VSlotProfile.outline(p: VSlotProfile) -> Vec<sketch.Seg2> {
+    let hw = p.width_mm / 2.0
+    let hh = p.height_mm / 2.0
+    let rc = p.corner_radius_mm
+    let side = vslot_cell_centers(p)
+    let out: Vec<sketch.Seg2> = []
+    let bottom_start = geom.Vec2.new(-hw + rc, -hh)
+    let bottom_end = geom.Vec2.new(hw - rc, -hh)
+    let bottom = vslot_edge_segments(
+        p, bottom_start, bottom_end, geom.Vec2.new(0.0, 1.0), [hw - rc],
+    )
+    for seg in bottom { out.push(seg) }
+    out.push(common.arc_seg(
+        bottom_end, geom.Vec2.new(hw, -hh + rc), geom.Vec2.new(hw - rc, -hh + rc),
+    ))
+    let right_start = geom.Vec2.new(hw, -hh + rc)
+    let right_end = geom.Vec2.new(hw, hh - rc)
+    let right_centers: Vec<f64> = []
+    for y in side.clone() {
+        right_centers.push(y + (hh - rc))
+    }
+    let right = vslot_edge_segments(
+        p, right_start, right_end, geom.Vec2.new(-1.0, 0.0), right_centers,
+    )
+    for seg in right { out.push(seg) }
+    out.push(common.arc_seg(
+        right_end, geom.Vec2.new(hw - rc, hh), geom.Vec2.new(hw - rc, hh - rc),
+    ))
+    let top_start = geom.Vec2.new(hw - rc, hh)
+    let top_end = geom.Vec2.new(-hw + rc, hh)
+    let top = vslot_edge_segments(
+        p, top_start, top_end, geom.Vec2.new(0.0, -1.0), [hw - rc],
+    )
+    for seg in top { out.push(seg) }
+    out.push(common.arc_seg(
+        top_end, geom.Vec2.new(-hw, hh - rc), geom.Vec2.new(-hw + rc, hh - rc),
+    ))
+    let left_start = geom.Vec2.new(-hw, hh - rc)
+    let left_end = geom.Vec2.new(-hw, -hh + rc)
+    let left_centers: Vec<f64> = []
+    for y in side {
+        left_centers.push(hh - rc - y)
+    }
+    let left = vslot_edge_segments(
+        p, left_start, left_end, geom.Vec2.new(1.0, 0.0), left_centers,
+    )
+    for seg in left { out.push(seg) }
+    out.push(common.arc_seg(
+        left_end, bottom_start, geom.Vec2.new(-hw + rc, -hh + rc),
+    ))
+    out
+}
+
+/// Central channel of a two-cell section as a counter-clockwise line loop, or an empty list
+/// for a one-cell section.
+fn vslot_channel_loop(p: VSlotProfile) -> Vec<sketch.Seg2> {
+    let out: Vec<sketch.Seg2> = []
+    if p.cells < 2 {
+        return out
+    }
+    let hw = p.width_mm / 2.0
+    let x_wall = hw - p.lip_thickness_mm
+    let y_wall = vslot_floor_depth(p)
+    let shoulder = x_wall - p.cavity_width_mm / 2.0
+    let c_channel = hw - vslot_taper_constant(p)
+    let top_half = c_channel - y_wall
+    let chamfer_x = c_channel - shoulder
+    let points: Vec<geom.Vec2> = [
+        geom.Vec2.new(x_wall, -shoulder),
+        geom.Vec2.new(x_wall, shoulder),
+        geom.Vec2.new(chamfer_x, shoulder),
+        geom.Vec2.new(top_half, y_wall),
+        geom.Vec2.new(-top_half, y_wall),
+        geom.Vec2.new(-chamfer_x, shoulder),
+        geom.Vec2.new(-x_wall, shoulder),
+        geom.Vec2.new(-x_wall, -shoulder),
+        geom.Vec2.new(-chamfer_x, -shoulder),
+        geom.Vec2.new(-top_half, -y_wall),
+        geom.Vec2.new(top_half, -y_wall),
+        geom.Vec2.new(chamfer_x, -shoulder),
+    ]
+    for i in 0..points.len() {
+        out.push(sketch.Seg2.Line { a: points[i], b: points[(i + 1) % points.len()] })
+    }
+    out
+}
+
+/// Inner loops: one circular core bore per cell and, for a two-cell section, the central
+/// channel.
+pub fn VSlotProfile.holes(p: VSlotProfile) -> Vec<Vec<sketch.Seg2>> {
+    let radius = p.core_bore_diameter_mm / 2.0
+    let out: Vec<Vec<sketch.Seg2>> = []
+    for y in vslot_cell_centers(p) {
+        out.push(common.circle_loop(0.0, y, radius))
+    }
+    let channel = vslot_channel_loop(p)
+    if !channel.is_empty() {
+        out.push(channel)
+    }
+    out
+}
+
+/// `(width, height)` in millimeters.
+pub fn VSlotProfile.size(p: VSlotProfile) -> (f64, f64) {
+    (p.width_mm, p.height_mm)
+}
+
+/// Number of open slots in the section.
+pub fn VSlotProfile.slot_count(p: VSlotProfile) -> i64 {
+    if p.cells == 1 {
+        4
+    } else {
+        2 * p.cells + 2
+    }
+}
+
+/// Provenance-aware metadata for a cut length.
+pub fn VSlotProfile.metadata(p: VSlotProfile, length_mm: f64) -> step_common.Metadata {
+    step_common.Metadata.new(
+        "OpenBuilds ${p.name} x ${geom.fmt_num(length_mm)}",
+        "OpenBuilds V-Slot 20-series (manufacturer profile, not a universal standard)",
+        "aluminum V-Slot extrusion",
+        p.name.clone(),
+        Option.Some(length_mm),
+        Option.None,
+        "OpenBuilds V-Slot cross-section dimensions as published by the open ink.parts dimension sheet and the OpenBuilds cross-section drawing; geometry recomputed parametrically in this library.",
+    )
+}
+
+/// Build a cut-to-length OpenBuilds V-Slot extrusion. The section is centered on the XY
+/// origin and the length runs along +Z from `z = 0`. The V lips, neck, cavity, core bores,
+/// and (for 20 x 40) the central channel are modeled; no end machining or tapping is done.
+pub fn vslot_extrusion(
+    p: VSlotProfile, length_mm: f64,
+    detail: cad.DetailLevel = cad.DetailLevel.Detailed,
+    color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    let _ = detail
+    match common.require_positive("extrusion length", length_mm) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { .. } => {
+            let body = brep.ExtrudedArcProfile.new(
+                p.outline(), length_mm, Option.None, p.holes(),
+            ).as_shape()
+            let features = step_common.FeatureRecord.new(
+                [
+                    "body", "v-lips", "slot-necks", "slot-cavities", "diagonal-webs",
+                    "outer-corner-radii", "core-bores",
+                ],
+                [],
+                [
+                    step_common.Omission.new(
+                        "end-caps-and-tapping",
+                        "end caps, cut burrs, and M5 tapping are not modeled",
+                    ),
+                    step_common.Omission.new(
+                        "anodizing", "surface finish is not a geometric feature",
+                    ),
+                ],
+            )
+            let metal = match color {
+                Option.Some(c) => c
+                Option.None => geom.Rgb.gray()
+            }
+            let component = step_common.Component.new(
+                "${p.name}-L${geom.fmt_num(length_mm)}",
+                p.metadata(length_mm),
+                "OpenBuilds-compatible V-Slot extrusion with 90 degree V lips, slot cavities, analytic core bores, and (for two-cell sections) a central channel. No end machining.",
+                Option.Some(features),
+            ).add_layer(body, "body", metal)
+            Result.Ok { value: with_vslot_connectors(component, p, length_mm) }
+        }
+    }
+}

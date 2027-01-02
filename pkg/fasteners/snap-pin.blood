@@ -1,0 +1,532 @@
+namespace fasteners
+
+// Parameterized, support-free 45-degree revolved axial snap-fit connector for permanently
+// joining two stacked 3D-printed parts (such as concentric gears) completely flush.
+//
+// Both the outward barb flare and the inward lead-in cone default to 45 degrees so the
+// connector prints cleanly without supports in either vertical orientation. One or more
+// vertical flex slots (mandatory) turn the revolved head into cantilever spring fingers that
+// compress during insertion and snap open into the female undercut without cracking the
+// mating part.
+
+/// Validated parameters for an axial revolved snap-fit pin and its matching subtractive
+/// female void.
+@derive(Copy, Show)
+pub struct AxialSnapPinParams {
+    /// Pin root radius at the mating face (z = 0).
+    pub base_radius_mm: f64
+    /// Tapered neck radius just below the barb flare.
+    pub neck_radius_mm: f64
+    /// Axial height from the mating face (z = 0) to the start of the barb flare.
+    pub neck_height_mm: f64
+    /// Radial barb protrusion beyond `neck_radius_mm` (`head_radius = neck + undercut`).
+    pub undercut_mm: f64
+    /// Flat top tip radius of the pin head.
+    pub tip_radius_mm: f64
+    /// Outward barb flare angle from vertical (default 45 deg, support-free).
+    pub flare_angle_deg: f64
+    /// Inward lead-in cone angle from vertical (default 45 deg, support-free).
+    pub lead_in_angle_deg: f64
+    /// Radial clearance between the male pin and the female void (default 0.10 mm).
+    pub clearance_mm: f64
+    /// Extra axial clearance above the male tip inside the female pocket so the two mating
+    /// faces always pull completely flush (default 0.30 mm).
+    pub top_clearance_mm: f64
+    /// Entry mouth chamfer at z = 0 on the female void (default 0.35 mm).
+    pub mouth_chamfer_mm: f64
+    /// Number of vertical flex slots cut through the head (mandatory >= 1; 1 = 2-finger
+    /// split pin, 2 = 4-finger cross-slotted pin).
+    pub num_slots: i64
+    /// Width of each vertical flex slot (default 0.9 mm).
+    pub slot_width_mm: f64
+    /// Z height above the mating face where the flex slots terminate (default 0.35 * neck_height_mm).
+    pub slot_bottom_z_mm: f64
+    /// Overlap extension below z = 0 for clean watertight boolean union/difference.
+    pub embed_mm: f64
+}
+
+/// Create and validate an `AxialSnapPinParams` specification.
+pub fn AxialSnapPinParams.new(
+    base_radius_mm: f64 = 3.0, neck_radius_mm: f64 = 2.5, neck_height_mm: f64 = 4.0,
+    undercut_mm: f64 = 0.30, tip_radius_mm: f64 = 1.8, flare_angle_deg: f64 = 45.0,
+    lead_in_angle_deg: f64 = 45.0, clearance_mm: f64 = 0.10, top_clearance_mm: f64 = 0.30,
+    mouth_chamfer_mm: f64 = 0.35, num_slots: i64 = 2, slot_width_mm: f64 = 0.9,
+    slot_bottom_z_mm: Option<f64> = Option.None, embed_mm: f64 = 0.5,
+) -> Result<AxialSnapPinParams, common.SpecError> {
+    if base_radius_mm <= 0.0 || neck_radius_mm <= 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidDimension(
+                "snap pin base_radius_mm and neck_radius_mm must be > 0",
+            ),
+        }
+    }
+    if neck_radius_mm > base_radius_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidDimension(
+                "snap pin neck_radius_mm must be <= base_radius_mm",
+            ),
+        }
+    }
+    if neck_height_mm <= 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidDimension("snap pin neck_height_mm must be > 0"),
+        }
+    }
+    if undercut_mm <= 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidDimension("snap pin undercut_mm must be > 0"),
+        }
+    }
+    let head_r = neck_radius_mm + undercut_mm
+    if tip_radius_mm <= 0.0 || tip_radius_mm >= head_r {
+        return Result.Err {
+            error: common.SpecError.InvalidDimension(
+                "snap pin tip_radius_mm must be > 0 and < neck_radius_mm + undercut_mm",
+            ),
+        }
+    }
+    if flare_angle_deg <= 5.0 || flare_angle_deg >= 85.0 ||
+        lead_in_angle_deg <= 5.0 || lead_in_angle_deg >= 85.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "snap pin flare_angle_deg and lead_in_angle_deg must be in (5, 85) deg",
+            ),
+        }
+    }
+    if clearance_mm < 0.0 || top_clearance_mm < 0.0 || mouth_chamfer_mm < 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidDimension(
+                "snap pin clearances and mouth_chamfer_mm must be >= 0",
+            ),
+        }
+    }
+    if mouth_chamfer_mm >= neck_height_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidDimension(
+                "snap pin mouth_chamfer_mm must be < neck_height_mm",
+            ),
+        }
+    }
+    if num_slots < 1 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "snap pin num_slots must be >= 1 (vertical flex slot is mandatory)",
+            ),
+        }
+    }
+    if slot_width_mm <= 0.0 || slot_width_mm >= neck_radius_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidDimension(
+                "snap pin slot_width_mm must be > 0 and < neck_radius_mm",
+            ),
+        }
+    }
+    let resolved_slot_bottom = match slot_bottom_z_mm {
+        Option.Some(z) => z
+        Option.None => neck_height_mm * 0.35
+    }
+    if resolved_slot_bottom < 0.0 || resolved_slot_bottom >= neck_height_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidDimension(
+                "snap pin slot_bottom_z_mm must be in [0, neck_height_mm)",
+            ),
+        }
+    }
+    if embed_mm < 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidDimension("snap pin embed_mm must be >= 0"),
+        }
+    }
+    Result.Ok {
+        value: AxialSnapPinParams {
+            base_radius_mm
+            neck_radius_mm
+            neck_height_mm
+            undercut_mm
+            tip_radius_mm
+            flare_angle_deg
+            lead_in_angle_deg
+            clearance_mm
+            top_clearance_mm
+            mouth_chamfer_mm
+            num_slots
+            slot_width_mm
+            slot_bottom_z_mm: resolved_slot_bottom
+            embed_mm
+        },
+    }
+}
+
+/// Peak outer radius of the male barb head (`neck_radius_mm + undercut_mm`).
+pub fn AxialSnapPinParams.head_radius_mm(s: AxialSnapPinParams) -> f64 {
+    s.neck_radius_mm + s.undercut_mm
+}
+
+/// Axial height of the outward barb flare (`undercut_mm / tan(flare_angle)`).
+pub fn AxialSnapPinParams.flare_height_mm(s: AxialSnapPinParams) -> f64 {
+    let rad = s.flare_angle_deg * std.f64.PI / 180.0
+    s.undercut_mm / std.f64.tan(rad)
+}
+
+/// Axial height of the inward lead-in cone (`(head_r - tip_r) / tan(lead_in)`).
+pub fn AxialSnapPinParams.lead_in_height_mm(s: AxialSnapPinParams) -> f64 {
+    let rad = s.lead_in_angle_deg * std.f64.PI / 180.0
+    (s.head_radius_mm() - s.tip_radius_mm) / std.f64.tan(rad)
+}
+
+/// Total protrusion height of the male pin above the mating plane (`z = 0`).
+pub fn AxialSnapPinParams.total_height_mm(s: AxialSnapPinParams) -> f64 {
+    s.neck_height_mm + s.flare_height_mm() + s.lead_in_height_mm()
+}
+
+/// Total depth of the female void above the mating plane (`z = 0`).
+pub fn AxialSnapPinParams.void_depth_mm(s: AxialSnapPinParams) -> f64 {
+    s.total_height_mm() + s.top_clearance_mm
+}
+
+/// `count` evenly spaced `(x, y)` positions on a circle of radius `bolt_circle_radius_mm`.
+pub fn axial_snap_ring_positions(
+    count: i64, bolt_circle_radius_mm: f64, phase_deg: f64 = 0.0,
+) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    if count <= 0 || bolt_circle_radius_mm <= 0.0 {
+        return out
+    }
+    for i in 0..count {
+        let ang = (phase_deg + 360.0 * i.to_f64() / count.to_f64()) * std.f64.PI / 180.0
+        out.push(
+            (bolt_circle_radius_mm * std.f64.cos(ang), bolt_circle_radius_mm * std.f64.sin(ang)),
+        )
+    }
+    out
+}
+
+/// Positive male snap-pin node (revolved tapered stem + 45-degree barb + 45-degree lead-in
+/// cone with mandatory vertical flex slots subtracted). Mating plane is `z = 0`; the pin
+/// protrudes along +Z.
+pub fn axial_snap_pin_male_node(
+    params: AxialSnapPinParams, name: str = "axial_snap_pin_male",
+    color: Option<geom.Rgb> = Option.None,
+) -> brep.SceneNode {
+    let paint = match color {
+        Option.Some(c) => c
+        Option.None => geom.Rgb.orange()
+    }
+    let z_neck = params.neck_height_mm
+    let z_peak = z_neck + params.flare_height_mm()
+    let z_tip = z_peak + params.lead_in_height_mm()
+    let head_r = params.head_radius_mm()
+    let pts: Vec<geom.Vec2> = []
+    if params.embed_mm > FASTENER_EPS {
+        pts.push(geom.Vec2.new(0.0, -params.embed_mm))
+        pts.push(geom.Vec2.new(params.base_radius_mm, -params.embed_mm))
+        pts.push(geom.Vec2.new(params.base_radius_mm, 0.0))
+    } else {
+        pts.push(geom.Vec2.new(0.0, 0.0))
+        pts.push(geom.Vec2.new(params.base_radius_mm, 0.0))
+    }
+    pts.push(geom.Vec2.new(params.neck_radius_mm, z_neck))
+    pts.push(geom.Vec2.new(head_r, z_peak))
+    pts.push(geom.Vec2.new(params.tip_radius_mm, z_tip))
+    pts.push(geom.Vec2.new(0.0, z_tip))
+    let base_node = brep.RevolvedProfile.polyline(pts).as_shape()
+        .with_name("${name}_blank")
+        .with_color(paint)
+    let slot_len = 2.0 * head_r + 2.0
+    let slot_h = z_tip - params.slot_bottom_z_mm + 1.0
+    let cutters: Vec<brep.SceneNode> = []
+    for si in 0..params.num_slots {
+        let ang_deg = 180.0 * si.to_f64() / params.num_slots.to_f64()
+        let cutter = brep.Shape.box(slot_len, params.slot_width_mm, slot_h)
+            .with_name("${name}_slot_${si}")
+            .rotate_z(ang_deg)
+            .translate(0.0, 0.0, params.slot_bottom_z_mm + slot_h / 2.0)
+        cutters.push(cutter)
+    }
+    brep.difference(base_node, cutters, name.clone()).with_color(paint)
+}
+
+/// Negative subtractive female void node matching `axial_snap_pin_male_node`. Subtract this
+/// solid from the mating part at the exact same `(x, y, z)` pose to create the socket.
+pub fn axial_snap_pin_female_void_node(
+    params: AxialSnapPinParams, name: str = "axial_snap_pin_female_void",
+    color: Option<geom.Rgb> = Option.None,
+) -> brep.SceneNode {
+    let paint = match color {
+        Option.Some(c) => c
+        Option.None => geom.Rgb.blue()
+    }
+    let z_neck = params.neck_height_mm
+    let z_peak = z_neck + params.flare_height_mm()
+    let z_tip = z_peak + params.lead_in_height_mm()
+    let z_void_tip = z_tip + params.top_clearance_mm
+    let f_base = params.base_radius_mm + params.clearance_mm
+    let f_neck = params.neck_radius_mm + params.clearance_mm
+    let f_head = params.head_radius_mm() + params.clearance_mm
+    let f_tip = params.tip_radius_mm + params.clearance_mm
+    let f_mouth = f_base + params.mouth_chamfer_mm
+    let pts: Vec<geom.Vec2> = []
+    if params.embed_mm > FASTENER_EPS {
+        pts.push(geom.Vec2.new(0.0, -params.embed_mm))
+        pts.push(geom.Vec2.new(f_mouth, -params.embed_mm))
+        pts.push(geom.Vec2.new(f_mouth, 0.0))
+    } else {
+        pts.push(geom.Vec2.new(0.0, 0.0))
+        pts.push(geom.Vec2.new(f_mouth, 0.0))
+    }
+    if params.mouth_chamfer_mm > FASTENER_EPS {
+        pts.push(geom.Vec2.new(f_base, params.mouth_chamfer_mm))
+    }
+    pts.push(geom.Vec2.new(f_neck, z_neck))
+    pts.push(geom.Vec2.new(f_head, z_peak))
+    pts.push(geom.Vec2.new(f_tip, z_tip))
+    if params.top_clearance_mm > FASTENER_EPS {
+        pts.push(geom.Vec2.new(f_tip, z_void_tip))
+    }
+    pts.push(geom.Vec2.new(0.0, z_void_tip))
+    brep.RevolvedProfile.polyline(pts).as_shape().with_name(name.clone()).with_color(paint)
+}
+
+/// A reusable pattern of axial snap-fit connectors sharing one `AxialSnapPinParams` and one
+/// set of `(x, y)` coordinates, so the male pins and female sockets stay aligned.
+pub struct AxialSnapFit {
+    pub params: AxialSnapPinParams
+    pub positions: Vec<(f64, f64)>
+}
+
+/// Create an `AxialSnapFit` pattern of `count` evenly spaced connectors on a bolt circle of
+/// diameter `bolt_circle_diam_mm` centered at `(center_x, center_y)`.
+pub fn AxialSnapFit.ring(
+    params: AxialSnapPinParams, bolt_circle_diam_mm: f64, count: i64 = 3,
+    phase_deg: f64 = 0.0, center_x: f64 = 0.0, center_y: f64 = 0.0,
+) -> AxialSnapFit {
+    let raw = axial_snap_ring_positions(count, bolt_circle_diam_mm / 2.0, phase_deg)
+    let positions: Vec<(f64, f64)> = []
+    for pt in raw {
+        positions.push((pt.0 + center_x, pt.1 + center_y))
+    }
+    AxialSnapFit { params, positions }
+}
+
+/// Create an `AxialSnapFit` pattern from any `sketch.PointPattern2D`.
+pub fn AxialSnapFit.on_pattern(
+    params: AxialSnapPinParams, pattern: sketch.PointPattern2D,
+) -> AxialSnapFit {
+    let positions: Vec<(f64, f64)> = []
+    for pt in pattern.points {
+        positions.push((pt.x, pt.y))
+    }
+    AxialSnapFit { params, positions }
+}
+
+/// Create an `AxialSnapFit` pattern at explicit `(x, y)` coordinates.
+pub fn AxialSnapFit.at_points(
+    params: AxialSnapPinParams, move positions: Vec<(f64, f64)>,
+) -> AxialSnapFit {
+    AxialSnapFit { params, positions }
+}
+
+/// Union all positive male snap-pins in this pattern onto `base` at mating plane `z_mm`.
+/// Set `flip_z = true` to point the pins along -Z instead of +Z.
+pub fn AxialSnapFit.attach_male_to(
+    s: AxialSnapFit, move base: brep.SceneNode, z_mm: f64 = 0.0, flip_z: bool = false,
+    name: Option<str> = Option.None,
+) -> brep.SceneNode {
+    let out_name = match name {
+        Option.Some(n) => n.clone()
+        Option.None => base.name.clone()
+    }
+    let base_color = base.color
+    let parts: Vec<brep.SceneNode> = [base]
+    for i in 0..s.positions.len() {
+        let (px, py) = s.positions[i]
+        let raw_pin = axial_snap_pin_male_node(
+            s.params, "${out_name}_snap_male_${i}", Option.Some(base_color),
+        )
+        let oriented = if flip_z { raw_pin.rotate_x(180.0) } else { raw_pin }
+        parts.push(oriented.translate(px, py, z_mm))
+    }
+    brep.union_all(parts, out_name).with_color(base_color)
+}
+
+/// Subtract all matching female 45-degree undercut sockets in this pattern from `target` at
+/// mating plane `z_mm`. Set `flip_z = true` when the sockets enter from a top face going -Z.
+pub fn AxialSnapFit.cut_female_from(
+    s: AxialSnapFit, move target: brep.SceneNode, z_mm: f64 = 0.0, flip_z: bool = false,
+    name: Option<str> = Option.None,
+) -> brep.SceneNode {
+    let out_name = match name {
+        Option.Some(n) => n.clone()
+        Option.None => target.name.clone()
+    }
+    let target_color = target.color
+    let voids: Vec<brep.SceneNode> = []
+    for i in 0..s.positions.len() {
+        let (px, py) = s.positions[i]
+        let raw_void = axial_snap_pin_female_void_node(
+            s.params, "${out_name}_snap_void_${i}", Option.Some(target_color),
+        )
+        let oriented = if flip_z { raw_void.rotate_x(180.0) } else { raw_void }
+        voids.push(oriented.translate(px, py, z_mm))
+    }
+    brep.difference(target, voids, out_name).with_color(target_color)
+}
+
+/// Apply both halves of the snap-fit pattern to a `(base, mating)` pair in one call,
+/// returning `(male_part, female_part)`.
+pub fn AxialSnapFit.join_pair(
+    s: AxialSnapFit, move base: brep.SceneNode, move mating: brep.SceneNode,
+    base_z_mm: f64 = 0.0, mating_z_mm: f64 = 0.0, flip_male_z: bool = false,
+    flip_female_z: bool = false,
+) -> (brep.SceneNode, brep.SceneNode) {
+    (
+        s.attach_male_to(base, base_z_mm, flip_male_z, Option.None),
+        s.cut_female_from(mating, mating_z_mm, flip_female_z, Option.None),
+    )
+}
+
+/// One `Male` `CylindricalShaft` mate connector on the contact plane `z_mm` for every male
+/// snap-pin in this pattern.
+pub fn AxialSnapFit.male_connectors(
+    s: AxialSnapFit, prefix: str = "snap_male", z_mm: f64 = 0.0, flip_z: bool = false,
+) -> Vec<common.MateConnector> {
+    let axis = if flip_z {
+        geom.Vec3.new(0.0, 0.0, -1.0)
+    } else {
+        geom.Vec3.new(0.0, 0.0, 1.0)
+    }
+    let out: Vec<common.MateConnector> = []
+    for i in 0..s.positions.len() {
+        let (x, y) = s.positions[i]
+        out.push(
+            common.MateConnector.new("${prefix}_${i}")
+                .with_placement(fastener_translation(x, y, z_mm))
+                .with_axis(axis)
+                .with_kind(common.MateKind.CylindricalShaft)
+                .with_gender(common.MateGender.Male)
+                .with_diameter(s.params.base_radius_mm * 2.0)
+                .with_description("Axial snap-fit male pin mating face"),
+        )
+    }
+    out
+}
+
+/// One `Female` `CylindricalBore` mate connector on the contact plane `z_mm` for every
+/// female snap-fit socket in this pattern. Outward face normal points along -Z when
+/// `flip_z = false`, so it snaps anti-parallel to `male_connectors(flip_z = false)`.
+pub fn AxialSnapFit.female_connectors(
+    s: AxialSnapFit, prefix: str = "snap_female", z_mm: f64 = 0.0, flip_z: bool = false,
+) -> Vec<common.MateConnector> {
+    let axis = if flip_z {
+        geom.Vec3.new(0.0, 0.0, 1.0)
+    } else {
+        geom.Vec3.new(0.0, 0.0, -1.0)
+    }
+    let out: Vec<common.MateConnector> = []
+    for i in 0..s.positions.len() {
+        let (x, y) = s.positions[i]
+        out.push(
+            common.MateConnector.new("${prefix}_${i}")
+                .with_placement(fastener_translation(x, y, z_mm))
+                .with_axis(axis)
+                .with_kind(common.MateKind.CylindricalBore)
+                .with_gender(common.MateGender.Female)
+                .with_diameter((s.params.base_radius_mm + s.params.clearance_mm) * 2.0)
+                .with_depth(s.params.void_depth_mm())
+                .with_description("Axial snap-fit female socket mating face"),
+        )
+    }
+    out
+}
+
+/// Positive male axial snap-pin component with `"mating_face"` (z = 0) and `"tip"`
+/// (z = total_height_mm) mate connectors.
+pub fn axial_snap_pin_male(
+    params: AxialSnapPinParams, move name: str = "axial-snap-pin-male",
+    color: Option<geom.Rgb> = Option.None,
+) -> step_common.Component {
+    let paint = match color {
+        Option.Some(c) => c
+        Option.None => geom.Rgb.orange()
+    }
+    let node = axial_snap_pin_male_node(params, name, Option.Some(paint))
+    let features = step_common.FeatureRecord.new(
+        ["tapered-stem", "45-deg-barb", "45-deg-lead-in", "vertical-flex-slots"], [], [],
+    )
+    let metadata = step_common.Metadata.new(
+        "SNAP-PIN-R${geom.fmt_fixed(params.base_radius_mm, 1)}",
+        "3D-printable 45-deg revolved axial snap-fit",
+        "axial snap-fit fastener",
+        "Ø${geom.fmt_fixed(params.base_radius_mm * 2.0, 1)} x ${geom.fmt_fixed(params.total_height_mm(), 1)} mm",
+        Option.None,
+        Option.None,
+        "Parametric support-free 45-deg revolved split snap-pin (male).",
+    )
+    step_common.Component.new(
+        name,
+        metadata,
+        "Support-free 45-degree revolved axial snap-fit male pin with vertical flex slots",
+        Option.Some(features),
+    )
+        .add_layer(node.shape, "body", paint)
+        .with_connector_unchecked(
+            common.MateConnector.new("mating_face")
+                .with_placement(fastener_translation(0.0, 0.0, 0.0))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.CylindricalShaft)
+                .with_gender(common.MateGender.Male)
+                .with_diameter(params.base_radius_mm * 2.0)
+                .with_description("Flush mating plane on base part"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("tip")
+                .with_placement(fastener_translation(0.0, 0.0, params.total_height_mm()))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.CylindricalShaft)
+                .with_gender(common.MateGender.Male)
+                .with_diameter(params.tip_radius_mm * 2.0)
+                .with_description("Top tip of snap-pin head"),
+        )
+}
+
+/// Subtractive female snap-fit void component with a `"mating_face"` (z = 0) mate connector.
+pub fn axial_snap_pin_female_void(
+    params: AxialSnapPinParams, move name: str = "axial-snap-pin-female-void",
+    color: Option<geom.Rgb> = Option.None,
+) -> step_common.Component {
+    let paint = match color {
+        Option.Some(c) => c
+        Option.None => geom.Rgb.blue()
+    }
+    let node = axial_snap_pin_female_void_node(params, name, Option.Some(paint))
+    let features = step_common.FeatureRecord.new(
+        ["mouth-entry-chamfer", "tapered-socket", "45-deg-undercut-pocket", "tip-axial-clearance"],
+        [], [],
+    )
+    let metadata = step_common.Metadata.new(
+        "SNAP-VOID-R${geom.fmt_fixed(params.base_radius_mm, 1)}",
+        "3D-printable 45-deg revolved axial snap-fit",
+        "axial snap-fit fastener",
+        "Ø${geom.fmt_fixed((params.base_radius_mm + params.clearance_mm) * 2.0, 1)} x ${geom.fmt_fixed(params.void_depth_mm(), 1)} mm",
+        Option.None,
+        Option.None,
+        "Parametric support-free 45-deg revolved snap-pin socket void (female).",
+    )
+    step_common.Component.new(
+        name,
+        metadata,
+        "Subtractive female socket void matching axial_snap_pin_male",
+        Option.Some(features),
+    )
+        .add_layer(node.shape, "void", paint)
+        .with_connector_unchecked(
+            common.MateConnector.new("mating_face")
+                .with_placement(fastener_translation(0.0, 0.0, 0.0))
+                .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                .with_kind(common.MateKind.CylindricalBore)
+                .with_gender(common.MateGender.Female)
+                .with_diameter((params.base_radius_mm + params.clearance_mm) * 2.0)
+                .with_depth(params.void_depth_mm())
+                .with_description("Flush mating plane on receiving part"),
+        )
+}

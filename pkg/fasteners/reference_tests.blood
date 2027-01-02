@@ -1,0 +1,557 @@
+namespace fasteners
+
+fn ref_ok(
+    result: Result<step_common.Component, common.SpecError>,
+) -> step_common.Component {
+    match result {
+        Result.Ok { value } => value.clone()
+        Result.Err { .. } => {
+            assert false
+            step_common.Component.new("invalid", step_common.Metadata.new("invalid"))
+        }
+    }
+}
+
+fn ref_layer_z(c: step_common.Component, name: str) -> f64 {
+    let layers = c.layers()
+    for i in 0..layers.len() {
+        if layers[i].name == name {
+            return layers[i].placement.trans.z
+        }
+    }
+    assert false
+    -1.0e300
+}
+
+fn ref_volume(shape: brep.Shape) -> f64 needs { kernel.Solidcore } {
+    match shape.analysis_volume() {
+        Result.Ok { value } => value
+        Result.Err { .. } => { assert false; 0.0 }
+    }
+}
+
+fn ref_section_radius(shape: brep.Shape, z: f64) -> f64 needs { kernel.Solidcore } {
+    match shape.section_at_local(z) {
+        Result.Ok { value } => value.outer_radius_mm
+        Result.Err { .. } => { assert false; 0.0 }
+    }
+}
+
+test "detailed screw is one solid with conical tip and head breaks" {
+    provide { kernel.Solidcore } {
+        let detailed = unwrap_component(iso4762_screw(
+            standards.MetricSize.M4, 20.0, cad.DetailLevel.Detailed,
+        ))
+        assert detailed.layers().len() == 1
+        let detailed_body = match layer_shape(detailed, "ISO4762-M4-20/body") {
+            Option.Some(shape) => shape
+            Option.None => { assert false; brep.Shape.box(1.0, 1.0, 1.0) }
+        }
+        // The kernel B-rep splits each conical band into two faces, so the five reference
+        // cone features appear as ten conical surfaces.
+        let inventory = detailed_body.surface_inventory()
+        assert inventory.plane == 9
+        assert inventory.cone == 10
+        assert inventory.cylinder == 2
+        let simplified = unwrap_component(iso4762_screw(
+            standards.MetricSize.M4, 20.0, cad.DetailLevel.Simplified,
+        ))
+        let simplified_body = match layer_shape(simplified, "ISO4762-M4-20/body") {
+            Option.Some(shape) => shape
+            Option.None => { assert false; brep.Shape.box(1.0, 1.0, 1.0) }
+        }
+        let simple_inventory = simplified_body.surface_inventory()
+        assert simple_inventory.cone == 0
+    }
+}
+
+test "ISO 4762 thread length is measured from the tip" {
+    provide { kernel.Solidcore } {
+        let screw = unwrap_component(iso4762_screw(
+            standards.MetricSize.M4, 20.0, cad.DetailLevel.FullyModeled,
+        ))
+        assert screw.layers().len() == 2
+        let body = match layer_shape(screw, "ISO4762-M4-20/body") {
+            Option.Some(shape) => shape
+            Option.None => { assert false; brep.Shape.box(1.0, 1.0, 1.0) }
+        }
+        let thread = standards.ThreadSpec.coarse(standards.MetricSize.M4)
+        let core_r = thread.external_minor_diameter_mm() / 2.0
+        // b = 2d + 6 = 14 mm: the core is at the thread minor diameter below z = 14 and
+        // steps out to the nominal shank diameter above z = 14, under the head.
+        let r_below = ref_section_radius(body, 13.5)
+        let r_above = ref_section_radius(body, 14.5)
+        assert close(r_below, core_r)
+        assert close(r_above, 2.0)
+        assert close(ref_layer_z(screw, "ISO4762-M4-20/helical-thread"), -20.0)
+    }
+}
+
+test "ISO 4762 fully modeled core carries a tip chamfer" {
+    provide { kernel.Solidcore } {
+        let screw = unwrap_component(iso4762_screw(
+            standards.MetricSize.M4, 20.0, cad.DetailLevel.FullyModeled,
+        ))
+        let body = match layer_shape(screw, "ISO4762-M4-20/body") {
+            Option.Some(shape) => shape
+            Option.None => { assert false; brep.Shape.box(1.0, 1.0, 1.0) }
+        }
+        let r_tip = ref_section_radius(body, 0.1)
+        let r_full = ref_section_radius(body, 1.0)
+        assert r_tip < r_full - 0.1
+        assert r_full <= 1.6
+    }
+}
+
+test "ISO 4014 thread length is measured from the tip" {
+    let bolt = ref_ok(iso4014(
+        standards.MetricSize.M8, 80.0, cad.DetailLevel.FullyModeled,
+    ))
+    assert close(ref_layer_z(bolt, "ISO4014-M8-80/thread-core"), -80.0)
+    assert close(ref_layer_z(bolt, "ISO4014-M8-80/plain-shank"), -58.0)
+}
+
+test "detailed hex head models a head chamfer and a tip chamfer" {
+    let screw = ref_ok(iso4017(standards.MetricSize.M4, 20.0, cad.DetailLevel.Detailed))
+    let features = screw.features()
+    assert features.has_modeled("hex-head-chamfer")
+    assert features.has_modeled("shank-tip-chamfer")
+    assert layer_shape(screw, "ISO4017-M4-20/hex-head").is_some()
+    let simplified = ref_ok(iso4017(standards.MetricSize.M4, 20.0))
+    assert simplified.features().has_modeled("hex-head-chamfer")
+}
+
+test "detailed DIN 976 rod chamfers both ends with a typed lead-in" {
+    provide { kernel.Solidcore } {
+        let rod = ref_ok(din976(standards.MetricSize.M5, 50.0, cad.DetailLevel.Detailed))
+        assert rod.features().has_modeled("thread-lead-in-chamfer")
+        let body = match layer_shape(rod, "DIN976-M5x50/rod") {
+            Option.Some(shape) => shape
+            Option.None => { assert false; brep.Shape.box(1.0, 1.0, 1.0) }
+        }
+        let (x0, x1, _y0, _y1, z0, z1) = body.bounding_box()
+        assert z0 >= 0.0
+        assert close(z1, 50.0)
+        assert close(x1, 2.5)
+        assert x0 <= -2.5
+    }
+}
+
+test "plain washer claims no edge chamfer at any detail level" {
+    let details: Vec<cad.DetailLevel> = [
+        cad.DetailLevel.Simplified,
+        cad.DetailLevel.Detailed,
+        cad.DetailLevel.FullyModeled,
+    ]
+    for detail in details {
+        let washer = ref_ok(iso7089_washer(standards.MetricSize.M4, detail))
+        let features = washer.features()
+        assert !features.has_modeled("edge-chamfer")
+        assert !features.has_approximated("edge-chamfer")
+        let reason = match features.omission_reason("edge-chamfer") {
+            Option.Some(r) => r.clone()
+            Option.None => { assert false; "" }
+        }
+        assert reason.contains("ISO 7089")
+    }
+}
+
+test "button and countersunk heads record analytic dome and cone" {
+    let button = ref_ok(iso7380_screw(
+        standards.MetricSize.M4, 16.0, cad.DetailLevel.Detailed,
+    ))
+    assert button.features().has_modeled("head-dome-revolution")
+    let countersunk = ref_ok(iso10642_screw(
+        standards.MetricSize.M4, 16.0, cad.DetailLevel.Detailed,
+    ))
+    assert countersunk.features().has_modeled("head-countersink-cone")
+}
+
+test "thread ridge handedness changes the swept geometry" {
+    provide { kernel.Solidcore } {
+        let right = standards.ThreadSpec.coarse(standards.MetricSize.M4)
+        let left = right.with_hand(standards.ThreadHand.Left)
+        let right_shape = match external_thread_ridge(right, 12.0, 12) {
+            Option.Some(s) => s
+            Option.None => { assert false; brep.Shape.box(1.0, 1.0, 1.0) }
+        }
+        let left_shape = match external_thread_ridge(left, 12.0, 12) {
+            Option.Some(s) => s
+            Option.None => { assert false; brep.Shape.box(1.0, 1.0, 1.0) }
+        }
+        let right_step = brep.Design.new("right").add(right_shape.with_name("ridge")).to_step_text()?
+        let left_step = brep.Design.new("left").add(left_shape.with_name("ridge")).to_step_text()?
+        assert right_step.contains("MANIFOLD_SOLID_BREP(")
+        assert left_step.contains("MANIFOLD_SOLID_BREP(")
+        let right_parts = right_step.split("DATA;")
+        let left_parts = left_step.split("DATA;")
+        assert right_parts.len() == 2 && left_parts.len() == 2
+        assert right_parts[1] != left_parts[1]
+    }
+}
+
+test "M2-M5 detailed and full detail records the required features" {
+    let sizes: Vec<standards.MetricSize> = [
+        standards.MetricSize.M2
+        standards.MetricSize.M2_5
+        standards.MetricSize.M3
+        standards.MetricSize.M4
+        standards.MetricSize.M5
+    ]
+    for size in sizes {
+        let d = size.nominal_diameter_mm()
+        let length = d * 4.0
+        let screw_detailed = unwrap_component(iso4762_screw(
+            size, length, cad.DetailLevel.Detailed,
+        ))
+        let screw_features = screw_detailed.features()
+        assert screw_features.has_modeled("head-chamfer")
+        assert screw_features.has_modeled("socket-floor-cone")
+        assert screw_features.has_modeled("socket-lead-in-cone")
+        assert screw_features.has_modeled("shank-tip-chamfer")
+        assert screw_features.has_omitted("under-head-radius")
+        let screw_full = unwrap_component(iso4762_screw(
+            size, length, cad.DetailLevel.FullyModeled,
+        ))
+        assert screw_full.features().has_modeled("helical-thread")
+        let nut_detailed = ref_ok(iso4032_nut(size, cad.DetailLevel.Detailed))
+        assert nut_detailed.features().has_modeled("nut-face-chamfer")
+        let nut_full = ref_ok(iso4032_nut(size, cad.DetailLevel.FullyModeled))
+        assert nut_full.features().has_modeled("helical-thread")
+        let hex_screw = ref_ok(iso4017(size, length, cad.DetailLevel.Detailed))
+        assert hex_screw.features().has_modeled("hex-head-chamfer")
+        assert hex_screw.features().has_modeled("shank-tip-chamfer")
+        let hex_bolt = ref_ok(iso4014(size, length, cad.DetailLevel.Detailed))
+        assert hex_bolt.features().has_modeled("hex-head-chamfer")
+        assert hex_bolt.features().has_modeled("shank-tip-chamfer")
+        let rod_detailed = ref_ok(din976(size, 25.0, cad.DetailLevel.Detailed))
+        assert rod_detailed.features().has_modeled("thread-lead-in-chamfer")
+        let rod_full = ref_ok(din976(size, 25.0, cad.DetailLevel.FullyModeled))
+        assert rod_full.features().has_modeled("helical-thread")
+        let washer = ref_ok(iso7089_washer(size))
+        assert washer.features().omission_reason("edge-chamfer").is_some()
+    }
+    let head_sizes: Vec<standards.MetricSize> = [
+        standards.MetricSize.M3
+        standards.MetricSize.M4
+        standards.MetricSize.M5
+    ]
+    for size in head_sizes {
+        let length = size.nominal_diameter_mm() * 4.0
+        let button = ref_ok(iso7380_screw(size, length, cad.DetailLevel.Detailed))
+        assert button.features().has_modeled("socket-floor-plane")
+        assert button.features().has_omitted("socket-lead-in-cone")
+        assert button.features().has_modeled("shank-tip-chamfer")
+        let countersunk = ref_ok(iso10642_screw(size, length, cad.DetailLevel.Detailed))
+        assert countersunk.features().has_modeled("socket-floor-plane")
+        assert countersunk.features().has_omitted("socket-lead-in-cone")
+        assert countersunk.features().has_modeled("shank-tip-chamfer")
+    }
+}
+
+test "M2-M5 tip chamfer is real geometry at Detailed and absent at Simplified" {
+    provide { kernel.Solidcore } {
+        let sizes: Vec<standards.MetricSize> = [
+            standards.MetricSize.M2
+            standards.MetricSize.M2_5
+            standards.MetricSize.M3
+            standards.MetricSize.M4
+            standards.MetricSize.M5
+        ]
+        for size in sizes {
+            let length = size.nominal_diameter_mm() * 4.0
+            let detailed = unwrap_component(iso4762_screw(
+                size, length, cad.DetailLevel.Detailed,
+            ))
+            let detailed_name = "${detailed.name()}/body"
+            let detailed_body = match layer_shape(detailed, detailed_name) {
+                Option.Some(shape) => shape
+                Option.None => { assert false; brep.Shape.box(1.0, 1.0, 1.0) }
+            }
+            assert detailed_body.surface_inventory().cone >= 1
+            let simplified = unwrap_component(iso4762_screw(
+                size, length, cad.DetailLevel.Simplified,
+            ))
+            let simplified_name = "${simplified.name()}/body"
+            let simplified_body = match layer_shape(simplified, simplified_name) {
+                Option.Some(shape) => shape
+                Option.None => { assert false; brep.Shape.box(1.0, 1.0, 1.0) }
+            }
+            assert simplified_body.surface_inventory().cone == 0
+        }
+    }
+}
+
+test "detailed ISO 4762 M3 x 10 is the conical reference socket" {
+    provide { kernel.Solidcore } {
+        let screw = unwrap_component(iso4762_screw(
+            standards.MetricSize.M3, 10.0, cad.DetailLevel.Detailed,
+        ))
+        let body = match layer_shape(screw, "ISO4762-M3-10/body") {
+            Option.Some(shape) => shape
+            Option.None => { assert false; brep.Shape.box(1.0, 1.0, 1.0) }
+        }
+        let inv = body.surface_inventory()
+        assert inv.plane == 9
+        assert inv.cone == 10
+        assert inv.cylinder == 2
+        let volume = ref_volume(body)
+        assert std.f64.abs(volume - 128.1187) < 0.02
+    }
+}
+
+test "DIN 916 M3 x 8 cup-point set screw matches the reference" {
+    provide { kernel.Solidcore } {
+        let screw = ref_ok(din916_cup_point_set_screw(
+            standards.MetricSize.M3, 8.0, cad.DetailLevel.Simplified, Option.None,
+            true, geom.Rgb.gray(),
+        ))
+        let (x0, x1, y0, y1, z0, z1) = screw.bounding_box()
+        assert close(x0, -1.5)
+        assert close(x1, 1.5)
+        assert close(y0, -1.5)
+        assert close(y1, 1.5)
+        assert close(z0, 0.0)
+        assert close(z1, 8.0)
+        assert screw.layers().len() == 1
+        let layers = screw.layers()
+        let shape = layers[0].shape.clone()
+        let inv = shape.surface_inventory()
+        assert inv.plane == 10
+        assert inv.cylinder == 2
+        let volume = ref_volume(shape)
+        assert std.f64.abs(volume - 51.0426) < 0.01
+    }
+}
+
+test "DIN 1587 M4 cap nut reaches its standard height" {
+    provide { kernel.Solidcore } {
+        let nut = ref_ok(din1587_acorn_nut(
+            standards.MetricSize.M4, cad.DetailLevel.Detailed, 0.0, geom.Rgb.gray(),
+        ))
+        let (x0, x1, y0, y1, z0, z1) = nut.bounding_box()
+        assert std.f64.abs(x0 + 4.041451884327381) < 1.0e-6
+        assert std.f64.abs(x1 - 4.041451884327381) < 1.0e-6
+        // The kernel's revolved dome approximation overshoots the nominal across-flats
+        // half-width by 0.00026 mm.
+        assert std.f64.abs(y0 + 3.5) < 1.0e-3
+        assert std.f64.abs(y1 - 3.5) < 1.0e-3
+        assert close(z0, 0.0)
+        assert close(z1, 8.0)
+        assert nut.layers().len() == 1
+        let layers = nut.layers()
+        let shape = layers[0].shape.clone()
+        let inv = shape.surface_inventory()
+        assert inv.plane == 9
+        assert inv.cone == 14
+        assert inv.cylinder == 1
+        assert inv.sphere == 2
+        let volume = ref_volume(shape)
+        assert std.f64.abs(volume - 176.8132) < 0.01
+    }
+}
+
+test "detailed ISO 4032 nut carries conical washer faces" {
+    provide { kernel.Solidcore } {
+        let nut = ref_ok(iso4032_nut(standards.MetricSize.M3, cad.DetailLevel.Detailed))
+        assert nut.layers().len() == 1
+        let layers = nut.layers()
+        let shape = layers[0].shape.clone()
+        let inv = shape.surface_inventory()
+        assert inv.plane == 8
+        assert inv.cone == 14
+        assert inv.cylinder == 1
+        let volume = ref_volume(shape)
+        assert std.f64.abs(volume - 45.1539) < 0.05
+    }
+}
+
+test "detailed M2 nut is the 75-degree reference variant" {
+    provide { kernel.Solidcore } {
+        let nut = ref_ok(iso4032_nut(standards.MetricSize.M2, cad.DetailLevel.Detailed))
+        let layers = nut.layers()
+        let shape = layers[0].shape.clone()
+        let inv = shape.surface_inventory()
+        assert inv.plane == 8
+        assert inv.cone == 14
+        assert inv.cylinder == 1
+        let volume = ref_volume(shape)
+        assert std.f64.abs(volume - 17.079) < 0.01
+    }
+}
+
+test "detailed ISO 10642 M3x12 uses the reference countersunk profile" {
+    provide { kernel.Solidcore } {
+        let screw = ref_ok(iso10642_screw(
+            standards.MetricSize.M3, 12.0, cad.DetailLevel.Detailed,
+        ))
+        let (x0, x1, _y0, _y1, z0, z1) = screw.bounding_box()
+        assert close(x0, -3.0232233047033636)
+        assert close(x1, 3.0232233047033636)
+        assert close(z0, -12.0)
+        assert close(z1, 0.0)
+        assert screw.layers().len() == 1
+        let layers = screw.layers()
+        let shape = layers[0].shape.clone()
+        let inv = shape.surface_inventory()
+        assert inv.plane == 8
+        assert inv.cone == 10
+        assert inv.cylinder == 1
+        let volume = ref_volume(shape)
+        assert std.f64.abs(volume - 96.4878) < 0.05
+    }
+}
+
+test "unified ISO 4017 reference is one solid with the washer face" {
+    provide { kernel.Solidcore } {
+        let screw = ref_ok(iso4017(
+            standards.MetricSize.M6, 25.0, cad.DetailLevel.Detailed, Option.None, true,
+        ))
+        let (x0, x1, _y0, _y1, z0, z1) = screw.bounding_box()
+        let half = 10.0 / std.f64.sqrt(3.0)
+        assert close(x0, -half)
+        assert close(x1, half)
+        assert close(z0, -25.0)
+        assert close(z1, 4.0)
+        assert screw.layers().len() == 1
+        let layers = screw.layers()
+        assert layers[0].name.contains("screw")
+        let shape = layers[0].shape.clone()
+        let volume = ref_volume(shape)
+        assert std.f64.abs(volume - 1040.31) < 0.2
+    }
+}
+
+test "ISO 4762 simple reference representation matches the M2.5 profile" {
+    provide { kernel.Solidcore } {
+        let screw = unwrap_component(iso4762_screw(
+            standards.MetricSize.M2_5, 10.0, cad.DetailLevel.Detailed, Option.None,
+            Option.None, true, false,
+        ))
+        let (x0, x1, _y0, _y1, z0, z1) = screw.bounding_box()
+        assert close(x1 - x0, 4.5)
+        assert close(z0, -10.0)
+        assert close(z1, 2.5)
+        let layers = screw.layers()
+        let shape = layers[0].shape.clone()
+        let inv = shape.surface_inventory()
+        assert inv.plane == 10
+        assert inv.cone == 2
+        assert inv.cylinder == 2
+        assert inv.torus == 1
+        let volume = ref_volume(shape)
+        assert std.f64.abs(volume - 80.5746) < 0.05
+    }
+}
+
+test "detailed ISO 4762 M6x40 matches its detailed reference profile" {
+    provide { kernel.Solidcore } {
+        let screw = unwrap_component(iso4762_screw(
+            standards.MetricSize.M6, 40.0, cad.DetailLevel.Detailed,
+        ))
+        let layers = screw.layers()
+        let shape = layers[0].shape.clone()
+        let inv = shape.surface_inventory()
+        assert inv.plane == 9
+        assert inv.cone == 10
+        assert inv.cylinder == 2
+        let volume = ref_volume(shape)
+        assert std.f64.abs(volume - 1501.38) < 0.2
+    }
+}
+
+test "detailed DIN 916 M5 x 5.7 cup-point set screw carries conical cup and socket" {
+    provide { kernel.Solidcore } {
+        let screw = ref_ok(din916_cup_point_set_screw(
+            standards.MetricSize.M5, 5.7, cad.DetailLevel.Detailed, Option.None,
+            true, geom.Rgb.gray(),
+        ))
+        let (x0, x1, y0, y1, z0, z1) = screw.bounding_box()
+        assert close(x0, -2.5)
+        assert close(x1, 2.5)
+        assert close(y0, -2.5)
+        assert close(y1, 2.5)
+        assert close(z0, 0.0)
+        assert close(z1, 5.7)
+        assert screw.layers().len() == 1
+        let layers = screw.layers()
+        let shape = layers[0].shape.clone()
+        let inv = shape.surface_inventory()
+        assert inv.cone == 10
+        assert inv.cylinder == 1
+        assert inv.plane == 7
+        let volume = ref_volume(shape)
+        assert volume > 70.0 && volume < 95.0
+    }
+}
+
+test "fully modeled DIN 916 M5 x 5.7 cup-point set screw adds helical thread" {
+    let screw = ref_ok(din916_cup_point_set_screw(
+        standards.MetricSize.M5, 5.7, cad.DetailLevel.FullyModeled,
+    ))
+    let layers = screw.layers()
+    assert layers.len() == 2
+    assert layers[0].name.contains("body")
+    assert layers[1].name.contains("helical-thread")
+    let cases: Vec<(standards.MetricSize, f64)> = [
+        (standards.MetricSize.M3, 5.0),
+        (standards.MetricSize.M4, 6.0),
+        (standards.MetricSize.M5, 5.7),
+        (standards.MetricSize.M6, 8.0),
+    ]
+    for case in cases {
+        let (size, length) = case
+        assert din916_cup_point_set_screw(size, length, cad.DetailLevel.Detailed).is_ok()
+        assert din916_cup_point_set_screw(size, length, cad.DetailLevel.FullyModeled).is_ok()
+    }
+}
+
+test "every public fastener builder family exposes a connector" {
+    let m3 = standards.MetricSize.M3
+    let m4 = standards.MetricSize.M4
+    let m5 = standards.MetricSize.M5
+    let builders: Vec<(step_common.Component, str)> = [
+        (ref_ok(iso4762_screw(m3, 16.0)), "shaft"),
+        (socket_head_cap_screw(standards.iso4762_spec(m3, 16.0)?), "shaft"),
+        (ref_ok(iso4017(m3, 16.0)), "shaft"),
+        (iso4017_screw(standards.iso4017_spec(m3, 16.0)?), "shaft"),
+        (ref_ok(iso4014(m3, 16.0)), "shaft"),
+        (iso4014_bolt(standards.iso4014_spec(m3, 16.0)?), "shaft"),
+        (ref_ok(iso10642_screw(m3, 16.0)), "shaft"),
+        (ref_ok(iso7380_screw(m3, 16.0)), "shaft"),
+        (ref_ok(din913(m3, 6.0)), "point"),
+        (ref_ok(din916_cup_point_set_screw(m3, 6.0)), "point"),
+        (ref_ok(din976(m3, 100.0)), "thread-end-a"),
+        (din976_rod(standards.din976_spec(m3, 100.0)?), "thread-end-b"),
+        (ref_ok(iso4032_nut(m3)), "bore"),
+        (hex_nut(standards.iso4032_spec(m3)?), "bore"),
+        (ref_ok(iso4035_nut(m3)), "bore"),
+        (ref_ok(din557_square_nut(m5)), "bore"),
+        (ref_ok(din1587_acorn_nut(m4)), "bore"),
+        (ref_ok(iso7089_washer(m3)), "bore"),
+        (flat_washer(standards.iso7089_spec(m3)?), "bore"),
+        (ref_ok(iso7090_washer(m3)), "bore"),
+        (ref_ok(iso709x_washer(standards.IsoWasherSeries.Iso7090, m3)), "bore"),
+        (ref_ok(iso7091_washer(m3)), "bore"),
+        (ref_ok(iso7092_washer(m3)), "bore"),
+        (ref_ok(iso7093_washer(m3)), "bore"),
+        (ref_ok(din125_washer(m3)), "bore"),
+        (ref_ok(din127_washer(m3)), "bore"),
+        (ref_ok(din440_washer(m5)), "square-bore"),
+        (ref_ok(din7349_washer(m3)), "bore"),
+        (ref_ok(din93_tab_washer(m4)), "bore"),
+        (ref_ok(iso2338_pin(m3, 20.0)), "shaft-a"),
+        (ref_ok(iso8752_spring_pin(m3, 20.0)), "shaft-a"),
+        (ref_ok(solid_rivet(3.0, 10.0)), "shank"),
+        (ref_ok(heat_set_insert_m3("short")), "thread"),
+        (ref_ok(extrusion_tnut(extrusion_tnut_spec("M3", 5.0)?)), "thread"),
+        (ref_ok(vslot_t_nut(SlotTNutSpec.openbuilds_m5())), "thread"),
+        (ref_ok(din471_ring(20.0)), "groove-seat"),
+        (ref_ok(din472_ring(20.0)), "groove-seat"),
+    ]
+    for entry in builders {
+        let (part, expected) = entry
+        assert part.connectors().len() > 0
+        assert has_connector(part, expected)
+    }
+}

@@ -1,0 +1,277 @@
+namespace fasteners
+
+fn d472_close(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+fn d472_invalid() -> step_common.Component {
+    step_common.Component.new("invalid", step_common.Metadata.new("invalid"))
+}
+
+fn d472_default_size() -> standards.DIN472Size {
+    standards.DIN472Size {
+        bore_diameter_mm: 0.0
+        thickness_mm: 0.0
+        free_outer_diameter_mm: 0.0
+        lug_width_mm: 0.0
+        ring_width_mm: 0.0
+        lug_hole_mm: 0.0
+        groove_diameter_mm: 0.0
+        groove_width_mm: 0.0
+        groove_depth_mm: 0.0
+        edge_margin_mm: 0.0
+    }
+}
+
+fn d472_ok(
+    result: Result<step_common.Component, common.SpecError>,
+) -> step_common.Component {
+    match result {
+        Result.Ok { value } => value.clone()
+        Result.Err { .. } => { assert false; d472_invalid() }
+    }
+}
+
+fn d472_connector(part: step_common.Component, name: str) -> common.MateConnector {
+    let connectors = part.connectors()
+    for i in 0..connectors.len() {
+        if connectors[i].name == name {
+            return connectors[i].clone()
+        }
+    }
+    assert false
+    common.MateConnector.new("missing")
+}
+
+test "DIN 472 table carries the internal-ring dimensions" {
+    let s20 = match standards.din472_size(20.0) {
+        Result.Ok { value } => value
+        Result.Err { .. } => { assert false; d472_default_size() }
+    }
+    assert d472_close(s20.thickness_mm, 1.0, 1.0e-12)
+    assert d472_close(s20.free_outer_diameter_mm, 21.5, 1.0e-12)
+    assert d472_close(s20.lug_width_mm, 4.2, 1.0e-12)
+    assert d472_close(s20.ring_width_mm, 2.3, 1.0e-12)
+    assert d472_close(s20.lug_hole_mm, 2.0, 1.0e-12)
+    assert d472_close(s20.groove_diameter_mm, 21.0, 1.0e-12)
+    assert d472_close(s20.groove_width_mm, 1.1, 1.0e-12)
+    assert d472_close(s20.groove_depth_mm, 0.5, 1.0e-12)
+    assert d472_close(s20.edge_margin_mm, 1.5, 1.0e-12)
+    assert s20.designation() == "DIN 472 - 20"
+    let s8 = match standards.din472_size(8.0) {
+        Result.Ok { value } => value
+        Result.Err { .. } => { assert false; d472_default_size() }
+    }
+    assert d472_close(s8.thickness_mm, 0.8, 1.0e-12)
+    assert d472_close(s8.free_outer_diameter_mm, 8.7, 1.0e-12)
+    assert d472_close(s8.groove_diameter_mm, 8.4, 1.0e-12)
+    let s40 = match standards.din472_size(40.0) {
+        Result.Ok { value } => value
+        Result.Err { .. } => { assert false; d472_default_size() }
+    }
+    assert d472_close(s40.thickness_mm, 1.8, 1.0e-12)
+    assert d472_close(s40.free_outer_diameter_mm, 43.5, 1.0e-12)
+    assert d472_close(s40.groove_diameter_mm, 42.5, 1.0e-12)
+    assert standards.din472_size(11.0).is_err()
+    assert standards.din472_size(42.0).is_err()
+}
+
+test "DIN 472 20 mm ring matches the reference envelope" {
+    provide { kernel.Solidcore } {
+        let part = d472_ok(din472_ring(20.0))
+        let (x0, x1, y0, y1, z0, z1) = part.bounding_box()
+        assert d472_close(x1 - x0, 21.477, 0.02)
+        assert d472_close(y1 - y0, 21.5, 0.02)
+        assert d472_close(z0, 0.0, 1.0e-9)
+        assert d472_close(z1, 1.0, 1.0e-9)
+        assert part.layers().len() == 1
+        let layers = part.layers()
+        let shape = layers[0].shape.clone()
+        let volume: f64 = match shape.analysis_volume() {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; 0.0 }
+        }
+        assert d472_close(volume, 158.73, 0.3)
+        let inventory = shape.surface_inventory()
+        assert inventory.plane >= 4
+        assert inventory.cylinder >= 6
+    }
+}
+
+test "DIN 472 connectors cover faces, bore, free outer, groove, plier holes" {
+    let part = d472_ok(din472_ring(20.0))
+    let names: Vec<str> = [
+        "face-negative", "face-positive", "bore", "free-outer", "groove-seat", "lug-hole-1",
+        "lug-hole-2",
+    ]
+    for name in names {
+        let connector = d472_connector(part, name)
+        if name == "bore" {
+            assert connector.kind == common.MateKind.CylindricalBore
+            assert d472_close(connector.diameter_mm, 20.0, 1.0e-12)
+        }
+        if name == "free-outer" {
+            assert d472_close(connector.diameter_mm, 21.5, 1.0e-12)
+        }
+        if name == "groove-seat" {
+            assert connector.kind == common.MateKind.Datum
+            assert d472_close(connector.diameter_mm, 21.0, 1.0e-12)
+            assert d472_close(connector.depth_mm, 1.1, 1.0e-12)
+        }
+        if name == "lug-hole-1" || name == "lug-hole-2" {
+            assert d472_close(connector.diameter_mm, 2.0, 1.0e-12)
+        }
+    }
+}
+
+test "DIN 472 12 mm ring matches the reference envelope" {
+    provide { kernel.Solidcore } {
+        let part = d472_ok(din472_ring(12.0))
+        let (x0, x1, y0, y1, z0, z1) = part.bounding_box()
+        assert d472_close(x1 - x0, 12.979, 0.02)
+        assert d472_close(y1 - y0, 13.0, 0.02)
+        assert d472_close(z0, 0.0, 1.0e-9)
+        assert d472_close(z1, 1.0, 1.0e-9)
+        assert part.layers().len() == 1
+        let layers = part.layers()
+        let shape = layers[0].shape.clone()
+        let volume: f64 = match shape.analysis_volume() {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; 0.0 }
+        }
+        assert d472_close(volume, 68.09, 0.3)
+        let inventory = shape.surface_inventory()
+        assert inventory.plane >= 4
+        assert inventory.cylinder >= 6
+    }
+}
+
+test "DIN 472 12 mm ring carries the table's lug-hole diameter" {
+    let part = d472_ok(din472_ring(12.0))
+    let names: Vec<str> = ["lug-hole-1", "lug-hole-2"]
+    for name in names {
+        let connector = d472_connector(part, name)
+        assert d472_close(connector.diameter_mm, 1.5, 1.0e-12)
+    }
+}
+
+test "DIN 472 ring rejects sizes outside its table" {
+    assert din472_ring(0.0).is_err()
+    assert din472_outline(0.0).is_err()
+    assert din472_ring(9.0).is_err()
+    assert din472_ring(42.0).is_err()
+    let sizes: Vec<f64> = [10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 32.0, 40.0]
+    for size in sizes {
+        assert din472_outline(size).is_ok()
+    }
+}
+
+test "DIN 472 parametric outlines cover every table size" {
+    let table_sizes: Vec<f64> = [
+        8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 26.0, 28.0, 30.0, 32.0,
+        34.0, 36.0, 38.0, 40.0,
+    ]
+    for size in table_sizes {
+        assert standards.din472_size(size).is_ok()
+        assert din472_outline(size).is_ok()
+        let part = d472_ok(din472_ring(size))
+        assert part.layers().len() == 1
+    }
+}
+
+test "DIN 472 parametric envelopes follow the standard dimensions" {
+    provide { kernel.Solidcore } {
+        let cases: Vec<(f64, f64, f64, f64)> = [
+            (8.0, 8.2793, 8.7, 0.8),
+            (22.0, 23.2755, 23.5, 1.0),
+            (26.0, 27.6396, 27.9, 1.2),
+            (30.0, 31.8811, 32.1, 1.2),
+            (34.0, 36.2094, 36.5, 1.5),
+            (36.0, 38.5381, 38.8, 1.5),
+            (38.0, 40.5565, 40.8, 1.5),
+        ]
+        for case in cases {
+            let (size, x_extent, y_extent, thickness) = case
+            let part = d472_ok(din472_ring(size))
+            let (x0, x1, y0, y1, z0, z1) = part.bounding_box()
+            assert d472_close(x1 - x0, x_extent, 0.01)
+            assert d472_close(y1 - y0, y_extent, 1.0e-6)
+            assert d472_close(z0, 0.0, 1.0e-6)
+            assert d472_close(z1 - z0, thickness, 1.0e-6)
+        }
+    }
+}
+
+test "DIN 472 parametrics fill the measured gaps with recorded approximations" {
+    provide { kernel.Solidcore } {
+        let sizes: Vec<f64> = [8.0, 22.0, 26.0, 30.0, 34.0, 36.0, 38.0]
+        for size in sizes {
+            let part = d472_ok(din472_ring(size))
+            assert !part.features().has_modeled("edge-chamfers")
+            assert part.features().has_omitted("edge-breaks")
+            assert part.metadata().source.contains("parametric DIN 472 construction")
+            let (x0, x1, y0, y1, z0, z1) = part.bounding_box()
+            assert x1 - x0 > size
+            assert y1 - y0 > size
+            assert z1 - z0 > 0.0
+            assert part.connectors().len() == 7
+        }
+    }
+}
+
+test "DIN 472 golden-frame rotation carries connector origins" {
+    let part = d472_ok(din472_ring(10.0))
+    let rotated = part.rotate_z(-90.0)
+    let hole = d472_connector(rotated, "lug-hole-1")
+    let x = hole.placement.trans.x
+    let y = hole.placement.trans.y
+    assert d472_close(x, 2.9405, 1.0e-4)
+    assert d472_close(y, -2.4069, 1.0e-4)
+}
+
+test "CC0 DIN 472 rings remain flat with sharp edges" {
+    let sizes: Vec<f64> = [12.0, 20.0]
+    for size in sizes {
+        let part = d472_ok(din472_ring(size))
+        assert !part.features().has_modeled("edge-chamfers")
+        assert part.features().has_omitted("edge-breaks")
+        let layers = part.layers()
+        let flat = match layers[0].shape {
+            brep.Shape.Extruded { .. } => true
+            _ => false
+        }
+        assert flat
+    }
+}
+
+test "additional DIN 472 outlines match envelopes and carry chamfers" {
+    provide { kernel.Solidcore } {
+        let cases: Vec<(f64, f64, f64, f64)> = [
+            (10.0, 10.227472, 10.8, 1.0),
+            (14.0, 14.780321, 15.1, 1.0),
+            (16.0, 17.047020, 17.3, 1.0),
+            (18.0, 19.283299, 19.5, 1.0),
+            (24.0, 25.693551, 25.9, 1.2),
+            (28.0, 29.927963, 30.1, 1.2),
+            (32.0, 34.250705, 34.4, 1.2),
+            (40.0, 43.264394, 43.5, 1.75),
+        ]
+        for case in cases {
+            let (size, x_extent, y_extent, thickness) = case
+            let part = d472_ok(din472_ring(size))
+            let (x0, x1, y0, y1, z0, z1) = part.bounding_box()
+            assert d472_close(x1 - x0, x_extent, 0.02)
+            assert d472_close(y1 - y0, y_extent, 0.02)
+            assert d472_close(z0, 0.0, 1.0e-6)
+            assert d472_close(z1 - z0, thickness, 0.02)
+            assert part.features().has_modeled("edge-chamfers")
+            let layers = part.layers()
+            let chamfered = match layers[0].shape {
+                brep.Shape.Chamfer { .. } => true
+                _ => false
+            }
+            assert chamfered
+            assert part.metadata().source.contains("CC BY-SA 4.0")
+        }
+    }
+}

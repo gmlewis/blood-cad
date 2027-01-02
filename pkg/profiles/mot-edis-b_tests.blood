@@ -1,0 +1,66 @@
+namespace profiles
+
+fn meb_ok(
+    result: Result<step_common.Component, common.SpecError>,
+) -> step_common.Component {
+    match result {
+        Result.Ok { value } => value.clone()
+        Result.Err { .. } => {
+            assert false
+            step_common.Component.new("invalid", step_common.Metadata.new("invalid"))
+        }
+    }
+}
+
+fn meb_volume(part: step_common.Component) -> f64 needs { kernel.Solidcore } {
+    let volume = 0.0
+    let layers = part.layers()
+    for i in 0..layers.len() {
+        let shape = layers[i].shape.clone()
+        match shape.analysis_volume() {
+            Result.Ok { value } => { volume += value }
+            Result.Err { .. } => { assert false }
+        }
+    }
+    volume
+}
+
+test "MotEDis B-type 20 profile reproduces the measured section area" {
+    provide { kernel.Solidcore } {
+        let part = meb_ok(mot_edis_b_profile_of("20", 100.0))
+        let (x0, x1, y0, y1, z0, z1) = part.bounding_box()
+        assert std.f64.abs(x0 + 10.0) < 1.0e-6
+        assert std.f64.abs(x1 - 10.0) < 1.0e-6
+        assert std.f64.abs(y0 + 10.0) < 1.0e-6
+        assert std.f64.abs(y1 - 10.0) < 1.0e-6
+        assert std.f64.abs(z0) < 1.0e-6
+        assert std.f64.abs(z1 - 100.0) < 1.0e-6
+        assert part.layers().len() == 1
+        assert std.f64.abs(meb_volume(part) - 16203.93) < 1.0
+    }
+}
+
+test "MotEDis B-type 30 and 40 profiles include their corner cavities" {
+    provide { kernel.Solidcore } {
+        let p30 = meb_ok(mot_edis_b_profile_of("30", 50.0))
+        let (_x0, x1, _y0, _y1, _z0, _z1) = p30.bounding_box()
+        assert std.f64.abs(x1 - 15.0) < 1.0e-6
+        let p40 = meb_ok(mot_edis_b_profile_of("40", 50.0))
+        let (_x0, x1, _y0, _y1, _z0, _z1) = p40.bounding_box()
+        assert std.f64.abs(x1 - 20.0) < 1.0e-6
+        assert std.f64.abs(meb_volume(p30) - 15696.55) < 1.0
+        assert std.f64.abs(meb_volume(p40) - 28048.4) < 1.0
+    }
+}
+
+test "MotEDis B-type profile family and errors" {
+    provide { kernel.Solidcore } {
+        let family = mot_edis_b_family()?
+        assert family.variant_names().contains("1000mm")
+        let part = meb_ok(family.build_variant("250mm"))
+        let (_x0, _x1, _y0, _y1, z0, z1) = part.bounding_box()
+        assert std.f64.abs(z0) < 1.0e-6
+        assert std.f64.abs(z1 - 250.0) < 1.0e-6
+        assert mot_edis_b_profile_of("25").is_err()
+    }
+}

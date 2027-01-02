@@ -1,0 +1,70 @@
+namespace fasteners
+
+test "DIN 93 tab washer geometry" {
+    provide { kernel.Solidcore } {
+        let washer = match din93_tab_washer(standards.MetricSize.M4) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                step_common.Component.new("invalid", step_common.Metadata.new("invalid"))
+            }
+        }
+        let (x0, x1, y0, y1, z0, z1) = washer.bounding_box()
+        assert std.f64.abs(x0 + 14.0) < 1.0e-9
+        assert std.f64.abs(x1 - 7.0) < 1.0e-9
+        assert std.f64.abs(y0 + 7.0) < 1.0e-9
+        assert std.f64.abs(y1 - 7.0) < 1.0e-9
+        assert std.f64.abs(z0) < 1.0e-9
+        assert std.f64.abs(z1 - 0.38) < 1.0e-9
+        assert washer.name() == "DIN93-M4"
+        assert washer.metadata().designation == "DIN 93 - M4"
+        let features = washer.features()
+        assert features.has_modeled("transition-fillets")
+        assert features.has_modeled("tab")
+        assert features.has_omitted("service-bend")
+        let step = washer.to_step(true)?
+        assert step.contains("CYLINDRICAL_SURFACE")
+        assert step.contains("CLOSED_SHELL")
+    }
+}
+
+test "DIN 93 tab washer exposes washer connectors for every table size" {
+    let sizes: Vec<standards.MetricSize> = [
+        standards.MetricSize.M4
+        standards.MetricSize.M5
+        standards.MetricSize.M6
+        standards.MetricSize.M8
+        standards.MetricSize.M10
+        standards.MetricSize.M12
+        standards.MetricSize.M16
+        standards.MetricSize.M20
+    ]
+    for size in sizes {
+        let washer = match din93_tab_washer(size) {
+            Result.Ok { value } => value
+            Result.Err { .. } => {
+                assert false
+                step_common.Component.new("invalid", step_common.Metadata.new("invalid"))
+            }
+        }
+        let connectors = washer.connectors()
+        let bore_found = false
+        let bottom_found = false
+        let top_found = false
+        for i in 0..connectors.len() {
+            if connectors[i].name == "bore" {
+                bore_found = true
+            }
+            if connectors[i].name == "face-bottom" {
+                bottom_found = true
+            }
+            if connectors[i].name == "face-top" {
+                top_found = true
+            }
+        }
+        assert bore_found
+        assert bottom_found
+        assert top_found
+    }
+    assert din93_tab_washer(standards.MetricSize.M3).is_err()
+}

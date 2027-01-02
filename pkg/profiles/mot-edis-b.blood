@@ -1,0 +1,287 @@
+namespace profiles
+
+// MotEDis B-type measured T-slot profiles.
+
+struct BSectionData {
+    size_mm: f64
+    half: Vec<BSeg>
+    core: Vec<BSeg>
+    corner: Vec<BSeg>
+    slot_opening_mm: f64
+}
+
+/// Look up the measured B-type section for a series token.
+///
+/// The three sections were measured clean-room from the MotEDis vendor STEP sections
+/// (`motedis-profile-20x20-b-type-slot-6`, `P30_N8_B`, `Motedis_Profile 40x40 B-Type slot
+/// 10`). The enclosed outer areas are 190.981, 439.005 and 880.456 mm2.
+fn mot_edis_b_section_data(series: str) -> Result<BSectionData, common.SpecError> {
+    let token = series.trim()
+    if token == "20" {
+        Result.Ok {
+            value: BSectionData {
+                size_mm: 20.0
+                half: mot_edis_b20_half()
+                core: mot_edis_b20_core()
+                corner: []
+                slot_opening_mm: 6.0
+            },
+        }
+    } else if token == "30" {
+        Result.Ok {
+            value: BSectionData {
+                size_mm: 30.0
+                half: mot_edis_b30_half()
+                core: mot_edis_b30_core()
+                corner: mot_edis_b30_corner()
+                slot_opening_mm: 8.0
+            },
+        }
+    } else if token == "40" {
+        Result.Ok {
+            value: BSectionData {
+                size_mm: 40.0
+                half: mot_edis_b40_half()
+                core: mot_edis_b40_core()
+                corner: mot_edis_b40_corner()
+                slot_opening_mm: 10.0
+            },
+        }
+    } else {
+        Result.Err {
+            error: common.SpecError.InvalidSize(
+                "unsupported MotEDis B-type series: ${token}; supported: 20, 30, 40",
+            ),
+        }
+    }
+}
+
+/// Convert measured segments into profile segments.
+fn b_segments(segs: Vec<BSeg>) -> Vec<sketch.Seg2> {
+    let out: Vec<sketch.Seg2> = []
+    for seg in segs {
+        match seg {
+            BSeg.BLine { ax, ay, bx, by } =>
+                out.push(
+                    sketch.Seg2.Line { a: geom.Vec2.new(ax, ay), b: geom.Vec2.new(bx, by) },
+                )
+            BSeg.BArc { ax, ay, bx, by, cx, cy, .. } =>
+                out.push(
+                    common.arc_seg(
+                        geom.Vec2.new(ax, ay), geom.Vec2.new(bx, by), geom.Vec2.new(cx, cy),
+                    ),
+                )
+        }
+    }
+    out
+}
+
+fn b_rotate_pt(turns: i64, x: f64, y: f64) -> (f64, f64) {
+    let q = ((turns % 4) + 4) % 4
+    if q == 0 {
+        (x, y)
+    } else if q == 1 {
+        (-y, x)
+    } else if q == 2 {
+        (-x, -y)
+    } else {
+        (y, -x)
+    }
+}
+
+/// Rotate measured segments about the section origin by `turns` quarter turns
+/// counter-clockwise.
+fn b_rotate(segs: Vec<BSeg>, turns: i64) -> Vec<sketch.Seg2> {
+    let out: Vec<sketch.Seg2> = []
+    for seg in segs {
+        match seg {
+            BSeg.BLine { ax, ay, bx, by } => {
+                let (rax, ray) = b_rotate_pt(turns, ax, ay)
+                let (rbx, rby) = b_rotate_pt(turns, bx, by)
+                out.push(
+                    sketch.Seg2.Line {
+                        a: geom.Vec2.new(rax, ray), b: geom.Vec2.new(rbx, rby)
+                    },
+                )
+            }
+            BSeg.BArc { ax, ay, bx, by, cx, cy, .. } => {
+                let (rax, ray) = b_rotate_pt(turns, ax, ay)
+                let (rbx, rby) = b_rotate_pt(turns, bx, by)
+                let (rcx, rcy) = b_rotate_pt(turns, cx, cy)
+                out.push(
+                    common.arc_seg(
+                        geom.Vec2.new(rax, ray), geom.Vec2.new(rbx, rby),
+                        geom.Vec2.new(rcx, rcy),
+                    ),
+                )
+            }
+        }
+    }
+    out
+}
+
+/// Close a loop exactly: every segment ends where the next begins.
+fn b_snap_loop(segs: Vec<sketch.Seg2>) -> Vec<sketch.Seg2> {
+    let n = segs.len()
+    let out: Vec<sketch.Seg2> = []
+    for i in 0..n {
+        let next = segs[(i + 1) % n]
+        let start = sketch.Seg2.start(next)
+        let current = segs[i]
+        let s = sketch.Seg2.start(current)
+        match current {
+            sketch.Seg2.Line { .. } => out.push(sketch.Seg2.Line { a: s, b: start })
+            sketch.Seg2.Arc { center, .. } => out.push(common.arc_seg(s, start, center))
+            sketch.Seg2.Cubic { p1, p2, .. } =>
+                out.push(sketch.Seg2.Cubic { p0: s, p1, p2, p3: start })
+        }
+    }
+    out
+}
+
+/// Build a closed section loop from its measured half: the second half is the 180-degree
+/// rotation, then the junctions are snapped.
+fn mot_edis_b_full_loop(half: Vec<BSeg>) -> Vec<sketch.Seg2> {
+    let combined: Vec<sketch.Seg2> = []
+    for seg in b_segments(half) {
+        combined.push(seg)
+    }
+    for seg in b_rotate(half, 2) {
+        combined.push(seg)
+    }
+    b_snap_loop(combined)
+}
+
+/// Build a MotEDis B-type T-slot extrusion from its measured section.
+///
+/// Frame: the profile is centered on the XY origin and runs along +Z from `z = 0` to
+/// `z = length_mm`. The outer section, central bore and (for the 30 and 40 series) four
+/// corner cavities are exact measured loops with real analytic arcs; the four T-slots are
+/// part of the outer loop, so the profile is already one closed solid.
+pub fn mot_edis_b_profile_of(
+    series: str, length_mm: f64 = 100.0, color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    match common.require_positive("MotEDis B-type profile length", length_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    let data = match mot_edis_b_section_data(series) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let outer = mot_edis_b_full_loop(data.half)
+    let holes: Vec<Vec<sketch.Seg2>> = [
+        b_snap_loop(b_segments(data.core)),
+    ]
+    if data.corner.len() > 0 {
+        for turns in 0..4 {
+            holes.push(b_rotate(data.corner, turns.to_i64()));
+        }
+    }
+    let shape = brep.ExtrudedArcProfile.new(outer, length_mm, Option.None, holes).as_shape()
+    let features = step_common.FeatureRecord.new(
+        ["measured-b-slot-section", "central-bore", "corner-cavities"], [], [],
+    )
+    let size = geom.fmt_num(data.size_mm)
+    let name = "mot-edis-b${series}-${geom.fmt_num(length_mm)}"
+    let metal = match color {
+        Option.Some(c) => c
+        Option.None => geom.Rgb.gray()
+    }
+    let component = step_common.Component.new(
+        name.clone(),
+        step_common.Metadata.new(
+            "MotEDis B-type ${size}x${size} profile (${geom.fmt_num(length_mm)} mm)",
+            "MotEDis B-type metric T-slot (slot ${geom.fmt_num(data.slot_opening_mm)})",
+            "MotEDis B-type profile",
+            size.clone(),
+            Option.Some(length_mm),
+            Option.Some("aluminum, natural anodized"),
+            "https://www.motedis.com/en/B-Type-slot-${series}/Slot-profiles | B-type ${size}x${size}, slot ${geom.fmt_num(data.slot_opening_mm)} | section measured clean-room from the MotEDis vendor STEP",
+        ),
+        "MotEDis B-type ${size}x${size} T-slot profile with the measured stepped-lip slot section, central bore and corner cavities.",
+        Option.Some(features),
+    ).add_layer(shape, "profile", metal)
+    let half = data.size_mm / 2.0
+    let z_mid = length_mm / 2.0
+    let out = component
+    let faces: Vec<(str, f64, f64, f64, f64, f64, f64)> = [
+        ("slot-top", 0.0, half, z_mid, 0.0, 1.0, 0.0),
+        ("slot-bottom", 0.0, -half, z_mid, 0.0, -1.0, 0.0),
+        ("slot-left", -half, 0.0, z_mid, -1.0, 0.0, 0.0),
+        ("slot-right", half, 0.0, z_mid, 1.0, 0.0, 0.0),
+    ]
+    for entry in faces {
+        let (face_name, x, y, z, ax, ay, az) = entry
+        out = out.with_connector_unchecked(
+            common.MateConnector.new(face_name.clone())
+                .with_placement(profile_translation(x, y, z))
+                .with_axis(geom.Vec3.new(ax, ay, az))
+                .with_kind(common.MateKind.ProfileSlot)
+                .with_diameter(data.slot_opening_mm)
+                .with_depth(length_mm)
+                .with_description("T-slot opening on this face"),
+        )
+    }
+    Result.Ok {
+        value: out
+            .with_connector_unchecked(
+                common.MateConnector.new("end-a")
+                    .with_placement(profile_translation(0.0, 0.0, 0.0))
+                    .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                    .with_kind(common.MateKind.PlaneFace)
+                    .with_diameter(data.size_mm)
+                    .with_description("-Z end face"),
+            )
+            .with_connector_unchecked(
+                common.MateConnector.new("end-b")
+                    .with_placement(profile_translation(0.0, 0.0, length_mm))
+                    .with_axis(geom.Vec3.unit_z())
+                    .with_kind(common.MateKind.PlaneFace)
+                    .with_diameter(data.size_mm)
+                    .with_description("+Z end face"),
+            )
+            .with_connector_unchecked(
+                common.MateConnector.new("core-bore")
+                    .with_placement(profile_translation(0.0, 0.0, 0.0))
+                    .with_axis(geom.Vec3.unit_z())
+                    .with_kind(common.MateKind.CylindricalBore)
+                    .with_gender(common.MateGender.Female)
+                    .with_diameter(half - 2.0)
+                    .with_depth(length_mm)
+                    .with_description("central core bore"),
+            ),
+    }
+}
+
+fn mot_edis_b_build(
+    move parameters: step_common.ParamSet,
+) -> Result<step_common.Component, common.SpecError> {
+    match parameters.get("length") {
+        Result.Ok { value: length } => mot_edis_b_profile_of("20", length),
+        Result.Err { error } => Result.Err { error },
+    }
+}
+
+/// Expose the three B-type sections with length presets.
+pub fn mot_edis_b_family() -> Result<step_common.DesignFamily, common.SpecError> {
+    let specs: Vec<step_common.ParamSpec> = [
+        step_common.ParamSpec.new("length", 500.0, 50.0, 3000.0, "mm", "profile length"),
+    ]
+    let family = match step_common.DesignFamily.new(
+        "mot-edis-b", specs, mot_edis_b_build,
+        "MotEDis B-type 20/30/40 T-slot profiles with measured sections.",
+    ) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let out = family
+    let lengths: Vec<f64> = [100.0, 250.0, 500.0, 1000.0, 1500.0, 1980.0]
+    for length in lengths {
+        match out.clone().with_variant("${geom.fmt_num(length)}mm", [("length", length)]) {
+            Result.Ok { value: next } => out = next
+            Result.Err { error } => return Result.Err { error }
+        }
+    }
+    Result.Ok { value: out }
+}

@@ -1,0 +1,574 @@
+namespace fasteners
+
+// DIN 471 type A external retaining rings.
+
+/// One segment of a retaining-ring outline.
+///
+/// `RingLine` ends at `(x, y)`. `RingArc` passes through the midpoint `(mx, my)` and ends at
+/// `(x, y)`; the builder recovers the circle and splits the arc into two minor arcs so the
+/// extrusion compiler can represent it.
+@derive(Copy)
+pub enum RingOp {
+    RingLine(f64, f64)
+    RingArc(f64, f64, f64, f64)
+}
+
+/// The free-state plan outline of one DIN 471 type A ring.
+pub struct Din471Outline {
+    /// Nominal shaft diameter (DIN 471 d1) the ring retains, in millimeters.
+    pub shaft_mm: f64
+    /// Axial thickness of the ring (DIN 471 s), in millimeters.
+    pub thickness_mm: f64
+    /// First vertex of the outline loop, in millimeters, in the lugs-toward-+X frame.
+    pub start: geom.Vec2
+    /// Line and arc operations tracing the counter-clockwise outline from `start`.
+    pub ops: Vec<RingOp>
+    /// Plier (lug) holes as `(x, y, radius)` triples in millimeters.
+    pub holes: Vec<(f64, f64, f64)>
+}
+
+fn din471_outline_10() -> Din471Outline {
+    Din471Outline {
+        shaft_mm: 10.0
+        thickness_mm: 1.0
+        start: geom.Vec2.new(4.1213, -4.1346)
+        ops: [
+            RingOp.RingLine(5.9421, -4.1346),
+            RingOp.RingArc(6.7601, -3.892, 7.3134, -3.2426),
+            RingOp.RingArc(7.7312, -2.0562, 7.958, -0.819),
+            RingOp.RingLine(4.5756, -0.819),
+            RingOp.RingArc(-4.6483, 0.0, 4.5756, 0.819),
+            RingOp.RingLine(7.958, 0.819),
+            RingOp.RingArc(7.7312, 2.0562, 7.3134, 3.2426),
+            RingOp.RingArc(6.7601, 3.892, 5.9421, 4.1346),
+            RingOp.RingLine(4.1213, 4.1346),
+            RingOp.RingArc(-6.5794, 0.0, 4.1213, -4.1346),
+        ]
+        holes: [(5.7, 2.5, 0.75), (5.7, -2.5, 0.75)]
+    }
+}
+
+fn din471_outline_12() -> Din471Outline {
+    Din471Outline {
+        shaft_mm: 12.0
+        thickness_mm: 1.0
+        start: geom.Vec2.new(5.498, 0.15)
+        ops: [
+            RingOp.RingLine(8.758, 0.1499),
+            RingOp.RingArc(8.6548, 1.3486, 8.3884, 2.5218),
+            RingOp.RingArc(8.1164, 2.9619, 7.661, 3.2071),
+            RingOp.RingLine(6.0001, 3.6),
+            RingOp.RingArc(5.5769, 3.8145, 5.3002, 4.2),
+            RingOp.RingArc(-7.3, -0.0182, 5.3222, -4.17),
+            RingOp.RingArc(5.5945, -3.8059, 5.9999, -3.6),
+            RingOp.RingLine(7.6607, -3.2072),
+            RingOp.RingArc(8.1162, -2.962, 8.3882, -2.522),
+            RingOp.RingArc(8.6547, -1.3488, 8.758, -0.1501),
+            RingOp.RingLine(5.498, -0.15),
+            RingOp.RingArc(-5.5, 0.0004, 5.498, 0.15),
+        ]
+        holes: [(7.1199, -1.54, 0.85), (7.1201, 1.54, 0.85)]
+    }
+}
+
+fn din471_outline_14() -> Din471Outline {
+    Din471Outline {
+        shaft_mm: 14.0
+        thickness_mm: 1.0
+        start: geom.Vec2.new(6.3983, 0.147)
+        ops: [
+            RingOp.RingLine(9.8983, 0.1832),
+            RingOp.RingArc(9.745, 1.7456, 9.3466, 3.2642),
+            RingOp.RingArc(9.0738, 3.6757, 8.6374, 3.9065),
+            RingOp.RingLine(6.9988, 4.3024),
+            RingOp.RingArc(6.5247, 4.4807, 6.1987, 4.8684),
+            RingOp.RingArc(-8.6, -0.0018, 6.2013, -4.864),
+            RingOp.RingArc(6.55, -4.4632, 7.0547, -4.2976),
+            RingOp.RingLine(8.6951, -3.8348),
+            RingOp.RingArc(9.1114, -3.5982, 9.3701, -3.1951),
+            RingOp.RingArc(9.7526, -1.7016, 9.8986, -0.1668),
+            RingOp.RingLine(6.3984, -0.1425),
+            RingOp.RingArc(-6.4, -0.0012, 6.3983, 0.147),
+        ]
+        holes: [(8.2005, -1.7972, 0.85), (8.1995, 1.8028, 0.85)]
+    }
+}
+
+fn din471_outline_16() -> Din471Outline {
+    Din471Outline {
+        shaft_mm: 16.0
+        thickness_mm: 1.0
+        start: geom.Vec2.new(7.9978, -4.65)
+        ops: [
+            RingOp.RingLine(9.8012, -4.1482),
+            RingOp.RingArc(10.2219, -3.9097, 10.4815, -3.5017),
+            RingOp.RingArc(10.8904, -1.8774, 11.049, -0.21),
+            RingOp.RingLine(7.349, -0.1212),
+            RingOp.RingArc(-7.35, 0.0, 7.349, 0.1212),
+            RingOp.RingLine(11.049, 0.21),
+            RingOp.RingArc(10.8904, 1.8774, 10.4815, 3.5017),
+            RingOp.RingArc(10.2219, 3.9097, 9.8012, 4.1482),
+            RingOp.RingLine(7.9978, 4.65),
+            RingOp.RingArc(7.5499, 4.7805, 7.21, 5.1),
+            RingOp.RingArc(-3.0637, 8.7733, -9.55, 0.0),
+            RingOp.RingArc(-3.0637, -8.7733, 7.21, -5.1),
+            RingOp.RingArc(7.5499, -4.7805, 7.9978, -4.65),
+        ]
+        holes: [(9.15, -2.0, 0.85), (9.15, 2.0, 0.85)]
+    }
+}
+
+fn din471_outline_18() -> Din471Outline {
+    Din471Outline {
+        shaft_mm: 18.0
+        thickness_mm: 1.2
+        start: geom.Vec2.new(10.7415, -4.6379)
+        ops: [
+            RingOp.RingArc(11.1509, -4.4136, 11.4139, -4.0278),
+            RingOp.RingArc(11.96, -2.1453, 12.1976, -0.1996),
+            RingOp.RingLine(8.2976, -0.2),
+            RingOp.RingArc(-8.3, -0.0021, 8.2976, 0.2),
+            RingOp.RingLine(12.1976, 0.2004),
+            RingOp.RingArc(11.9049, 2.3991, 11.2189, 4.5084),
+            RingOp.RingLine(8.7656, 5.1751),
+            RingOp.RingArc(8.3188, 5.3776, 8.0222, 5.7682),
+            RingOp.RingArc(-10.7, -0.0024, 8.0236, -5.7683),
+            RingOp.RingArc(8.3202, -5.3777, 8.7668, -5.175),
+            RingOp.RingLine(10.7415, -4.6379),
+        ]
+        holes: [(10.1997, 2.3002, 1.0), (10.2003, -2.2998, 1.0)]
+    }
+}
+
+fn din471_outline_20() -> Din471Outline {
+    Din471Outline {
+        shaft_mm: 20.0
+        thickness_mm: 1.2
+        start: geom.Vec2.new(9.2986, -0.1602)
+        ops: [
+            RingOp.RingArc(-9.3, -0.002, 9.2986, 0.1602),
+            RingOp.RingLine(13.2986, 0.2337),
+            RingOp.RingArc(13.0287, 2.6749, 12.3145, 5.0249),
+            RingOp.RingLine(9.7099, 5.753),
+            RingOp.RingArc(9.2202, 5.9772, 8.9177, 6.4229),
+            RingOp.RingArc(-11.9, -0.0023, 8.9191, -6.4229),
+            RingOp.RingArc(9.2215, -5.9771, 9.7112, -5.7529),
+            RingOp.RingLine(11.8325, -5.1593),
+            RingOp.RingArc(12.2431, -4.9295, 12.5031, -4.5374),
+            RingOp.RingArc(13.0792, -2.418, 13.2986, -0.2328),
+            RingOp.RingLine(9.2986, -0.1602),
+        ]
+        holes: [(11.1997, 2.5002, 1.0), (11.2002, -2.4998, 1.0)]
+    }
+}
+
+fn din471_outline_22() -> Din471Outline {
+    Din471Outline {
+        shaft_mm: 22.0
+        thickness_mm: 1.2
+        start: geom.Vec2.new(10.0827, -6.8387)
+        ops: [
+            RingOp.RingArc(10.3353, -6.5356, 10.6855, -6.3538),
+            RingOp.RingLine(12.8908, -5.7455),
+            RingOp.RingArc(13.2984, -5.5207, 13.56, -5.1357),
+            RingOp.RingArc(14.2397, -2.735, 14.4978, -0.2534),
+            RingOp.RingLine(10.2978, -0.2135),
+            RingOp.RingArc(-10.3, 0.0, 10.2978, 0.2135),
+            RingOp.RingLine(14.4978, 0.2534),
+            RingOp.RingArc(14.2397, 2.735, 13.56, 5.1357),
+            RingOp.RingArc(13.2984, 5.5207, 12.8908, 5.7455),
+            RingOp.RingLine(10.6855, 6.3538),
+            RingOp.RingArc(10.3353, 6.5356, 10.0827, 6.8387),
+            RingOp.RingArc(-13.1, 0.0, 10.0827, -6.8387),
+        ]
+        holes: [(12.3, -2.75, 1.0), (12.3, 2.75, 1.0)]
+    }
+}
+
+fn din471_outline_24() -> Din471Outline {
+    Din471Outline {
+        shaft_mm: 24.0
+        thickness_mm: 1.2
+        start: geom.Vec2.new(13.7647, -6.2178)
+        ops: [
+            RingOp.RingArc(14.1732, -5.9964, 14.4375, -5.6144),
+            RingOp.RingArc(15.1956, -3.0094, 15.4876, -0.3121),
+            RingOp.RingLine(11.0876, -0.1561),
+            RingOp.RingArc(-11.0886, 0.0, 11.0876, 0.1561),
+            RingOp.RingLine(15.4876, 0.3121),
+            RingOp.RingArc(15.1956, 3.0094, 14.4375, 5.6144),
+            RingOp.RingArc(14.1732, 5.9964, 13.7647, 6.2178),
+            RingOp.RingLine(11.7665, 6.7542),
+            RingOp.RingArc(11.2834, 6.9037, 10.9351, 7.2705),
+            RingOp.RingArc(-14.0886, 0.0, 10.9351, -7.2705),
+            RingOp.RingArc(11.2834, -6.9037, 11.7665, -6.7542),
+            RingOp.RingLine(13.7647, -6.2178),
+        ]
+        holes: [(13.25, 3.0, 1.0), (13.25, -3.0, 1.0)]
+    }
+}
+
+fn din471_outline_26() -> Din471Outline {
+    Din471Outline {
+        shaft_mm: 26.0
+        thickness_mm: 1.2
+        start: geom.Vec2.new(14.8315, -6.521)
+        ops: [
+            RingOp.RingArc(15.2313, -6.2976, 15.4897, -5.9193),
+            RingOp.RingArc(16.2952, -3.1197, 16.5989, -0.2223),
+            RingOp.RingLine(12.0989, -0.1571),
+            RingOp.RingArc(-0.1051, -12.0995, -12.0999, 0.053),
+            RingOp.RingArc(-0.1051, 12.2055, 12.0989, 0.2631),
+            RingOp.RingLine(16.5989, 0.3283),
+            RingOp.RingArc(16.2952, 3.2257, 15.4897, 6.0253),
+            RingOp.RingArc(15.2313, 6.4036, 14.8315, 6.627),
+            RingOp.RingLine(13.0012, 7.1502),
+            RingOp.RingArc(12.4555, 7.2829, 12.0012, 7.613),
+            RingOp.RingArc(-15.1999, 0.053, 12.0012, -7.507),
+            RingOp.RingArc(12.4555, -7.1769, 13.0012, -7.0442),
+            RingOp.RingLine(14.8315, -6.521),
+        ]
+        holes: [(14.3012, 3.253, 1.0), (14.3012, -3.147, 1.0)]
+    }
+}
+
+fn din471_outline_28() -> Din471Outline {
+    Din471Outline {
+        shaft_mm: 28.0
+        thickness_mm: 1.5
+        start: geom.Vec2.new(12.9483, 0.2098)
+        ops: [
+            RingOp.RingLine(17.6484, 0.3128),
+            RingOp.RingArc(17.3269, 3.3676, 16.4807, 6.3205),
+            RingOp.RingArc(16.2118, 6.7095, 15.7942, 6.9314),
+            RingOp.RingLine(13.7322, 7.4575),
+            RingOp.RingArc(13.1852, 7.702, 12.7012, 8.055),
+            RingOp.RingArc(-16.15, 0.0, 12.7012, -8.055),
+            RingOp.RingArc(13.1852, -7.702, 13.7322, -7.4575),
+            RingOp.RingLine(15.7942, -6.9314),
+            RingOp.RingArc(16.2118, -6.7095, 16.4807, -6.3205),
+            RingOp.RingArc(17.3269, -3.3676, 17.6483, -0.3128),
+            RingOp.RingLine(12.9483, -0.2098),
+            RingOp.RingArc(-12.95, 0.0, 12.9483, 0.2098),
+        ]
+        holes: [(15.2001, 3.4, 1.0), (15.2, -3.4, 1.0)]
+    }
+}
+
+fn din471_outline_30() -> Din471Outline {
+    Din471Outline {
+        shaft_mm: 30.0
+        thickness_mm: 1.5
+        start: geom.Vec2.new(17.6469, -7.0418)
+        ops: [
+            RingOp.RingArc(18.6243, -3.7595, 18.9966, -0.355),
+            RingOp.RingLine(13.9966, -0.276),
+            RingOp.RingArc(-13.9994, 0.0, 13.9966, 0.276),
+            RingOp.RingLine(18.9966, 0.355),
+            RingOp.RingArc(18.6243, 3.7595, 17.6469, 7.0418),
+            RingOp.RingArc(17.3789, 7.4218, 16.968, 7.6394),
+            RingOp.RingLine(14.5822, 8.2553),
+            RingOp.RingArc(14.0253, 8.5855, 13.6395, 9.1054),
+            RingOp.RingArc(-17.5994, 0.0, 13.6395, -9.1054),
+            RingOp.RingArc(14.0253, -8.5855, 14.5822, -8.2553),
+            RingOp.RingLine(16.968, -7.6394),
+            RingOp.RingArc(17.3789, -7.4218, 17.6469, -7.0418),
+        ]
+        holes: [(16.3679, -3.7076, 1.0), (16.3679, 3.7076, 1.0)]
+    }
+}
+
+fn din471_outline_32() -> Din471Outline {
+    Din471Outline {
+        shaft_mm: 32.0
+        thickness_mm: 1.5
+        start: geom.Vec2.new(17.85, -7.9776)
+        ops: [
+            RingOp.RingArc(18.2554, -7.759, 18.5188, -7.382),
+            RingOp.RingArc(19.5474, -3.9212, 19.9341, -0.3318),
+            RingOp.RingLine(14.7341, -0.2904),
+            RingOp.RingArc(-14.7369, 0.0, 14.7341, 0.2904),
+            RingOp.RingLine(19.9341, 0.3318),
+            RingOp.RingArc(19.5474, 3.9212, 18.5188, 7.382),
+            RingOp.RingArc(18.2554, 7.759, 17.85, 7.9776),
+            RingOp.RingLine(15.4868, 8.6115),
+            RingOp.RingArc(14.8458, 8.9745, 14.3796, 9.545),
+            RingOp.RingArc(-18.4079, 0.0, 14.3796, -9.545),
+            RingOp.RingArc(14.8458, -8.9745, 15.4868, -8.6115),
+            RingOp.RingLine(17.85, -7.9776),
+        ]
+        holes: [(17.3207, 3.9, 1.25), (17.3207, -3.9, 1.25)]
+    }
+}
+
+fn din471_outline_34() -> Din471Outline {
+    Din471Outline {
+        shaft_mm: 34.0
+        thickness_mm: 1.5
+        start: geom.Vec2.new(21.1723, 0.4026)
+        ops: [
+            RingOp.RingArc(20.756, 4.1973, 19.6652, 7.8556),
+            RingOp.RingArc(19.3954, 8.2368, 18.9819, 8.454),
+            RingOp.RingLine(16.6191, 9.0521),
+            RingOp.RingArc(16.0305, 9.3414, 15.5672, 9.8056),
+            RingOp.RingArc(-19.6161, 0.0, 15.5672, -9.8056),
+            RingOp.RingArc(16.0305, -9.3414, 16.6191, -9.0521),
+            RingOp.RingLine(18.9819, -8.454),
+            RingOp.RingArc(19.3954, -8.2368, 19.6652, -7.8556),
+            RingOp.RingArc(20.756, -4.1973, 21.1723, -0.4026),
+            RingOp.RingLine(15.811, -0.3996),
+            RingOp.RingArc(-15.8161, 0.0, 15.811, 0.3996),
+            RingOp.RingLine(21.1723, 0.4026),
+        ]
+        holes: [(18.3, -4.1, 1.25), (18.3, 4.1, 1.25)]
+    }
+}
+
+/// Free-state outline for a DIN 471 type A size.
+///
+/// The outlines match the published reference model geometry for the 13 sizes from 10 to 34 mm.
+/// Model bores can differ from DIN 471's d3 by up to 0.13 mm in some sizes; the standard table
+/// `standards.din471_size` is authoritative for the groove fit.
+pub fn din471_outline(shaft_mm: f64) -> Result<Din471Outline, common.SpecError> {
+    let sizes: Vec<f64> = [
+        10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 26.0, 28.0, 30.0, 32.0, 34.0,
+    ]
+    for size in sizes {
+        if std.f64.abs(size - shaft_mm) < FASTENER_EPS {
+            return Result.Ok { value: din471_outline_for(size) }
+        }
+    }
+    Result.Err {
+        error: common.SpecError.InvalidSize(
+            "no DIN 471 outline for a ${geom.fmt_num(shaft_mm)} mm shaft (available: 10 to 34 mm even sizes)",
+        ),
+    }
+}
+
+fn din471_outline_for(size: f64) -> Din471Outline {
+    if size == 10.0 { din471_outline_10() }
+    else if size == 12.0 { din471_outline_12() }
+    else if size == 14.0 { din471_outline_14() }
+    else if size == 16.0 { din471_outline_16() }
+    else if size == 18.0 { din471_outline_18() }
+    else if size == 20.0 { din471_outline_20() }
+    else if size == 22.0 { din471_outline_22() }
+    else if size == 24.0 { din471_outline_24() }
+    else if size == 26.0 { din471_outline_26() }
+    else if size == 28.0 { din471_outline_28() }
+    else if size == 30.0 { din471_outline_30() }
+    else if size == 32.0 { din471_outline_32() }
+    else { din471_outline_34() }
+}
+
+/// Center of the circle through three points.
+fn ring_circumcenter(
+    a: geom.Vec2, m: geom.Vec2, b: geom.Vec2,
+) -> Result<geom.Vec2, common.SpecError> {
+    let ax = a.x
+    let ay = a.y
+    let mx = m.x
+    let my = m.y
+    let bx = b.x
+    let by = b.y
+    let d = 2.0 * (ax * (my - by) + mx * (by - ay) + bx * (ay - my))
+    if std.f64.abs(d) < 1.0e-12 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "degenerate retaining-ring arc: the three points are collinear",
+            ),
+        }
+    }
+    let aa = ax * ax + ay * ay
+    let mm = mx * mx + my * my
+    let bb = bx * bx + by * by
+    let ux = (aa * (my - by) + mm * (by - ay) + bb * (ay - my)) / d
+    let uy = (aa * (bx - mx) + mm * (ax - bx) + bb * (mx - ax)) / d
+    Result.Ok { value: geom.Vec2.new(ux, uy) }
+}
+
+/// Convert an outline to a counter-clockwise segment loop; each three-point arc is split at
+/// its midpoint into two minor arcs.
+fn ring_outline_segments(
+    start: geom.Vec2, ops: Vec<RingOp>,
+) -> Result<Vec<sketch.Seg2>, common.SpecError> {
+    let out: Vec<sketch.Seg2> = []
+    let cursor = start
+    for op in ops {
+        match op {
+            RingOp.RingLine(x, y) => {
+                let end = geom.Vec2.new(x, y)
+                out.push(sketch.Seg2.Line { a: cursor, b: end })
+                cursor = end
+            }
+            RingOp.RingArc(mx, my, x, y) => {
+                let mid = geom.Vec2.new(mx, my)
+                let end = geom.Vec2.new(x, y)
+                let center = match ring_circumcenter(cursor, mid, end) {
+                    Result.Ok { value } => value
+                    Result.Err { error } => return Result.Err { error }
+                }
+                out.push(common.arc_seg(cursor, mid, center))
+                out.push(common.arc_seg(mid, end, center))
+                cursor = end
+            }
+        }
+    }
+    Result.Ok { value: out }
+}
+
+/// Build a DIN 471 type A external retaining ring for a nominal shaft diameter.
+///
+/// The ring lies in the XY plane from `z = 0` to `z = s`, its axis along +Z, the lugs toward
+/// +X. The free-state outline and the two plier holes are modeled; the shaft groove is not.
+/// Use `standards.din471_size` for the groove interface. The ring is a flat stamped part:
+/// sharp edges, no edge breaks, no spring temper, and no load, torque, or fatigue rating.
+pub fn din471_ring(
+    shaft_mm: f64, detail: cad.DetailLevel = cad.DetailLevel.Detailed,
+    color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    let _ = detail
+    let size = match standards.din471_size(shaft_mm) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let outline = match din471_outline(shaft_mm) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let segments = match ring_outline_segments(outline.start, outline.ops) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let hole_loops: Vec<Vec<sketch.Seg2>> = []
+    for hole in outline.holes {
+        let (cx, cy, radius) = hole
+        hole_loops.push(common.circle_loop(cx, cy, radius))
+    }
+    let profile = brep.ExtrudedArcProfile.new(
+        segments, outline.thickness_mm, Option.None, hole_loops,
+    )
+    if !profile.validate() {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "retaining-ring outline is not a valid closed loop",
+            ),
+        }
+    }
+    let body = profile.as_shape()
+    let features = step_common.FeatureRecord.new(
+        ["flat-ring", "lugs", "plier-holes", "free-bore"],
+        [
+            step_common.Approximation.new(
+                "outline-between-the-back-and-the-lugs",
+                step_common.ApproximationKind.EngineeringDefault,
+                0.0,
+                "published reference model outline; DIN 471 does not dimension this curve",
+            ),
+        ],
+        [
+            step_common.Omission.new(
+                "edge-breaks",
+                "the reference model has sharp edges; no deburring or radius is modeled",
+            ),
+            step_common.Omission.new(
+                "shaft-groove",
+                "the groove (d2 x m) is a shaft feature; it is declared by the groove-seat connector, not modeled",
+            ),
+            step_common.Omission.new(
+                "spring-temper-and-load-rating",
+                "material condition, installation force, and load or fatigue capacity are not modeled",
+            ),
+        ],
+    )
+    let metal = match color {
+        Option.Some(c) => c
+        Option.None => geom.Rgb.gray()
+    }
+    let component = step_common.Component.new(
+        "din471-A${geom.fmt_num(shaft_mm)}",
+        step_common.Metadata.new(
+            size.designation(),
+            standards.DIN471Size.standard(),
+            "external retaining ring",
+            "A${geom.fmt_num(shaft_mm)}",
+            Option.None,
+            Option.None,
+            standards.DIN471Size.source(),
+        ),
+        "DIN 471 type A external retaining ring: a flat stamped ring with two lugs, plier holes, and a free bore. Sharp edges; no groove, spring temper, or load rating.",
+        Option.Some(features),
+    ).add_layer(body, "body", metal)
+    Result.Ok { value: with_din471_connectors(component, size, outline) }
+}
+
+/// Attach the two ring faces, the free bore, the shaft-groove datum, and the two plier holes.
+fn with_din471_connectors(
+    move component: step_common.Component, size: standards.DIN471Size,
+    outline: Din471Outline,
+) -> step_common.Component {
+    let s = outline.thickness_mm
+    let half = s / 2.0
+    let hole1 = outline.holes[0]
+    let hole2 = outline.holes[1]
+    component
+        .with_connector_unchecked(
+            common.MateConnector.new("face-negative")
+                .with_placement(fastener_translation(0.0, 0.0, 0.0))
+                .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                .with_kind(common.MateKind.PlaneFace)
+                .with_description("ring face at z = 0"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("face-positive")
+                .with_placement(fastener_translation(0.0, 0.0, s))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.PlaneFace)
+                .with_description("ring face at z = s"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("bore")
+                .with_placement(fastener_translation(0.0, 0.0, half))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.CylindricalBore)
+                .with_gender(common.MateGender.Female)
+                .with_diameter(size.free_inner_diameter_mm)
+                .with_depth(s)
+                .with_description(
+                    "free inner diameter (DIN 471 d3); the installed ring opens onto the groove",
+                ),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("groove-seat")
+                .with_placement(fastener_translation(0.0, 0.0, half))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.Datum)
+                .with_diameter(size.groove_diameter_mm)
+                .with_depth(size.groove_width_mm)
+                .with_description("shaft groove interface (DIN 471 d2 x m); declared, not modeled"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("lug-hole-1")
+                .with_placement(fastener_translation(hole1.0, hole1.1, half))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.CylindricalBore)
+                .with_gender(common.MateGender.Female)
+                .with_diameter(size.lug_hole_mm)
+                .with_depth(s)
+                .with_description(
+                    "plier hole 1; the reference model's hole is measured and may differ from d5",
+                ),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("lug-hole-2")
+                .with_placement(fastener_translation(hole2.0, hole2.1, half))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.CylindricalBore)
+                .with_gender(common.MateGender.Female)
+                .with_diameter(size.lug_hole_mm)
+                .with_depth(s)
+                .with_description(
+                    "plier hole 2; the reference model's hole is measured and may differ from d5",
+                ),
+        )
+}

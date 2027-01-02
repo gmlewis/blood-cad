@@ -1,0 +1,120 @@
+namespace profiles
+
+/// Build a Maker Store V-Slot corner bracket and attach Maker Store provenance.
+///
+/// The geometry is the `vslot_corner_bracket` gusseted 20-series form, so this is a
+/// provenance-bearing preset, not a second bracket builder. The defaults reproduce the
+/// `BRAC-90CAST` envelope (20 x 20 x 17 mm cast bracket; the cast draft, edge rounds, and
+/// locating tabs are declared omissions). A 40 mm leg selects the 40-series
+/// `BRAC-40S-90CAST-B` envelope.
+pub fn makerstore_corner_bracket(
+    leg_mm: f64 = 20.0, width_mm: f64 = 20.0, thickness_mm: f64 = 3.0,
+    gusset_thickness_mm: f64 = 3.0, slot_width_mm: f64 = 5.5, slot_length_mm: f64 = 10.0,
+    slot_shift_mm: f64 = 1.0, color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    let part = match vslot_corner_bracket(
+        leg_mm, width_mm, thickness_mm, gusset_thickness_mm, slot_width_mm, slot_length_mm,
+        slot_shift_mm, color,
+    ) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let sku = if leg_mm < 30.0 { "BRAC-90CAST" } else { "BRAC-40S-90CAST-B" }
+    let price = if leg_mm < 30.0 { "$1.80" } else { "price varies" }
+    let slug = if leg_mm < 30.0 {
+        "cast-90-degree-corner-bracket"
+    } else {
+        "brac-40s-90cast-b"
+    }
+    let source = "https://makerstore.cc/product/${slug}/ | SKU ${sku} | ${price} | ${geom.fmt_num(leg_mm)} mm gusseted V-Slot corner bracket envelope; cast draft, edge rounds, and locating tabs omitted"
+    Result.Ok {
+        value: part
+            .with_name("makerstore-corner-bracket-${geom.fmt_num(leg_mm)}")
+            .with_metadata(
+                step_common.Metadata.new(
+                    "Maker Store V-Slot corner bracket ${geom.fmt_num(leg_mm)} mm (${sku})",
+                    "Maker Store V-Slot corner bracket (${sku})",
+                    "Maker Store V-Slot corner bracket",
+                    geom.fmt_num(leg_mm),
+                    Option.None,
+                    Option.Some("aluminum (cast; material not further specified)"),
+                    source,
+                ),
+            ),
+    }
+}
+
+fn makerstore_bracket_build(
+    move parameters: step_common.ParamSet,
+) -> Result<step_common.Component, common.SpecError> {
+    let leg = match parameters.get("leg") {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let width = match parameters.get("width") {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let thickness = match parameters.get("thickness") {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let gusset = match parameters.get("gusset") {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let slot_width = match parameters.get("slotWidth") {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let slot_length = match parameters.get("slotLength") {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let slot_shift = match parameters.get("slotShift") {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    makerstore_corner_bracket(
+        leg, width, thickness, gusset, slot_width, slot_length, slot_shift,
+    )
+}
+
+/// Maker Store corner bracket design family with 20-series and 40-series presets.
+pub fn makerstore_corner_bracket_family() -> Result<step_common.DesignFamily, common.SpecError> {
+    let specs: Vec<step_common.ParamSpec> = [
+        step_common.ParamSpec.new("leg", 20.0, 15.0, 80.0, "mm", "bracket leg length"),
+        step_common.ParamSpec.new("width", 20.0, 15.0, 80.0, "mm", "bracket width"),
+        step_common.ParamSpec.new("thickness", 3.0, 1.5, 10.0, "mm", "leg thickness"),
+        step_common.ParamSpec.new("gusset", 3.0, 1.0, 20.0, "mm", "side gusset thickness"),
+        step_common.ParamSpec.new("slotWidth", 5.5, 3.0, 10.0, "mm", "M5-clearance slot width"),
+        step_common.ParamSpec.new("slotLength", 10.0, 5.0, 40.0, "mm", "slot length"),
+        step_common.ParamSpec.new(
+            "slotShift", 1.0, 0.0, 10.0, "mm", "slot center shift toward the free end",
+        ),
+    ]
+    let family = match step_common.DesignFamily.new(
+        "makerstore-corner-bracket", specs, makerstore_bracket_build,
+        "Maker Store gusseted V-Slot corner bracket with the 20-series and 40-series presets.",
+    ) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let family = match family.with_variant(
+        "brac-90cast",
+        [
+            ("leg", 20.0), ("width", 20.0), ("thickness", 3.0), ("gusset", 3.0),
+            ("slotWidth", 5.5), ("slotLength", 10.0), ("slotShift", 1.0),
+        ],
+    ) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    family.with_variant(
+        "brac-40s-90cast-b",
+        [
+            ("leg", 40.0), ("width", 40.0), ("thickness", 4.0), ("gusset", 4.0),
+            ("slotWidth", 5.5), ("slotLength", 10.0), ("slotShift", 1.0),
+        ],
+    )
+}

@@ -1,0 +1,39 @@
+namespace profiles
+
+/// One measured segment of a REV Robotics extrusion section: a straight line or a circular
+/// arc carrying its start, end, center, and radius.
+@derive(Copy)
+enum RevSeg {
+    RevLine { ax: f64, ay: f64, bx: f64, by: f64 }
+    RevArc { ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64, r: f64 }
+}
+
+fn rv_line(ax: f64, ay: f64, bx: f64, by: f64) -> RevSeg {
+    RevSeg.RevLine { ax, ay, bx, by }
+}
+
+fn rv_arc(
+    ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64, r: f64,
+) -> RevSeg {
+    RevSeg.RevArc { ax, ay, bx, by, cx, cy, r }
+}
+
+/// Convert measured segments into a closed analytic `sketch.Seg2` loop.
+fn rev_loop_from(segs: Vec<RevSeg>) -> Vec<sketch.Seg2> {
+    let out: Vec<sketch.Seg2> = []
+    for seg in segs {
+        match seg {
+            RevSeg.RevLine { ax, ay, bx, by } =>
+                out.push(
+                    sketch.Seg2.Line { a: geom.Vec2.new(ax, ay), b: geom.Vec2.new(bx, by) },
+                )
+            RevSeg.RevArc { ax, ay, bx, by, cx, cy, .. } =>
+                out.push(
+                    common.arc_seg(
+                        geom.Vec2.new(ax, ay), geom.Vec2.new(bx, by), geom.Vec2.new(cx, cy),
+                    ),
+                )
+        }
+    }
+    out
+}

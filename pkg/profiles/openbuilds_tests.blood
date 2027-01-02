@@ -1,0 +1,141 @@
+namespace profiles
+
+fn ob_part(
+    result: Result<step_common.Component, common.SpecError>,
+) -> step_common.Component {
+    match result {
+        Result.Ok { value } => value.clone()
+        Result.Err { .. } => {
+            assert false
+            step_common.Component.new("invalid", step_common.Metadata.new("invalid"))
+        }
+    }
+}
+
+test "OpenBuilds C-Beam gantry plate SKU 970 envelope" {
+    provide { kernel.Solidcore } {
+        let part = ob_part(openbuilds_cbeam_gantry_plate())
+        let (x0, x1, y0, y1, z0, z1) = part.bounding_box()
+        assert std.f64.abs(x0 + 38.75) < 1.0e-6
+        assert std.f64.abs(x1 - 38.75) < 1.0e-6
+        assert std.f64.abs(y0 + 38.75) < 1.0e-6
+        assert std.f64.abs(y1 - 38.75) < 1.0e-6
+        assert std.f64.abs(z0 + 3.0) < 1.0e-6
+        assert std.f64.abs(z1 - 3.0) < 1.0e-6
+        assert part.layers().len() == 1
+        assert part.connectors().len() == 10
+        let hole = match part.connector("hole-1") {
+            Result.Ok { value } => value.clone()
+            Result.Err { .. } => { assert false; common.MateConnector.new("missing") }
+        }
+        assert hole.kind == common.MateKind.Threaded
+        assert std.f64.abs(hole.placement.trans.x + 20.0) < 1.0e-6
+        assert std.f64.abs(hole.placement.trans.y + 20.0) < 1.0e-6
+        let volume = 0.0
+        let layers = part.layers()
+        for i in 0..layers.len() {
+            let shape = layers[i].shape.clone()
+            match shape.analysis_volume() {
+                Result.Ok { value } => { volume += value }
+                Result.Err { .. } => { assert false }
+            }
+        }
+        let expected = (77.5 * 77.5 - 8.0 * std.f64.PI * 2.1 * 2.1) * 6.0
+        assert std.f64.abs(volume - expected) < 1.0e-6 * expected
+        let family = openbuilds_gantry_plate_family()?
+        assert family.variant_names().contains("sku-970")
+    }
+}
+
+test "B-slot6 2020 extrusion matches the reference section" {
+    provide { kernel.Solidcore } {
+        let part = ob_part(b_slot6_2020_extrusion(50.0))
+        let (x0, x1, y0, y1, z0, z1) = part.bounding_box()
+        assert std.f64.abs(x0 + 10.0) < 1.0e-9
+        assert std.f64.abs(x1 - 10.0) < 1.0e-9
+        assert std.f64.abs(y0 + 10.0) < 1.0e-9
+        assert std.f64.abs(y1 - 10.0) < 1.0e-9
+        assert std.f64.abs(z0) < 1.0e-9
+        assert std.f64.abs(z1 - 50.0) < 1.0e-9
+        assert part.layers().len() == 1
+        let layers = part.layers()
+        let shape = layers[0].shape.clone()
+        let inventory = shape.surface_inventory()
+        assert inventory.plane == 86
+        assert inventory.cylinder == 12
+        let volume: f64 = match shape.analysis_volume() {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; 0.0 }
+        }
+        assert std.f64.abs(volume - 8716.82) < 0.01
+        let section = match shape.section_at_local(25.0) {
+            Result.Ok { value } => value
+            Result.Err { .. } => { assert false; brep.Section { z_mm: 0.0, area_mm2: 0.0, perimeter_mm: 0.0, outer_radius_mm: 0.0, inner_radius_mm: 0.0, rings: [] } }
+        }
+        assert std.f64.abs(section.area_mm2 - 174.3364) < 1.0e-3
+        assert std.f64.abs(section.perimeter_mm - 182.0957) < 1.0e-2
+        assert std.f64.abs(section.inner_radius_mm - 2.75) < 1.0e-9
+    }
+}
+
+test "B-slot6 2020 extrusion can match the reference axis convention" {
+    provide { kernel.Solidcore } {
+        let part = ob_part(b_slot6_2020_extrusion(50.0, cad.DetailLevel.Detailed, true, Option.None))
+        let (x0, x1, y0, y1, z0, z1) = part.bounding_box()
+        assert std.f64.abs(x0 + 10.0) < 1.0e-9
+        assert std.f64.abs(x1 - 10.0) < 1.0e-9
+        assert std.f64.abs(y0 + 50.0) < 1.0e-9
+        assert std.f64.abs(y1) < 1.0e-9
+        assert std.f64.abs(z0 + 10.0) < 1.0e-9
+        assert std.f64.abs(z1 - 10.0) < 1.0e-9
+    }
+}
+
+test "every public profile builder family exposes a connector" {
+    let builders: Vec<(step_common.Component, str)> = [
+        (ob_part(extrusion(TSlotProfile.generic_2020(), 100.0)), "slot-x-plus"),
+        (ob_part(vslot_extrusion(VSlotProfile.vslot_2020(), 100.0)), "slot-x-plus"),
+        (ob_part(b_slot6_2020_extrusion(100.0)), "slot-y-minus"),
+        (ob_part(vslot_corner_bracket()), "base-face"),
+        (ob_part(strut_channel(ChannelSection.p1000(), 100.0)), "slot-open"),
+        (ob_part(channel_nut(ChannelSection.p1000(), 5.0)), "thread"),
+        (ob_part(makerbeam_extrusion(MakerBeamProfile.mb_1010(), 100.0)), "slot-x-plus"),
+        (ob_part(openbuilds_cbeam_gantry_plate()), "face-top"),
+        (ob_part(vslot_extrusion(VSlotProfile.vslot_2040(), 100.0)), "center-channel"),
+        (ob_part(mot_edis_profile()), "slot-top"),
+        (ob_part(mot_edis_tnut(mot_edis_section("40")?, "M5")), "thread"),
+        (ob_part(mot_edis_b_profile_of("20", 100.0)), "core-bore"),
+        (ob_part(rev_15mm_extrusion(120.0)), "end-tap-1"),
+        (ob_part(rev_45mm_uchannel(440.0)), "back-slot"),
+        (ob_part(makerstore_corner_bracket()), "inner-corner"),
+    ]
+    for entry in builders {
+        let (part, expected) = entry
+        assert part.connectors().len() > 0
+        assert has_profile_connector(part, expected)
+    }
+}
+
+test "B-slot6 2020 extrusion builds one closed solid in both orientations" {
+    provide { kernel.Solidcore } {
+        let part = ob_part(b_slot6_2020_extrusion(100.0))
+        let (x0, x1, y0, y1, z0, z1) = part.bounding_box()
+        assert std.f64.abs(x0 + 10.0) < 1.0e-6
+        assert std.f64.abs(x1 - 10.0) < 1.0e-6
+        assert std.f64.abs(y0 + 10.0) < 1.0e-6
+        assert std.f64.abs(y1 - 10.0) < 1.0e-6
+        assert std.f64.abs(z0) < 1.0e-9
+        assert std.f64.abs(z1 - 100.0) < 1.0e-9
+        assert part.name() == "BSLOT6-2020-L100"
+        assert part.layers().len() == 1
+        assert has_profile_connector(part, "slot-x-plus")
+        assert has_profile_connector(part, "core-bore")
+        let oriented = ob_part(b_slot6_2020_extrusion(100.0, cad.DetailLevel.Detailed, true, Option.None))
+        let (ox0, ox1, oy0, oy1, oz0, oz1) = oriented.bounding_box()
+        assert std.f64.abs(ox1 - ox0 - 20.0) < 1.0e-6
+        assert std.f64.abs(oz1 - oz0 - 20.0) < 1.0e-6
+        assert std.f64.abs(oy0 + 100.0) < 1.0e-6
+        assert std.f64.abs(oy1) < 1.0e-6
+        assert b_slot6_2020_extrusion(0.0).is_err()
+    }
+}

@@ -1,0 +1,109 @@
+namespace profiles
+
+/// Attach the V-Slot mating interfaces: one `slot-*` connector per open slot on the outward
+/// face normal (the insertion direction for a drop-in T-nut), `end-a`/`end-b` cut-end datums,
+/// one `core-bore-*` connector per 4.2 mm core bore, and `center-channel` for the central
+/// channel of a two-cell section. Adding connectors never changes the exported geometry.
+fn with_vslot_connectors(
+    move component: step_common.Component, p: VSlotProfile, length_mm: f64,
+) -> step_common.Component {
+    let hw = p.width_mm / 2.0
+    let hh = p.height_mm / 2.0
+    let z_mid = length_mm / 2.0
+    let side_centers = vslot_cell_centers(p)
+    let out = component
+        .with_connector_unchecked(
+            common.MateConnector.new("slot-y-plus")
+                .with_placement(profile_translation(0.0, hh, z_mid))
+                .with_axis(geom.Vec3.unit_y())
+                .with_kind(common.MateKind.ProfileSlot)
+                .with_diameter(p.slot_neck_mm)
+                .with_depth(length_mm)
+                .with_description("slot on the +Y end face; axis is the outward normal"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("slot-y-minus")
+                .with_placement(profile_translation(0.0, -hh, z_mid))
+                .with_axis(geom.Vec3.new(0.0, -1.0, 0.0))
+                .with_kind(common.MateKind.ProfileSlot)
+                .with_diameter(p.slot_neck_mm)
+                .with_depth(length_mm)
+                .with_description("slot on the -Y end face; axis is the outward normal"),
+        )
+    let multi = side_centers.len() > 1
+    for i in 0..side_centers.len() {
+        let y = side_centers[i]
+        let suffix = if multi { "-${i + 1}" } else { "" }
+        out = out
+            .with_connector_unchecked(
+                common.MateConnector.new("slot-x-plus${suffix}")
+                    .with_placement(profile_translation(hw, y, z_mid))
+                    .with_axis(geom.Vec3.unit_x())
+                    .with_kind(common.MateKind.ProfileSlot)
+                    .with_diameter(p.slot_neck_mm)
+                    .with_depth(length_mm)
+                    .with_description("slot on the +X long face; axis is the outward normal"),
+            )
+            .with_connector_unchecked(
+                common.MateConnector.new("slot-x-minus${suffix}")
+                    .with_placement(profile_translation(-hw, y, z_mid))
+                    .with_axis(geom.Vec3.new(-1.0, 0.0, 0.0))
+                    .with_kind(common.MateKind.ProfileSlot)
+                    .with_diameter(p.slot_neck_mm)
+                    .with_depth(length_mm)
+                    .with_description("slot on the -X long face; axis is the outward normal"),
+            )
+    }
+    let out2 = out
+        .with_connector_unchecked(
+            common.MateConnector.new("end-a")
+                .with_placement(profile_translation(0.0, 0.0, 0.0))
+                .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                .with_kind(common.MateKind.Datum)
+                .with_diameter(p.width_mm)
+                .with_description("cut end at z = 0"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("end-b")
+                .with_placement(profile_translation(0.0, 0.0, length_mm))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.Datum)
+                .with_diameter(p.width_mm)
+                .with_description("cut end at z = length"),
+        )
+    out = out2
+    let bores = vslot_cell_centers(p)
+    for i in 0..bores.len() {
+        let y = bores[i]
+        let name = if bores.len() > 1 {
+            "core-bore-${i + 1}"
+        } else {
+            "core-bore"
+        }
+        out = out.with_connector_unchecked(
+            common.MateConnector.new(name)
+                .with_placement(profile_translation(0.0, y, z_mid))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.CylindricalBore)
+                .with_gender(common.MateGender.Female)
+                .with_diameter(p.core_bore_diameter_mm)
+                .with_depth(length_mm)
+                .with_description("core bore; nominal M5 tap drill, threading is not modeled"),
+        )
+    }
+    if p.cells >= 2 {
+        let x_wall = hw - p.lip_thickness_mm
+        let y_wall = vslot_floor_depth(p)
+        let short = if x_wall < y_wall { x_wall } else { y_wall }
+        out.with_connector_unchecked(
+            common.MateConnector.new("center-channel")
+                .with_placement(profile_translation(0.0, 0.0, z_mid))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.Datum)
+                .with_diameter(2.0 * short)
+                .with_description("central through-channel of the two-cell section"),
+        )
+    } else {
+        out
+    }
+}

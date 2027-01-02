@@ -1,0 +1,399 @@
+namespace profiles
+
+// MakerBeam 10 x 10 mm extrusion cross-section.
+
+const MAKERBEAM_EPS: f64 = 1.0e-9
+
+/// MakerBeam 10 x 10 mm extrusion cross-section.
+///
+/// MakerBeam's drawing (article 100168, "beam clear anodized, M3, Ø2.5") defines a 3 mm
+/// slot on each face over a straight dovetail undercut that runs at 41.1 degrees down to a
+/// 4 x 4 mm core; a Ø2.5 mm center bore is the tap drill of the M3 x 8 mm end threads.
+/// MakerBeam's R0.2 corner and edge radii are not modeled; the sharp dimensioned outline is
+/// used, whose section area is 48.75 mm². Dimensions are millimeters and the section is
+/// centered on the XY origin. `makerbeam_extrusion` sweeps it along +Z from `z = 0`.
+pub struct MakerBeamProfile {
+    /// Profile identifier, e.g. "MakerBeam-1010".
+    pub name: str
+    /// Square envelope size (10.0 for MakerBeam).
+    pub size_mm: f64
+    /// Slot opening width at the outer face.
+    pub slot_width_mm: f64
+    /// Lip thickness from the outer face to its underside.
+    pub lip_thickness_mm: f64
+    /// Square core width (the slot floor sits at `core_width_mm / 2`).
+    pub core_width_mm: f64
+    /// Center bore diameter (the M3 tap drill).
+    pub bore_diameter_mm: f64
+    /// Half-width where the dovetail wall meets the lip underside.
+    pub lip_undercut_half_mm: f64
+    /// Half-width where the dovetail wall meets the slot floor.
+    pub floor_undercut_half_mm: f64
+    /// Optional outer corner radius; 0 keeps the sharp dimensioned outline.
+    pub corner_radius_mm: f64
+}
+
+/// MakerBeam 10 x 10 mm section.
+pub fn MakerBeamProfile.mb_1010() -> MakerBeamProfile {
+    MakerBeamProfile {
+        name: "MakerBeam-1010"
+        size_mm: 10.0
+        slot_width_mm: 3.0
+        lip_thickness_mm: 1.0
+        core_width_mm: 4.0
+        bore_diameter_mm: 2.5
+        lip_undercut_half_mm: 3.293
+        floor_undercut_half_mm: 1.0
+        corner_radius_mm: 0.0
+    }
+}
+
+/// Validate a caller-supplied MakerBeam-style section. The dovetail wall is described by
+/// the two half-widths at the lip underside and at the slot floor.
+pub fn MakerBeamProfile.custom(
+    move name: str, size_mm: f64, slot_width_mm: f64, lip_thickness_mm: f64,
+    core_width_mm: f64, bore_diameter_mm: f64, lip_undercut_half_mm: f64,
+    floor_undercut_half_mm: f64, corner_radius_mm: f64 = 0.0,
+) -> Result<MakerBeamProfile, common.SpecError> {
+    let positive: Vec<(str, f64)> = [
+        ("profile size", size_mm),
+        ("slot width", slot_width_mm),
+        ("lip thickness", lip_thickness_mm),
+        ("core width", core_width_mm),
+        ("bore diameter", bore_diameter_mm),
+        ("lip undercut half-width", lip_undercut_half_mm),
+        ("floor undercut half-width", floor_undercut_half_mm),
+    ]
+    for pair in positive {
+        let (label, value) = pair
+        match common.require_positive(label, value) {
+            Result.Err { error } => return Result.Err { error }
+            Result.Ok { .. } => ()
+        }
+    }
+    match common.require_non_negative("corner radius", corner_radius_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    let half = size_mm / 2.0
+    let slot_half = slot_width_mm / 2.0
+    let floor_y = core_width_mm / 2.0
+    if slot_width_mm >= size_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "slot width must be smaller than the profile size",
+            ),
+        }
+    }
+    if lip_thickness_mm >= half {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "lip thickness must be smaller than half the size",
+            ),
+        }
+    }
+    if core_width_mm >= size_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "core width must be smaller than the profile size",
+            ),
+        }
+    }
+    if bore_diameter_mm >= core_width_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "bore diameter must be smaller than the core width",
+            ),
+        }
+    }
+    if lip_undercut_half_mm <= slot_half {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "lip undercut must be wider than the slot opening",
+            ),
+        }
+    }
+    if lip_undercut_half_mm >= half {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "lip undercut must stay inside the outer face",
+            ),
+        }
+    }
+    if floor_undercut_half_mm <= 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter("floor undercut must be positive"),
+        }
+    }
+    if floor_undercut_half_mm >= lip_undercut_half_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "floor undercut must be narrower than the lip undercut",
+            ),
+        }
+    }
+    if floor_y <= lip_thickness_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "core floor must be deeper than the lip underside",
+            ),
+        }
+    }
+    if corner_radius_mm > 0.25 * size_mm {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "corner radius must not exceed a quarter of the profile size",
+            ),
+        }
+    }
+    Result.Ok {
+        value: MakerBeamProfile {
+            name
+            size_mm
+            slot_width_mm
+            lip_thickness_mm
+            core_width_mm
+            bore_diameter_mm
+            lip_undercut_half_mm
+            floor_undercut_half_mm
+            corner_radius_mm
+        }
+    }
+}
+
+/// Label used in part names.
+pub fn MakerBeamProfile.designation(p: MakerBeamProfile) -> str {
+    p.name.clone()
+}
+
+fn makerbeam_one_side(
+    half: f64, s2: f64, lip_y: f64, floor_y: f64, under: f64, foot: f64,
+) -> Vec<geom.Vec2> {
+    [
+        geom.Vec2.new(-half, half),
+        geom.Vec2.new(-s2, half),
+        geom.Vec2.new(-s2, lip_y),
+        geom.Vec2.new(-under, lip_y),
+        geom.Vec2.new(-foot, floor_y),
+        geom.Vec2.new(foot, floor_y),
+        geom.Vec2.new(under, lip_y),
+        geom.Vec2.new(s2, lip_y),
+        geom.Vec2.new(s2, half),
+    ]
+}
+
+/// Closed outer loop as 36 sharp vertices (four sides of nine points).
+pub fn MakerBeamProfile.section_points(p: MakerBeamProfile) -> Vec<geom.Vec2> {
+    let half = p.size_mm / 2.0
+    let s2 = p.slot_width_mm / 2.0
+    let lip_y = half - p.lip_thickness_mm
+    let floor_y = p.core_width_mm / 2.0
+    let side = makerbeam_one_side(
+        half, s2, lip_y, floor_y, p.lip_undercut_half_mm, p.floor_undercut_half_mm,
+    )
+    let clockwise: Vec<geom.Vec2> = []
+    let current = side
+    for _ in 0..4 {
+        for pt in current.clone() {
+            clockwise.push(pt)
+        }
+        let rotated: Vec<geom.Vec2> = []
+        for pt in current {
+            rotated.push(geom.Vec2.new(pt.y, -pt.x))
+        }
+        current = rotated
+    }
+    let out: Vec<geom.Vec2> = []
+    let n = clockwise.len()
+    for i in 0..n {
+        out.push(clockwise[n - 1 - i])
+    }
+    out
+}
+
+/// Exact sharp-section area: outer loop polygon area minus the center bore, with the
+/// optional rounded outer corners accounted for.
+pub fn MakerBeamProfile.section_area_mm2(p: MakerBeamProfile) -> f64 {
+    let area = 0.0
+    let pts = p.section_points()
+    let n = pts.len()
+    for i in 0..n {
+        let x1 = pts[i].x
+        let y1 = pts[i].y
+        let x2 = pts[(i + 1) % n].x
+        let y2 = pts[(i + 1) % n].y
+        area += x1 * y2 - x2 * y1
+    }
+    area = area / 2.0
+    if area < 0.0 {
+        area = -area
+    }
+    let r = p.corner_radius_mm
+    if r > 0.0 {
+        area = area - 4.0 * (r * r - std.f64.PI * r * r / 4.0)
+    }
+    let radius = p.bore_diameter_mm / 2.0
+    area - std.f64.PI * radius * radius
+}
+
+fn makerbeam_toward(from: geom.Vec2, to: geom.Vec2, distance: f64) -> geom.Vec2 {
+    let dx = to.x - from.x
+    let dy = to.y - from.y
+    let length = std.f64.sqrt(dx * dx + dy * dy)
+    geom.Vec2.new(from.x + dx / length * distance, from.y + dy / length * distance)
+}
+
+/// Outer section loop as a counter-clockwise line/arc chain. The optional corner radius
+/// rounds only the four outer corners; the dimensioned slot and core geometry stays sharp.
+pub fn MakerBeamProfile.outline(p: MakerBeamProfile) -> Vec<sketch.Seg2> {
+    let pts = p.section_points()
+    let radius = p.corner_radius_mm
+    let out: Vec<sketch.Seg2> = []
+    if radius <= 0.0 {
+        for i in 0..pts.len() {
+            out.push(
+                sketch.Seg2.Line { a: pts[i], b: pts[(i + 1) % pts.len()] },
+            )
+        }
+        return out
+    }
+    let half = p.size_mm / 2.0
+    let n = pts.len()
+    for i in 0..n {
+        let current = pts[i]
+        let prev = pts[(i + n - 1) % n]
+        let next = pts[(i + 1) % n]
+        let is_outer = std.f64.abs(std.f64.abs(current.x) - half) < MAKERBEAM_EPS &&
+            std.f64.abs(std.f64.abs(current.y) - half) < MAKERBEAM_EPS
+        let entry = if is_outer {
+            makerbeam_toward(current, prev, radius)
+        } else {
+            current
+        }
+        let leave = if is_outer {
+            makerbeam_toward(current, next, radius)
+        } else {
+            current
+        }
+        if is_outer {
+            let center = geom.Vec2.new(
+                entry.x + (leave.x - current.x), entry.y + (leave.y - current.y),
+            )
+            out.push(common.arc_seg(entry, leave, center))
+        }
+        let next_point = pts[(i + 1) % n]
+        let next_is_outer =
+            std.f64.abs(std.f64.abs(next_point.x) - half) < MAKERBEAM_EPS &&
+            std.f64.abs(std.f64.abs(next_point.y) - half) < MAKERBEAM_EPS
+        let next_entry = if next_is_outer {
+            makerbeam_toward(next_point, current, radius)
+        } else {
+            next_point
+        }
+        out.push(sketch.Seg2.Line { a: leave, b: next_entry })
+    }
+    out
+}
+
+/// Center bore as a counter-clockwise four-arc loop.
+pub fn MakerBeamProfile.holes(p: MakerBeamProfile) -> Vec<Vec<sketch.Seg2>> {
+    [common.circle_loop(0.0, 0.0, p.bore_diameter_mm / 2.0)]
+}
+
+/// Number of open slots (four).
+pub fn MakerBeamProfile.slot_count(p: MakerBeamProfile) -> i64 {
+    let _ = p
+    4
+}
+
+/// Provenance-aware metadata for a cut length.
+pub fn MakerBeamProfile.metadata(p: MakerBeamProfile, length_mm: f64) -> step_common.Metadata {
+    step_common.Metadata.new(
+        "MakerBeam ${geom.fmt_num(p.size_mm)} x ${geom.fmt_num(p.size_mm)} x ${geom.fmt_num(length_mm)}",
+        "MakerBeam article 100168 (manufacturer drawing, not a universal standard)",
+        "aluminum MakerBeam extrusion",
+        p.name.clone(),
+        Option.Some(length_mm),
+        Option.None,
+        "MakerBeam technical drawing article 100168 (DXF geometry and printed dimensions); section recomputed parametrically in this library.",
+    )
+}
+
+fn with_makerbeam_connectors(
+    move component: step_common.Component, p: MakerBeamProfile, length_mm: f64,
+) -> step_common.Component {
+    let base = with_extrusion_connectors(
+        component, p.size_mm, p.size_mm, length_mm, p.slot_width_mm, p.bore_diameter_mm,
+    )
+    base
+        .with_connector_unchecked(
+            common.MateConnector.new("end-thread-a")
+                .with_placement(profile_translation(0.0, 0.0, 0.0))
+                .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                .with_kind(common.MateKind.Threaded)
+                .with_gender(common.MateGender.Female)
+                .with_diameter(3.0)
+                .with_depth(8.0)
+                .with_description("M3 x 8 mm tapped end at z = 0 (thread not modeled)"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("end-thread-b")
+                .with_placement(profile_translation(0.0, 0.0, length_mm))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.Threaded)
+                .with_gender(common.MateGender.Female)
+                .with_diameter(3.0)
+                .with_depth(8.0)
+                .with_description("M3 x 8 mm tapped end at z = length (thread not modeled)"),
+        )
+}
+
+/// Build a cut-to-length MakerBeam 10 x 10 extrusion.
+///
+/// The section is centered on the XY origin and the length runs along +Z from `z = 0`. The
+/// four slots, dovetail undercuts, 4 x 4 core, and Ø2.5 mm center bore are modeled
+/// analytically. The R0.2 drawing radii and the M3 end threads are not modeled.
+pub fn makerbeam_extrusion(
+    p: MakerBeamProfile, length_mm: f64,
+    detail: cad.DetailLevel = cad.DetailLevel.Detailed,
+    color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    let _ = detail
+    match common.require_positive("extrusion length", length_mm) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { .. } => {
+            let body = brep.ExtrudedArcProfile.new(
+                p.outline(), length_mm, Option.None, p.holes(),
+            ).as_shape()
+            let features = step_common.FeatureRecord.new(
+                ["body", "slots", "dovetail-undercuts", "core", "central-bore"],
+                [],
+                [
+                    step_common.Omission.new(
+                        "r0.2-corner-and-edge-radii",
+                        "MakerBeam's R0.2 corner and edge radii are omitted; the sharp dimensioned outline is modeled",
+                    ),
+                    step_common.Omission.new(
+                        "m3-end-threads",
+                        "the M3 x 8 mm end threads are declared by connectors but not modeled geometrically",
+                    ),
+                    step_common.Omission.new(
+                        "anodizing-and-cut-burrs",
+                        "surface finish and cut burrs are not geometric features",
+                    ),
+                ],
+            )
+            let metal = match color {
+                Option.Some(c) => c
+                Option.None => geom.Rgb.gray()
+            }
+            let component = step_common.Component.new(
+                "${p.name}-L${geom.fmt_num(length_mm)}",
+                p.metadata(length_mm),
+                "MakerBeam-compatible 10 x 10 extrusion with a 3 mm slot on each face, 41.1 degree dovetail undercuts, a 4 x 4 core, and an analytic Ø2.5 mm center bore. No end tapping.",
+                Option.Some(features),
+            ).add_layer(body, "body", metal)
+            Result.Ok { value: with_makerbeam_connectors(component, p, length_mm) }
+        }
+    }
+}

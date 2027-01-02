@@ -1,0 +1,121 @@
+namespace fasteners
+
+fn snap_default_params() -> AxialSnapPinParams {
+    match AxialSnapPinParams.new() {
+        Result.Ok { value } => value
+        Result.Err { .. } => {
+            assert false
+            snap_fallback_params()
+        }
+    }
+}
+
+fn snap_fallback_params() -> AxialSnapPinParams {
+    AxialSnapPinParams {
+        base_radius_mm: 1.0
+        neck_radius_mm: 0.5
+        neck_height_mm: 1.0
+        undercut_mm: 0.1
+        tip_radius_mm: 0.25
+        flare_angle_deg: 45.0
+        lead_in_angle_deg: 45.0
+        clearance_mm: 0.1
+        top_clearance_mm: 0.3
+        mouth_chamfer_mm: 0.2
+        num_slots: 1
+        slot_width_mm: 0.2
+        slot_bottom_z_mm: 0.35
+        embed_mm: 0.5
+    }
+}
+
+test "axial_snap_pin default params compute exact 45-deg dimensions" {
+    let p = snap_default_params()
+    assert std.f64.abs(p.head_radius_mm() - 2.8) < 1.0e-9
+    assert std.f64.abs(p.flare_height_mm() - 0.3) < 1.0e-9
+    assert std.f64.abs(p.lead_in_height_mm() - 1.0) < 1.0e-9
+    assert std.f64.abs(p.total_height_mm() - 5.3) < 1.0e-9
+    assert std.f64.abs(p.void_depth_mm() - 5.6) < 1.0e-9
+    assert p.num_slots == 2
+}
+
+test "axial_snap_pin requires mandatory vertical flex slot" {
+    assert AxialSnapPinParams.new(3.0, 2.5, 4.0, 0.3, 1.8, 45.0, 45.0, 0.1, 0.3, 0.35, 0, 0.9, Option.None, 0.5).is_err()
+    assert AxialSnapPinParams.new(3.0, 2.5, 4.0, 0.3, 1.8, 45.0, 45.0, 0.1, 0.3, 0.35, -1, 0.9, Option.None, 0.5).is_err()
+    assert AxialSnapPinParams.new(3.0, 2.5, 4.0, 0.0, 1.8, 45.0, 45.0, 0.1, 0.3, 0.35, 2, 0.9, Option.None, 0.5).is_err()
+    assert AxialSnapPinParams.new(3.0, 3.5, 4.0, 0.3, 1.8, 45.0, 45.0, 0.1, 0.3, 0.35, 2, 0.9, Option.None, 0.5).is_err()
+    assert AxialSnapPinParams.new(3.0, 2.5, 4.0, 0.3, 3.0, 45.0, 45.0, 0.1, 0.3, 0.35, 2, 0.9, Option.None, 0.5).is_err()
+}
+
+test "axial_snap_pin male and female components build with valid connectors" {
+    provide { kernel.Solidcore } {
+        let p = snap_default_params()
+        let male = axial_snap_pin_male(p)
+        let female = axial_snap_pin_female_void(p)
+        assert male.connector("mating_face").is_ok()
+        assert male.connector("tip").is_ok()
+        assert female.connector("mating_face").is_ok()
+        let pts = axial_snap_ring_positions(4, 12.0)
+        assert pts.len() == 4
+        assert std.f64.abs(pts[0].0 - 12.0) < 1.0e-9
+        assert std.f64.abs(pts[0].1) < 1.0e-9
+        assert std.f64.abs(pts[1].0) < 1.0e-9
+        assert std.f64.abs(pts[1].1 - 12.0) < 1.0e-9
+        let (mx0, mx1, _my0, _my1, mz0, mz1) = male.bounding_box()
+        assert std.f64.abs(mx1 - mx0 - 6.0) < 0.01
+        assert std.f64.abs(mz0 + 0.5) < 0.01
+        assert std.f64.abs(mz1 - 5.3) < 0.01
+        let (fx0, fx1, _fy0, _fy1, fz0, fz1) = female.bounding_box()
+        assert std.f64.abs(fx1 - fx0 - 6.9) < 0.01
+        assert std.f64.abs(fz0 + 0.5) < 0.01
+        assert std.f64.abs(fz1 - 5.6) < 0.01
+    }
+}
+
+test "axial_snap_fit builds rings, patterns, and mate connectors" {
+    let p = snap_default_params()
+    let fit = AxialSnapFit.ring(p, 24.0, 4)
+    assert fit.positions.len() == 4
+    let males = fit.male_connectors()
+    let females = fit.female_connectors()
+    assert males.len() == 4
+    assert females.len() == 4
+    assert males[0].kind == common.MateKind.CylindricalShaft
+    assert males[0].gender == common.MateGender.Male
+    assert females[0].kind == common.MateKind.CylindricalBore
+    assert females[0].gender == common.MateGender.Female
+    assert males[0].axis.z > 0.99
+    assert females[0].axis.z < -0.99
+    let flipped = fit.male_connectors("m", 1.0, true)
+    assert flipped[0].axis.z < -0.99
+    let pattern = sketch.PointPattern2D.ring(3, 10.0, 0.0, 1.0, 2.0)
+    let on_pat = AxialSnapFit.on_pattern(p, pattern)
+    assert on_pat.positions.len() == 3
+    let explicit = AxialSnapFit.at_points(p, [(1.0, 2.0), (3.0, 4.0)])
+    assert explicit.positions.len() == 2
+    assert explicit.positions[1].0 == 3.0
+}
+
+test "axial_snap_fit attaches male pins and cuts female sockets" {
+    provide { kernel.Solidcore } {
+        let p = snap_default_params()
+        let fit = AxialSnapFit.at_points(p, [(0.0, 0.0)])
+        let plate = brep.Shape.cylinder(20.0, 2.0).with_name("plate").translate(0.0, 0.0, -1.0)
+        let male_part = fit.attach_male_to(plate.clone(), 0.0, false, Option.Some("mated"))
+        let (mx0, mx1, _my0, _my1, mz0, mz1) = male_part.bounding_box()?
+        assert std.f64.abs(mx1 - mx0 - 20.0) < 0.01
+        assert std.f64.abs(mz0 + 2.0) < 0.01
+        assert std.f64.abs(mz1 - 5.3) < 0.01
+        let female_part = fit.cut_female_from(plate.clone(), 0.0, true, Option.Some("socket"))
+        let (fx0, fx1, _fy0, _fy1, fz0, fz1) = female_part.bounding_box()?
+        assert std.f64.abs(fx1 - fx0 - 20.0) < 0.01
+        assert std.f64.abs(fz0 + 2.0) < 0.01
+        assert std.f64.abs(fz1) < 0.01
+        let (a, b) = fit.join_pair(plate.clone(), plate, 0.0, 0.0, false, true)
+        let (_ax0, _ax1, _ay0, _ay1, _az0, az1) = a.bounding_box()?
+        assert std.f64.abs(az1 - 5.3) < 0.01
+        let (_bx0, _bx1, _by0, _by1, bz0, bz1) = b.bounding_box()?
+        assert std.f64.abs(bz0 + 2.0) < 0.01
+        assert std.f64.abs(bz1) < 0.01
+    }
+}

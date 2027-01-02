@@ -1,0 +1,646 @@
+namespace fasteners
+
+// DIN 472 internal retaining rings.
+
+/// The lug tip sits `1.5 * s` from the centerline, and the inner arc is offset `0.02 * d1`
+/// toward the lugs; calibrated from the ten measured reference outlines.
+const DIN472_PARAM_TIP_PER_THICKNESS: f64 = 1.5
+const DIN472_PARAM_INNER_OFFSET_PER_BORE: f64 = 0.02
+
+/// The free-state plan outline of one DIN 472 internal ring.
+pub struct Din472Outline {
+    /// Nominal bore diameter (DIN 472 d1) the ring retains, in millimeters.
+    pub bore_mm: f64
+    /// Axial thickness of the ring (DIN 472 s), in millimeters.
+    pub thickness_mm: f64
+    /// Width of the 45-degree chamfer on both face boundaries, in millimeters; 0 keeps the sharp outline.
+    pub chamfer_mm: f64
+    /// First vertex of the outline loop, in millimeters, in the lugs-toward-+X frame.
+    pub start: geom.Vec2
+    /// Line and arc operations tracing the counter-clockwise outline from `start`.
+    pub ops: Vec<RingOp>
+    /// Plier (lug) holes as `(x, y, radius)` triples in millimeters.
+    pub holes: Vec<(f64, f64, f64)>
+}
+
+fn din472_outline_12() -> Din472Outline {
+    Din472Outline {
+        bore_mm: 12.0
+        thickness_mm: 1.0
+        chamfer_mm: 0.0
+        start: geom.Vec2.new(6.4788, -0.525)
+        ops: [
+            RingOp.RingLine(3.5255, -0.525),
+            RingOp.RingArc(3.1179, -1.4042, 3.2568, -2.3632),
+            RingOp.RingArc(-4.8, 0.0, 3.2568, 2.3632),
+            RingOp.RingArc(3.1179, 1.4042, 3.5255, 0.525),
+            RingOp.RingLine(6.4788, 0.525),
+            RingOp.RingArc(-6.5, 0.0, 6.4788, -0.525),
+        ]
+        holes: [(4.8, 1.65, 0.75), (4.8, -1.65, 0.75)]
+    }
+}
+
+fn din472_outline_20() -> Din472Outline {
+    Din472Outline {
+        bore_mm: 20.0
+        thickness_mm: 1.0
+        chamfer_mm: 0.0
+        start: geom.Vec2.new(10.7272, -0.7)
+        ops: [
+            RingOp.RingLine(7.1803, -0.7),
+            RingOp.RingArc(6.5931, -1.7765, 6.7073, -2.9974),
+            RingOp.RingArc(-8.45, 0.0, 6.7073, 2.9974),
+            RingOp.RingArc(6.5931, 1.7765, 7.1803, 0.7),
+            RingOp.RingLine(10.7272, 0.7),
+            RingOp.RingArc(-10.75, 0.0, 10.7272, -0.7),
+        ]
+        holes: [(8.65, 2.2, 1.0), (8.65, -2.2, 1.0)]
+    }
+}
+
+fn din472_outline_10() -> Din472Outline {
+    Din472Outline {
+        bore_mm: 10.0
+        thickness_mm: 1.0
+        chamfer_mm: 0.1
+        start: geom.Vec2.new(4.8275, 2.4198)
+        ops: [
+            RingOp.RingArc(-5.4, 0.0, 4.8275, -2.4198),
+            RingOp.RingLine(4.8044, -2.3223),
+            RingOp.RingLine(3.1032, -1.5),
+            RingOp.RingArc(1.4105, -1.6886, 0.8469, -3.2958),
+            RingOp.RingArc(0.6766, -3.9913, 0.0178, -4.272),
+            RingOp.RingArc(-4.0, 0.0, 0.0178, 4.272),
+            RingOp.RingArc(0.6766, 3.9913, 0.8469, 3.2958),
+            RingOp.RingArc(1.4105, 1.6886, 3.1032, 1.5),
+            RingOp.RingLine(4.8044, 2.3223),
+            RingOp.RingLine(4.8275, 2.4198),
+        ]
+        holes: [(2.4069, 2.9405, 0.6), (2.4069, -2.9405, 0.6)]
+    }
+}
+
+fn din472_outline_14() -> Din472Outline {
+    Din472Outline {
+        bore_mm: 14.0
+        thickness_mm: 1.0
+        chamfer_mm: 0.1
+        start: geom.Vec2.new(7.2303, 2.1737)
+        ops: [
+            RingOp.RingArc(-7.55, 0.0, 7.2303, -2.1737),
+            RingOp.RingLine(7.1891, -2.0824),
+            RingOp.RingLine(5.1786, -1.5),
+            RingOp.RingArc(3.192, -2.1562, 3.0878, -4.2458),
+            RingOp.RingArc(3.1787, -5.0186, 2.6477, -5.5873),
+            RingOp.RingArc(-5.65, 0.0, 2.6477, 5.5873),
+            RingOp.RingArc(3.1787, 5.0186, 3.0878, 4.2458),
+            RingOp.RingArc(3.192, 2.1562, 5.1786, 1.5),
+            RingOp.RingLine(7.1891, 2.0824),
+            RingOp.RingLine(7.2303, 2.1737),
+        ]
+        holes: [(4.6639, 3.277, 0.85), (4.6639, -3.277, 0.85)]
+    }
+}
+
+fn din472_outline_16() -> Din472Outline {
+    Din472Outline {
+        bore_mm: 16.0
+        thickness_mm: 1.0
+        chamfer_mm: 0.1
+        start: geom.Vec2.new(8.397, 2.0767)
+        ops: [
+            RingOp.RingArc(-8.65, 0.0, 8.397, -2.0767),
+            RingOp.RingLine(8.3505, -1.9879),
+            RingOp.RingLine(6.301, -1.5),
+            RingOp.RingArc(4.2497, -2.3415, 4.3925, -4.554),
+            RingOp.RingArc(4.5962, -5.3082, 4.1658, -5.96),
+            RingOp.RingArc(-6.65, 0.0, 4.1658, 5.96),
+            RingOp.RingArc(4.5962, 5.3082, 4.3925, 4.554),
+            RingOp.RingArc(4.2497, 2.3415, 6.301, 1.5),
+            RingOp.RingLine(8.3505, 1.9879),
+            RingOp.RingLine(8.397, 2.0767),
+        ]
+        holes: [(5.861, 3.3483, 0.85), (5.861, -3.3483, 0.85)]
+    }
+}
+
+fn din472_outline_18() -> Din472Outline {
+    Din472Outline {
+        bore_mm: 18.0
+        thickness_mm: 1.0
+        chamfer_mm: 0.1
+        start: geom.Vec2.new(9.5333, 2.0442)
+        ops: [
+            RingOp.RingArc(-9.75, 0.0, 9.5333, -2.0442),
+            RingOp.RingLine(9.4838, -1.9571),
+            RingOp.RingLine(7.2689, -1.5),
+            RingOp.RingArc(5.0704, -2.4982, 5.347, -4.8968),
+            RingOp.RingArc(5.6137, -5.6872, 5.2043, -6.4141),
+            RingOp.RingArc(-7.55, 0.0, 5.2044, 6.4141),
+            RingOp.RingArc(5.6137, 5.6872, 5.347, 4.8968),
+            RingOp.RingArc(5.0704, 2.4982, 7.2689, 1.5),
+            RingOp.RingLine(9.4838, 1.9571),
+            RingOp.RingLine(9.5333, 2.0442),
+        ]
+        holes: [(6.8546, 3.5077, 1.0), (6.8546, -3.5077, 1.0)]
+    }
+}
+
+fn din472_outline_24() -> Din472Outline {
+    Din472Outline {
+        bore_mm: 24.0
+        thickness_mm: 1.2
+        chamfer_mm: 0.12
+        start: geom.Vec2.new(12.7436, 2.3031)
+        ops: [
+            RingOp.RingArc(-12.95, 0.0, 12.7436, -2.3031),
+            RingOp.RingLine(12.6794, -2.2014),
+            RingOp.RingLine(10.3674, -1.8),
+            RingOp.RingArc(8.0014, -3.0287, 8.5572, -5.6361),
+            RingOp.RingArc(8.9377, -6.3951, 8.6645, -7.1989),
+            RingOp.RingArc(-10.35, 0.0, 8.6645, 7.1989),
+            RingOp.RingArc(8.9377, 6.3951, 8.5572, 5.6361),
+            RingOp.RingArc(8.0014, 3.0287, 10.3674, 1.8),
+            RingOp.RingLine(12.6794, 2.2014),
+            RingOp.RingLine(12.7436, 2.3031),
+        ]
+        holes: [(9.991, 3.9676, 1.0), (9.991, -3.9676, 1.0)]
+    }
+}
+
+fn din472_outline_28() -> Din472Outline {
+    Din472Outline {
+        bore_mm: 28.0
+        thickness_mm: 1.2
+        chamfer_mm: 0.12
+        start: geom.Vec2.new(14.878, 2.2691)
+        ops: [
+            RingOp.RingArc(-15.05, 0.0, 14.878, -2.2691),
+            RingOp.RingLine(14.8108, -2.1694),
+            RingOp.RingLine(12.2891, -1.8),
+            RingOp.RingArc(9.734, -3.2325, 10.4671, -6.0686),
+            RingOp.RingArc(10.9203, -6.8628, 10.6824, -7.7457),
+            RingOp.RingArc(-12.15, 0.0, 10.6824, 7.7456),
+            RingOp.RingArc(10.9203, 6.8628, 10.4671, 6.0686),
+            RingOp.RingArc(9.734, 3.2325, 12.2891, 1.8),
+            RingOp.RingLine(14.8108, 2.1694),
+            RingOp.RingLine(14.878, 2.2691),
+        ]
+        holes: [(11.9413, 4.1747, 1.0), (11.9413, -4.1747, 1.0)]
+    }
+}
+
+fn din472_outline_32() -> Din472Outline {
+    Din472Outline {
+        bore_mm: 32.0
+        thickness_mm: 1.2
+        chamfer_mm: 0.12
+        start: geom.Vec2.new(17.0507, 2.2613)
+        ops: [
+            RingOp.RingArc(-17.2, 0.0, 17.0507, -2.2613),
+            RingOp.RingLine(16.9816, -2.1629),
+            RingOp.RingLine(14.1322, -1.8),
+            RingOp.RingArc(11.279, -3.4888, 12.2138, -6.6698),
+            RingOp.RingArc(12.7577, -7.5485, 12.5208, -8.5543),
+            RingOp.RingArc(-14.0, 0.0, 12.5208, 8.5543),
+            RingOp.RingArc(12.7577, 7.5485, 12.2139, 6.6698),
+            RingOp.RingArc(11.279, 3.4888, 14.1322, 1.8),
+            RingOp.RingLine(16.9816, 2.1629),
+            RingOp.RingLine(17.0507, 2.2613),
+        ]
+        holes: [(13.7911, 4.4784, 1.25), (13.7911, -4.4784, 1.25)]
+    }
+}
+
+fn din472_outline_40() -> Din472Outline {
+    Din472Outline {
+        bore_mm: 40.0
+        thickness_mm: 1.75
+        chamfer_mm: 0.175
+        start: geom.Vec2.new(21.5144, 3.1927)
+        ops: [
+            RingOp.RingArc(-21.75, 0.0, 21.5144, -3.1927),
+            RingOp.RingLine(21.4146, -3.0485),
+            RingOp.RingLine(18.4397, -2.625),
+            RingOp.RingArc(15.3506, -4.3889, 16.2945, -7.8187),
+            RingOp.RingArc(16.8503, -8.707, 16.6624, -9.7379),
+            RingOp.RingArc(-17.85, 0.0, 16.6624, 9.7379),
+            RingOp.RingArc(16.8503, 8.707, 16.2945, 7.8187),
+            RingOp.RingArc(15.3506, 4.389, 18.4397, 2.625),
+            RingOp.RingLine(21.4146, 3.0485),
+            RingOp.RingLine(21.5144, 3.1927),
+        ]
+        holes: [(18.031, 5.4961, 1.25), (18.031, -5.4961, 1.25)]
+    }
+}
+
+/// The two intersections of two circles.
+fn din472_circle_intersections(
+    c0: geom.Vec2, r0: f64, c1: geom.Vec2, r1: f64,
+) -> Vec<geom.Vec2> {
+    let x0 = c0.x
+    let y0 = c0.y
+    let x1 = c1.x
+    let y1 = c1.y
+    let dx = x1 - x0
+    let dy = y1 - y0
+    let d = std.f64.sqrt(dx * dx + dy * dy)
+    if d == 0.0 || d > r0 + r1 || d < std.f64.abs(r0 - r1) {
+        return []
+    }
+    let a = (r0 * r0 - r1 * r1 + d * d) / (2.0 * d)
+    let h2 = r0 * r0 - a * a
+    let h = if h2 < 0.0 { 0.0 } else { std.f64.sqrt(h2) }
+    let xm = x0 + a * dx / d
+    let ym = y0 + a * dy / d
+    let rx = -dy / d * h
+    let ry = dx / d * h
+    [geom.Vec2.new(xm + rx, ym + ry), geom.Vec2.new(xm - rx, ym - ry)]
+}
+
+fn din472_residual(
+    rc: f64, rf: f64, ytip: f64, cx: f64, rin: f64, yh: f64,
+) -> f64 {
+    let xh2 = rc * rc - yh * yh
+    if xh2 <= 0.0 {
+        return 1.0e9
+    }
+    let xh = std.f64.sqrt(xh2)
+    let d = rf * rf - (yh - ytip) * (yh - ytip)
+    if d <= 0.0 {
+        return 1.0e9
+    }
+    let s = std.f64.sqrt(d)
+    let qx = xh + s - cx
+    qx * qx + ytip * ytip - rin * rin
+}
+
+/// Derive a free-state outline from the DIN 472 table dimensions for a size without a
+/// measured reference: driven by the standard's thickness `s`, free outside diameter `d3`,
+/// lug width `a`, back width `b`, and plier-hole diameter `d5`.
+fn din472_parametric_outline(
+    size: standards.DIN472Size,
+) -> Result<Din472Outline, common.SpecError> {
+    let ro = size.free_outer_diameter_mm / 2.0
+    let ri = ro - size.ring_width_mm
+    let rf = size.lug_width_mm / 2.0
+    let ytip = DIN472_PARAM_TIP_PER_THICKNESS * size.thickness_mm
+    let rc = ro - rf
+    let cx = DIN472_PARAM_INNER_OFFSET_PER_BORE * size.bore_diameter_mm
+    let rin = ri + cx
+    let lo = ytip + FASTENER_EPS
+    let hi = ytip + rf - FASTENER_EPS
+    let flo = din472_residual(rc, rf, ytip, cx, rin, lo)
+    if flo * din472_residual(rc, rf, ytip, cx, rin, hi) > 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "DIN 472 parametric outline has no solution for this size",
+            ),
+        }
+    }
+    for _ in 0..200 {
+        let mid = (lo + hi) / 2.0
+        let fm = din472_residual(rc, rf, ytip, cx, rin, mid)
+        if flo * fm <= 0.0 {
+            hi = mid
+        } else {
+            lo = mid
+            flo = fm
+        }
+    }
+    let yh = (lo + hi) / 2.0
+    let xh = std.f64.sqrt(rc * rc - yh * yh)
+    let s_off = std.f64.sqrt(rf * rf - (yh - ytip) * (yh - ytip))
+    let q0 = geom.Vec2.new(xh + s_off, -ytip)
+    let q1 = geom.Vec2.new(xh + s_off, ytip)
+    let tx = yh - ytip
+    let ty = -s_off
+    let aa = tx * tx + ty * ty
+    let bb = 2.0 * (q0.x * tx + q0.y * ty)
+    let cc = q0.x * q0.x + q0.y * q0.y - ro * ro
+    let disc = bb * bb - 4.0 * aa * cc
+    if aa == 0.0 || disc < 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "DIN 472 parametric tip line misses the free outside diameter",
+            ),
+        }
+    }
+    let t = (-bb + std.f64.sqrt(disc)) / (2.0 * aa)
+    let p0 = geom.Vec2.new(q0.x + t * tx, q0.y + t * ty)
+    let p1 = geom.Vec2.new(p0.x, -p0.y)
+    let inter = din472_circle_intersections(
+        geom.Vec2.new(cx, 0.0), rin, geom.Vec2.new(xh, -yh), rf,
+    )
+    if inter.len() < 2 {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "DIN 472 parametric lug fillet does not meet the inner outline",
+            ),
+        }
+    }
+    let r0 = inter[0]
+    let far = (r0.x - q0.x) * (r0.x - q0.x) + (r0.y - q0.y) * (r0.y - q0.y)
+    for i in 1..inter.len() {
+        let p = inter[i]
+        let d = (p.x - q0.x) * (p.x - q0.x) + (p.y - q0.y) * (p.y - q0.y)
+        if d > far {
+            r0 = p
+            far = d
+        }
+    }
+    let r1 = geom.Vec2.new(r0.x, -r0.y)
+    let h0 = geom.Vec2.new(xh, -yh)
+    let aq = std.f64.atan2(q0.y - h0.y, q0.x - h0.x)
+    let ar = std.f64.atan2(r0.y - h0.y, r0.x - h0.x)
+    let mid1 = (aq + ar) / 2.0
+    let mid2 = mid1 + std.f64.PI
+    let m1 = geom.Vec2.new(
+        xh + rf * std.f64.cos(mid1), -yh + rf * std.f64.sin(mid1),
+    )
+    let m2 = geom.Vec2.new(
+        xh + rf * std.f64.cos(mid2), -yh + rf * std.f64.sin(mid2),
+    )
+    let inside1 = (m1.x - cx) * (m1.x - cx) + m1.y * m1.y < rin * rin
+    let fm = if inside1 { m1 } else { m2 }
+    let inner_mid = geom.Vec2.new(cx - rin, 0.0)
+    let upper_fm = geom.Vec2.new(fm.x, -fm.y)
+    let holes: Vec<(f64, f64, f64)> = [
+        (xh, yh, size.lug_hole_mm / 2.0), (xh, -yh, size.lug_hole_mm / 2.0),
+    ]
+    Result.Ok {
+        value: Din472Outline {
+            bore_mm: size.bore_diameter_mm
+            thickness_mm: size.thickness_mm
+            chamfer_mm: 0.0
+            start: p1
+            ops: [
+                RingOp.RingArc(-ro, 0.0, p0.x, p0.y),
+                RingOp.RingLine(q0.x, q0.y),
+                RingOp.RingArc(fm.x, fm.y, r0.x, r0.y),
+                RingOp.RingArc(inner_mid.x, inner_mid.y, r1.x, r1.y),
+                RingOp.RingArc(upper_fm.x, upper_fm.y, q1.x, q1.y),
+                RingOp.RingLine(p1.x, p1.y),
+            ]
+            holes
+        }
+    }
+}
+
+fn din472_has_measured_outline(bore_mm: f64) -> bool {
+    let sizes: Vec<f64> = [10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 32.0, 40.0]
+    for size in sizes {
+        if std.f64.abs(bore_mm - size) < FASTENER_EPS {
+            return true
+        }
+    }
+    false
+}
+
+/// Free-state outline for a DIN 472 bore size.
+///
+/// Ten sizes use their measured reference outlines (12/20 mm and 10/14/16/18/24/28/32/40 mm).
+/// Every other size in the DIN 472 table is derived parametrically from the standard's
+/// dimensions. Bore sizes outside the table are rejected by `standards.din472_size`.
+pub fn din472_outline(bore_mm: f64) -> Result<Din472Outline, common.SpecError> {
+    let measured: Vec<f64> = [10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 32.0, 40.0]
+    for size in measured {
+        if std.f64.abs(bore_mm - size) < FASTENER_EPS {
+            return Result.Ok { value: din472_outline_for(size) }
+        }
+    }
+    match standards.din472_size(bore_mm) {
+        Result.Err { error } => Result.Err { error }
+        Result.Ok { value: size } => din472_parametric_outline(size)
+    }
+}
+
+fn din472_outline_for(size: f64) -> Din472Outline {
+    if size == 10.0 { din472_outline_10() }
+    else if size == 12.0 { din472_outline_12() }
+    else if size == 14.0 { din472_outline_14() }
+    else if size == 16.0 { din472_outline_16() }
+    else if size == 18.0 { din472_outline_18() }
+    else if size == 20.0 { din472_outline_20() }
+    else if size == 24.0 { din472_outline_24() }
+    else if size == 28.0 { din472_outline_28() }
+    else if size == 32.0 { din472_outline_32() }
+    else { din472_outline_40() }
+}
+
+/// Provenance of an encoded free-state outline.
+fn din472_outline_source(bore_mm: f64) -> str {
+    let freecad: Vec<f64> = [10.0, 14.0, 16.0, 18.0, 24.0, 28.0, 32.0, 40.0]
+    for size in freecad {
+        if std.f64.abs(bore_mm - size) < FASTENER_EPS {
+            return "FreeCAD-parts_library (sisul01, commit 2141521) CC BY-SA 4.0 measured mid-plane outline, re-encoded as an original line/arc loop"
+        }
+    }
+    let cc0: Vec<f64> = [12.0, 20.0]
+    for size in cc0 {
+        if std.f64.abs(bore_mm - size) < FASTENER_EPS {
+            return "CC0 1.0 Innerscene measured outline, re-encoded as an original line/arc loop"
+        }
+    }
+    "parametric DIN 472 construction from the table's d3, a, b, d5, and s, validated against the ten measured outlines; no reference edge break"
+}
+
+/// Build a DIN 472 internal retaining ring for a nominal bore diameter.
+///
+/// The ring lies in the XY plane from `z = 0` to `z = s`, its axis along +Z, and its lugs
+/// toward +X. The free-state outline and the two plier holes are modeled; the bore groove is
+/// not. Ten sizes use measured reference outlines; the remaining table sizes are derived
+/// parametrically from the standard's dimensions. The eight FreeCAD-derived sizes carry real
+/// 45-degree, 0.1/0.12/0.175 mm chamfers on both face boundaries. The 12/20 mm rings and the
+/// parametric sizes remain flat and sharp. No spring temper or load, torque, or fatigue rating
+/// is implied.
+pub fn din472_ring(
+    bore_mm: f64, detail: cad.DetailLevel = cad.DetailLevel.Detailed,
+    color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    let _ = detail
+    let size = match standards.din472_size(bore_mm) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let outline = match din472_outline(bore_mm) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let segments = match ring_outline_segments(outline.start, outline.ops) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let hole_loops: Vec<Vec<sketch.Seg2>> = []
+    for hole in outline.holes {
+        let (cx, cy, radius) = hole
+        hole_loops.push(common.circle_loop(cx, cy, radius))
+    }
+    let profile = brep.ExtrudedArcProfile.new(
+        segments, outline.thickness_mm, Option.None, hole_loops,
+    )
+    if !profile.validate() {
+        return Result.Err {
+            error: common.SpecError.InvalidParameter(
+                "DIN 472 retaining-ring outline is not a valid closed loop",
+            ),
+        }
+    }
+    let body = if outline.chamfer_mm > 0.0 {
+        let c = outline.chamfer_mm
+        let s = outline.thickness_mm
+        let base_node = brep.Shape.Chamfer {
+            base: Box.new(profile.as_shape().with_name("ring-base"))
+            size: c
+            selector: brep.EdgeSelector.on_horizontal_plane(0.0)
+        }.with_name("ring-base")
+        base_node.chamfer(c, brep.EdgeSelector.on_horizontal_plane(s)).shape
+    } else {
+        profile.as_shape()
+    }
+    let modeled: Vec<str> = [
+        "flat-ring", "inward-lugs", "plier-holes", "free-outside-diameter",
+    ]
+    let omitted: Vec<step_common.Omission> = [
+        step_common.Omission.new(
+            "bore-groove",
+            "the groove (d2 x m) is a bore feature; it is declared by the groove-seat connector, not modeled",
+        ),
+        step_common.Omission.new(
+            "spring-temper-and-load-rating",
+            "material condition, installation force, and load or fatigue capacity are not modeled",
+        ),
+    ]
+    let measured = din472_has_measured_outline(bore_mm)
+    if outline.chamfer_mm > 0.0 {
+        modeled.push("edge-chamfers")
+    } else {
+        let reason = if measured {
+            "the CC0 reference model has sharp edges; no deburring or radius is modeled"
+        } else {
+            "the parametric outline has sharp edges; no reference edge break is modeled"
+        }
+        omitted.push(step_common.Omission.new("edge-breaks", reason))
+    }
+    let features = step_common.FeatureRecord.new(
+        modeled,
+        [
+            step_common.Approximation.new(
+                "outline-between-the-back-and-the-lugs",
+                step_common.ApproximationKind.EngineeringDefault,
+                if measured { 0.0 } else { 0.1 },
+                "${geom.fmt_num(bore_mm)} mm: ${din472_outline_source(bore_mm)}; DIN 472 does not dimension this curve",
+            ),
+        ],
+        omitted,
+    )
+    let edge_text = if outline.chamfer_mm > 0.0 {
+        "45 degree x ${geom.fmt_num(outline.chamfer_mm)} mm chamfers on both face boundaries"
+    } else {
+        "sharp edges"
+    }
+    let metal = match color {
+        Option.Some(c) => c
+        Option.None => geom.Rgb.gray()
+    }
+    let source = "${standards.DIN472Size.source()} Free-state outline: ${din472_outline_source(bore_mm)}."
+    let description = "DIN 472 internal retaining ring: a flat stamped ring with two inward lugs, plier holes, and a free outside diameter; ${edge_text}. The chamfered sizes carry real chamfer geometry. No groove, spring temper, or load rating."
+    let component = step_common.Component.new(
+        "din472-${geom.fmt_num(bore_mm)}",
+        step_common.Metadata.new(
+            size.designation(),
+            standards.DIN472Size.standard(),
+            "internal retaining ring",
+            geom.fmt_num(bore_mm),
+            Option.None,
+            Option.None,
+            source,
+        ),
+        description,
+        Option.Some(features),
+    ).add_layer(body, "body", metal)
+    Result.Ok { value: with_din472_connectors(component, size, outline) }
+}
+
+/// Attach the two ring faces, the nominal bore, the free outside diameter, the bore-groove
+/// datum, and the two plier holes.
+fn with_din472_connectors(
+    move component: step_common.Component, size: standards.DIN472Size,
+    outline: Din472Outline,
+) -> step_common.Component {
+    let s = outline.thickness_mm
+    let half = s / 2.0
+    let hole1 = outline.holes[0]
+    let hole2 = outline.holes[1]
+    component
+        .with_connector_unchecked(
+            common.MateConnector.new("face-negative")
+                .with_placement(fastener_translation(0.0, 0.0, 0.0))
+                .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                .with_kind(common.MateKind.PlaneFace)
+                .with_description("ring face at z = 0"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("face-positive")
+                .with_placement(fastener_translation(0.0, 0.0, s))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.PlaneFace)
+                .with_description("ring face at z = s"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("bore")
+                .with_placement(fastener_translation(0.0, 0.0, half))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.CylindricalBore)
+                .with_gender(common.MateGender.Female)
+                .with_diameter(size.bore_diameter_mm)
+                .with_depth(s)
+                .with_description(
+                    "nominal bore (DIN 472 d1); the ring seats inside it and springs outward into the groove",
+                ),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("free-outer")
+                .with_placement(fastener_translation(0.0, 0.0, half))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.CylindricalShaft)
+                .with_gender(common.MateGender.Male)
+                .with_diameter(size.free_outer_diameter_mm)
+                .with_depth(s)
+                .with_description("free outside diameter (DIN 472 d3)"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("groove-seat")
+                .with_placement(fastener_translation(0.0, 0.0, half))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.Datum)
+                .with_diameter(size.groove_diameter_mm)
+                .with_depth(size.groove_width_mm)
+                .with_description("bore groove interface (DIN 472 d2 x m); declared, not modeled"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("lug-hole-1")
+                .with_placement(fastener_translation(hole1.0, hole1.1, half))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.CylindricalBore)
+                .with_gender(common.MateGender.Female)
+                .with_diameter(size.lug_hole_mm)
+                .with_depth(s)
+                .with_description(
+                    "plier hole 1; the reference model's hole is measured and may differ from d5",
+                ),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("lug-hole-2")
+                .with_placement(fastener_translation(hole2.0, hole2.1, half))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.CylindricalBore)
+                .with_gender(common.MateGender.Female)
+                .with_diameter(size.lug_hole_mm)
+                .with_depth(s)
+                .with_description(
+                    "plier hole 2; the reference model's hole is measured and may differ from d5",
+                ),
+        )
+}

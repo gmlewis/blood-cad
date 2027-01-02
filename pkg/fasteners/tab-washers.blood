@@ -1,0 +1,83 @@
+namespace fasteners
+
+/// DIN 93 tab washer with a long external tab.
+///
+/// The washer lies in the XY plane with its faces at z = 0 and z = s; the bore is centered on
+/// the origin and the tab extends in the -X direction. The tab blends into the washer with two
+/// concave analytic cylinders. The transition center is at `l / 2 + 2` mm and the tangent
+/// fillet radius is derived from it.
+pub fn din93_tab_washer(
+    size: standards.MetricSize, detail: cad.DetailLevel = cad.DetailLevel.Simplified,
+    color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    let spec = match standards.din93_spec(size) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let dims = spec.size_dims
+    let r = dims.outer_diameter_mm / 2.0
+    let w = dims.tab_width_mm / 2.0
+    let xroot = dims.tab_length_mm / 2.0 + 2.0
+    if r <= w {
+        return Result.Err {
+            error: common.SpecError.InvalidDimension(
+                "DIN 93 tab width must be smaller than the washer diameter",
+            ),
+        }
+    }
+    let fillet = (xroot * xroot + w * w - r * r) / (2.0 * (r - w))
+    if fillet <= 0.0 {
+        return Result.Err {
+            error: common.SpecError.InvalidDimension(
+                "DIN 93 tab transition does not fit the washer",
+            ),
+        }
+    }
+    let body = brep.TabWasher.new(
+        dims.outer_diameter_mm,
+        dims.inner_diameter_mm,
+        dims.tab_width_mm,
+        dims.tab_length_mm,
+        fillet,
+        dims.thickness_mm,
+    ).as_shape()
+    let _ = detail
+    let features = step_common.FeatureRecord.new(
+        [
+            "body", "outer-cylinder", "transition-fillets", "bore", "tab", "end-faces",
+        ],
+        [
+            step_common.Approximation.new(
+                "transition-radius",
+                step_common.ApproximationKind.EngineeringDefault,
+                0.0,
+                "transition center = tab_length/2 + 2 mm",
+            ),
+        ],
+        [
+            step_common.Omission.new(
+                "edge-chamfer",
+                "DIN 93 specifies no edge chamfer; the sharp edge is standard-correct",
+            ),
+            step_common.Omission.new(
+                "service-bend",
+                "the tab is modeled flat; the in-service bend of the tab is not part of the delivered part",
+            ),
+        ],
+    )
+    let metal = match color {
+        Option.Some(c) => c
+        Option.None => geom.Rgb.gray()
+    }
+    let component = step_common.Component.new(
+        "DIN93-${dims.size.designation()}",
+        spec.metadata(),
+        "DIN 93 tab washer: one analytic outer cylinder, two concave analytic transition cylinders, a cylindrical bore, two planar tab sides, a planar tab end, and two planar faces.",
+        Option.Some(features),
+    ).add_layer(body, "body", metal)
+    Result.Ok {
+        value: with_washer_connectors(
+            component, dims.inner_diameter_mm, dims.outer_diameter_mm, dims.thickness_mm,
+        )
+    }
+}

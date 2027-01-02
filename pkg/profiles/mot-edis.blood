@@ -1,0 +1,467 @@
+namespace profiles
+
+// MotEDis I-type metric T-slot profile sections, extrusions, and T-nuts.
+
+/// One MotEDis I-type metric T-slot profile section.
+///
+/// `lip_mm` is the face-to-undercut depth, `cavity_mm` the T-slot undercut width,
+/// `depth_mm` the face-to-cavity-floor depth, and `bore_mm` the core bore.
+pub struct MotEdisSection {
+    /// Series token selecting the MotEDis I-type size, e.g. "20", "30", or "40".
+    pub series: str
+    /// Square outside envelope of the section, in millimeters.
+    pub size_mm: f64
+    /// T-slot mouth opening width at the outer face, in millimeters.
+    pub slot_opening_mm: f64
+    /// Face-to-undercut depth of the slot lip, in millimeters.
+    pub lip_mm: f64
+    /// T-slot undercut cavity width, in millimeters.
+    pub cavity_mm: f64
+    /// Face-to-cavity-floor depth of the slot, in millimeters.
+    pub depth_mm: f64
+    /// Core bore diameter at the center of the section, in millimeters.
+    pub bore_mm: f64
+    /// Outer corner radius of the section, in millimeters.
+    pub corner_mm: f64
+}
+
+/// MotEDis I-type section for a series token.
+///
+/// 20x20 slot 5: opening 5, depth 6.35, core Ø4.3, area 182 mm²; 40x40 slot 8: opening 8,
+/// depth 12.25, core Ø6.8, area 916 mm²; slot 6: opening 6.2, undercut 16.3, depth 9.75,
+/// lip 3.0, core 5.0. The 20-series cavity is solved to the published 182 mm² area; the
+/// 40-series cavity (16) reproduces 916 mm² within about 1%.
+pub fn mot_edis_section(series: str) -> Result<MotEdisSection, common.SpecError> {
+    let token = series.trim()
+    if token == "20" {
+        Result.Ok {
+            value: MotEdisSection {
+                series: "20"
+                size_mm: 20.0
+                slot_opening_mm: 5.0
+                lip_mm: 1.8
+                cavity_mm: 9.0
+                depth_mm: 6.35
+                bore_mm: 4.3
+                corner_mm: 2.0
+            },
+        }
+    } else if token == "30" {
+        Result.Ok {
+            value: MotEdisSection {
+                series: "30"
+                size_mm: 30.0
+                slot_opening_mm: 6.2
+                lip_mm: 3.0
+                cavity_mm: 16.3
+                depth_mm: 9.75
+                bore_mm: 5.0
+                corner_mm: 3.0
+            },
+        }
+    } else if token == "40" {
+        Result.Ok {
+            value: MotEdisSection {
+                series: "40"
+                size_mm: 40.0
+                slot_opening_mm: 8.0
+                lip_mm: 4.5
+                cavity_mm: 16.0
+                depth_mm: 12.25
+                bore_mm: 6.8
+                corner_mm: 4.0
+            },
+        }
+    } else {
+        Result.Err {
+            error: common.SpecError.InvalidSize(
+                "unsupported MotEDis I-type series: ${token}; supported: 20, 30, 40",
+            ),
+        }
+    }
+}
+
+/// Rotate a 2D point by `quarter` x 90 degrees counter-clockwise.
+fn mot_edis_rotate(quarter: i64, x: f64, y: f64) -> (f64, f64) {
+    let q = ((quarter % 4) + 4) % 4
+    if q == 0 {
+        (x, y)
+    } else if q == 1 {
+        (-y, x)
+    } else if q == 2 {
+        (-x, -y)
+    } else {
+        (y, -x)
+    }
+}
+
+/// ISO metric coarse tap-drill diameter for a thread token.
+fn mot_edis_tap_drill(thread: str) -> Result<f64, common.SpecError> {
+    let token = thread.trim()
+    if token == "M3" {
+        Result.Ok { value: 2.5 }
+    } else if token == "M4" {
+        Result.Ok { value: 3.3 }
+    } else if token == "M5" {
+        Result.Ok { value: 4.2 }
+    } else if token == "M6" {
+        Result.Ok { value: 5.0 }
+    } else if token == "M8" {
+        Result.Ok { value: 6.8 }
+    } else {
+        Result.Err {
+            error: common.SpecError.InvalidSize(
+                "unsupported MotEDis T-nut thread: ${token}; supported: M3, M4, M5, M6, M8",
+            ),
+        }
+    }
+}
+
+/// Nominal diameter for a thread token.
+fn mot_edis_thread_diameter(thread: str) -> f64 {
+    let token = thread.trim()
+    if token == "M3" {
+        3.0
+    } else if token == "M4" {
+        4.0
+    } else if token == "M5" {
+        5.0
+    } else if token == "M6" {
+        6.0
+    } else if token == "M8" {
+        8.0
+    } else {
+        0.0
+    }
+}
+
+/// Build a MotEDis I-type T-slot extrusion from a section.
+///
+/// Frame: the profile is centered on the XY origin and runs along +Z from `z = 0` to
+/// `z = length`. The cross-section is the rounded square with a core bore and one T-slot in
+/// each face (opening, lip, depth, and cavity from the section).
+pub fn mot_edis_profile_of(
+    section: MotEdisSection, length_mm: f64 = 100.0,
+    color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    match common.require_positive("MotEDis profile length", length_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    let half = section.size_mm / 2.0
+    let margin = 1.0
+    let x_open = section.slot_opening_mm / 2.0
+    let x_cav = section.cavity_mm / 2.0
+    let y_lip = half - section.lip_mm
+    let y_floor = half - section.depth_mm
+    let top: Vec<geom.Vec2> = [
+        geom.Vec2.new(-x_open, half + margin),
+        geom.Vec2.new(-x_open, y_lip),
+        geom.Vec2.new(-x_cav, y_lip),
+        geom.Vec2.new(-x_cav, y_floor),
+        geom.Vec2.new(x_cav, y_floor),
+        geom.Vec2.new(x_cav, y_lip),
+        geom.Vec2.new(x_open, y_lip),
+        geom.Vec2.new(x_open, half + margin),
+    ]
+    let cutters: Vec<brep.SceneNode> = []
+    for quarter in 0..4 {
+        let rotated: Vec<geom.Vec2> = []
+        for k in 0..top.len() {
+            let p = top[k]
+            let (x, y) = mot_edis_rotate(quarter.to_i64(), p.x, p.y)
+            rotated.push(geom.Vec2.new(x, y))
+        }
+        let segs: Vec<sketch.Seg2> = []
+        for i in 0..rotated.len() {
+            segs.push(
+                sketch.Seg2.Line { a: rotated[i], b: rotated[(i + 1) % rotated.len()] },
+            )
+        }
+        let cutter_shape = brep.ExtrudedArcProfile.new(
+            segs, length_mm + 2.0 * margin,
+        ).as_shape()
+        cutters.push(
+            cutter_shape.with_name("slot-cutter").translate(0.0, 0.0, -margin),
+        )
+    }
+    let outer_segs = sketch.Loop2.rounded_rect(
+        section.size_mm, section.size_mm, section.corner_mm,
+    ).segs
+    let bar = brep.ExtrudedArcProfile.new(
+        outer_segs, length_mm, Option.None,
+        [common.circle_loop(0.0, 0.0, section.bore_mm / 2.0)],
+    ).as_shape().with_name("bar")
+    let body = brep.difference(bar, cutters, "profile")
+    let size_token = "${geom.fmt_num(section.size_mm)}x${geom.fmt_num(section.size_mm)}"
+    let features = step_common.FeatureRecord.new(
+        ["rounded-square-section", "core-bore", "four-t-slots"],
+        [
+            step_common.Approximation.new(
+                "t-slot-cavity-width",
+                step_common.ApproximationKind.EngineeringDefault,
+                0.0,
+                "the published datasheets dimension the opening, lip, depth and core bore; the undercut width is an engineering value (20: solved to 182 mm2; 30: slot-6 table; 40: 916 mm2 within 1%)",
+            ),
+        ],
+        [
+            step_common.Omission.new(
+                "anodizing-and-edge-breaks",
+                "surface finish and edge breaks are not modeled",
+            ),
+        ],
+    )
+    let metal = match color {
+        Option.Some(c) => c
+        Option.None => geom.Rgb.gray()
+    }
+    let name = "motedis-${size_token}-slot${geom.fmt_num(section.slot_opening_mm)}-${geom.fmt_num(length_mm)}"
+    let half_size = half
+    let component = step_common.Component.new(
+        name,
+        step_common.Metadata.new(
+            "MotEDis ${size_token} I-type slot ${geom.fmt_num(section.slot_opening_mm)} (${geom.fmt_num(length_mm)} mm)",
+            "MotEDis ${size_token}L I-type slot ${geom.fmt_num(section.slot_opening_mm)}",
+            "metric T-slot extrusion",
+            size_token,
+            Option.Some(length_mm),
+            Option.Some("aluminum, anodized"),
+            "https://www.motedis.com/en/aluminum-profile-prices | I-type metric T-slot | opening ${section.slot_opening_mm}, depth ${section.depth_mm}, core Ø${section.bore_mm}, corner R${section.corner_mm}",
+        ),
+        "MotEDis I-type metric T-slot extrusion: rounded square, core bore, four T-slots (kernel-trimmed difference).",
+        Option.Some(features),
+    ).add_layer(body.shape, "body", metal)
+    let out = component
+        .with_connector_unchecked(
+            common.MateConnector.new("end-a")
+                .with_placement(profile_translation(0.0, 0.0, 0.0))
+                .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                .with_kind(common.MateKind.Datum)
+                .with_description("cut end at z = 0"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("end-b")
+                .with_placement(profile_translation(0.0, 0.0, length_mm))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.Datum)
+                .with_description("cut end at z = length"),
+        )
+    let faces: Vec<(str, f64, f64, f64, f64, f64, f64)> = [
+        ("slot-top", 0.0, half_size, 0.0, 0.0, 1.0, 0.0),
+        ("slot-bottom", 0.0, -half_size, 0.0, 0.0, -1.0, 0.0),
+        ("slot-left", -half_size, 0.0, 0.0, -1.0, 0.0, 0.0),
+        ("slot-right", half_size, 0.0, 0.0, 1.0, 0.0, 0.0),
+    ]
+    for entry in faces {
+        let (face_name, x, y, z, ax, ay, az) = entry
+        out = out.with_connector_unchecked(
+            common.MateConnector.new(face_name.clone())
+                .with_placement(profile_translation(x, y, z))
+                .with_axis(geom.Vec3.new(ax, ay, az))
+                .with_kind(common.MateKind.ProfileSlot)
+                .with_diameter(section.slot_opening_mm)
+                .with_depth(section.depth_mm)
+                .with_description("T-slot opening on this face"),
+        )
+    }
+    let out = out.with_connector_unchecked(
+        common.MateConnector.new("core-bore")
+            .with_placement(profile_translation(0.0, 0.0, length_mm / 2.0))
+            .with_axis(geom.Vec3.unit_z())
+            .with_kind(common.MateKind.CylindricalBore)
+            .with_gender(common.MateGender.Female)
+            .with_diameter(section.bore_mm)
+            .with_depth(length_mm)
+            .with_description("central core bore; may be tapped or used for a rod"),
+    )
+    Result.Ok { value: out }
+}
+
+/// Build the MotEDis 40 x 40 I-type slot-8 extrusion.
+pub fn mot_edis_profile(
+    length_mm: f64 = 100.0, color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    let section = match mot_edis_section("40") {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    mot_edis_profile_of(section, length_mm, color)
+}
+
+/// Build the MotEDis 20 x 20 I-type slot-5 extrusion.
+pub fn mot_edis_profile_20x20(
+    length_mm: f64 = 100.0, color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    let section = match mot_edis_section("20") {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    mot_edis_profile_of(section, length_mm, color)
+}
+
+/// Build the MotEDis 30 x 30 I-type slot-6 extrusion.
+pub fn mot_edis_profile_30x30(
+    length_mm: f64 = 100.0, color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    let section = match mot_edis_section("30") {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    mot_edis_profile_of(section, length_mm, color)
+}
+
+/// Build a MotEDis I-type T-nut for a section.
+///
+/// Frame: the thread axis is +Z; the narrow neck (4.5 mm tall) sits from `z = 0` and the
+/// wider flange (3 mm tall) behind it, giving the drawing's 3 + 4.5 mm stack. The neck width
+/// fits the slot opening (minus 0.4 mm) and the flange width fits the cavity (minus 1 mm).
+/// The central tap-drill bore is real; the thread is declared by a `Threaded` connector.
+pub fn mot_edis_tnut(
+    section: MotEdisSection, thread: str = "M5", length_mm: f64 = 16.0,
+    color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    let tap = match mot_edis_tap_drill(thread) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    match common.require_positive("MotEDis T-nut length", length_mm) {
+        Result.Err { error } => return Result.Err { error }
+        Result.Ok { .. } => ()
+    }
+    let neck_width = section.slot_opening_mm - 0.4
+    let flange_width = section.cavity_mm - 1.0
+    if neck_width <= tap || flange_width <= tap {
+        return Result.Err {
+            error: common.SpecError.InvalidDimension(
+                "MotEDis T-nut thread does not fit the body",
+            ),
+        }
+    }
+    let flange_height = 3.0
+    let neck_height = 4.5
+    let flange = brep.ExtrudedArcProfile.new(
+        sketch.Loop2.centered_rect(length_mm, flange_width).segs.clone(), flange_height,
+        Option.None, [common.circle_loop(0.0, 0.0, tap / 2.0)],
+    ).as_shape()
+    let neck = brep.ExtrudedArcProfile.new(
+        sketch.Loop2.centered_rect(length_mm, neck_width).segs.clone(), neck_height,
+        Option.None, [common.circle_loop(0.0, 0.0, tap / 2.0)],
+    ).as_shape()
+    let total = flange_height + neck_height
+    let features = step_common.FeatureRecord.new(
+        ["flange", "neck", "tap-drill-bore"],
+        [
+            step_common.Approximation.new(
+                "body-widths",
+                step_common.ApproximationKind.EngineeringDefault,
+                0.0,
+                "neck and flange widths are slot opening/cavity minus a declared clearance; the drawing gives the 16 mm length, 3 mm flange, 4.5 mm body, Ø8 boss and M5 thread",
+            ),
+        ],
+        [
+            step_common.Omission.new(
+                "thread-helix",
+                "the bore is the tap drill; the thread is declared by a Threaded connector",
+            ),
+            step_common.Omission.new(
+                "central-boss-and-chamfers",
+                "the Ø8 raised boss and the neck chamfers are not modeled",
+            ),
+        ],
+    )
+    let metal = match color {
+        Option.Some(c) => c
+        Option.None => geom.Rgb.gray()
+    }
+    let name = "motedis-tnut-slot${geom.fmt_num(section.slot_opening_mm)}-${thread}"
+    let component = step_common.Component.new(
+        name,
+        step_common.Metadata.new(
+            "MotEDis T-nut I-type slot ${geom.fmt_num(section.slot_opening_mm)} ${thread}",
+            "MotEDis I-type T-nut",
+            "metric T-slot T-nut",
+            "slot${geom.fmt_num(section.slot_opening_mm)}-${thread}",
+            Option.Some(total),
+            Option.Some("galvanised steel"),
+            "https://www.motedis.com/en/T-nut-I-type-slot-8-M5 | SKU Motedis_S8IHASNM5 | €0.12/pc | 16 mm long, 3 mm flange + 4.5 mm body, Ø8 boss, M5x0.8",
+        ),
+        "MotEDis I-type T-nut: a 16 mm long body with a 3 mm flange and 4.5 mm neck sized to the slot, and a real central tap-drill bore (the thread is declared by a connector).",
+        Option.Some(features),
+    )
+        .add_layer(neck, "neck", metal)
+        .add_layer(flange, "flange", metal, profile_translation(0.0, 0.0, neck_height))
+    Result.Ok {
+        value: component
+            .with_connector_unchecked(
+                common.MateConnector.new("thread")
+                    .with_placement(profile_translation(0.0, 0.0, 0.0))
+                    .with_axis(geom.Vec3.unit_z())
+                    .with_kind(common.MateKind.Threaded)
+                    .with_gender(common.MateGender.Female)
+                    .with_diameter(mot_edis_thread_diameter(thread))
+                    .with_depth(total)
+                    .with_description("internal thread, entered from the neck end"),
+            )
+            .with_connector_unchecked(
+                common.MateConnector.new("neck-face")
+                    .with_placement(profile_translation(0.0, 0.0, 0.0))
+                    .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                    .with_kind(common.MateKind.PlaneFace)
+                    .with_diameter(neck_width)
+                    .with_description("neck face toward the slot opening"),
+            )
+            .with_connector_unchecked(
+                common.MateConnector.new("flange-face")
+                    .with_placement(profile_translation(0.0, 0.0, total))
+                    .with_axis(geom.Vec3.unit_z())
+                    .with_kind(common.MateKind.PlaneFace)
+                    .with_diameter(flange_width)
+                    .with_description("flange face in the slot cavity"),
+            )
+            .with_connector_unchecked(
+                common.MateConnector.new("slot-engagement")
+                    .with_placement(profile_translation(0.0, 0.0, 0.0))
+                    .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                    .with_kind(common.MateKind.ProfileSlot)
+                    .with_diameter(section.slot_opening_mm)
+                    .with_depth(section.depth_mm)
+                    .with_description("slot series the T-nut engages"),
+            ),
+    }
+}
+
+fn motedis_profile_build(
+    move parameters: step_common.ParamSet,
+) -> Result<step_common.Component, common.SpecError> {
+    match parameters.get("length") {
+        Result.Ok { value: length } => mot_edis_profile(length),
+        Result.Err { error } => Result.Err { error },
+    }
+}
+
+/// Expose the MotEDis 40 x 40 slot-8 profile as a validated design family with common
+/// cut-length presets.
+pub fn mot_edis_profile_family() -> Result<step_common.DesignFamily, common.SpecError> {
+    let specs: Vec<step_common.ParamSpec> = [
+        step_common.ParamSpec.new(
+            "length", 100.0, 50.0, 1980.0, "mm", "extrusion length",
+        ),
+    ]
+    let family = match step_common.DesignFamily.new(
+        "motedis-40x40-slot8", specs, motedis_profile_build,
+        "MotEDis 40 x 40 I-type slot-8 metric T-slot extrusion.",
+    ) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let out = family
+    let lengths: Vec<f64> = [100.0, 250.0, 500.0, 1000.0, 1500.0, 1980.0]
+    for length in lengths {
+        let name = "len-${geom.fmt_num(length)}"
+        match out.clone().with_variant(name, [("length", length)]) {
+            Result.Ok { value: next } => out = next
+            Result.Err { error } => return Result.Err { error }
+        }
+    }
+    Result.Ok { value: out }
+}

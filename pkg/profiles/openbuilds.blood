@@ -1,0 +1,167 @@
+namespace profiles
+
+// OpenBuilds C-Beam gantry plate.
+
+fn openbuilds_rect_loop(half_x: f64, half_y: f64) -> Vec<sketch.Seg2> {
+    [
+        sketch.Seg2.Line { a: geom.Vec2.new(-half_x, -half_y), b: geom.Vec2.new(half_x, -half_y) },
+        sketch.Seg2.Line { a: geom.Vec2.new(half_x, -half_y), b: geom.Vec2.new(half_x, half_y) },
+        sketch.Seg2.Line { a: geom.Vec2.new(half_x, half_y), b: geom.Vec2.new(-half_x, half_y) },
+        sketch.Seg2.Line { a: geom.Vec2.new(-half_x, half_y), b: geom.Vec2.new(-half_x, -half_y) },
+    ]
+}
+
+fn openbuilds_gantry_holes() -> Vec<(f64, f64)> {
+    [
+        (-20.0, -20.0), (20.0, -20.0), (20.0, 20.0), (-20.0, 20.0),
+        (-10.0, -30.0), (10.0, -30.0), (10.0, 30.0), (-10.0, 30.0),
+    ]
+}
+
+/// Build the OpenBuilds C-Beam gantry plate (SKU 970).
+///
+/// Frame: a 77.5 x 77.5 mm plate, 6 mm thick, centered on the XY origin with faces at
+/// `z = /-3`. It carries eight M5 tapped holes (modeled as a 4.2 mm tap-drill bore through
+/// the 6 mm plate) at (±20, ±20) and (±10, ±30) from the center. Wheel recesses,
+/// countersinks, and edge breaks are not modeled. This is a clean-room reconstruction of
+/// the published dimensions, not redistributed vendor CAD.
+pub fn openbuilds_cbeam_gantry_plate(
+    size_mm: f64 = 77.5, thickness_mm: f64 = 6.0, hole_diameter_mm: f64 = 4.2,
+    color: Option<geom.Rgb> = Option.None,
+) -> Result<step_common.Component, common.SpecError> {
+    let checks: Vec<(str, f64)> = [
+        ("C-Beam gantry plate size", size_mm),
+        ("C-Beam gantry plate thickness", thickness_mm),
+        ("C-Beam gantry plate hole diameter", hole_diameter_mm),
+    ]
+    for check in checks {
+        let (label, value) = check
+        match common.require_positive(label, value) {
+            Result.Err { error } => return Result.Err { error }
+            Result.Ok { .. } => ()
+        }
+    }
+    let half = size_mm / 2.0
+    let hole_radius = hole_diameter_mm / 2.0
+    let holes = openbuilds_gantry_holes()
+    let loops: Vec<Vec<sketch.Seg2>> = []
+    for hole in holes {
+        let (x, y) = hole
+        if std.f64.abs(x) + hole_radius > half || std.f64.abs(y) + hole_radius > half {
+            return Result.Err {
+                error: common.SpecError.InvalidDimension(
+                    "C-Beam gantry plate hole does not fit",
+                ),
+            }
+        }
+        loops.push(common.circle_loop(x, y, hole_radius))
+    }
+    let body = brep.ExtrudedArcProfile.new(
+        openbuilds_rect_loop(half, half), thickness_mm, Option.None, loops,
+    ).as_shape()
+    let features = step_common.FeatureRecord.new(
+        ["body", "eight-tapped-holes"],
+        [],
+        [
+            step_common.Omission.new(
+                "wheel-recesses-and-countersinks",
+                "the Mini V-wheel recesses and countersinks are not modeled",
+            ),
+            step_common.Omission.new(
+                "thread-helix",
+                "the M5 tapped holes are modeled as tap-drill bores; the thread is declared by Threaded connectors",
+            ),
+            step_common.Omission.new(
+                "edge-breaks", "corner and edge breaks are not modeled",
+            ),
+        ],
+    )
+    let metal = match color {
+        Option.Some(c) => c
+        Option.None => geom.Rgb.gray()
+    }
+    let name = "openbuilds-cbeam-gantry-plate-${geom.fmt_num(size_mm)}"
+    let component = step_common.Component.new(
+        name,
+        step_common.Metadata.new(
+            "OpenBuilds C-Beam gantry plate (${geom.fmt_num(size_mm)} x ${geom.fmt_num(thickness_mm)} mm)",
+            "OpenBuilds C-Beam gantry plate (SKU 970)",
+            "OpenBuilds C-Beam gantry plate",
+            geom.fmt_num(size_mm),
+            Option.None,
+            Option.None,
+            "https://openbuildspartstore.com/c-beam-gantry-plate/ | SKU 970 | 6061-T5, 6 mm, 77.5 x 77.5 mm, 8x M5x0.8 tapped 6 mm deep at (±20,±20) and (±10,±30) | CC BY-SA 4.0 design",
+        ),
+        "OpenBuilds C-Beam gantry plate: a 77.5 x 77.5 x 6 mm plate with eight M5 tapped holes. Wheel recesses, countersinks, and edge breaks are omitted; the holes are tap-drill bores with declared threads.",
+        Option.Some(features),
+    ).add_layer(body, "body", metal).translate(0.0, 0.0, -thickness_mm / 2.0)
+    let half_thickness = thickness_mm / 2.0
+    let out = component
+        .with_connector_unchecked(
+            common.MateConnector.new("face-top")
+                .with_placement(profile_translation(0.0, 0.0, half_thickness))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(size_mm)
+                .with_description("top face; outward normal is +Z"),
+        )
+        .with_connector_unchecked(
+            common.MateConnector.new("face-bottom")
+                .with_placement(profile_translation(0.0, 0.0, -half_thickness))
+                .with_axis(geom.Vec3.new(0.0, 0.0, -1.0))
+                .with_kind(common.MateKind.PlaneFace)
+                .with_diameter(size_mm)
+                .with_description("bottom face; outward normal is -Z"),
+        )
+    let index: i64 = 0
+    for hole in holes {
+        let (x, y) = hole
+        index += 1
+        out = out.with_connector_unchecked(
+            common.MateConnector.new("hole-${index}")
+                .with_placement(profile_translation(x, y, -half_thickness))
+                .with_axis(geom.Vec3.unit_z())
+                .with_kind(common.MateKind.Threaded)
+                .with_gender(common.MateGender.Female)
+                .with_diameter(5.0)
+                .with_depth(thickness_mm)
+                .with_description("M5 tapped hole (tap-drill bore modeled)"),
+        )
+    }
+    Result.Ok { value: out }
+}
+
+fn openbuilds_gantry_build(
+    move parameters: step_common.ParamSet,
+) -> Result<step_common.Component, common.SpecError> {
+    let size = match parameters.get("size") {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let thickness = match parameters.get("thickness") {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    let hole = match parameters.get("hole") {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    openbuilds_cbeam_gantry_plate(size, thickness, hole)
+}
+
+/// C-Beam gantry plate design family with the SKU 970 preset.
+pub fn openbuilds_gantry_plate_family() -> Result<step_common.DesignFamily, common.SpecError> {
+    let specs: Vec<step_common.ParamSpec> = [
+        step_common.ParamSpec.new("size", 77.5, 40.0, 120.0, "mm", "plate side length"),
+        step_common.ParamSpec.new("thickness", 6.0, 3.0, 10.0, "mm", "plate thickness"),
+        step_common.ParamSpec.new("hole", 4.2, 3.0, 6.0, "mm", "tap-drill hole diameter"),
+    ]
+    let family = match step_common.DesignFamily.new(
+        "openbuilds-cbeam-gantry-plate", specs, openbuilds_gantry_build,
+        "OpenBuilds C-Beam gantry plate (SKU 970) envelopes.",
+    ) {
+        Result.Ok { value } => value
+        Result.Err { error } => return Result.Err { error }
+    }
+    family.with_variant("sku-970", [("size", 77.5), ("thickness", 6.0), ("hole", 4.2)])
+}
