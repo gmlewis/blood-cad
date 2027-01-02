@@ -9,42 +9,16 @@ pub struct EncodedProfile {
     pub counts: Vec<u32>
 }
 
-/// Split full-circle arcs into four quarter arcs so the kernel receives a robust seam.
-fn expand_full_arcs(segs: Vec<sketch.Seg2>) -> Vec<sketch.Seg2> {
-    let out: Vec<sketch.Seg2> = []
-    for i in 0..segs.len() {
-        match segs[i] {
-            sketch.Seg2.Arc { center, radius, start_deg, sweep_deg } => {
-                if std.f64.abs(std.f64.abs(sweep_deg) - 360.0) < 1.0e-6 {
-                    for k in 0..4 {
-                        out.push(sketch.Seg2.Arc {
-                            center
-                            radius
-                            start_deg: start_deg + sweep_deg * k.to_f64() * 0.25
-                            sweep_deg: sweep_deg * 0.25
-                        })
-                    }
-                } else {
-                    out.push(segs[i])
-                }
-            }
-            _ => out.push(segs[i])
-        }
-    }
-    out
-}
-
 fn encode_loop(move enc: EncodedProfile, loop_segs: Vec<sketch.Seg2>, role: u8) -> EncodedProfile {
     let types = enc.types
     let data = enc.data
     let roles = enc.roles
     let starts = enc.starts
     let counts = enc.counts
-    let expanded = expand_full_arcs(loop_segs)
     starts.push(types.len().to_u32())
-    counts.push(expanded.len().to_u32())
+    counts.push(loop_segs.len().to_u32())
     roles.push(role)
-    for s in expanded {
+    for s in loop_segs {
         match s {
             sketch.Seg2.Line { a, b } => {
                 types.push(0)
